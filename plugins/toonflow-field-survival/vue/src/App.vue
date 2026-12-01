@@ -35,6 +35,7 @@ import AppearanceModal from "./panels/AppearanceModal.vue";
 import BehaviorChainPanel from "./panels/BehaviorChainPanel.vue";
 import { setBehaviorChainStore, loadBehaviorChains } from "./ai/persistence";
 import { getAIStateSnapshot } from "./ai/brain";
+import { tickMobBrains } from "./ai/mobBrain";
 import { predictSkillFx, type PredVfx, type PredFloater, type PredRangeIndicator } from "./skillFxPredict";
 import QuestPanel from "./panels/QuestPanel.vue";
 import {
@@ -5148,6 +5149,8 @@ function localTick(): void {
   }
   // 3. 定期补 spawn 野兽（每 600 tick = 60 秒一波）— mockHost 跑的时候这步无效（会跳过已有 enemy）
   if (s.tick % 600 === 0) spawnLocalMobsIfNeeded();
+  // 4. ★ 野怪效用打分（Step 1 只读：只算分不驱动，调试面板消费，见 ai/mobBrain.ts）
+  tickMobBrains(s);
 }
 
 // 方向索引（pixi_game 约定）：0=下 1=左 2=右 3=上

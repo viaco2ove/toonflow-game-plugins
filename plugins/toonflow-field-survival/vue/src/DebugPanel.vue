@@ -11,13 +11,37 @@
  */
 import { ref, computed, onMounted, onBeforeUnmount } from "vue";
 import type { GameState, Entity } from "./types";
+import { getMobIntentSnapshot, intentDispatchEnabled, MOB_WEIGHTS, MOB_THRESHOLDS, type MobIntentType } from "./ai/mobBrain";
 
 const props = defineProps<{ state: GameState | null }>();
 const emit = defineEmits<{ (e: "select-entity", entity: Entity | null): void }>();
 
 const open = ref(false);
-const tab = ref<"role" | "log" | "var">("role");
+const tab = ref<"role" | "log" | "var" | "mobs">("role");
 const selectedEntityId = ref<string | null>(null);
+
+/* ----------------- Tab: 野怪AI（效用打分只读快照） ----------------- */
+const mobIntents = computed(() => {
+  const snap = getMobIntentSnapshot().value;
+  return Object.values(snap).sort((a, b) => a.name.localeCompare(b.name));
+});
+const INTENT_LABEL: Record<MobIntentType, string> = {
+  chase: "追击",
+  flank: "包抄",
+  retreat: "撤退",
+  focus: "集火",
+};
+const INTENT_COLOR: Record<MobIntentType, string> = {
+  chase: "#ff6b6b",
+  flank: "#d4a13e",
+  retreat: "#5fd28a",
+  focus: "#c792ea",
+};
+function bestLabel(i: MobIntentType) { return INTENT_LABEL[i] || i; }
+function bestColor(i: MobIntentType) { return INTENT_COLOR[i] || "#d0d0d0"; }
+function scoreBar(score: number): string {
+  return `${Math.max(2, Math.min(100, score))}%`;
+}
 
 /* ----------------- 拖动定位 ----------------- */
 /**
@@ -157,6 +181,7 @@ function tsText(ts: number) {
     <div v-if="open" class="debug__panel">
       <div class="debug__tabs">
         <button :class="{ on: tab === 'role' }" @click="tab = 'role'">角色 ({{ entities.length }})</button>
+        <button :class="{ on: tab === 'mobs' }" @click="tab = 'mobs'">野怪AI ({{ mobIntents.length }})</button>
         <button :class="{ on: tab === 'log' }" @click="tab = 'log'">日志 ({{ consoleLogs.length + eventLog.length }})</button>
         <button :class="{ on: tab === 'var' }" @click="tab = 'var'">变量</button>
       </div>
@@ -175,6 +200,35 @@ function tsText(ts: number) {
             <span class="role-item__side">{{ e.side }}</span>
             <span class="role-item__hp">{{ Math.round(e.hp) }}/{{ e.maxHp }}</span>
             <span class="role-item__pos">({{ Math.round(e.x) }}, {{ Math.round(e.y) }})</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab: 野怪AI -->
+      <div v-if="tab === 'mobs'" class="debug__body">
+        <div class="mob-hint">
+          <label class="mob-hint__toggle">
+            <input type="checkbox" v-model="intentDispatchEnabled" />
+            允许驱动野怪（关=只读打分）
+          </label>
+          · 权重 chase={{ MOB_WEIGHTS.chaseBase }} flank={{ MOB_WEIGHTS.flankEngagedBonus }} retreat={{ MOB_WEIGHTS.retreatHpScore }} focus={{ MOB_WEIGHTS.focusBase }} · 探测={{ MOB_THRESHOLDS.detectM }}m
+        </div>
+        <div v-if="mobIntents.length === 0" class="log log--empty">（附近暂无野怪 — 打分仅覆盖探测半径 {{ MOB_THRESHOLDS.detectM }}m 内有目标的怪）</div>
+        <div class="mob-list">
+          <div v-for="m in mobIntents" :key="m.mobId" class="mob-item">
+            <div class="mob-item__head">
+              <span class="mob-item__name">{{ m.name }}</span>
+              <span class="mob-item__best" :style="{ color: bestColor(m.best) }">{{ bestLabel(m.best) }}</span>
+              <span class="mob-item__meta">HP{{ m.hpPct }}% · 距{{ m.distM ?? '-' }}m · 离巢{{ m.distHomeM ?? '-' }}m</span>
+            </div>
+            <div class="mob-item__scores">
+              <div v-for="(val, key) in m.scores" :key="key" class="mob-score" :title="String(key)">
+                <span class="mob-score__label" :style="{ color: bestColor(key as MobIntentType) }">{{ bestLabel(key as MobIntentType) }}</span>
+                <span class="mob-score__bar"><span class="mob-score__fill" :style="{ width: scoreBar(val), background: bestColor(key as MobIntentType) }"></span></span>
+                <span class="mob-score__num">{{ val }}</span>
+              </div>
+            </div>
+            <div v-if="m.targetName" class="mob-item__target">目标：{{ m.targetName }}<span v-if="m.flankPoint"> · 包抄点({{ m.flankPoint.x.toFixed(1) }}, {{ m.flankPoint.y.toFixed(1) }})</span></div>
           </div>
         </div>
       </div>
@@ -325,6 +379,93 @@ function tsText(ts: number) {
   color: #8a8e93;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+
+/* 野怪AI */
+.mob-hint__toggle {
+  cursor: pointer;
+  user-select: none;
+  color: #ffe79e;
+}
+.mob-hint__toggle input {
+  vertical-align: middle;
+  margin-right: 3px;
+}
+.mob-hint {
+  font-size: 10px;
+  color: #8a8e93;
+  margin-bottom: 6px;
+  padding: 4px 6px;
+  background: #232424;
+  border: 1px solid #3d3d3d;
+  border-radius: 2px;
+}
+.mob-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mob-item {
+  background: #2a2b2b;
+  border: 1px solid #3d3d3d;
+  border-radius: 2px;
+  padding: 6px 8px;
+}
+.mob-item__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.mob-item__name {
+  font-weight: 600;
+  color: #ececec;
+}
+.mob-item__best {
+  font-weight: 700;
+}
+.mob-item__meta {
+  margin-left: auto;
+  font-size: 10px;
+  color: #8a8e93;
+  font-variant-numeric: tabular-nums;
+}
+.mob-item__scores {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mob-score {
+  display: grid;
+  grid-template-columns: 36px 1fr 36px;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+}
+.mob-score__label {
+  text-align: right;
+}
+.mob-score__bar {
+  height: 6px;
+  background: #0c0c0c;
+  border-radius: 3px;
+  overflow: hidden;
+  display: block;
+}
+.mob-score__fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.2s ease;
+}
+.mob-score__num {
+  color: #8a8e93;
+  font-variant-numeric: tabular-nums;
+}
+.mob-item__target {
+  margin-top: 3px;
+  font-size: 10px;
+  color: #b0c4d6;
 }
 
 /* 日志 */

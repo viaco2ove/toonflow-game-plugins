@@ -2944,6 +2944,61 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       ex.aiState = "idle";
       return;
     }
+    // ★ Step 2（2026-12-01）：前端效用意图驱动（ai_command.mob_intent 设置）。
+    //   决策来源换成前端打分，执行/结算仍在这里：moveTowards + clampToBound + damage。
+    //   兜底：30 tick（3 秒）没收到新意图 → 自动摘牌回退内置 FSM
+    //  （前端关页/断连/卡顿时怪物不会僵死，行为退化为原来的 4m 木桩）。
+    if (ex._aiOwner === "client") {
+      const it = ex._mobIntent as
+        | { intent: string; targetId?: string; x?: number; y?: number; atTick?: number }
+        | undefined;
+      const fresh = !!it && typeof it.atTick === "number" && s.tick - (it.atTick as number) <= 30;
+      if (!fresh) {
+        delete ex._aiOwner;
+        delete ex._mobIntent;
+      } else {
+        const preyList2 = [player, ...allies].filter((t) => t.alive);
+        const tgt2 = it!.targetId ? preyList2.find((t) => t.id === it!.targetId) : undefined;
+        const speedMul = it!.intent === "retreat" ? 0.85 : it!.intent === "flank" ? 0.6 : 0.72;
+        let mvx: number | null = null;
+        let mvy: number | null = null;
+        if (it!.intent === "retreat") {
+          // 远离最近目标 3m 方向
+          let near2: Entity | null = null;
+          for (const t of preyList2) if (!near2 || dist(e, t) < dist(e, near2)) near2 = t;
+          if (near2) {
+            const dx2 = e.x - near2.x;
+            const dy2 = e.y - near2.y;
+            const len2 = Math.hypot(dx2, dy2) || 1;
+            mvx = e.x + (dx2 / len2) * 3;
+            mvy = e.y + (dy2 / len2) * 3;
+          }
+        } else if (it!.intent === "flank" && Number.isFinite(it!.x) && Number.isFinite(it!.y)) {
+          // 包抄点（前端算好的目标背后 1.5m）
+          mvx = it!.x as number;
+          mvy = it!.y as number;
+        } else if (tgt2) {
+          // chase / focus：贴身打，与内置 chase 分支同一条攻击结算
+          if (dist(e, tgt2) > MOB_ATK_M) {
+            const c2 = clampToBound(s, tgt2.x, tgt2.y);
+            mvx = c2.x;
+            mvy = c2.y;
+          } else {
+            e.vx = 0; e.vy = 0;
+            if (e.cooldown <= 0) { damage(s, tgt2, e.atk, e); e.cooldown = 45; }
+            return;
+          }
+        }
+        if (mvx != null && mvy != null) {
+          const c3 = clampToBound(s, mvx as number, mvy as number);
+          moveTowards(e, c3.x, c3.y, speed * speedMul);
+          return;
+        }
+        // 意图缺目标/坐标（例如 focus 目标已死）→ 摘牌回退内置 FSM
+        delete ex._aiOwner;
+        delete ex._mobIntent;
+      }
+    }
     const prey = [player, ...allies].filter((t) => t.alive)
       .reduce<Entity | null>((best, t) => (!best || dist(e, t) < dist(e, best) ? t : best), null);
     const home = { x: num(ex.homeX, e.x), y: num(ex.homeY, e.y) };   // 巢点（无则取当前位）
@@ -8599,7 +8654,32 @@ export async function handle_action(
           delete (ent as any)._aiAttackTarget;
           delete (ent as any)._aiAttackTick;
           delete (ent as any)._aiManaged;
+          delete (ent as any)._aiOwner;
+          delete (ent as any)._mobIntent;
           return okResp(`AI 托管已关闭: ${ent.name}`);
+        }
+        case "mob_intent": {
+          // ★ Step 2（2026-12-01）野怪效用意图：前端 mobBrain 打分 → ai_command 下发。
+          //   只认 enemy 实体；敌人循环看到 _aiOwner==="client" 且意图未过期 →
+          //   跳过内置 idle/chase/return FSM，按意图移动/攻击。
+          //   权威边界不变：位置积分、伤害、掉落仍全部在本文件结算 ——
+          //   前端只送「决策」，不送坐标写权（避免重蹈 hp/位置双权威覆辙）。
+          if ((ent as any).side !== "enemy") return okResp("mob_intent: 只作用于 enemy 实体");
+          const intent = str(params?.intent);
+          const IT: ReadonlySet<string> = new Set(["chase", "flank", "retreat", "focus"]);
+          if (!IT.has(intent)) return okResp(`mob_intent: 未知意图 ${intent}`);
+          const tgtId = str(params?.targetId);
+          const px = Number(params?.x);
+          const py = Number(params?.y);
+          (ent as any)._aiOwner = "client";
+          (ent as any)._mobIntent = {
+            intent,
+            targetId: tgtId || undefined,
+            x: Number.isFinite(px) ? px : undefined,
+            y: Number.isFinite(py) ? py : undefined,
+            atTick: s.tick,
+          };
+          return okResp(`mob_intent: ${ent.name} → ${intent}`);
         }
         case "_mark_managed": {
           // ★ 已在 ai_command 入口处按角色级名单处理（此处仅兼容旧路径）
