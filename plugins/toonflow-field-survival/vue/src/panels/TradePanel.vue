@@ -155,6 +155,24 @@ const canSellOrGift = computed(() => playerBag.value.length > 0);
 .trade__money { font-variant-numeric: tabular-nums; }
 .trade__money i { color: #8a8e93; font-style: normal; margin: 0 2px 0 8px; }
 .trade__close { background: transparent; border: 0; color: #ff6b6b; cursor: pointer; font-size: 14px; }
+.trade__fs { background: transparent; border: 0; color: #9aa0a6; cursor: pointer; font-size: 14px; margin-right: 6px; }
+.trade__fs:hover { color: #ffe79e; }
+/* ★ 面板自身全屏（2026-12-02）：铺满游戏视口（聊天面板全屏时 z 要在其上） */
+.trade--fullscreen {
+  position: fixed;
+  left: 0;
+  top: 0;
+  right: auto;
+  width: 100vw;
+  max-height: 100vh;
+  height: 100vh;
+  border: none;
+  border-radius: 0;
+  z-index: 9999;
+}
+.trade--fullscreen .trade__body {
+  flex: 1;
+}
 .trade__tabs { display: flex; border-bottom: 1px solid #3d3d3d; }
 .trade__tabs button {
   flex: 1; background: transparent; border: 0; color: #9aa0a6;
