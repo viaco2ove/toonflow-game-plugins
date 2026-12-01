@@ -73,13 +73,17 @@ const canSellOrGift = computed(() => playerBag.value.length > 0);
 </script>
 
 <template>
-  <div class="trade" :class="{ 'trade--fullscreen': full }">
-    <div class="trade__head">
-      <span class="trade__title">🤝 与 {{ npcName }} 交易</span>
-      <span class="trade__money">💰{{ playerMoney }} <i>对方</i> 💰{{ npcMoney }}</span>
-      <button class="trade__fs" :title="full ? '退出全屏' : '全屏'" @click="full = !full">{{ full ? '⤡' : '⛶' }}</button>
-      <button class="trade__close" @click="emit('close')">✕</button>
-    </div>
+  <!-- ★ Teleport 到 body：父级聊天面板带 transform（translateX(-50%)），
+       会让 position:fixed 的定位基准从视口变成聊天面板 —— 全屏就只铺到聊天面板区域。
+       挂到 body 下彻底脱离 transform 影响，全屏/浮窗都以真视口为基准。 -->
+  <Teleport to="body">
+    <div class="trade" :class="{ 'trade--fullscreen': full }">
+      <div class="trade__head">
+        <span class="trade__title">🤝 与 {{ npcName }} 交易</span>
+        <span class="trade__money">💰{{ playerMoney }} <i>对方</i> 💰{{ npcMoney }}</span>
+        <button class="trade__fs" :title="full ? '退出全屏' : '全屏'" @click="full = !full">{{ full ? '⤡' : '⛶' }}</button>
+        <button class="trade__close" @click="emit('close')">✕</button>
+      </div>
 
     <div class="trade__tabs">
       <button :class="{ on: tab === 'buy' }" @click="tab = 'buy'">购买</button>
@@ -126,11 +130,12 @@ const canSellOrGift = computed(() => playerBag.value.length > 0);
       <div v-if="lastMsg" class="trade__msg">{{ lastMsg }}</div>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <style scoped>
 .trade {
-  position: absolute;
+  position: fixed;
   right: 12px;
   top: 60px;
   width: 300px;
