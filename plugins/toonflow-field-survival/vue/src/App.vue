@@ -32,6 +32,7 @@ import SystemPanel from "./SystemPanel.vue";
 import ForgeAlchemyPanel from "./panels/ForgeAlchemyPanel.vue";
 import { opCraft, opUpgrade, opDissolve, type ForgeOpsDeps } from "./forgeOps";
 import AppearanceModal from "./panels/AppearanceModal.vue";
+import TradePanel from "./panels/TradePanel.vue";
 import BehaviorChainPanel from "./panels/BehaviorChainPanel.vue";
 import { setBehaviorChainStore, loadBehaviorChains } from "./ai/persistence";
 import { getAIStateSnapshot } from "./ai/brain";
@@ -8172,6 +8173,14 @@ const chatPending = ref(false);          // 等 agent 响应（角色发言中�
 const chatPhase = ref<"idle" | "options" | "pending">("idle"); // 对话阶段
 const chatNpcId = ref("");
 const chatNpcName = ref("");
+// ★ 2026-12-02 NPC 交易面板（B 步）：聊天面板 header「🤝 交易」打开
+const tradeOpen = ref(false);
+// ★ 聊天面板自身全屏（同系统面板 ⛶ 语义：浮窗 ↔ 铺满游戏视口，纯布局切换）
+const chatFullscreen = ref(false);
+function onTradeNpcLine(text: string): void {
+  if (!text) return;
+  chatMessages.value.push({ speaker: chatNpcName.value || "NPC", text });
+}
 const chatAgentResp = ref("");           // agent 上一句台词
 const chatOptions = ref<string[]>([]);   // AI 生成的 3 个发言选项
 const chatError = ref("");               // agent 调用失败的错误消息（显示在面板顶部醒目提示）
@@ -10265,11 +10274,22 @@ watch(() => state.value?.phase, (p) => {
       </div>
 
       <!-- ★ game.md 对话功能：聊天面板 -->
-      <div v-if="chatActive" class="chat-panel">
+      <div v-if="chatActive" class="chat-panel" :class="{ 'chat-panel--fullscreen': chatFullscreen }">
         <div class="chat-panel__header">
           <span class="chat-panel__title">💬 与 {{ chatNpcName }} 对话</span>
+          <button class="chat-panel__trade" title="交易（买/卖/赠送）" @click="tradeOpen = !tradeOpen">🤝</button>
+          <button class="chat-panel__fs" :title="chatFullscreen ? '退出全屏' : '全屏'" @click="chatFullscreen = !chatFullscreen">{{ chatFullscreen ? '⤡' : '⛶' }}</button>
           <button class="chat-panel__close" @click="onChatLeave">✕</button>
         </div>
+        <!-- ★ 2026-12-02 NPC 交易面板 -->
+        <TradePanel
+          v-if="tradeOpen && chatNpcId"
+          :npc-id="chatNpcId"
+          :npc-name="chatNpcName"
+          :cmd="sendSysCmdAwait"
+          @close="tradeOpen = false"
+          @npc-line="onTradeNpcLine"
+        />
         <!-- ★ agent 调用失败时的红色错误提示（不塞进聊天记录） -->
         <div v-if="chatError" class="chat-panel__error">
           ⚠ {{ chatError }}
@@ -11735,6 +11755,39 @@ body {
   font-size: 11px;
   line-height: 1.4;
   text-align: center;
+}
+.chat-panel__trade {
+  background: transparent;
+  border: 0;
+  color: #d4a13e;
+  cursor: pointer;
+  font-size: 16px;
+  margin-right: 6px;
+}
+.chat-panel__fs {
+  background: transparent;
+  border: 0;
+  color: #9aa0a6;
+  cursor: pointer;
+  font-size: 15px;
+  margin-right: 6px;
+}
+.chat-panel__fs:hover { color: #ffe79e; }
+/* ★ 聊天面板自身全屏（2026-12-02，同系统面板 ⛶ 语义）：铺满游戏视口 */
+.chat-panel--fullscreen {
+  left: 0 !important;
+  bottom: 0 !important;
+  transform: none !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  z-index: 9997;
+}
+.chat-panel--fullscreen .chat-panel__msgs {
+  flex: 1;
+  max-height: none;
 }
 .chat-panel__close {
   background: none; border: none; color: #7a9abf; font-size: 14px; cursor: pointer; padding: 0 4px;

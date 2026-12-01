@@ -36,6 +36,8 @@ function place(c: any) {
   return getLevelDisplayName(c.mapName || "未知地图") + (on ? "（本图）" : "") + " (" + Math.round(Number(c.x) || 0) + ", " + Math.round(Number(c.y) || 0) + ")";
 }
 function canParty(c: any) { return !c.enemy && c.side !== "enemy"; }
+/** ★ 2026-12-02：召唤对敌对角色放开（临时策反：召唤成友方，取消时还原敌对阵营） */
+function canSummon(_c: any) { return true; }
 
 /* ============ ★ game.md 角色卡：动态参数卡（对齐 Toonflow-game-web 角色详情的参数卡区块） ============ */
 
@@ -171,7 +173,7 @@ function hasCard(c: any) { return !!c?.parameterCardJson && typeof c.parameterCa
         <button class="rlc-btn rlc-btn--skin" title="更换该角色的实体形象（预选 / AI 生成）" @click="emit('open-appearance', c)">形象(Entity Sprite)</button>
         <button class="rlc-btn rlc-btn--ghost" @click="toggleCard(c.id)">{{ isOpen(c.id) ? '收起参数卡' : '参数卡' }}</button>
         <button class="rlc-btn" @click="emit('teleport', c)">传送到</button>
-        <button class="rlc-btn rlc-btn--summon" :disabled="!canParty(c)" @click="emit('summon', c)" title="召唤到身边（不跟随、不入队）">召唤</button>
+        <button class="rlc-btn rlc-btn--summon" :disabled="!canSummon(c)" @click="emit('summon', c)" title="召唤到身边（不改阵营，只是叫出来）">召唤</button>
         <label class="rlc-chk" :class="{ 'rlc-chk--off': !canParty(c) }">
           <input type="checkbox" :checked="!!c.inParty" :disabled="!canParty(c)" @change="emit('follow', c.id, ($event.target as HTMLInputElement).checked)" />
           组队跟随
@@ -207,7 +209,7 @@ function hasCard(c: any) { return !!c?.parameterCardJson && typeof c.parameterCa
     </div>
 
     <div v-if="!cards.length" class="rlc-empty">当前没有其它角色。</div>
-    <div class="rlc-hint">角色列表来自当前 AI 故事的动态角色卡（友方/中立/敌对全部显示，无论是否已上场）。未上场角色点击「传送到」会先生成到可活动区域；组队成员会跟随你并协助打怪，随击杀共享经验并升级；敌对角色不可组队。</div>
+    <div class="rlc-hint">角色列表来自当前 AI 故事的动态角色卡（友方/中立/敌对全部显示，无论是否已上场）。未上场角色点击「传送到」会先生成到可活动区域；组队成员会跟随你并协助打怪，随击杀共享经验并升级；敌对角色不可组队，但可以「召唤」——只是叫到身边，不改阵营，敌对的召来后照样敌对。</div>
   </div>
 </template>
 

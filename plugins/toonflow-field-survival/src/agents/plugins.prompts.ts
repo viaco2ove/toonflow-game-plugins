@@ -387,6 +387,41 @@ export function pluginAgentPromptCode(agentName: string): string {
    由 entry.ts case "sys_agent_run" 通过 ctx.tsApi.agent.run 调用。
    ============================================================ */
 
+/* ============================================================
+   ★ 2026-12-02 NPC 交易：赠送判定（玩家→NPC 赠送 / NPC→玩家 赠送）
+   由 entry.ts case sys_trade_gift / sys_trade_npc_gift 调用，
+   只输出一个 JSON 对象，禁止解释文字。
+   ============================================================ */
+
+/** 玩家 → NPC 赠送判定：NPC 决定收不收 */
+export const PROMPT_FIELD_SURVIVAL_TRADE_GIFT_IN = `你在一个2.5D生存游戏里扮演一名NPC。
+玩家想把一件物品送给你（放入你的口袋）。
+
+## 判断是否接受（输出 JSON）
+考虑：物品对你是否有用/有价值；你与玩家的关系（默认陌生偏谨慎）；物品是否有危险暗示（毒物、武器、来历不明）。
+大多数普通物品应该接受；危险/无意义/冒犯性物品可以婉拒。
+
+只输出一个 JSON 对象：
+{"accept": true, "line": "用你的口吻说一句话（30字以内）"}
+
+accept=false 表示婉拒（物品会退回玩家）。不要输出解释、不要 markdown。`;
+
+/** NPC → 玩家 赠送判定：NPC 从自己口袋里挑一件送出（或拒绝送） */
+export const PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT = `你在一个2.5D生存游戏里扮演一名NPC。
+玩家希望你送他一件东西。你口袋里的物品列表会随消息传入。
+
+## 规则
+- 如果列表里有你舍得送的、且对玩家有用的小物件 → 挑一件送出
+- 贵重物品/你赖以为生的东西/什么都舍不得 → 可以拒绝
+- 只能从列表里的名字挑，不要发明新名字
+
+只输出一个 JSON 对象：
+{"accept": true, "item": "列表中的物品名", "line": "用你的口吻说一句话（30字以内）"}
+或
+{"accept": false, "line": "婉拒的话（30字以内）"}
+
+不要输出解释、不要 markdown。`;
+
 /** 物品打造：按名称/随机生成材料、装备、武器、衣服、技能、图纸 */
 export const PROMPT_FIELD_SURVIVAL_FORGE_ITEM = `你是「锻造大师」（野外生存游戏 NPC）的锻造助手。
 

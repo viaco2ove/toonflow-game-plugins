@@ -32,6 +32,8 @@ import {
   PROMPT_FIELD_SURVIVAL_QUEST_GENER,
   PROMPT_FIELD_SURVIVAL_SHOP_GENER,
   PROMPT_FIELD_SURVIVAL_SPRITE_GENER,
+  PROMPT_FIELD_SURVIVAL_TRADE_GIFT_IN,
+  PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT,
   getAgentSystemPrompt,
 } from "./src/agents/plugins.prompts";
 /** ★ 2026-11-22：群聊编排器（插件业务：提示词/编排规则/输出校验都在插件仓） */
@@ -2043,8 +2045,8 @@ function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?
       // ★ 任务板：击杀类任务进度（名字包含匹配："尸傀王" 也算 "尸傀"）
       noteQuestKill(s, target.name);
       pushEvent(s, `击败 ${target.name}，获得 ${expGain} 经验、${moneyGain} 金钱`);
-      // ★ v5：与用户组队的角色分享经验并升级
-      grantPartyExp(s, expGain);
+      // ★ v5：与用户组队/托管的角色分享经验并升级；2026-12-02 起金钱同样按 60% 入队友卡
+      grantPartyExp(s, expGain, moneyGain);
     } else {
       pushEvent(s, `${target.name} 倒下了`);
     }
@@ -2777,6 +2779,11 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
   //     召唤/上场时实体是新建的（没有 _aiManaged）→ 托管状态丢失。
   const _managedIds: string[] = Array.isArray(s.aiManagedIds) ? s.aiManagedIds.map(String) : [];
   const allies = s.entities.filter((e) => e.side === "ally" && e.alive && (partyIds.indexOf(e.id) >= 0 || _managedIds.indexOf(String(e.id)) >= 0 || (e as any)._aiManaged));
+  // ★ 2026-12-02 敌对互斗：中立 NPC（side=neutral，村民/中立单位）纳入敌怪猎物名单。
+  //   注意不卷入 spectator（观战角色在选人战斗模式里是旁观席，不该挨打）。
+  const neutrals = s.entities.filter(
+    (e) => e.side === "neutral" && e.alive && !((e as any).trainingDummy === true),
+  );
 
   allies.forEach((a, i) => {
     // ★ AI 托管：检查是否设了 AI 目标（_aiMoveTo / _aiAttackTarget）；否则用默认行为
@@ -2957,7 +2964,7 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
         delete ex._aiOwner;
         delete ex._mobIntent;
       } else {
-        const preyList2 = [player, ...allies].filter((t) => t.alive);
+        const preyList2 = [player, ...allies, ...neutrals].filter((t) => t.alive);
         const tgt2 = it!.targetId ? preyList2.find((t) => t.id === it!.targetId) : undefined;
         const speedMul = it!.intent === "retreat" ? 0.85 : it!.intent === "flank" ? 0.6 : 0.72;
         let mvx: number | null = null;
@@ -2999,7 +3006,12 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
         delete ex._mobIntent;
       }
     }
-    const prey = [player, ...allies].filter((t) => t.alive)
+    // ★ 2026-12-02 敌对互斗：猎物名单扩展中立 NPC（villager 等 side=spectator/neutral）
+    //   —— 敌怪 4m 内照样打中立；中立死亡走 damage() 的 else 分支（无奖励无掉落）。
+    //   站桩假人不进猎物名单（stand 假人不该被野怪围殴，duel 假人本来就是 enemy side）。
+    const prey = [player, ...allies, ...neutrals].filter((t) =>
+      t.alive && !((t as any).trainingDummy === true && String((t as any).dummyMode || "") === "stand"),
+    )
       .reduce<Entity | null>((best, t) => (!best || dist(e, t) < dist(e, best) ? t : best), null);
     const home = { x: num(ex.homeX, e.x), y: num(ex.homeY, e.y) };   // 巢点（无则取当前位）
     const preyIn = prey ? dist(e, prey) : Infinity;
@@ -3044,6 +3056,22 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     const wy = num(ex.wanderY, home.y);
     if (Math.hypot(wx - e.x, wy - e.y) > 1) moveTowards(e, wx, wy, speed * 0.35);
     else { e.vx = 0; e.vy = 0; }
+  });
+
+  // ★ 2026-12-02：中立 NPC 遇敌逃跑（敌怪 4m 内 → 背向最近敌怪逃，速度同怪 0.8）
+  //   村民不会站着被围殴；逃出探测半径自动停（vy/vx 归零，由积分阶段夹取边界）
+  neutrals.forEach((n) => {
+    const threats = enemies.filter((e2) => dist(e2, n) <= MOB_DETECT_M);
+    if (!threats.length) {
+      n.vx = 0; n.vy = 0;
+      return;
+    }
+    let nearN = threats[0];
+    for (const e2 of threats) if (dist(e2, n) < dist(nearN, n)) nearN = e2;
+    const dxN = n.x - nearN.x;
+    const dyN = n.y - nearN.y;
+    const lenN = Math.hypot(dxN, dyN) || 1;
+    moveTowards(n, n.x + (dxN / lenN) * 3, n.y + (dyN / lenN) * 3, speed * 0.8);
   });
 
   // 积分、冷却、越界（边界 ±1490 = WORLD ±1500 - 10，与前端 WORLD_LIMIT_M 一致；速度 m/s × dt）
@@ -3149,11 +3177,14 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
   }
 
   // 宝箱：走过去开启（优先地图 loot）
+  // ★ 2026-12-02：拾取判据扩展为 玩家 ∪ 组队/托管队友 —— 队友也能开箱（奖励仍归队伍：玩家经验/金钱 + grantPartyExp 份额）
   s.chests.forEach((c) => {
     if (c.opened) return;
     // ★ 保护期：刚掉落的宝箱 1.2 秒内不许自动开（先让玩家看见它落在地上）
     if (c.bornTick != null && Math.round(num(s.tick, 0)) - Math.round(num(c.bornTick, 0)) < CHEST_GRACE_TICKS) return;
-    if (dist(player, c) < CHEST_PICKUP_M) {
+    const opener = [player, ...allyPickers(s)].find((t) => t && dist(t, c) < CHEST_PICKUP_M);
+    if (!opener) return;
+    {
       c.opened = true;
       const loot = (c as any).loot as { exp?: number; money?: number; item?: string } | undefined;
       const expGain = loot?.exp != null ? Math.round(num(loot.exp, 15)) : 12 + Math.floor(rnd(0, 10));
@@ -3164,19 +3195,37 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       s.drops.push(drop);
       // ★ 野怪击杀奖励：开箱物资真的进背包（原本只进 s.drops 日志，暗核点不到「使用」）
       addBagItemToCard(s, drop, 1);
+      // 开箱者是队友 → 队友也吃经验/金钱份额（与击杀同口径）
+      if (opener !== player) grantPartyExp(s, expGain, moneyGain);
       floater(s, `宝箱 +${expGain}exp`, c.x, c.y);
       floater(s, `+${drop}`, c.x, c.y - 1.1);
-      pushEvent(s, `打开宝箱：${drop}，+${expGain} 经验，+${moneyGain} 金钱`);
+      pushEvent(s, `${opener === player ? "你" : opener.name}打开宝箱：${drop}，+${expGain} 经验，+${moneyGain} 金钱`);
     }
   });
 
   // 血瓶：走过去回血
+  // ★ 2026-12-02：玩家优先——玩家在 2m 内必吃；否则最近的组队/托管队友吃
+  //  （队友吃瓶补的是实体血量，npcCard 同步走下一拍 grantPartyExp/渲染镜像；满血队友不消耗）
   s.potions = s.potions.filter((p) => {
-    if (dist(player, p) >= POTION_PICKUP_M) return true;
-    const before = player.hp;
-    player.hp = clamp(player.hp + p.heal, 0, player.maxHp);
-    floater(s, `+${Math.round(player.hp - before)}`, player.x, player.y - 1.2);
-    pushEvent(s, `拾取血瓶，恢复 ${Math.round(player.hp - before)} 点生命`);
+    let drinker: Entity | null = null;
+    if (player.alive !== false && dist(player, p) < POTION_PICKUP_M && player.hp < player.maxHp) {
+      drinker = player;
+    } else {
+      const cand = allyPickers(s)
+        .filter((a) => dist(a, p) < POTION_PICKUP_M && a.hp < a.maxHp)
+        .sort((a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp));
+      drinker = cand[0] || null;
+    }
+    if (!drinker) return true;
+    const before = drinker.hp;
+    drinker.hp = clamp(drinker.hp + p.heal, 0, drinker.maxHp);
+    // 队友喝瓶 → 回写角色卡（hp 是宿主权威，卡片镜像要跟）
+    if (drinker !== player) {
+      const c2 = (s.npcCards || []).find((x) => String(x.id) === String(drinker!.id));
+      if (c2) c2.hp = drinker.hp;
+    }
+    floater(s, `+${Math.round(drinker.hp - before)}`, drinker.x, drinker.y - 1.2);
+    pushEvent(s, `${drinker === player ? "你" : drinker.name}拾取血瓶，恢复 ${Math.round(drinker.hp - before)} 点生命`);
     return false;
   });
 
@@ -4011,8 +4060,127 @@ function applyBagAttributes(s: FieldSurvivalState, opts?: { full?: boolean }): v
  */
 /** 把物品合并进玩家背包（参数卡 items 链），返回合并后的数量。
  *  ★ 野怪击杀奖励：开箱产出的物资（含暗核）必须真的进背包，否则玩家点不到「使用」。 */
-function addBagItemToCard(s: FieldSurvivalState, name: string, count = 1): number {
-  const nm = str(name).trim().slice(0, 20);
+/* ============================================================
+   ★ 2026-12-02 NPC 交易系统（B）：买 / 卖 / 双向赠送（AI 可拒绝）
+   ------------------------------------------------------------
+   - 钱包：有 npcCard 的角色用 card.money（队友击杀分成已写入）；
+     无卡片的中立 NPC 懒建 (s as any).npcWallets[id]（随 sys_state 持久化）
+   - 口袋：card.bag / wallet.bag（{name,count,price}）
+   - 货单：从 s.shopGoods 按 npcId 哈希确定性取 4 件（同一 NPC 每次看到的货一样）
+   - 赠送走 LLM 判定（task-speaker-agent），拒绝则物品退回；LLM 失败默认接受
+   ============================================================ */
+
+interface TradeBagItem { name: string; count: number; price: number }
+interface TradeWallet { money: number; bag: TradeBagItem[] }
+
+/** 取（或懒建）某 NPC 的交易钱包 */
+function tradeWallet(s: FieldSurvivalState, npcId: string): TradeWallet {
+  const card = (s.npcCards || []).find((x) => String(x.id) === String(npcId));
+  if (card) {
+    if (!Array.isArray((card as any).bag)) (card as any).bag = [];
+    if (num((card as any).money, -1) < 0) (card as any).money = 30 + Math.round(rnd(0, 50));
+    return { money: Math.round(num((card as any).money, 0)), bag: (card as any).bag as TradeBagItem[] };
+  }
+  const wallets = ((s as any).npcWallets = (s as any).npcWallets || {}) as Record<string, TradeWallet>;
+  if (!wallets[npcId]) wallets[npcId] = { money: 30 + Math.round(rnd(0, 50)), bag: [] };
+  return wallets[npcId];
+}
+
+/** npcId → 确定性哈希（同一 NPC 稳定取同一批货） */
+function tradeHash(npcId: string): number {
+  let h = 0;
+  for (let i = 0; i < npcId.length; i++) h = (h * 31 + npcId.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+/** NPC 的货架：从商城货源按哈希取 4 件（价格即商城价） */
+function tradeGoodsFor(s: FieldSurvivalState, npcId: string): TradeBagItem[] {
+  const goods = s.shopGoods || [];
+  if (!goods.length) return [];
+  const h = tradeHash(npcId);
+  const out: TradeBagItem[] = [];
+  const used = new Set<number>();
+  for (let i = 0; out.length < Math.min(4, goods.length) && i < goods.length * 2; i++) {
+    const idx = (h + i * 7 + i * i) % goods.length;
+    if (used.has(idx)) continue;
+    used.add(idx);
+    const g = goods[idx] as any;
+    out.push({ name: String(g.name || g).slice(0, 20), count: 1, price: Math.max(1, Math.round(num(g.price, 20))) });
+  }
+  return out;
+}
+
+/** 玩家队伍背包里扣一件（有则 true） */
+function takePlayerItem(s: FieldSurvivalState, name: string): boolean {
+  const items = s.items || [];
+  const it = items.find((x) => sameName(String(x?.name || ""), name) && (Number(x?.count) || 0) > 0);
+  if (!it) return false;
+  it.count = (Number(it.count) || 0) - 1;
+  s.items = items.filter((x) => (Number(x?.count) || 0) > 0);
+  // 同步扣玩家角色卡背包（bagMeta 口径与 addBagItemToCard 对齐）
+  const card = (s.playerCard || {}) as Record<string, any>;
+  const bag = mergeBag(itemsFromCard(card), s.bagMeta, s.bagOrder, s.itemMeta);
+  const ex = bag.find((x) => sameName(x.name, name));
+  if (ex) {
+    ex.count -= 1;
+    patchCard(s, { items: serializeBag(bag.filter((x) => x.count > 0), card.items) });
+    applyBagAttributes(s);
+  }
+  return true;
+}
+
+/** 玩家背包里有没有某物品 */
+function playerHasItem(s: FieldSurvivalState, name: string): boolean {
+  return (s.items || []).some((x) => sameName(String(x?.name || ""), name) && (Number(x?.count) || 0) > 0);
+}
+
+/** 往交易钱包口袋里放物品 */
+function walletAddItem(w: TradeWallet, name: string, price: number): void {
+  const ex = w.bag.find((x) => sameName(x.name, name));
+  if (ex) { ex.count += 1; if (price > 0) ex.price = price; }
+  else w.bag.push({ name: name.slice(0, 20), count: 1, price });
+}
+
+/** 从交易钱包口袋里扣一件 */
+function walletTakeItem(w: TradeWallet, name: string): boolean {
+  const ex = w.bag.find((x) => sameName(x.name, name) && x.count > 0);
+  if (!ex) return false;
+  ex.count -= 1;
+  w.bag = w.bag.filter((x) => x.count > 0);
+  return true;
+}
+
+/** 走 LLM 的赠送判定（accept/line，或 NPC 挑礼 item/line）。失败返回 null（调用方兜底） */
+async function tradeGiftJudge(
+  context: any,
+  npcName: string,
+  systemPrompt: string,
+  userPrompt: string,
+): Promise<{ accept: boolean; item?: string; line?: string } | null> {
+  try {
+    if (!context?.tsApi?.agent) return null;
+    const result = await context.tsApi.agent.run("task-speaker-agent", {
+      npcName,
+      systemPrompt,
+      userPrompt,
+    });
+    const out = (result as any)?.output;
+    let raw = typeof out === "string" ? out : typeof out?.text === "string" ? out.text : JSON.stringify(out || "");
+    raw = raw.replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    const m = raw.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    const obj = JSON.parse(m[0]);
+    return {
+      accept: obj.accept === true,
+      item: typeof obj.item === "string" ? obj.item : undefined,
+      line: typeof obj.line === "string" ? obj.line.slice(0, 60) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function addBagItemToCard(s: FieldSurvivalState, name: string, count = 1): number {  const nm = str(name).trim().slice(0, 20);
   const n = Math.max(1, Math.round(num(count, 1)));
   if (!nm) return 0;
   const card = (s.playerCard || {}) as Record<string, any>;
@@ -6368,14 +6536,24 @@ function handleLevelChange(s: FieldSurvivalState, snapParty: boolean): void {
 }
 
 /** 组队角色随击杀获得经验并升级 */
-function grantPartyExp(s: FieldSurvivalState, expGain: number): void {
-  const party = s.partyIds || [];
-  if (!party.length || expGain <= 0) return;
+/**
+ * ★ 2026-12-02 队友经济共享 v2：
+ *   ① 名单从「仅组队」扩展为 组队 ∪ AI托管 —— 纯托管未组队的角色此前拿不到经验
+ *      （aiManagedIds 与 partyIds 是两张表，实测托管挂机角色永远不升级）；
+ *   ② 击杀金钱也给队友 60% 份额（写 npcCard.money，B 步交易系统用它当钱包）。
+ *   仍以 npcCard 查不到（c 缺失）为跳过条件，天然过滤非角色实体。
+ */
+function grantPartyExp(s: FieldSurvivalState, expGain: number, moneyGain = 0): void {
+  const ids = new Set<string>((s.partyIds || []).map(String));
+  for (const id of (s.aiManagedIds || []).map(String)) ids.add(id);
+  if (!ids.size || expGain <= 0) return;
   const share = Math.max(1, Math.round(expGain * 0.6));
-  party.forEach((pid) => {
-    const c = (s.npcCards || []).find((x) => x.id === pid);
+  const moneyShare = moneyGain > 0 ? Math.max(1, Math.round(moneyGain * 0.6)) : 0;
+  ids.forEach((pid) => {
+    const c = (s.npcCards || []).find((x) => String(x.id) === pid);
     if (!c) return;
     c.exp = Math.round(num(c.exp, 0)) + share;
+    if (moneyShare > 0) c.money = Math.round(num(c.money, 0)) + moneyShare;
     let ups = 0;
     while (c.exp >= playerNextExp(num(c.level, 1))) {
       c.exp -= playerNextExp(num(c.level, 1));   // 扣「升级前」阈值，溢出保留
@@ -6391,15 +6569,25 @@ function grantPartyExp(s: FieldSurvivalState, expGain: number): void {
       c.mp = clamp(num(c.mp, c.maxMp), 0, c.maxMp);
     }
     c.next_level_exp = playerNextExp(c.level);
-    const e = s.entities.find((x) => x.id === pid);
+    const e = s.entities.find((x) => String(x.id) === pid);
     if (e) {
       e.level = c.level; e.maxHp = c.maxHp; e.hp = c.hp;
       e.maxMp = c.maxMp; e.mp = c.mp;
       e.exp = c.exp; e.expToNext = playerNextExp(c.level);
     }
   });
-  const lead = s.entities.find((e) => e.id === party[0]);
-  if (lead) floater(s, `队伍 +${share}exp`, lead.x, lead.y - 1.3);
+  const lead = s.entities.find((e) => ids.has(String(e.id)));
+  if (lead) floater(s, `队伍 +${share}exp${moneyShare > 0 ? ` +${moneyShare}金` : ""}`, lead.x, lead.y - 1.3);
+}
+
+/** ★ 2026-12-02：可参与拾取的队友（组队 ∪ AI托管，存活且在场的 ally） */
+function allyPickers(s: FieldSurvivalState): Entity[] {
+  const ids = new Set<string>((s.partyIds || []).map(String));
+  for (const id of (s.aiManagedIds || []).map(String)) ids.add(id);
+  if (!ids.size) return [];
+  return s.entities.filter(
+    (e) => e.side === "ally" && e.alive !== false && ids.has(String(e.id)),
+  );
 }
 
 /**
@@ -8485,6 +8673,105 @@ export async function handle_action(
       return okResp(`商城已刷新 ${ts}（${(s.shopGoods || []).length} 件商品，货源：${src}）`);
     }
 
+    /* ---------- ★ 2026-12-02 NPC 交易系统（B）：买/卖/双向赠送 ---------- */
+    case "sys_trade_open": {
+      const npcId = str(params?.npcId);
+      if (!npcId) return okResp("trade: 缺少 npcId");
+      if (!s.shopGoods || !s.shopGoods.length) await refreshShop(context, s);
+      const w = tradeWallet(s, npcId);
+      const card = (s.npcCards || []).find((x) => String(x.id) === String(npcId));
+      const npcName = str(params?.npcName) || card?.name || npcId;
+      await persistSys(context, s);
+      return okResp(JSON.stringify({
+        trade: {
+          npcId, npcName,
+          npcMoney: w.money,
+          npcBag: w.bag,
+          goods: tradeGoodsFor(s, npcId),
+          playerMoney: Math.round(num(s.money, 0)),
+          playerBag: (s.items || []).map((x) => ({ name: String(x?.name || ""), count: Number(x?.count) || 0 })),
+        },
+      }));
+    }
+
+    case "sys_trade_buy": {
+      // 玩家从 NPC 货架买：玩家钱 → NPC 钱包，货 → 玩家背包
+      const npcId = str(params?.npcId);
+      const name = str(params?.name);
+      if (!npcId || !name) return okResp("trade_buy: 缺参数");
+      const good = tradeGoodsFor(s, npcId).find((g) => sameName(g.name, name));
+      if (!good) return okResp(`对方没有「${name}」出售`);
+      const price = good.price;
+      if (num(s.money, 0) < price) return okResp(`你的钱不够（需要 ${price}，你有 ${Math.round(num(s.money, 0))}）`);
+      s.money = Math.round(num(s.money, 0)) - price;
+      const w = tradeWallet(s, npcId);
+      w.money += price;
+      addBagItemToCard(s, name, 1);
+      await persistSys(context, s);
+      return okResp(`买下「${name}」，花了 ${price} 金钱`);
+    }
+
+    case "sys_trade_sell": {
+      // 玩家卖给 NPC：货 → NPC 口袋，NPC 钱 → 玩家（收购物价 = 商城价 60%）
+      const npcId = str(params?.npcId);
+      const name = str(params?.name);
+      if (!npcId || !name) return okResp("trade_sell: 缺参数");
+      if (!playerHasItem(s, name)) return okResp(`你的背包里没有「${name}」`);
+      const good = (s.shopGoods || []).find((g) => sameName(String((g as any).name || ""), name));
+      const base = good ? Math.round(num((good as any).price, 20)) : 10;
+      const price = Math.max(1, Math.round(base * 0.6));
+      const w = tradeWallet(s, npcId);
+      if (w.money < price) return okResp(`对方钱不够，买不起「${name}」（需 ${price}，对方只有 ${w.money}）`);
+      if (!takePlayerItem(s, name)) return okResp(`你的背包里没有「${name}」`);
+      w.money -= price;
+      walletAddItem(w, name, base);
+      s.money = Math.round(num(s.money, 0)) + price;
+      await persistSys(context, s);
+      return okResp(`卖出「${name}」，得到 ${price} 金钱`);
+    }
+
+    case "sys_trade_gift": {
+      // 玩家 → NPC 赠送：先扣货，AI 判定收不收；拒绝则退回
+      const npcId = str(params?.npcId);
+      const name = str(params?.name);
+      if (!npcId || !name) return okResp("trade_gift: 缺参数");
+      if (!playerHasItem(s, name)) return okResp(`你的背包里没有「${name}」`);
+      if (!takePlayerItem(s, name)) return okResp(`你的背包里没有「${name}」`);
+      const card = (s.npcCards || []).find((x) => String(x.id) === String(npcId));
+      const npcName = card?.name || npcId;
+      const verdict = await tradeGiftJudge(context, npcName, PROMPT_FIELD_SURVIVAL_TRADE_GIFT_IN,
+        `你是【${npcName}】。玩家想把「${name}」送给你。请按系统提示词判断收不收。`);
+      const w = tradeWallet(s, npcId);
+      if (verdict && !verdict.accept) {
+        addBagItemToCard(s, name, 1);   // 退回
+        await persistSys(context, s);
+        return okResp(`${npcName}婉拒了「${name}」：${verdict.line || "这个就不必了，心意领了。"}`);
+      }
+      walletAddItem(w, name, 0);
+      await persistSys(context, s);
+      return okResp(`${npcName}收下了「${name}」：${verdict?.line || "多谢，我会好好收着的。"}`);
+    }
+
+    case "sys_trade_npc_gift": {
+      // NPC → 玩家 赠送：口袋为空直接婉拒（不烧 LLM）；有货走 AI 挑一件（或拒绝送）
+      const npcId = str(params?.npcId);
+      if (!npcId) return okResp("trade_npc_gift: 缺少 npcId");
+      const card = (s.npcCards || []).find((x) => String(x.id) === String(npcId));
+      const npcName = card?.name || npcId;
+      const w = tradeWallet(s, npcId);
+      if (!w.bag.length) return okResp(`${npcName}翻了一圈口袋：「我身上实在没什么能送你的。」`);
+      const listText = w.bag.map((b) => `- ${b.name} ×${b.count}`).join("\n");
+      const verdict = await tradeGiftJudge(context, npcName, PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT,
+        `你是【${npcName}】。玩家想让你送点东西。你口袋里有：\n${listText}\n请挑选或婉拒。`);
+      if (!verdict || !verdict.accept || !verdict.item || !walletTakeItem(w, verdict.item)) {
+        await persistSys(context, s);
+        return okResp(`${npcName}摇了摇头：${verdict?.line || "这些东西我都舍不得，见谅。"}`);
+      }
+      addBagItemToCard(s, verdict.item, 1);
+      await persistSys(context, s);
+      return okResp(`${npcName}送了你「${verdict.item}」：${verdict.line || "拿去吧，别客气。"}`);
+    }
+
     case "sys_shop_buy": {
       const id = str(params?.id);
       const ask = Math.max(1, Math.round(num(params?.count, 1)));
@@ -8922,7 +9209,12 @@ export async function handle_action(
       const flag = params?.follow;
       const follow = !(flag === false || flag === 0 || flag === "0" || flag === "false");
       let e = s.entities.find((x) => x.id === rid || x.name === rid);
-      if (e && e.side === "enemy") return okResp("敌对角色无法组队");
+      // ★ 2026-12-02 放开敌对角色的「召唤」（用户需求：敌对 NPC 也能召唤）：
+      //   组队跟随仍然禁止（敌对角色不该长期入队跟随），但召唤走「临时策反」——
+      //   下面 summon 分支会把 side 临时改成 ally 并记 _baseSide=enemy，
+      //   取消召唤/停放时还原敌对阵营（entry.ts:9269），闭环可逆。
+      //   注意：策反后的前敌怪会成为原敌怪群的新猎物（叛徒待遇，合理涌现）。
+      if (e && e.side === "enemy" && !summon) return okResp("敌对角色无法组队（可使用「召唤」临时策反到身边）");
       // ★ 组队/召唤：角色停在别的地图（s.parked）→ 先接回当前图
       if (!e && (follow || summon)) {
         const parkedObj: any = (s as any).parked || {};
@@ -8948,14 +9240,16 @@ export async function handle_action(
         tpAllyNear(s, e);
       }
 
-      // ★ 召唤模式：只把角色传到玩家旁边并设为友方，不入队、不跟随
+      // ★ 2026-12-02 修正：召唤 = 只把角色叫到身边，**不改阵营**（用户澄清：
+      //   召唤就是传送到身边，不是策反）。敌对角色召唤后仍是敌对——
+      //   4m 内它会按敌对逻辑打你，想安全对话请站在 4m 外或先清场。
+      //   （_baseSide 保存/还原逻辑保留给「组队跟随」路径：9256/9269 行）
       if (summon) {
         if (e) {
-          if (!(e as any)._baseSide) (e as any)._baseSide = e.side;
-          e.side = "ally";
+          if (!(e as any).mapName) (e as any).mapName = s.levelName || "";
         }
         ensureNpcCards(s, s.levelName || "");
-        pushEvent(s, `${e?.name || rid} 已召唤到你身边（不加入队伍）`);
+        pushEvent(s, `${e?.name || rid} 已召唤到你身边`);
         await persistSys(context, s);
         return okResp(`已召唤 ${e?.name || rid} 到身边`);
       }
