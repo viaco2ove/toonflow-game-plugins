@@ -312,7 +312,16 @@ export async function pluginAgentRun(context: Ctx, agentName: string, input: Inp
     return { ok: true, output: { text } };
   }
 
-  /* ---- 通用 image 契约（sprite 生图等）：直接透传 ---- */
+  /* ---- 实体形象生图（sprite 专属业务）：要透明底，抠图决策在插件 ----
+   *   生成后走宿主通用抠图能力分离背景（matting:true）；未配置/失败保留原图，
+   *   output.matting 告知插件实际状态（skipped / 厂商名），前端展示用。 */
+  if (name === "field-survival-sprite-gener" || name === "convoy-doomsday-sprite-img") {
+    const r = await aiChannel(context, { ...input, channel: "image", matting: true }, (input as any)?.aiConfigKey, name);
+    if (!r.ok) return r;
+    return { ok: true, output: { ...(r.output || {}), matting: String((r.output as any)?.matting || "skipped") } };
+  }
+
+  /* ---- 通用 image 契约（路段背景等）：直接透传 ---- */
   if (input?.channel === "image" || input?.prompt != null) {
     return aiChannel(context, { channel: "image", ...input }, (input as any)?.aiConfigKey, name);
   }

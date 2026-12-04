@@ -1,12 +1,54 @@
 <script setup>
+/**
+ * ConvApp.vue — 末日车队主界面
+ * ============================================================
+ * ★ 2026-12-04 黑屏整改：
+ *   ① 补阶段门槛：复刻 field-survival 的 select 阶段——
+ *      `!phase || phase === "select"（含 over）→ SelectScreen 选人页`，
+ *      `phase === "playing" → 车队 UI`。此前无门槛，--conn 下没 segment
+ *      画布永远画近黑渐变 → 「一整个黑屏」。
+ *   ② 补 initConvoy 调用：原实现 convoyStore.initConvoy 定义了但全工程
+ *      零调用——进了 playing 后端也从没建过车队窗口。现首次进入 playing
+ *      时 initConvoy()（带 tbg 设定包 convoy_init）+ 拼装并驶入第 1 段。
+ */
+import { ref } from "vue";
+import { onHostState } from "../bridge";
 import {
-  convoy, driveTo, assembleSegment, closeModal,
+  convoy, driveTo, assembleSegment, initConvoy, closeModal,
   fleetAction, openShop, meetNpc, showFork, engageBattle,
 } from "./convoyStore.mjs";
+import SelectScreen from "./SelectScreen.vue";
 import ConvHud from "./ConvHud.vue";
 import ConvoyWorld from "./ConvoyWorld.vue";
 import MemberPanel from "./MemberPanel.vue";
 import EventModal from "./EventModal.vue";
+
+/* ---------------- 阶段门槛（复刻 fs select → playing） ---------------- */
+const phase = ref("");
+const roles = ref<any[]>([]);
+let convoyStarted = false;
+
+onHostState(({ state }) => {
+  const s: any = state || {};
+  const p = String(s.phase || "");
+  if (p) phase.value = p;
+  if (Array.isArray(s.roles)) roles.value = s.roles;
+  if (p === "playing" && !convoyStarted) {
+    convoyStarted = true;
+    startConvoy();
+  }
+});
+
+/** 进车队：convoy_init（带 tbg 设定包）→ 拼装第 1 段 → 驶入 */
+async function startConvoy() {
+  try {
+    await initConvoy();
+  } catch (e) {
+    console.warn("[convoy] convoy_init 失败（走内置兜底）:", e);
+  }
+  assembleSegment(1);
+  driveTo(1);
+}
 
 function back() { driveTo(convoy.current - 1); }
 
@@ -31,7 +73,11 @@ function fightHere() { engageBattle(convoy.segment || { seg: convoy.current, see
 </script>
 
 <template>
-  <div class="stage">
+  <!-- 选人阶段（无 state / select / over） -->
+  <SelectScreen v-if="phase !== 'playing'" :roles="roles" :phase="phase" />
+
+  <!-- 车队阶段 -->
+  <div v-else class="stage">
     <ConvHud />
     <div class="main">
       <ConvoyWorld />
