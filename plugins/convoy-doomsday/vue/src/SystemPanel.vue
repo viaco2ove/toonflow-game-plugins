@@ -69,6 +69,8 @@ const props = defineProps<{
   fullscreenOn?: boolean;
   /** ★ 路段页：背景图状态 + 当前路段 meta + 岔路选项 + 关卡名 */
   segmentInfo?: { key: string | null; status: string; hasImage: boolean; fallback: boolean } | null;
+  /** 背景图预览 dataURL（转发给 SegmentPanel 缩略图） */
+  bgPreview?: string | null;
   segmentMeta?: any;
   forkOptions?: any[];
   segmentLevel?: string;
@@ -270,6 +272,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
       <SegmentPanel
         v-else-if="activeTab === 'segment'"
         :info="segmentInfo || null"
+        :bg-preview="bgPreview || null"
         :meta="segmentMeta || null"
         :fork-options="forkOptions || []"
         :level-name="segmentLevel || ''"

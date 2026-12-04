@@ -6593,7 +6593,7 @@ function groundTileAtFast(gx: number, gz: number): number {
  */
 function drawSegmentSky(ctx: CanvasRenderingContext2D, W: number, H: number, SPLIT_Y: number, camX: number, sxPx: number): void {
   const lv = currentLevelName.value;
-  const bg = getSegmentBackground(lv);
+  const bg = (window as any).__forceNoBg ? null : getSegmentBackground(lv);   // 调试：强制走兜底天空
   ctx.imageSmoothingEnabled = true;
   // ★ 调试探针（bsk evaluate 用）：上半屏到底走的哪条绘制路径
   try {
@@ -6605,28 +6605,59 @@ function drawSegmentSky(ctx: CanvasRenderingContext2D, W: number, H: number, SPL
     };
   } catch { /* ignore */ }
   if (bg) {
-    // 只取图的顶部 42%（约定地平线在 50%，取幅留 8% 余量防模型画歪）cover 铺满上半屏；左右留 20% 余量给视差
-    const padX = W * 0.2;
-    const halfH = bg.naturalHeight * 0.42;
-    const sc = Math.max((W + padX * 2) / bg.naturalWidth, SPLIT_Y / halfH);
-    const bw = bg.naturalWidth * sc, bh = halfH * sc;
-    const range = Math.max(1, bw - W);
-    const shift = ((camX * 0.15 * sxPx) % range + range) % range;
-    ctx.drawImage(bg, 0, 0, bg.naturalWidth, halfH, (W - bw) / 2 - shift, 0, bw, bh);
+    // ★ 修复「背景图被放大显示」：原图按 prompt 约定地平线在 50%，源图取顶部 55% 整段
+    //   （50% 地平线 + 5% 地面前景余量，兼容模型 ±10% 漂移）映射到 (0, SPLIT_Y)，
+    //   缩放按高度定标 → 构图 1:1 不放大，草/车/路基等地平线特征贴着 SPLIT_Y 可见；
+    //   宽度不足 SPLIT_Y 定标后不够铺满时，用镜像平铺补齐（左右边缘无缝）+ 0.15 倍视差。
+    const halfH = bg.naturalHeight * 0.55;
+    const sc = SPLIT_Y / halfH;
+    const bw = bg.naturalWidth * sc;
+    const bh = SPLIT_Y;
+    const period = Math.max(1, bw);
+    const shift = ((camX * 0.15 * sxPx) % period + period) % period;
+    let x = -shift;
+    let i = 0;
+    while (x < W) {
+      if (i % 2 === 0) {
+        ctx.drawImage(bg, 0, 0, bg.naturalWidth, halfH, x, 0, bw, bh);
+      } else {
+        ctx.save();
+        ctx.translate(x + bw, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(bg, 0, 0, bg.naturalWidth, halfH, 0, 0, bw, bh);
+        ctx.restore();
+      }
+      x += bw; i++;
+    }
   } else {
     // ★ 兜底：本地预置场景天空图（地平线 50% 构图），按路段天气/时段挑；图没好画"天空绘制中"
     const seg = getBuiltSegment(lv)?.spec;
     const t = `${seg?.weather || ""}${seg?.time || ""}${seg?.name || ""}${seg?.title || ""}`;
-    const key = /夜/.test(t) ? "night" : /昏|晚|暮/.test(t) ? "dusk" : /沙|废土|暴/.test(t) ? "wasteland" : "day";
+    const forceKey = (window as any).__forceSkyKey;   // 调试：强制指定预置天空（day/dusk/night/wasteland）
+    const key = forceKey || (/夜/.test(t) ? "night" : /昏|晚|暮/.test(t) ? "dusk" : /沙|废土|暴/.test(t) ? "wasteland" : "day");
     const fb = FALLBACK_SKIES[key];
     if (fb && fb.complete && fb.naturalWidth > 0) {
-      const padX = W * 0.2;
-      const halfH = fb.naturalHeight / 2;
-      const sc = Math.max((W + padX * 2) / fb.naturalWidth, SPLIT_Y / halfH);
-      const bw = fb.naturalWidth * sc, bh = halfH * sc;
-      const range = Math.max(1, bw - W);
-      const shift = ((camX * 0.15 * sxPx) % range + range) % range;
-      ctx.drawImage(fb, 0, 0, fb.naturalWidth, halfH, (W - bw) / 2 - shift, 0, bw, bh);
+      // ★ 与 AI 图同规则：顶部 50% 整段高度定标映射到 (0, SPLIT_Y)，镜像平铺 + 视差
+      const halfH = fb.naturalHeight * 0.5;
+      const sc = SPLIT_Y / halfH;
+      const bw = fb.naturalWidth * sc;
+      const bh = SPLIT_Y;
+      const period = Math.max(1, bw);
+      const shift = ((camX * 0.15 * sxPx) % period + period) % period;
+      let x = -shift;
+      let i = 0;
+      while (x < W) {
+        if (i % 2 === 0) {
+          ctx.drawImage(fb, 0, 0, fb.naturalWidth, halfH, x, 0, bw, bh);
+        } else {
+          ctx.save();
+          ctx.translate(x + bw, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(fb, 0, 0, fb.naturalWidth, halfH, 0, 0, bw, bh);
+          ctx.restore();
+        }
+        x += bw; i++;
+      }
     } else {
       const sky = key === "night" ? ["#2a1f3d", "#6b3a3a"] : key === "dusk" ? ["#e07a3f", "#f2c48d"] : key === "wasteland" ? ["#8a95a0", "#c9cfd3"] : ["#7fb3d5", "#d8ecf7"];
       const g = ctx.createLinearGradient(0, 0, 0, SPLIT_Y);
@@ -6676,6 +6707,22 @@ function render() {
   const W = Math.round(c.width / k);
   const H = Math.round(c.height / k);
   ctx.setTransform(k, 0, 0, k, 0, 0);
+
+  // ★ 车队开局遮罩期间：旧 fs 关卡还挂在 currentLevelName 上，若照常渲染会把
+  //   toonflow-field-survival 的旧地图（大罗宗外门等）透在「正在生成路段」遮罩下。
+  //   这里直接早退：全屏兜底天空 + 暗色地面，不渲染旧图块/实体。
+  if (segLoading.value) {
+    const SPLIT = Math.round(H * 0.5);
+    ctx.clearRect(0, 0, W, H);
+    drawSegmentSky(ctx, W, H, SPLIT, 0, 22);
+    const g = ctx.createLinearGradient(0, SPLIT, 0, H);
+    g.addColorStop(0, "#3a4230");
+    g.addColorStop(1, "#20261a");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, SPLIT, W, H - SPLIT);
+    ctx.imageSmoothingEnabled = false;
+    return;
+  }
   // ★ 2026-11-22：全屏震动已移除——打击感改为「被打实体震动+闪烁」
   //   （drawEntity/drawMonster 按 hitFlashMs 抖动+闪透明度，见 hitShakeOffset/hitFlashAlpha）
 
@@ -6770,11 +6817,28 @@ function render() {
     const mapOriginPx = wx2px(-baked.cols / 2);            // 地图左上角世界坐标 → 屏幕
     if (segMode) {
       // ★ 路段：地图行 4~20 裁出贴进下半屏（行 4 = 地平线，行 20 = 屏幕底），
-      //   纵向铺满不露底；行 0~3 是空行不画
+      //   纵向铺满不露底；行 0~3 是空行不画。
+      //   ★ 横向：bakeW 只有地图宽（60m×22px≈1320px），画布更宽（浏览器缩小页面）
+      //   时右侧露黑 → 以地图原位为基准镜像平铺补满（复制体在可走范围外，纯装饰）。
       const srcY = (4 / baked.rows) * baked.canvas.height;
       const srcH = baked.canvas.height - srcY;
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(baked.canvas, 0, srcY, baked.canvas.width, srcH, mapOriginPx, SPLIT_Y, bakeW, H - SPLIT_Y);
+      const period = Math.max(1, bakeW);
+      let x0 = mapOriginPx;
+      while (x0 > 0) x0 -= period; // 向左补到覆盖画布左缘
+      let i = 0;
+      while (x0 < W) {
+        if (i % 2 === 0) {
+          ctx.drawImage(baked.canvas, 0, srcY, baked.canvas.width, srcH, x0, SPLIT_Y, bakeW, H - SPLIT_Y);
+        } else {
+          ctx.save();
+          ctx.translate(x0 + bakeW, SPLIT_Y);
+          ctx.scale(-1, 1);
+          ctx.drawImage(baked.canvas, 0, srcY, baked.canvas.width, srcH, 0, 0, bakeW, H - SPLIT_Y);
+          ctx.restore();
+        }
+        x0 += bakeW; i++;
+      }
     } else {
       const mapOriginPy = wz2py(-baked.rows / 2);
       ctx.imageSmoothingEnabled = false;                      // 像素风禁插值

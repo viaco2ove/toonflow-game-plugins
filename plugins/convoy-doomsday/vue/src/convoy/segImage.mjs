@@ -15,6 +15,8 @@ export const segImageState = reactive({
   status: /** @type {Record<string, string>} */ ({}),
   /** 当前段应展示的图（ConvoyWorld 直接读） */
   current: "",
+  /** ★ 图片解码完成计数器（imgCache 非响应式，onload 时 +1 让依赖它的 computed 重算） */
+  rev: 0,
 });
 
 let pluginDataApi = null;
@@ -54,14 +56,30 @@ export function syncSegmentImage() {
   });
 }
 
-/** 生图完成回包：从 pluginData 拉图入缓存 */
+// ★ done 回包签名去重：state.convoySegImg 是常驻标记，宿主每次推送都会重触发本 handler；
+//   不去重会把 pluginData 里的旧图反复灌回 cache（「重新生成背景图」清缓存后旧图立刻复活的根因）。
+const appliedSig = /** @type {Record<string, string>} */ ({});
+
+// ★ 调试探针：window.__segImageState（cache/status/current）+ window.__segImgLog（事件流水）
+const segImgLog = /** @type {string[]} */ ([]);
+function logSeg(msg) {
+  segImgLog.push(`${Date.now() % 1000000} ${msg}`);
+  if (segImgLog.length > 60) segImgLog.shift();
+}
+try {
+  (window).__segImageState = segImageState;
+  (window).__segImgLog = segImgLog;
+} catch { /* SSR 安全 */ }
+
 async function fetchGenerated(ref, segKey) {
   const pd = await api();
-  if (!pd || pendingFetch.has(ref)) return;
+  if (!pd || pendingFetch.has(ref)) { logSeg(`fetch ${segKey} skip(ref=${ref} busy=${pendingFetch.has(ref)})`); return; }
   pendingFetch.add(ref);
+  logSeg(`fetch ${segKey} start ref=${ref}`);
   try {
     const v = await pd.get(ref);
     const dataUrl = v?.dataUrl;
+    logSeg(`fetch ${segKey} got len=${dataUrl ? dataUrl.length : 0}`);
     if (dataUrl) {
       segImageState.cache[segKey] = dataUrl;
       segImageState.status[segKey] = "done";
@@ -69,7 +87,7 @@ async function fetchGenerated(ref, segKey) {
         segImageState.current = dataUrl;
       }
     }
-  } catch { segImageState.status[segKey] = "failed"; }
+  } catch (e) { segImageState.status[segKey] = "failed"; logSeg(`fetch ${segKey} ERR ${e}`); }
   pendingFetch.delete(ref);
 }
 
@@ -78,8 +96,13 @@ onHostState(({ state }) => {
   if (!info || typeof info !== "object") return;
   const key = String(info.seg);
   if (info.status === "done" && info.ref) {
+    const sig = `${info.ref}|${info.at ?? ""}`;
+    if (appliedSig[key] === sig) return; // 旧回包，跳过（regen 后新 done 的 at 变化才会放行）
+    appliedSig[key] = sig;
+    logSeg(`done ${key} APPLY sig=${sig}`);
     fetchGenerated(info.ref, key);
   } else if (info.status === "failed") {
     segImageState.status[key] = "failed"; // 静默回落渐变
+    logSeg(`failed ${key} ${info.error || ""}`);
   }
 });

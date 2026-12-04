@@ -51,22 +51,38 @@ export function getSegMeta(s: any, seg: number, variant = 0): SegmentSpec | null
 
 /** ★ 系统面板-路段页：背景图状态（key/状态/是否有图/是否兜底） */
 export function segmentImageInfo(levelName: string): { key: string | null; status: string; hasImage: boolean; fallback: boolean } {
+  void segImageState.rev; // 建立响应式依赖：图片 onload 后 rev++ 让本 computed 重算
   const key = imgKey(levelName);
   if (!key) return { key: null, status: "none", hasImage: false, fallback: true };
   const ref = parseSegmentLevel(levelName)!;
   const url = segImageState.cache[key] || segImageState.cache[String(ref.seg)];
-  const img = url ? imgCache.get(url) : null;
-  const hasImage = !!(url && img && img.complete && img.naturalWidth > 0);
+  const img = url ? ensureImg(url) : null;
+  const hasImage = !!img;
   const status = hasImage ? "done" : (segImageState.status[key] || segImageState.status[String(ref.seg)] || "none");
   return { key, status, hasImage, fallback: !hasImage };
 }
 
-/** ★ 系统面板-路段页：当前路段背景图 dataURL（面板缩略预览用；无图返回 null） */
+/** ★ 系统面板-路段页：当前路段背景图 dataURL（面板缩略预览用；与 segmentImageInfo 同口径——图解码完成才算有） */
 export function segmentBackgroundUrl(levelName: string): string | null {
+  void segImageState.rev; // 建立响应式依赖
   const key = imgKey(levelName);
   if (!key) return null;
   const ref = parseSegmentLevel(levelName)!;
-  return segImageState.cache[key] || segImageState.cache[String(ref.seg)] || null;
+  const url = segImageState.cache[key] || segImageState.cache[String(ref.seg)] || null;
+  if (!url) return null;
+  return ensureImg(url) ? url : null;
+}
+
+/** ★ imgCache 统一入口：缺则建 Image，onload 后 bump segImageState.rev（响应式通知面板重算） */
+function ensureImg(url: string): HTMLImageElement | null {
+  let img = imgCache.get(url);
+  if (!img) {
+    img = new Image();
+    img.src = url;
+    imgCache.set(url, img);
+    img.onload = () => { segImageState.rev++; };
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
 /** ★ 系统面板-路段页：重新生图（清缓存 + 重发 ai_generate_segment_img） */
@@ -76,6 +92,7 @@ export function regenerateSegmentBackground(levelName: string): boolean {
   const ref = parseSegmentLevel(levelName)!;
   delete segImageState.cache[key];
   delete segImageState.cache[String(ref.seg)];
+  try { (window as any).__segImgLog?.push?.(`${Date.now() % 1000000} regen clear ${key} (cacheKeys now: ${Object.keys(segImageState.cache).join(",") || "∅"})`); } catch { /* 调试探针 */ }
   const spec = getBuiltSegment(levelName)?.spec;
   if (!spec) return false;
   segImageState.status[key] = "pending";
@@ -150,13 +167,7 @@ export function getSegmentBackground(levelName: string): HTMLImageElement | null
   // 分叉变体没有专属图时复用主段图（同一条路，天空一致）
   const url = segImageState.cache[key] || segImageState.cache[String(parseSegmentLevel(levelName)!.seg)];
   if (!url) return null;
-  let img = imgCache.get(url);
-  if (!img) {
-    img = new Image();
-    img.src = url;
-    imgCache.set(url, img);
-  }
-  return img.complete && img.naturalWidth > 0 ? img : null;
+  return ensureImg(url);
 }
 
 /** 生图构图约束（design.背景图与地图结合.md）：只取上半幅当天空，下半留给像素地图 */
