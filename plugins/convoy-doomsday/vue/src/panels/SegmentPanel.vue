@@ -5,6 +5,8 @@ import { computed } from "vue";
 const props = defineProps<{
   /** 背景图状态：{key,status,hasImage,fallback} */
   info?: { key: string | null; status: string; hasImage: boolean; fallback: boolean } | null;
+  /** 背景图预览 dataURL（当前路段生图；无则不显示缩略图） */
+  bgPreview?: string | null;
   /** 当前路段 meta（SegmentSpec：type/weather/time/risk/encounter/narration/enemies/chests） */
   meta?: any;
   /** 分叉选项（state.fork，name/title） */
@@ -74,6 +76,10 @@ const forkList = computed(() => (Array.isArray(props.forkOptions) ? props.forkOp
         <span class="segp__v">{{ info?.key || "—" }}</span>
       </div>
       <button class="segp__regen" @click="emit('regen')">🔄 重新生成背景图</button>
+      <div v-if="bgPreview" class="segp__preview">
+        <img :src="bgPreview" alt="背景图预览" />
+        <span class="segp__preview__tag">生成图预览（顶部 42% 为实际使用区域）</span>
+      </div>
     </div>
 
     <div class="segp__card">
@@ -118,5 +124,8 @@ const forkList = computed(() => (Array.isArray(props.forkOptions) ? props.forkOp
 .segp__v { color: #e8eef5; font-size: 12px; word-break: break-all; }
 .segp__regen { align-self: flex-start; padding: 5px 12px; border-radius: 6px; border: 1px solid #5a9bff; background: rgba(47,111,208,0.25); color: #cfe3ff; font-size: 12px; cursor: pointer; }
 .segp__regen:hover { background: rgba(47,111,208,0.45); }
+.segp__preview { position: relative; border-radius: 6px; overflow: hidden; border: 1px solid rgba(255,255,255,0.15); }
+.segp__preview img { display: block; width: 100%; max-height: 120px; object-fit: cover; }
+.segp__preview__tag { position: absolute; left: 0; right: 0; bottom: 0; font-size: 10px; color: #dfe8f2; background: rgba(0,0,0,0.55); padding: 2px 6px; }
 .segp__fork { color: #e8eef5; font-size: 12px; padding-left: 10px; line-height: 1.6; }
 </style>

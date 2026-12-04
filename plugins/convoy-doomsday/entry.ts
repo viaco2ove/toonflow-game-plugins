@@ -688,7 +688,9 @@ const SEG_IMG_AGENT = "convoy-doomsday-seg-img";
 const TERRAIN_AGENT = "convoy-doomsday-terrain";
 const TERRAIN_AGENT_TIMEOUT_MS = 120000;
 
-/** 校验 agent 返回的地形图块层：层数/尺寸/数据长度/gid 全部合格才收 */
+/** 校验 agent 返回的地形图块层：层数/尺寸/gid 全部合格才收。
+ *  ★ 输入是 RLE 行（rows: ["gid xN", ...]，N 之和=width），在此解码为 width*20 一维 data；
+ *    兼容旧的全量 data 数组格式（不解码直接校验）。 */
 function validateTerrainLayers(tiled: any, width: number, height: number): { ok: boolean; layers?: any[]; error?: string } {
   const layers = Array.isArray(tiled?.layers) ? tiled.layers : null;
   if (!layers || !layers.length) return { ok: false, error: "无 layers" };
@@ -697,13 +699,37 @@ function validateTerrainLayers(tiled: any, width: number, height: number): { ok:
   for (const l of layers) {
     if (!l || typeof l !== "object") return { ok: false, error: "layer 非对象" };
     if (Number(l.width) !== width || Number(l.height) !== height) return { ok: false, error: `尺寸不符 (${l.width}x${l.height})` };
-    const data = l.data;
-    if (!Array.isArray(data) || data.length !== width * height) return { ok: false, error: `${l.name} data 长度不符` };
+    let data: number[] | null = null;
+    if (Array.isArray(l.rows)) {
+      if (l.rows.length !== height) return { ok: false, error: `${l.name} rows 行数不符 (${l.rows.length})` };
+      data = [];
+      for (let r = 0; r < l.rows.length; r++) {
+        const runs = Array.isArray(l.rows[r]) ? l.rows[r].map(String) : String(l.rows[r]).split(",");
+        const row: number[] = [];
+        for (const run of runs) {
+          const m = /^\s*(\d+)\s*[x×*]\s*(\d+)\s*$/.exec(String(run).trim());
+          if (!m) return { ok: false, error: `${l.name} r${r} 非法 run "${String(run).slice(0, 20)}"` };
+          const g = Number(m[1]);
+          const n = Number(m[2]);
+          if (!allowed.has(g)) return { ok: false, error: `非法 gid ${g}` };
+          for (let k = 0; k < n; k++) row.push(g);
+        }
+        // ★ LLM 行长难免漂移：超宽截断、不足用行末 gid 补齐（保底不空洞），不硬失败
+        if (row.length > width) row.length = width;
+        while (row.length < width) row.push(row.length ? row[row.length - 1] : 0);
+        data.push(...row);
+      }
+    } else if (Array.isArray(l.data)) {
+      data = l.data.map(Number);
+    } else {
+      return { ok: false, error: `${l.name} 缺 rows/data` };
+    }
+    if (data.length !== width * height) return { ok: false, error: `${l.name} data 长度不符 (${data.length})` };
     for (let i = 0; i < data.length; i++) {
       const g = Number(data[i] || 0);
       if (!Number.isInteger(g) || !allowed.has(g)) return { ok: false, error: `非法 gid ${data[i]} @${i}` };
     }
-    out.push({ name: String(l.name || `layer${out.length}`), width, height, data: data.map(Number) });
+    out.push({ name: String(l.name || `layer${out.length}`), width, height, data });
   }
   return { ok: true, layers: out };
 }

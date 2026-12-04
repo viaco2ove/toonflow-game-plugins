@@ -22,7 +22,7 @@ import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable,
 // ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景 / 预生成与就绪闸门
 import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment,
   isSegmentReady, waitSegmentReady, pregenNextSegment, nextSegmentCandidates, parseSegmentLevel, segmentLevelName,
-  segmentImageInfo, regenerateSegmentBackground, getSegMeta } from "./convoy/convoySegment";
+  segmentImageInfo, segmentBackgroundUrl, regenerateSegmentBackground, getSegMeta } from "./convoy/convoySegment";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
 import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
@@ -707,6 +707,7 @@ const sysGold = computed(() => Math.round(Number(sysCard.value?.money ?? 0)));
 
 // ★ 系统面板-路段页 / 载具页（末世车队）
 const sysSegmentInfo = computed(() => (isSegmentLevel(currentLevelName.value) ? segmentImageInfo(currentLevelName.value) : null));
+const sysSegmentBgPreview = computed(() => (isSegmentLevel(currentLevelName.value) ? segmentBackgroundUrl(currentLevelName.value) : null));
 const sysSegmentMeta = computed(() => {
   const lv = currentLevelName.value;
   const ref = parseSegmentLevel(lv);
@@ -3118,16 +3119,32 @@ function onCanvasClick(e: MouseEvent) {
   const kInv = renderScale.value > 0 ? renderScale.value : 1;
   const Wl = Math.round(c.width / kInv);
   const Hl = Math.round(c.height / kInv);
-  const sxInv = Math.max(4, Math.round(Math.max(Wl / vw, Hl / (vh * DEPTH))));
-  // 屏幕（逻辑像素）偏移 → 世界米偏移（相对玩家）
-  const dx = (px / kInv - Wl / 2) / sxInv;
-  const dy = (py / kInv - Hl / 2) / (sxInv * DEPTH);
-  // dx, dy 是相对玩家的偏移，加 playerPos 即世界米
-  const me = (state.value?.entities ?? []).find((e) => e.side === "player");
-  const ppx = me?.x ?? 0;
-  const ppy = me?.y ?? 0;
-  const tx = ppx + dx;
-  const ty = ppy + dy;
+  const segLv = isSegmentLevel(currentLevelName.value);
+  const me0 = (state.value?.entities ?? []).find((e) => e.side === "player");
+  const ppx0 = me0?.x ?? 0;
+  const ppy0 = me0?.y ?? 0;
+  let tx: number, ty: number;
+  if (segLv) {
+    // ★ 路段模式：与 render() 的专用映射严格互逆——
+    //   X: wx2px = (mx - pp.x) * 22 + W/2（sx 固定 22，绝对坐标）
+    //   Y: wz2py = SPLIT_Y + ((mz + 6) / 16) * (H - SPLIT_Y)（行 4=世界 z=-6 对齐地平线，行 20=z=10 对齐屏幕底；相机 Z 不参与）
+    const SPLIT = Math.round(Hl * 0.5);
+    tx = (px / kInv - Wl / 2) / 22 + ppx0;
+    ty = ((py / kInv - SPLIT) / (Hl - SPLIT)) * 16 - 6;
+    // 夹取到路段地图可走范围（x: 地图宽一半；z: 行 4~20 对应 -6~10）
+    const cfg = mapCfg.value;
+    const limX = (cfg ? cfg.size[0] : 137) / 2;
+    tx = Math.max(-limX, Math.min(limX, tx));
+    ty = Math.max(-6, Math.min(10, ty));
+  } else {
+    const sxInv = Math.max(4, Math.round(Math.max(Wl / vw, Hl / (vh * DEPTH))));
+    // 屏幕（逻辑像素）偏移 → 世界米偏移（相对玩家）
+    const dx = (px / kInv - Wl / 2) / sxInv;
+    const dy = (py / kInv - Hl / 2) / (sxInv * DEPTH);
+    // dx, dy 是相对玩家的偏移，加 playerPos 即世界米
+    tx = ppx0 + dx;
+    ty = ppy0 + dy;
+  }
 
   // 世界边界内夹取（点到图外也应该走到贴边，而不是把 moveTo 设到无穷远）
   const lim = worldLimitM();
@@ -3146,6 +3163,7 @@ function onCanvasClick(e: MouseEvent) {
   autoApproachTarget.value = null;
   input.value.moveTo = tgt;
   input.value.dx = 0;
+  try { (window as any).__lastClickTarget = { tgt, px, py, lv: currentLevelName.value, seg: segLv }; } catch { /* ignore */ }
   input.value.dy = 0;
   // 点下即跑 A*：给出"能不能到"的即时反馈（特效颜色），并填好路点队列
   const reachable = recomputeMoveToPath(tgt.x, tgt.y);
@@ -6577,6 +6595,15 @@ function drawSegmentSky(ctx: CanvasRenderingContext2D, W: number, H: number, SPL
   const lv = currentLevelName.value;
   const bg = getSegmentBackground(lv);
   ctx.imageSmoothingEnabled = true;
+  // ★ 调试探针（bsk evaluate 用）：上半屏到底走的哪条绘制路径
+  try {
+    (window as any).__segSkyDebug = {
+      lv, segMode: isSegmentLevel(lv),
+      hasBg: !!bg, bgReady: !!(bg && bg.complete && bg.naturalWidth > 0),
+      bgW: bg ? bg.naturalWidth : 0, bgH: bg ? bg.naturalHeight : 0,
+      splitY: SPLIT_Y, W, H,
+    };
+  } catch { /* ignore */ }
   if (bg) {
     // 只取图的顶部 42%（约定地平线在 50%，取幅留 8% 余量防模型画歪）cover 铺满上半屏；左右留 20% 余量给视差
     const padX = W * 0.2;
@@ -10791,6 +10818,7 @@ watch(() => state.value?.phase, (p) => {
         :sms-player-avatar="sysPlayerAvatar"
         :fullscreen-on="sysFullscreen"
         :segment-info="sysSegmentInfo"
+        :bg-preview="sysSegmentBgPreview"
         :segment-meta="sysSegmentMeta"
         :fork-options="sysForkOptions"
         :segment-level="currentLevelName"

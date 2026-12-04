@@ -61,6 +61,14 @@ export function segmentImageInfo(levelName: string): { key: string | null; statu
   return { key, status, hasImage, fallback: !hasImage };
 }
 
+/** ★ 系统面板-路段页：当前路段背景图 dataURL（面板缩略预览用；无图返回 null） */
+export function segmentBackgroundUrl(levelName: string): string | null {
+  const key = imgKey(levelName);
+  if (!key) return null;
+  const ref = parseSegmentLevel(levelName)!;
+  return segImageState.cache[key] || segImageState.cache[String(ref.seg)] || null;
+}
+
 /** ★ 系统面板-路段页：重新生图（清缓存 + 重发 ai_generate_segment_img） */
 export function regenerateSegmentBackground(levelName: string): boolean {
   const key = imgKey(levelName);
@@ -116,6 +124,8 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
   }
   const b = built.get(levelName)!;
   registerStoryMapFile(b.levelName, b.tiled);
+  // ★ 地形 agent：确定性拼装先行，agent 出图后异步合并覆盖（前景路径同样触发）
+  void requestSegmentTerrain(levelName);
   // 宝箱（含安全段伏击标记）落宿主账本：开箱由宿主结算 / 刷怪
   sendTick("convoy_seg_enter", { seg, chests: b.chests });
   return b;
@@ -235,6 +245,8 @@ async function ensureSegmentMeta(levelName: string, getS: () => any, background 
   }
   const b = built.get(levelName)!;
   registerStoryMapFile(b.levelName, b.tiled);
+  // ★ 地形 agent：确定性拼装先行（玩法零等待），agent 出图后异步合并覆盖
+  void requestSegmentTerrain(levelName);
   return b;
 }
 
@@ -274,3 +286,132 @@ export async function waitSegmentReady(levelName: string, getS: () => any, timeo
   }
   return isSegmentReady(levelName, getS, true);
 }
+
+// ══════════ 路段地形 agent（convoy-doomsday-terrain）══════════
+// 链路：路段生成（convoy_drive meta）→ terrain-list.json 挑参考地形 →
+//       ai_generate_segment_terrain（真 LLM 出图块层）→ 合并回确定性拼装结果（保留对象层）→ 覆盖注册。
+// 失败/超时/校验不过：保持确定性拼装结果，玩法零阻断。
+
+import { onHostState } from "../bridge";
+import { toonflowJsApi } from "../toonflowJsApi";
+import { getStoryMapEntry } from "../storyMap";
+
+interface TerrainRef { id: string; name?: string; palette?: Record<string, number>; [k: string]: any }
+
+const terrainCache: { list: any[] | null; refs: Record<string, TerrainRef> } = { list: null, refs: {} };
+
+function devStoryName(): string {
+  try {
+    return new URLSearchParams(location.search).get("story") || (window as any).__STORY__ || "";
+  } catch { return ""; }
+}
+
+/** 读 terrain 文件：优先故事包（tbg 解包后的 bundle），退路 /story-data 直读 convoy workshops */
+async function readTerrainFile(file: string): Promise<any | null> {
+  const entry = getStoryMapEntry(`maps/${file}`);
+  if (entry != null && typeof entry === "object") return entry;
+  const story = devStoryName();
+  if (!story) return null;
+  try {
+    const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/maps/${encodeURIComponent(file)}`);
+    if (!r.ok) return null;
+    return await r.json();
+  } catch { return null; }
+}
+
+/** terrain-list.json + 命中参考地形（按 spec.type/weather 匹配，全不中用 grassland 兜底） */
+export async function loadTerrainRef(spec: SegmentSpec): Promise<TerrainRef | null> {
+  if (!terrainCache.list) {
+    const list = await readTerrainFile("terrain-list.json");
+    terrainCache.list = Array.isArray(list?.terrains) ? list.terrains : null;
+  }
+  if (!terrainCache.list?.length) return null;
+  const type = String(spec.type || "");
+  const weather = String(spec.weather || "");
+  const hit = terrainCache.list.find((t: any) => {
+    const m = t?.match || {};
+    const okType = !Array.isArray(m.typesAny) || m.typesAny.some((x: string) => type.includes(String(x)));
+    const okWeather = !Array.isArray(m.weatherAny) || m.weatherAny.some((x: string) => weather.includes(String(x)));
+    const hasRule = Array.isArray(m.typesAny) || Array.isArray(m.weatherAny);
+    return hasRule && okType && okWeather;
+  }) || terrainCache.list.find((t: any) => String(t?.id) === "grassland")
+    || terrainCache.list[terrainCache.list.length - 1];
+  const id = String(hit?.id || "");
+  const file = String(hit?.refFile || "");
+  if (!id || !file) return null;
+  if (!terrainCache.refs[id]) {
+    const ref = await readTerrainFile(file);
+    if (!ref) return null;
+    terrainCache.refs[id] = ref;
+  }
+  return terrainCache.refs[id] || null;
+}
+
+/** 触发地形 agent：拿到参考地形后发 ai_generate_segment_terrain（带 spec 摘要与目标宽度） */
+export async function requestSegmentTerrain(levelName: string): Promise<void> {
+  const b = getBuiltSegment(levelName);
+  const key = imgKey(levelName);
+  if (!b || !key) return;
+  const ref = loadTerrainRef(b.spec);
+  let terrainRef: TerrainRef | null = null;
+  try { terrainRef = await ref; } catch { terrainRef = null; }
+  if (!terrainRef) return;
+  if (terrainRequested.has(key)) return;
+  terrainRequested.add(key);
+  sendTick("ai_generate_segment_terrain", {
+    seg: key,
+    width: b.width,
+    spec: { ...b.spec },
+    terrainRef,
+  });
+}
+const terrainRequested = new Set<string>();
+
+const ALLOWED_GIDS = new Set<number>([0, 7865, 7985, 7866, 9298, 9305, 7858, 7356, 8298]);
+
+/** agent 地形层合并回确定性拼装结果：agent 只出图块层（ground→Ground / decor→Props），
+ *  对象层（SPAWN/PORTAL/宝箱/敌人/NPC）原样保留 → 重新注册进地图包。 */
+async function mergeAgentTerrain(segKey: string, layers: any[]): Promise<void> {
+  let levelName = "";
+  for (const [lv, b] of built.entries()) {
+    if (imgKey(lv) === segKey) { levelName = lv; break; }
+  }
+  if (!levelName) return;
+  const b = built.get(levelName)!;
+  const tiled: any = JSON.parse(JSON.stringify(b.tiled));
+  const tileLayers = Array.isArray(tiled.layers) ? tiled.layers : [];
+  for (const l of tileLayers) {
+    if (l?.type !== "tilelayer") continue;
+    const agent = layers.find((x: any) => String(x.name).toLowerCase() === (String(l.name).toLowerCase() === "ground" ? "ground" : "decor"));
+    if (!agent) continue;
+    if (Number(agent.width) !== b.width || !Array.isArray(agent.data) || agent.data.length !== b.width * b.height) continue;
+    const data = agent.data.map((g: any) => { const n = Number(g) | 0; return ALLOWED_GIDS.has(n) ? n : 0; });
+    l.data = data;
+  }
+  b.tiled = tiled;
+  registerStoryMapFile(b.levelName, tiled);
+}
+
+/** 宿主回包监听：convoyTerrain done → 拉 pluginData 里的图层 → 合并覆盖 */
+onHostState(({ state }) => {
+  const info = state?.convoyTerrain;
+  if (!info || typeof info !== "object" || info.status !== "done") return;
+  const segKey = String(info.seg || "");
+  if (terrainMerged.has(segKey)) return;
+  terrainMerged.add(segKey);
+  const layers = Array.isArray(info.layers) ? info.layers : null;
+  const apply = (ls: any[]) => { void mergeAgentTerrain(segKey, ls); };
+  if (layers) { apply(layers); return; }
+  const ref = String(info.ref || "");
+  if (!ref) return;
+  void (async () => {
+    try {
+      const pd = toonflowJsApi?.pluginData;
+      if (!pd?.get) return;
+      const v = await pd.get(ref);
+      const ls = Array.isArray(v?.layers) ? v.layers : null;
+      if (ls?.length) apply(ls);
+    } catch { /* 静默：保持确定性拼装结果 */ }
+  })();
+});
+const terrainMerged = new Set<string>();

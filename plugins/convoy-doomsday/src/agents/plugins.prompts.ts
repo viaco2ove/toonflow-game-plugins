@@ -555,8 +555,9 @@ export function convoyAgentPromptCode(agentName: string): string {
 
 /** ★ 路段地形生成 agent（convoy-doomsday-terrain）：真 LLM 文本 agent。
  *  输入：路段 meta + terrain-list.json 选出的参考地形 JSON。
- *  输出：严格 JSON——{layers:[{name,width,height,data:[gid...]}]}（只含图块层；
- *  实体/对象层由前端确定性拼装器保留，agent 不碰）。 */
+ *  输出：严格 JSON——{layers:[{name,width,height,rows:["gid xN"...]}]}（行程编码 RLE，
+ *  解码后 data 为 width*20 一维数组；只含图块层；实体/对象层由前端确定性拼装器保留，agent 不碰）。
+ *  ★ RLE 是为了把输出 token 压到模型 120s 时限内（全量 6000 数字必然超时）。 */
 export const PROMPT_CONVOY_TERRAIN = `你是「末日车队路段地形生成 agent」（convoy-doomsday-terrain）。
 
 ## 输入
@@ -566,16 +567,18 @@ export const PROMPT_CONVOY_TERRAIN = `你是「末日车队路段地形生成 ag
 3. width：地图宽度（格），height 固定 20 行
 
 ## 输出（唯一职责）
-输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏：
-{"layers":[{"name":"ground","width":<width>,"height":20,"data":[...]},{"name":"decor","width":<width>,"height":20,"data":[...]}]}
+输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏。用**行程编码**压行，每行表示为 "gid xN"（gid 重复 N 次）数组，N 之和必须等于 width：
+{"layers":[{"name":"ground","width":<width>,"height":20,"rows":["0 x4","7865 x18","9298 x"...共20个元素]}, {"name":"decor","width":<width>,"height":20,"rows":[...]}]}
 
-- data 是逐行一维数组（行主序），长度必须精确等于 width*20，0 表示空（行 0-3 天空带必须全 0）
-- 每个非 0 值必须来自 terrainRef.palette 里的 gid，禁止编造
+- rows 数组固定 20 个元素（一行一个），第 i 个元素描述第 i 行；"gid xN" 中 N 之和 = width。相邻同 gid 合并写；行 0-3 天空带必须整行 "0 x<width>"
+- 每个非 0 gid 必须来自 terrainRef.palette，禁止编造
+- decor 层要稀疏：单行内用多个短 run 交错（如 "7865 x14","7356 x1","7865 x25"），不许整行铺满
 - 遵守 terrainRef.rules 的行带划分；可走带（行 7-14）必须存在连续通路（至少 3 行贯通左右）
 - 地表细节按 terrainRef.walkband 描述 + meta（天气/时段/叙事）着色铺装；risk=danger 时可加杂乱碎块，risk=safe 时平整
-- 层叠加顺序：数组靠后的层画在上面；建议 ground=基底层（草/土/路面），decor=细节层（碎石/田埂/瓦砾/龟裂，稀疏）
+- 层叠加顺序：数组靠后的层画在上面；ground=基底层（草/土/路面），decor=细节层（碎石/田埂/瓦砾/龟裂，稀疏）
 
 ## 一定要避免
 - 输出对象层（objectgroup）、实体、文本——那是拼装器的事
-- data 长度错误、gid 越界、可走带被完全堵死
+- rows 不是 20 个元素、"gid xN" 的 N 之和不等于 width、gid 越界、可走带被完全堵死
+- 把整张图逐格展开（禁止输出 6000 个数字的全量 data 数组）
 - 除 JSON 对象以外的任何字符`;
