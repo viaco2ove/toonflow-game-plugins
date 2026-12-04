@@ -38,6 +38,7 @@ import {
 } from "./src/agents/plugins.prompts";
 /** ★ 2026-11-22：群聊编排器（插件业务：提示词/编排规则/输出校验都在插件仓） */
 import { runGroupOrchestrator, speakAsCharacter } from "./src/agents/groupOrchestrator";
+import { pluginAgentRun } from "./src/agents/pluginAgentClient";
 
 interface PluginGameContext {
   pluginId: string;
@@ -204,7 +205,7 @@ async function ensureMapData(ctx?: PluginGameContext): Promise<MapData> {
   } catch { /* 读取失败 → 继续走生成 */ }
   try {
     const r = await withTimeout(
-      tsApi.agent.run("field-survival-map-gener", {
+      pluginAgentRun(tsApi as any, "field-survival-map-gener", {
         storyDigest: buildStoryDigest(ctx),
         systemPrompt: PROMPT_FIELD_SURVIVAL_MAP_GENER,
       }),
@@ -4159,7 +4160,7 @@ async function tradeGiftJudge(
 ): Promise<{ accept: boolean; item?: string; line?: string } | null> {
   try {
     if (!context?.tsApi?.agent) return null;
-    const result = await context.tsApi.agent.run("task-speaker-agent", {
+    const result = await pluginAgentRun(context as any, "task-speaker-agent", {
       npcName,
       systemPrompt,
       userPrompt,
@@ -5519,7 +5520,9 @@ async function generateQuestsByAI(s: FieldSurvivalState, ctx: PluginGameContext 
   let arr: any[] = [];
   let fallbackUsed = false;
   try {
-    const run = ctx?.tsApi?.agent?.run;
+    const run = ctx?.tsApi?.agent?.run
+      ? (n: string, i: Record<string, any>) => pluginAgentRun(ctx as any, n, i)
+      : undefined;
     if (run) {
       const r: any = await withTimeout(
         run("field-survival-quest-gener", {
@@ -5594,7 +5597,7 @@ async function askQuestByAI(s: FieldSurvivalState, ctx: PluginGameContext | unde
   try {
     if (!ctx?.tsApi?.agent) return "（任务板没人应答——宿主未接入 AI）";
     const r = await withTimeout(
-      ctx.tsApi.agent.run("task-speaker-agent", {
+      ctx.tsApi.agent.run && pluginAgentRun(ctx as any, "task-speaker-agent", {
         npcId: "quest_board",
         npcName: "任务板",
         npcCard: { id: "quest_board", name: "任务板", roleType: "npc", level: lv, description: str(def.desc) || "张贴委托的木牌" },
@@ -5634,7 +5637,7 @@ async function grantCoreSkill(s: FieldSurvivalState, ctx?: PluginGameContext): P
   try {
     if (ctx?.tsApi?.agent) {
       const r = await withTimeout(
-        ctx.tsApi.agent.run("task-speaker-agent", {
+        pluginAgentRun(ctx as any, "task-speaker-agent", {
           npcId: "core",
           npcName: "湮源",
           npcCard: { id: "core", name: "湮源", roleType: "npc", level: lv, description: "寄生在宿主体内的湮源意识体，解析暗核并把力量赋予宿主" },
@@ -6130,7 +6133,7 @@ async function generateSpriteByAI(
   };
   try {
     const r = await withTimeout(
-      run(SPRITE_GEN_AGENT, input),
+      pluginAgentRun(context as any, SPRITE_GEN_AGENT, input),
       SPRITE_AGENT_TIMEOUT_MS,
       `生图超时（>${Math.round(SPRITE_AGENT_TIMEOUT_MS / 1000)}s）`,
     );
@@ -6926,7 +6929,7 @@ async function refreshShop(context: PluginGameContext | undefined, s: FieldSurvi
     try {
       console.log("[商城] 调用 field-survival-shop-gener agent, context.tsApi.agent.run 存在:", typeof run);
       const r: any = await withTimeout(
-        run("field-survival-shop-gener", {
+        pluginAgentRun(context as any, "field-survival-shop-gener", {
           storyDigest: buildStoryDigest(context),
           worldBookDigest: str((context as any)?.worldBookDigest, ""),
           playerCard: s.playerCard || {},
@@ -9407,7 +9410,7 @@ export async function handle_action(
       // 调用角色发言器 agent
       try {
         if (context?.tsApi?.agent) {
-          const result = await context.tsApi.agent.run("task-speaker-agent", {
+          const result = await pluginAgentRun(context as any, "task-speaker-agent", {
             npcId,
             npcName: roleName,
             npcCard,
@@ -9503,7 +9506,7 @@ export async function handle_action(
       if (!userPrompt.trim()) return fail("缺少 userPrompt（前端未提供实时感知）");
       try {
         if (!context?.tsApi?.agent) return fail("tsApi.agent 不可用");
-        const result = await context.tsApi.agent.run("field-survival-ai-brain", {
+        const result = await pluginAgentRun(context as any, "field-survival-ai-brain", {
           entityName,
           systemPrompt: PROMPT_FIELD_SURVIVAL_AI_BRAIN,
           userPrompt,
@@ -9603,7 +9606,7 @@ export async function handle_action(
         // systemPrompt：前端传了就用前端传的；没传则按 agent 名从插件常量表取
         const aSystem = str(params?.systemPrompt, "") || getAgentSystemPrompt(aAgent);
         const r: any = await withTimeout(
-          context.tsApi.agent.run(aAgent, { prompt: aPrompt, systemPrompt: aSystem }),
+          pluginAgentRun(context as any, aAgent, { prompt: aPrompt, systemPrompt: aSystem }),
           aTimeout,
           "agent timeout",
         );
