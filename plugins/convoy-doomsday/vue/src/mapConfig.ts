@@ -770,6 +770,9 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
   const tiledTheme = (obj && typeof obj.theme === "string" && obj.theme.trim()) ? obj.theme.trim() : "";
   const tiledNarration = (obj && typeof obj.narration === "string" && obj.narration.trim()) ? obj.narration.trim() : "";
   const tiledNotes = (obj && typeof obj.notes === "string" && obj.notes.trim()) ? obj.notes.trim() : "";
+  // ★ 车队路段（横向长卷轴）：默认视野不按整张图宽度摊开（137m 宽 → 1m 只有 7px，路面被压成一条线），
+  //   固定为横向 ±26m / 纵向 ±13m 的窗口，1 格 ≈ 18~20px，与 fs 城镇图观感一致。
+  const isConvoySeg = /^convoySeg\d+$/.test(String(levelName ?? ""));
   return {
     ...f,
     name: finalName,
@@ -779,8 +782,8 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
     size: [W, H],
     x_range: [-W / 2, W / 2],
     z_range: [-H / 2, H / 2],
-    x_range_def_view: [-W / 2, W / 2],
-    z_range_def_view: [-H / 2, H / 2],
+    x_range_def_view: isConvoySeg ? [-26, 26] : [-W / 2, W / 2],
+    z_range_def_view: isConvoySeg ? [-13, 13] : [-H / 2, H / 2],
     decorations,
     zones,
     chunks: [],

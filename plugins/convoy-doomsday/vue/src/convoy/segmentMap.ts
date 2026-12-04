@@ -1,0 +1,248 @@
+/**
+ * segmentMap.ts - 末日车队 · 路段 → 横向长卷轴 Tiled 地图生成器
+ *
+ * 定位：toonflow-field-survival 横板化 / 轻地图化。
+ *   - 路段 meta（state.convoy.segment，由 convoy_drive 按模板拼装：模板/天气/时段/风险/敌人/宝箱）
+ *     → 生成一张"横向长、纵向短"的 Tiled JSON（土路居中、草地纵深、上下边界），直接喂给 fs 引擎
+ *     （mapConfig.normalizeTiledMap → 烘焙 / 碰撞 / 实体注入 / AI 托管全部沿用）。
+ *   - 危险段：敌人 placement=entry → 地图对象层直接放怪（进段即有野怪）。
+ *   - 安全段：敌人 placement=loot-ambush → 宝箱带 ambush 字段，开箱时由宿主刷 1~2 只野怪。
+ *   - 路边 NPC / 可拾取物资 / 通往下一段的出口（LEVEL_TRANSITION → convoySeg{n+1}）。
+ *
+ * 坐标口径（与 mapConfig.normalizeTiledMap 一致）：1 格 = 1 米 = 32px，地图中心为世界原点。
+ *   对象：wx = obj.x/32 - W/2，wz = obj.y/32 - 1 - H/2  →  obj.x = col*32，obj.y = (row+1)*32。
+ */
+
+export const SEG_LEVEL_PREFIX = "convoySeg";
+
+/** 关卡名（= storyMap.mapFiles 的 key = 文件 slug）；分叉变体用 #2/#3 后缀 */
+export function segmentLevelName(seg: number, variant = 0): string {
+  return variant > 0 ? `${SEG_LEVEL_PREFIX}${seg}#${variant}` : `${SEG_LEVEL_PREFIX}${seg}`;
+}
+export interface SegRef { seg: number; variant: number }
+export function parseSegmentLevel(levelName: string | null | undefined): SegRef | null {
+  const m = /^convoySeg(\d+)(?:#([1-3]))?$/.exec(String(levelName ?? ""));
+  return m ? { seg: Number(m[1]), variant: Number(m[2] || 0) } : null;
+}
+export function segmentIndexOf(levelName: string | null | undefined): number | null {
+  return parseSegmentLevel(levelName)?.seg ?? null;
+}
+export function isSegmentLevel(levelName: string | null | undefined): boolean {
+  return parseSegmentLevel(levelName) !== null;
+}
+
+// ---------- 图集调色板（compiled_dawnlike，gid） ----------
+const G = {
+  grass: 7865, grassAlt: 7985, grassEdge: 7866,
+  dirt: 9298, brick: 9305,
+  wall: 7858, tree: 7356, water: 8298,
+  chest: 58, portal: 7905,
+};
+/** 敌方图鉴 id → fs entity_types 已声明的类型（精灵 / 档案走地图集，名字用路段自己的） */
+const ARCH_TYPE: Record<string, string> = {
+  enemy_wanderer: "ZOMBIE",
+  enemy_raider: "ORC",
+  enemy_hound: "GOBLIN",
+  enemy_scout: "BAT",
+};
+/** 路边 NPC 候选（gid 取 mulberryTown 真人 NPC 贴图） */
+const NPC_POOL = [
+  { name: "拾荒的老陈", gid: 4693, desc: "蹲在路边翻一堆废铁，愿意用消息换口粮" },
+  { name: "流浪商人阿岚", gid: 4816, desc: "背着大包，兜售来路不明的物资" },
+  { name: "独行的麦琪", gid: 5173, desc: "警惕地打量车队，似乎在找同伴" },
+  { name: "哑叔", gid: 3858, desc: "不说话，只用手势指了指前面的路" },
+  { name: "小铃铛", gid: 5138, desc: "躲在废车后面的小孩" },
+];
+/** 可拾取物资（pickup_item 协议：不论 entity_type 都进 npcs[] → 实体层拾取） */
+const LOOT_POOL = ["干粮", "生锈的零件", "荧光石", "生锈的钥匙"];
+
+function rng(seed: number): () => number {
+  let a = (seed >>> 0) || 1;
+  return () => {
+    a += 0x6d2b79f5;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export interface SegmentSpec {
+  seg: number;
+  templateId: string;
+  type: string;
+  weather: string;
+  time: string;
+  risk: "safe" | "danger";
+  narration: string;
+  enemies: Array<{ id?: string; name?: string; count?: number; lv?: number; hp?: number; placement?: string }>;
+  chests: Array<{ tier?: number; loot?: { exp: number; money: number; item: string } }>;
+  seed?: number;
+}
+
+export interface BuiltSegment {
+  levelName: string;
+  tiled: Record<string, unknown>;
+  width: number;
+  height: number;
+  /** 世界坐标（米，地图中心原点）的宝箱清单 —— 送宿主落 state.chests（ambush 开箱刷怪） */
+  chests: Array<{ x: number; y: number; tier: number; loot?: { exp: number; money: number; item: string }; ambush: number }>;
+  spec: SegmentSpec;
+}
+
+const H = 20;          // 纵向 20 格：3 行天空 + 边界 + 草地纵深 + 4 行路面
+const ROAD_TOP = 9;    // 路面行 [9,12]
+const ROAD_BOT = 12;
+const SPAWN_COL = 3;
+
+/**
+ * 由路段 meta 生成横向卷轴 Tiled 地图。
+ * @param spec   state.convoy.segment（或 window[seg]）
+ */
+export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
+  const seg = Number(spec.seg);
+  const r = rng(Number(spec.seed) || seg * 7919 + 17);
+  const W = 110 + Math.floor(r() * 40);           // 110~150 米长的路段
+  const danger = spec.risk === "danger";
+
+  // ---------- 图块层 ----------
+  const ground = new Array(W * H).fill(0);
+  const props = new Array(W * H).fill(0);
+  const put = (layer: number[], col: number, row: number, gid: number) => {
+    if (col < 0 || col >= W || row < 0 || row >= H) return;
+    layer[row * W + col] = gid;
+  };
+  for (let row = 4; row < H; row++) {
+    for (let col = 0; col < W; col++) {
+      let gid = G.grass;
+      if (row >= ROAD_TOP && row <= ROAD_BOT) gid = r() < 0.85 ? G.dirt : G.brick;
+      else if (r() < 0.12) gid = G.grassAlt;
+      else if (r() < 0.08) gid = G.grassEdge;
+      put(ground, col, row, gid);
+    }
+  }
+  // 纵深边界：密树带封住可走区域（路 ± 路肩 ≈ 8m 纵深），树/墙交替、无缺口
+  for (let col = 0; col < W; col++) {
+    for (const row of [4, 5, 6]) put(props, col, row, r() < 0.7 ? G.tree : G.wall);
+    for (const row of [15, 16, 17, 18]) put(props, col, row, r() < 0.6 ? G.tree : G.wall);
+    put(props, col, H - 1, r() < 0.5 ? G.tree : G.wall);
+  }
+  // 路边零散景物（不占路面、不进可走带：只放边界带外侧作装饰不画/可走带内不放）
+  for (let i = 0; i < Math.floor(W / 10); i++) {
+    const col = 6 + Math.floor(r() * (W - 12));
+    const row = r() < 0.5 ? 7 : 14;
+    put(props, col, row, G.tree);
+  }
+  // 偶尔一滩积水（安全段才有）
+  if (!danger && r() < 0.5) {
+    const col = 10 + Math.floor(r() * (W - 20));
+    const row = r() < 0.5 ? 6 : 14;
+    for (let dc = 0; dc < 3; dc++) put(ground, col + dc, row, G.water);
+  }
+
+  // ---------- 对象层 ----------
+  const objects: any[] = [];
+  let oid = 1;
+  const obj = (col: number, row: number, extra: Record<string, unknown>) => {
+    const o: any = { id: oid++, x: col * 32, y: (row + 1) * 32, width: 32, height: 32, rotation: 0, visible: true, ...extra };
+    if (o.properties && !Array.isArray(o.properties)) {
+      o.properties = Object.entries(o.properties).map(([name, value]) => ({ name, type: typeof value === "number" ? "int" : "string", value }));
+    }
+    objects.push(o);
+    return o;
+  };
+  const roadRow = () => ROAD_TOP + Math.floor(r() * (ROAD_BOT - ROAD_TOP + 1));
+
+  // 玩家出生点（路段左端）
+  obj(SPAWN_COL, ROAD_TOP + 1, { name: "SPAWN_POINT", point: true, properties: { entity_type: "SPAWN_POINT" } });
+  // 通往下一段的出口（路段右端）
+  obj(W - 3, ROAD_TOP + 1, {
+    name: "Level Transition", gid: G.portal,
+    properties: { entity_type: "LEVEL_TRANSITION", portalID: segmentLevelName(seg + 1), full_name: "→ 前往下一段路" },
+  });
+
+  // 危险段：进段即有野怪（spread 在路段中后段）
+  const enemyGroups = Array.isArray(spec.enemies) ? spec.enemies : [];
+  if (danger) {
+    for (const g of enemyGroups) {
+      const n = Math.max(1, Number(g.count || 1));
+      for (let i = 0; i < n; i++) {
+        const col = 14 + Math.floor(r() * (W - 26));
+        const name = String(g.name || "野怪");
+        obj(col, roadRow(), {
+          name, gid: 7441,
+          properties: {
+            entity_type: ARCH_TYPE[String(g.id || "")] || "GOBLIN", camp: "hostile",
+            level: Number(g.lv || 1),
+            bounty: JSON.stringify({ exp: Math.round(10 + 6 * Number(g.lv || 1)), money: Math.round(8 + 5 * Number(g.lv || 1)) }),
+          },
+        });
+      }
+    }
+  }
+
+  // 宝箱：危险段 0~1 个，安全段 1~2 个；安全段的宝箱可能伏击 1~2 只野怪（开箱刷怪由宿主执行）
+  const chestDefs: BuiltSegment["chests"] = [];
+  const ambushGroup = enemyGroups.find((g) => g.placement === "loot-ambush") || null;
+  const chestN = Math.max(0, Math.min(3, Array.isArray(spec.chests) ? spec.chests.length : (danger ? 0 : 1)));
+  const usedCols = new Set<number>([SPAWN_COL, W - 3]);
+  const pickCol = (from: number, to: number) => {
+    for (let k = 0; k < 20; k++) {
+      const c = from + Math.floor(r() * Math.max(1, to - from));
+      if (!usedCols.has(c)) { usedCols.add(c); return c; }
+    }
+    return from;
+  };
+  for (let i = 0; i < chestN; i++) {
+    const col = pickCol(8, W - 8);
+    const row = r() < 0.5 ? ROAD_TOP - 1 : ROAD_BOT + 1;    // 路肩
+    const cdef = (spec.chests || [])[i] || {};
+    const tier = Number(cdef.tier || 1);
+    const ambush = !danger && ambushGroup ? 1 + Math.floor(r() * 2) : 0;
+    // 箱子本体由宿主 state.chests 渲染（走近自动开），地图对象层不再放 CHEST 以免重复
+    chestDefs.push({
+      x: col - W / 2, y: row - H / 2, tier,
+      loot: cdef.loot || { exp: 10 * tier, money: 8 * tier, item: "干粮" },
+      ambush,
+    });
+  }
+
+  // 路边 NPC：安全段 1~2 位，危险段 0~1 位
+  const npcN = danger ? (r() < 0.4 ? 1 : 0) : 1 + Math.floor(r() * 2);
+  for (let i = 0; i < npcN; i++) {
+    const p = NPC_POOL[Math.floor(r() * NPC_POOL.length)];
+    const col = pickCol(6, W - 6);
+    obj(col, r() < 0.5 ? ROAD_TOP - 1 : ROAD_BOT + 1, {
+      name: p.name, gid: p.gid,
+      properties: { entity_type: "NPC", name: p.name, full_name: p.name, description: p.desc, wanders: false },
+    });
+  }
+
+  // 散落物资（可拾取）
+  const lootN = 1 + Math.floor(r() * 3);
+  for (let i = 0; i < lootN; i++) {
+    const col = pickCol(5, W - 5);
+    const item = LOOT_POOL[Math.floor(r() * LOOT_POOL.length)];
+    obj(col, roadRow(), { name: item, gid: G.chest, properties: { entity_type: "PICKUP", pickup_item: item, full_name: item } });
+  }
+
+  const tiled = {
+    type: "map", version: 1, tiledversion: "1.10.2", orientation: "orthogonal", renderorder: "right-down",
+    width: W, height: H, tilewidth: 32, tileheight: 32, infinite: false, compressionlevel: -1, nextobjectid: oid,
+    name: `${spec.type || "路段"}·${spec.time || ""}`,
+    theme: spec.type, narration: spec.narration,
+    tilesets: [{ firstgid: 1, source: "../compiled_dawnlike.json" }],
+    layers: [
+      { id: 1, name: "Ground", type: "tilelayer", x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, data: ground },
+      { id: 2, name: "Props", type: "tilelayer", x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, data: props },
+      { id: 3, name: "Actors", type: "objectgroup", x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, draworder: "topdown", objects },
+    ],
+  };
+  return { levelName: segmentLevelName(seg), tiled, width: W, height: H, chests: chestDefs, spec };
+}
+
+/** 本段出口指向的关卡名 */
+export function nextSegmentLevel(levelName: string): string {
+  const n = segmentIndexOf(levelName);
+  return n == null ? levelName : segmentLevelName(n + 1);
+}

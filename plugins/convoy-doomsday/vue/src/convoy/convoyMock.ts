@@ -199,14 +199,27 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
     }
     case "convoy_drive": {
       const target = Number(params.target ?? 0);
-      cv.visited[String(cv.current)] = { ...(cv.visited[String(cv.current)] || {}), lastVisited: cv.current };
-      cv.current = target;
+      const pregen = params.pregen === true;   // ★ 预生成：只拼 window，不动 current/segment
+      if (!pregen) {
+        cv.visited[String(cv.current)] = { ...(cv.visited[String(cv.current)] || {}), lastVisited: cv.current };
+        cv.current = target;
+      }
       // 就绪邻段：缺则拼装登记（mock 同步生成，无 inflight）
-      for (const seg of [target - 1, target + 1]) {
+      for (const seg of [target, target - 1, target + 1]) {
         const k = String(seg);
         if (!cv.window[k]) {
-          const nb = cv.window[String(target)] || null;
+          const nb = cv.window[String(target)] || cv.window[String(seg - 1)] || cv.window[String(seg + 1)] || null;
           cv.window[k] = assemble(db, seg, nb);
+        }
+      }
+      // ★ 分叉变体：convoy_drive 带 variant（1~3）→ 单独拼一份 fork 变体路段（种子偏移区分）
+      const vno = Math.round(Number(params.variant || 0));
+      if (vno > 0) {
+        const k = `${target}#${vno}`;
+        if (!cv.window[k]) {
+          const nb = cv.window[String(target)] || null;
+          const m = assemble(db, target, nb);
+          cv.window[k] = { ...m, seed: Number(m.seed || 0) + vno * 1019, forkVariant: vno };
         }
       }
       // 淘汰：窗口 > 10 时清离 current 最远端（痕迹保留在 visited）
@@ -220,7 +233,7 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
       }
       cv.visited[String(target)] = { ...(cv.visited[String(target)] || {}), seg: target, seed: seedOf(db, target) };
       // ★ 当前段 meta 上浮到 convoy.segment（ConvHud 的 segLabel / MemberPanel 路段遭遇数据源）
-      cv.segment = cv.window[String(target)] || cv.visited[String(target)] || null;
+      if (!pregen) cv.segment = cv.window[String(target)] || cv.visited[String(target)] || null;
       break;
     }
     case "convoy_register_segment": {

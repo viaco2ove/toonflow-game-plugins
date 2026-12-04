@@ -10,6 +10,8 @@ import EventPanel from "./panels/EventPanel.vue";
 import QuestLogPanel from "./panels/QuestLogPanel.vue";
 import AIPanel from "./panels/AIPanel.vue";
 import SoundPanel from "./panels/SoundPanel.vue";
+import SegmentPanel from "./panels/SegmentPanel.vue";
+import VehiclePanel from "./panels/VehiclePanel.vue";
 import SmsPanel from "./sms/SmsPanel.vue";
 import type { SmsContact } from "./sms/SmsNewGroupModal.vue";
 import type { Conversation } from "./sms/types";
@@ -18,7 +20,7 @@ import { sfx } from "./audio/gameSounds";
 import type { AISettings } from "./ai/aiConfig";
 import { DEFAULT_AI_SETTINGS } from "./ai/aiConfig";
 
-type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "map" | "role" | "event" | "quest" | "ai" | "config";
+type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "map" | "role" | "event" | "quest" | "segment" | "vehicle" | "ai" | "config";
 
 const props = defineProps<{
   player: any;
@@ -65,6 +67,14 @@ const props = defineProps<{
   smsPlayerAvatar?: string;
   /** ★ 全屏状态（由宿主 minigame.setFullscreen 驱动；控制头部按钮图标） */
   fullscreenOn?: boolean;
+  /** ★ 路段页：背景图状态 + 当前路段 meta + 岔路选项 + 关卡名 */
+  segmentInfo?: { key: string | null; status: string; hasImage: boolean; fallback: boolean } | null;
+  segmentMeta?: any;
+  forkOptions?: any[];
+  segmentLevel?: string;
+  /** ★ 载具页：编队 + 当前主车 id */
+  fleet?: any[];
+  activeVehicleId?: string;
 }>();
 
 const emit = defineEmits<{ (e: string, ...args: any[]): void }>();
@@ -80,6 +90,8 @@ const tabs: { id: TabId; label: string; icon: string }[] = [
   { id: "role", label: "角色", icon: "👥" },
   { id: "event", label: "事件", icon: "⚡" },
   { id: "quest", label: "任务", icon: "📜" },
+  { id: "segment", label: "路段", icon: "🛣" },
+  { id: "vehicle", label: "载具", icon: "🚚" },
   { id: "config", label: "设置", icon: "🤖" },
 ];
 
@@ -254,6 +266,19 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @recover="(id: string) => emit('quest-recover', id)"
         @arrive="(id: string) => emit('quest-arrive', id)"
         @abandon="(id: string) => emit('quest-abandon', id)"
+      />
+      <SegmentPanel
+        v-else-if="activeTab === 'segment'"
+        :info="segmentInfo || null"
+        :meta="segmentMeta || null"
+        :fork-options="forkOptions || []"
+        :level-name="segmentLevel || ''"
+        @regen="() => emit('seg-regen')"
+      />
+      <VehiclePanel
+        v-else-if="activeTab === 'vehicle'"
+        :fleet="fleet || []"
+        :active-id="activeVehicleId || ''"
       />
       <!-- ★ 设置页内部分两区：AI 托管 / 音效（音效默认关闭，需用户手动打开） -->
       <div v-else-if="activeTab === 'config'" class="sp-config">

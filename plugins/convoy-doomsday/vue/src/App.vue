@@ -19,8 +19,24 @@ declare global {
  */
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased } from "./bridge";
-// ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景
-import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment } from "./convoy/convoySegment";
+// ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景 / 预生成与就绪闸门
+import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment,
+  isSegmentReady, waitSegmentReady, pregenNextSegment, nextSegmentCandidates, parseSegmentLevel, segmentLevelName,
+  segmentImageInfo, regenerateSegmentBackground, getSegMeta } from "./convoy/convoySegment";
+// ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
+import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
+import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
+import skyNightImg from "./convoy/assets/sky/sky-night.jpg";
+import skyWastelandImg from "./convoy/assets/sky/sky-wasteland.jpg";
+const FALLBACK_SKIES: Record<string, HTMLImageElement> = {};
+{
+  const urls: Record<string, string> = { day: skyDayImg, dusk: skyDuskImg, night: skyNightImg, wasteland: skyWastelandImg };
+  for (const [k, u] of Object.entries(urls)) {
+    const im = new Image();
+    im.src = u;
+    FALLBACK_SKIES[k] = im;
+  }
+}
 import { startProactivePoller, stopProactivePoller } from "./sms/proactivePoller";
 import { toonflowJsApi } from "./toonflowJsApi";
 import { loadStoryMapBundle, getStoryFirstMap, getStoryTilesetObjectUrl, getStoryMapBundle, setStoryContext, readStoryJson, envInfo, mapPackState } from "./storyMap";
@@ -688,6 +704,24 @@ function evGiveItemToAi(roleId: string, name: string, count = 1): void {
 /** 插件下发的用户参数卡（宿主每 tick 注入 ctx.playerCard → state.playerCard） */
 const sysCard = computed<Record<string, any>>(() => ((state.value as any)?.playerCard || {}) as Record<string, any>);
 const sysGold = computed(() => Math.round(Number(sysCard.value?.money ?? 0)));
+
+// ★ 系统面板-路段页 / 载具页（末世车队）
+const sysSegmentInfo = computed(() => (isSegmentLevel(currentLevelName.value) ? segmentImageInfo(currentLevelName.value) : null));
+const sysSegmentMeta = computed(() => {
+  const lv = currentLevelName.value;
+  const ref = parseSegmentLevel(lv);
+  if (!ref) return null;
+  return getSegMeta(state.value, ref.seg, ref.variant);
+});
+const sysForkOptions = computed(() => (Array.isArray((state.value as any)?.fork) ? (state.value as any).fork : []));
+const sysFleet = computed(() => (state.value as any)?.__convoyDb?.fleet || (state.value as any)?.fleet || []);
+const sysActiveVehicleId = computed(() => (state.value as any)?.__convoyDb?.convoy?.leadVehicleId || "");
+function onSysSegRegen(): void {
+  const lv = currentLevelName.value;
+  if (!isSegmentLevel(lv)) return;
+  if (regenerateSegmentBackground(lv)) showToast("已发起路段背景重绘，请稍候…");
+  else showToast("路段尚未拼装，无法重绘");
+}
 
 function guessKindLocal(name: string): string {
   const n = String(name || "");
@@ -3611,6 +3645,9 @@ const decorationsByChunk = new Map<string, Decoration[]>();
  *  关卡切换的唯一入口是场景内 portal（LEVEL_TRANSITION）；宿主 theme 不参与切图。 */
 const currentLevelName = ref(DEFAULT_START_LEVEL);
 const levelSwitching = ref(false);
+// ★ 车队路段：开局生成遮罩 / 岔路选择弹层
+const segLoading = ref(false);
+const forkPick = ref<{ seg: number; options: string[] } | null>(null);
 /** 切图过渡期标记（true = 本帧正在切图，丢弃所有旧图怪） */
 const switchingLevel = ref(false);
 /** 开局视觉包接管重载（同关卡内容替换）：与 switchingLevel 共用加载遮罩 */
@@ -4038,6 +4075,19 @@ async function switchLevel(levelName: string): Promise<boolean> {
     const redirect = convoyRedirectLevel(levelName, state.value);
     if (redirect) levelName = redirect;
     if (isSegmentLevel(levelName)) {
+      // ★ 分叉选择：当前段是 fork 且目标没带变体后缀 → 弹岔路选择，不直接切图
+      const ref = parseSegmentLevel(levelName);
+      const cands = nextSegmentCandidates(levelName, () => state.value);
+      if (ref && ref.variant === 0 && cands.length > 1 && !forkPick.value) {
+        forkPick.value = { seg: ref.seg, options: cands };
+        return false;
+      }
+      // ★ 就绪闸门：meta+图没就绪不许进（"路段生成中，请稍后再通过"）
+      if (!isSegmentReady(levelName, () => state.value, true)) {
+        void prepareConvoySegment(levelName, () => state.value).then(() => requestSegmentBackground(levelName));
+        showToast("路段生成中，请稍后再通过");
+        return false;
+      }
       const seg = await prepareConvoySegment(levelName, () => state.value);
       if (!seg) {
         showToast("⚠ 路段数据未就绪，请稍后重试");
@@ -4204,8 +4254,12 @@ async function switchLevel(levelName: string): Promise<boolean> {
     // ★ 事件系统：切图后加载新图事件 + 触发 enter_map + 注入 eventZones
     const evMapFile = levelNameToFileSafe(levelName);
     if (evMapFile) void afterMapSwitchForEvents(evMapFile);
-    // ★ 车队路段：进入即请求该段背景生图（无图前渲染层画程序化天空）
-    if (isSegmentLevel(levelName)) requestSegmentBackground(levelName);
+    // ★ 车队路段：进入即请求该段背景生图（无图前渲染层画程序化天空），并后台预生成下一段
+    if (isSegmentLevel(levelName)) {
+      forkPick.value = null;
+      requestSegmentBackground(levelName);
+      pregenNextSegment(levelName, () => state.value);
+    }
     return true;
   } catch (e) {
     console.error("[field-survival] 切图异常：", levelName, e);
@@ -6512,42 +6566,74 @@ function groundTileAtFast(gx: number, gz: number): number {
  *   - 有生图：整幅铺满（cover），地图图块叠在上面（地图上方 4 行留空 → 露出天空）；
  *   - 无生图：按路段天气/时段画程序化天空 + 远景剪影，地图下缘以下填暗色地面。
  */
-function drawSegmentBackdrop(ctx: CanvasRenderingContext2D, W: number, H: number, mapBottomPy: number): void {
+/**
+ * ★ 车队路段：上半屏背景图（地平线以上）。
+ *   - 有生图：图的上半幅 cover 铺进 (0,0,W,SPLIT_Y)，横向 0.15 倍视差；
+ *   - 无生图：按天气/时段画程序化天空 + 废墟剪影；
+ *   - 地平线处画 8px 渐隐过渡带，消硬接缝。
+ *   （下半屏的地面由 render() 的烘焙图块路径负责，见 design.背景图与地图结合.md）
+ */
+function drawSegmentSky(ctx: CanvasRenderingContext2D, W: number, H: number, SPLIT_Y: number, camX: number, sxPx: number): void {
   const lv = currentLevelName.value;
   const bg = getSegmentBackground(lv);
+  ctx.imageSmoothingEnabled = true;
   if (bg) {
-    const sc = Math.max(W / bg.naturalWidth, H / bg.naturalHeight);
-    const bw = bg.naturalWidth * sc, bh = bg.naturalHeight * sc;
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(bg, (W - bw) / 2, (H - bh) / 2, bw, bh);
-    ctx.imageSmoothingEnabled = false;
-    return;
+    // 只取图的顶部 42%（约定地平线在 50%，取幅留 8% 余量防模型画歪）cover 铺满上半屏；左右留 20% 余量给视差
+    const padX = W * 0.2;
+    const halfH = bg.naturalHeight * 0.42;
+    const sc = Math.max((W + padX * 2) / bg.naturalWidth, SPLIT_Y / halfH);
+    const bw = bg.naturalWidth * sc, bh = halfH * sc;
+    const range = Math.max(1, bw - W);
+    const shift = ((camX * 0.15 * sxPx) % range + range) % range;
+    ctx.drawImage(bg, 0, 0, bg.naturalWidth, halfH, (W - bw) / 2 - shift, 0, bw, bh);
+  } else {
+    // ★ 兜底：本地预置场景天空图（地平线 50% 构图），按路段天气/时段挑；图没好画"天空绘制中"
+    const seg = getBuiltSegment(lv)?.spec;
+    const t = `${seg?.weather || ""}${seg?.time || ""}${seg?.name || ""}${seg?.title || ""}`;
+    const key = /夜/.test(t) ? "night" : /昏|晚|暮/.test(t) ? "dusk" : /沙|废土|暴/.test(t) ? "wasteland" : "day";
+    const fb = FALLBACK_SKIES[key];
+    if (fb && fb.complete && fb.naturalWidth > 0) {
+      const padX = W * 0.2;
+      const halfH = fb.naturalHeight / 2;
+      const sc = Math.max((W + padX * 2) / fb.naturalWidth, SPLIT_Y / halfH);
+      const bw = fb.naturalWidth * sc, bh = halfH * sc;
+      const range = Math.max(1, bw - W);
+      const shift = ((camX * 0.15 * sxPx) % range + range) % range;
+      ctx.drawImage(fb, 0, 0, fb.naturalWidth, halfH, (W - bw) / 2 - shift, 0, bw, bh);
+    } else {
+      const sky = key === "night" ? ["#2a1f3d", "#6b3a3a"] : key === "dusk" ? ["#e07a3f", "#f2c48d"] : key === "wasteland" ? ["#8a95a0", "#c9cfd3"] : ["#7fb3d5", "#d8ecf7"];
+      const g = ctx.createLinearGradient(0, 0, 0, SPLIT_Y);
+      g.addColorStop(0, sky[0]);
+      g.addColorStop(1, sky[1]);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, SPLIT_Y);
+    }
+    ctx.fillStyle = key === "night" ? "rgba(20,14,30,.55)" : "rgba(60,70,80,.35)";
+    ctx.beginPath();
+    ctx.moveTo(0, SPLIT_Y);
+    for (let x = 0; x <= W; x += 48) {
+      const h = 18 + ((x * 7919) % 61) + ((x * 104729) % 37);
+      ctx.lineTo(x, SPLIT_Y - h);
+      ctx.lineTo(x + 24, SPLIT_Y - h);
+    }
+    ctx.closePath();
+    ctx.fill();
+    // 等待提示：AI 天空图生成中
+    if (isSegmentLevel(lv) && !getSegmentBackground(lv)) {
+      ctx.fillStyle = "rgba(255,255,255,0.55)";
+      ctx.font = "12px sans-serif";
+      ctx.textAlign = "right";
+      ctx.fillText("天空绘制中…", W - 12, 18);
+      ctx.textAlign = "left";
+    }
   }
-  const seg = getBuiltSegment(lv)?.spec;
-  const t = `${seg?.weather || ""}${seg?.time || ""}`;
-  const sky = /夜|昏/.test(t) ? ["#2a1f3d", "#6b3a3a"] : /雾|阴/.test(t) ? ["#8a95a0", "#c9cfd3"] : /沙/.test(t) ? ["#c9a86a", "#e8d3a3"] : ["#7fb3d5", "#d8ecf7"];
-  const g = ctx.createLinearGradient(0, 0, 0, H * 0.6);
-  g.addColorStop(0, sky[0]);
-  g.addColorStop(1, sky[1]);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-  // 远景剪影（废墟轮廓）
-  ctx.fillStyle = /夜|昏/.test(t) ? "rgba(20,14,30,.55)" : "rgba(60,70,80,.35)";
-  const horizon = Math.max(40, mapBottomPy - 16 * 20);
-  ctx.beginPath();
-  ctx.moveTo(0, horizon);
-  for (let x = 0; x <= W; x += 48) {
-    const h = 18 + ((x * 7919) % 61) + ((x * 104729) % 37);
-    ctx.lineTo(x, horizon - h);
-    ctx.lineTo(x + 24, horizon - h);
-  }
-  ctx.lineTo(W, horizon);
-  ctx.closePath();
-  ctx.fill();
-  if (mapBottomPy < H) {
-    ctx.fillStyle = "#1b2a14";
-    ctx.fillRect(0, Math.max(0, mapBottomPy), W, H - mapBottomPy);
-  }
+  ctx.imageSmoothingEnabled = false;
+  // 地平线过渡带：上 8px 渐隐到地面色调
+  const tg = ctx.createLinearGradient(0, SPLIT_Y - 8, 0, SPLIT_Y);
+  tg.addColorStop(0, "rgba(20,26,12,0)");
+  tg.addColorStop(1, "rgba(20,26,12,0.45)");
+  ctx.fillStyle = tg;
+  ctx.fillRect(0, SPLIT_Y - 8, W, 8);
 }
 
 function render() {
@@ -6585,7 +6671,11 @@ function render() {
   //   保证 1 格 = 1 米 = 整数像素时精灵与图块 1:1 贴图（默认 zoom=20 → 32px，
   //   与 Rotten-Soup tileSize=32 一致）；若取 min 会得到 20px，
   //   画布两侧多出 9m 无实体区域且图块被 0.625 非整数缩小，产生新接缝。
-  const sx = Math.max(4, Math.round(Math.max(ppm_x, ppm_y)));
+  // ★ 车队路段（横板卷轴）：固定 22px/米（横向 ±17m 窗口）——
+  //   可走带 8m×DEPTH0.5 与下半屏比例匹配，1 格精灵 22px 起步可见
+  const segMode = isSegmentLevel(currentLevelName.value);
+  const SPLIT_Y = segMode ? Math.round(H * 0.5) : 0;   // 地平线：背景图（上）/ 地图（下）分界
+  const sx = segMode ? 22 : Math.max(4, Math.round(Math.max(ppm_x, ppm_y)));
   const sy = sx;
 
   // ★ 动态同步 ready 状态（data URL 图片解码完成时）
@@ -6627,7 +6717,11 @@ function render() {
      sprite 尺寸常量保持「像素」单位（不会再被 sx 缩放成几十米）
      ============================================================ */
   const wx2px = (mx: number) => (mx - pp.x) * sx + W / 2;       // 世界米 X → 屏幕像素 X
-  const wz2py = (mz: number) => (mz - pp.y) * sx * DEPTH + H / 2; // 世界米 Z → 屏幕像素 Y（带 2.5D 压缩）
+  // ★ 路段模式：纵向改为"行比例映射"——地图行 4 对齐地平线 SPLIT_Y、行 20 对齐屏幕底，
+  //   相机 Z 不再参与（地面区永远铺满下半屏，不会露底）；非路段保持原 2.5D 压缩映射
+  const wz2py = segMode
+    ? (mz: number) => SPLIT_Y + ((mz + 10 - 4) / 16) * (H - SPLIT_Y)
+    : (mz: number) => (mz - pp.y) * sx * DEPTH + H / 2;         // 世界米 Z → 屏幕像素 Y（带 2.5D 压缩）
   const m2px = (m: number) => m * sx;                           // 任意米数 → 屏幕像素
 
   /* ============ 地面渲染（两条路径）============
@@ -6638,19 +6732,30 @@ function render() {
     ? bakeTiledMap(tiledRaw as any, currentLevelName.value, SHEET_TILESET.img)
     : null;
 
+  // ★ 车队路段：先画上半屏背景图（地平线以上），下半屏由下方烘焙图块路径接管
+  if (segMode) drawSegmentSky(ctx, W, H, SPLIT_Y, pp?.x ?? 0, sx);
+
   if (baked) {
-    // ★ 车队路段背景：横板卷轴的天际线（生图就绪用图；否则按天气/时段画程序化天空）
-    if (isSegmentLevel(currentLevelName.value)) drawSegmentBackdrop(ctx, W, H, wz2py(-baked.rows / 2));
     // A) 烘焙图贴屏：世界米 → 烘焙像素（地图中心 = 烘焙图中心）
     const bakeScale = sx / baked.meterToBakePx;            // 屏幕px / 烘焙px
     const bakeW = baked.canvas.width * bakeScale;
     const bakeH = baked.canvas.height * bakeScale;
     const mapOriginPx = wx2px(-baked.cols / 2);            // 地图左上角世界坐标 → 屏幕
-    const mapOriginPy = wz2py(-baked.rows / 2);
-    ctx.imageSmoothingEnabled = false;                      // 像素风禁插值
-    ctx.drawImage(baked.canvas, mapOriginPx, mapOriginPy, bakeW, bakeH);
+    if (segMode) {
+      // ★ 路段：地图行 4~20 裁出贴进下半屏（行 4 = 地平线，行 20 = 屏幕底），
+      //   纵向铺满不露底；行 0~3 是空行不画
+      const srcY = (4 / baked.rows) * baked.canvas.height;
+      const srcH = baked.canvas.height - srcY;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(baked.canvas, 0, srcY, baked.canvas.width, srcH, mapOriginPx, SPLIT_Y, bakeW, H - SPLIT_Y);
+    } else {
+      const mapOriginPy = wz2py(-baked.rows / 2);
+      ctx.imageSmoothingEnabled = false;                      // 像素风禁插值
+      ctx.drawImage(baked.canvas, mapOriginPx, mapOriginPy, bakeW, bakeH);
+    }
   } else if (SHEET_TILESET.ready) {
-    // B) 噪声地表平铺（fallback）
+    // B) 噪声地表平铺（fallback）——路段模式只铺下半屏（上半屏是背景图）
+    if (segMode) { ctx.save(); ctx.beginPath(); ctx.rect(0, SPLIT_Y, W, H - SPLIT_Y); ctx.clip(); }
     const cellPx = Math.max(4, Math.round(GROUND_CELL_M * sx));
     const minWX = (pp?.x ?? 0) - W / (2 * sx);
     const minWZ = (pp?.y ?? 0) - H / (2 * sx);
@@ -6672,13 +6777,16 @@ function render() {
       }
     }
   } else {
-    // 兜底渐变（暗泥土色，Rotten-Soup 风格）
+    // 兜底渐变（暗泥土色，Rotten-Soup 风格）——路段模式只铺下半屏
+    if (segMode) { ctx.save(); ctx.beginPath(); ctx.rect(0, SPLIT_Y, W, H - SPLIT_Y); ctx.clip(); }
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, "#3a2418");
     g.addColorStop(1, "#1a1208");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
+    if (segMode) ctx.restore();
   }
+  if (segMode && !baked && SHEET_TILESET.ready) ctx.restore();
 
   // —— 已破坏障碍留痕：地面基底盖住原切片 + 固定碎屑/裂纹（种子=格索引，帧间稳定）——
   if (walkGrid && brokenCells.size > 0) {
@@ -6938,7 +7046,7 @@ function render() {
       const ex = wx2px(drawX);
       const ey = wz2py(drawY);
       if (e.side === "enemy" && !roleIds.has(e.id)) {
-        drawMonster(ctx, e, ex, ey, sx);
+        drawMonster(ctx, e, ex, ey, segMode ? Math.max(sx, 26) : sx);
         // ★ 方案一：攻击范围提示环——怪物脚下画射程圆（红=玩家够得着，灰=太远）
         const me = s.entities.find((p) => p.side === "player");
         if (me) {
@@ -6954,7 +7062,9 @@ function render() {
           ctx.restore();
         }
       } else {
-        drawEntity(ctx, e, getEntityAvatar(e), ex, ey, sx);
+        // ★ 车队路段：镜头窗口大（52m 宽）→ sx≈14，1 格精灵只有 14px，被头像圈完全盖住。
+        //   实体按 ≥26px/米 出图，保证 1 格精灵 ≥26px、清楚可见（阴影/血条随 dw 同步变大）。
+        drawEntity(ctx, e, getEntityAvatar(e), ex, ey, isSegmentLevel(currentLevelName.value) ? Math.max(sx, 26) : sx);
       }
     });
 
@@ -10008,6 +10118,18 @@ watch(() => state.value?.phase, (p) => {
   else selectPhaseHandled = false;
   if (p === "playing") {
     requestAnimationFrame(() => { fitCanvas(); applyCanvasSmoothing(); render(); drawMinimap(); });
+    // ★ 车队模式：开局首图仍是 fs 默认图（onMounted 先于 start 加载）→ 进入 playing 时
+    //   先弹"正在生成路段"遮罩，等路段 #1 meta+图就绪（最长 45s，图失败降级程序化天空）
+    //   再切到路段 #1；随后后台预生成下一段（分叉段生成多个变体）
+    if (!isSegmentLevel(currentLevelName.value)) {
+      void (async () => {
+        segLoading.value = true;
+        const ok = await waitSegmentReady(segmentLevelName(1), () => state.value, 45000);
+        segLoading.value = false;
+        void switchLevel(segmentLevelName(1));
+        if (!ok) showToast("路段生成较慢，已先用兜底画面进入");
+      })();
+    }
     // ★ 玩家出生点安全化（首次进入 playing）：宿主（entry.start）按 Tiled SPAWN_POINT/PLAYER
     //   摆好玩家后，这里按本图碰撞网格把落点吸附到格中心/主连通域（与 onMounted 初始
     //   settleSpawn 同一套规则）。之所以要补这一次：onMounted 的初始 settleSpawn 跑在
@@ -10061,6 +10183,29 @@ watch(() => state.value?.phase, (p) => {
 
 <template>
   <div class="fs">
+    <!-- ★ 车队路段：开局生成遮罩 -->
+    <div v-if="segLoading" class="seg-loading">
+      <div class="seg-loading__box">
+        <div class="seg-loading__spin"></div>
+        <div class="seg-loading__txt">正在生成路段…</div>
+        <div class="seg-loading__sub">正在拼装地形与绘制路段背景</div>
+      </div>
+    </div>
+    <!-- ★ 车队路段：岔路选择 -->
+    <div v-if="forkPick" class="fork-pick">
+      <div class="fork-pick__box">
+        <div class="fork-pick__title">前方岔路，走哪条？</div>
+        <button
+          v-for="(lv, i) in forkPick.options"
+          :key="lv"
+          class="fork-pick__opt"
+          @click="switchLevel(lv)"
+        >
+          {{ (state as any)?.fork?.[i]?.name || `岔路 ${i + 1}` }}
+        </button>
+        <button class="fork-pick__cancel" @click="forkPick = null">先不走</button>
+      </div>
+    </div>
     <!-- ===== 选人阶段 ===== -->
     <section v-if="!state || state.phase === 'select'" class="select">
       <header class="select__head">
@@ -10645,6 +10790,12 @@ watch(() => state.value?.phase, (p) => {
         :sms-avatar-map="sysSmsAvatarMap"
         :sms-player-avatar="sysPlayerAvatar"
         :fullscreen-on="sysFullscreen"
+        :segment-info="sysSegmentInfo"
+        :segment-meta="sysSegmentMeta"
+        :fork-options="sysForkOptions"
+        :segment-level="currentLevelName"
+        :fleet="sysFleet"
+        :active-vehicle-id="sysActiveVehicleId"
         @drag-start="onSysPanelDragStart"
         @sell="onSysSellItem"
         @use-item="onSysUseItem"
@@ -10686,6 +10837,7 @@ watch(() => state.value?.phase, (p) => {
         @sms-remove="onSysSmsRemove"
         @sms-rename="onSysSmsRename"
         @toggle-fullscreen="onSysToggleFullscreen"
+        @seg-regen="onSysSegRegen"
         @close="() => { sysFullscreen = false; showSystemPanel = false; }"
       />
 
@@ -12529,5 +12681,43 @@ body {
   .mp { width: 8vw; height: 4px; }
   .exp { width: 8vw; height: 4px; }
   .hud__left { min-width: 8vw; }
+}
+
+/* ★ 车队路段：生成遮罩 / 岔路选择 */
+.seg-loading {
+  position: fixed; inset: 0; z-index: 3000;
+  background: rgba(8, 10, 8, 0.82);
+  display: flex; align-items: center; justify-content: center;
+}
+.seg-loading__box { text-align: center; color: #d8e4c8; }
+.seg-loading__spin {
+  width: 42px; height: 42px; margin: 0 auto 14px;
+  border: 4px solid rgba(216, 228, 200, 0.25);
+  border-top-color: #9fd06a;
+  border-radius: 50%;
+  animation: segspin 0.9s linear infinite;
+}
+@keyframes segspin { to { transform: rotate(360deg); } }
+.seg-loading__txt { font-size: 18px; font-weight: bold; letter-spacing: 2px; }
+.seg-loading__sub { margin-top: 8px; font-size: 12px; opacity: 0.6; }
+.fork-pick {
+  position: fixed; inset: 0; z-index: 3000;
+  background: rgba(8, 10, 8, 0.7);
+  display: flex; align-items: center; justify-content: center;
+}
+.fork-pick__box {
+  background: #1c2416; border: 2px solid #5a7a3a; border-radius: 10px;
+  padding: 22px 26px; min-width: 260px; text-align: center; color: #d8e4c8;
+}
+.fork-pick__title { font-size: 16px; font-weight: bold; margin-bottom: 16px; }
+.fork-pick__opt {
+  display: block; width: 100%; margin: 8px 0; padding: 10px 16px;
+  background: #2a3a1e; color: #e4f0d0; border: 1px solid #5a7a3a; border-radius: 6px;
+  font-size: 14px; cursor: pointer;
+}
+.fork-pick__opt:hover { background: #38502a; }
+.fork-pick__cancel {
+  margin-top: 12px; background: none; border: none; color: #8a9a78;
+  font-size: 12px; cursor: pointer; text-decoration: underline;
 }
 </style>

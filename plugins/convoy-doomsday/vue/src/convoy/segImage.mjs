@@ -44,9 +44,13 @@ export function syncSegmentImage() {
   }
   if (segImageState.status[key] === "pending" || segImageState.status[key] === "failed") return;
   if (!seg.prompt) return;
+  // ★ 构图约束（design.背景图与地图结合.md）：只取图的上半幅当天空，
+  //   地平线固定在画面 50%，下半幅内容由像素地图渲染 → 提示词要求下半留空
+  const COMPOSE = "。构图要求：地平线位于画面高度50%处，上半部分为天空与远景；下半部分为空旷的纯色地面，不画任何建筑、人物、车辆或地面细节。";
+  const fullPrompt = seg.prompt.endsWith(COMPOSE) ? seg.prompt : seg.prompt + COMPOSE;
   segImageState.status[key] = "pending";
   sendToHost("ai_generate_segment_img", {
-    seg: seg.seg, prompt: seg.prompt, refImages: seg.refImages || [],
+    seg: seg.seg, prompt: fullPrompt, refImages: seg.refImages || [],
   });
 }
 

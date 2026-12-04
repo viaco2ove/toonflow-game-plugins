@@ -1069,13 +1069,25 @@ function handleConvoyMock(action, params, state) {
     }
     case "convoy_drive": {
       const target = Number(params.target ?? 0);
-      cv.visited[String(cv.current)] = { ...cv.visited[String(cv.current)] || {}, lastVisited: cv.current };
-      cv.current = target;
-      for (const seg of [target - 1, target + 1]) {
+      const pregen = params.pregen === true;
+      if (!pregen) {
+        cv.visited[String(cv.current)] = { ...cv.visited[String(cv.current)] || {}, lastVisited: cv.current };
+        cv.current = target;
+      }
+      for (const seg of [target, target - 1, target + 1]) {
         const k = String(seg);
         if (!cv.window[k]) {
-          const nb = cv.window[String(target)] || null;
+          const nb = cv.window[String(target)] || cv.window[String(seg - 1)] || cv.window[String(seg + 1)] || null;
           cv.window[k] = assemble(db, seg, nb);
+        }
+      }
+      const vno = Math.round(Number(params.variant || 0));
+      if (vno > 0) {
+        const k = `${target}#${vno}`;
+        if (!cv.window[k]) {
+          const nb = cv.window[String(target)] || null;
+          const m = assemble(db, target, nb);
+          cv.window[k] = { ...m, seed: Number(m.seed || 0) + vno * 1019, forkVariant: vno };
         }
       }
       const keys = Object.keys(cv.window).map(Number).sort((a, b) => a - b);
@@ -1087,7 +1099,7 @@ function handleConvoyMock(action, params, state) {
         keys.splice(keys.indexOf(drop), 1);
       }
       cv.visited[String(target)] = { ...cv.visited[String(target)] || {}, seg: target, seed: seedOf(db, target) };
-      cv.segment = cv.window[String(target)] || cv.visited[String(target)] || null;
+      if (!pregen) cv.segment = cv.window[String(target)] || cv.visited[String(target)] || null;
       break;
     }
     case "convoy_register_segment": {
@@ -6289,7 +6301,7 @@ async function handle_action(action, params, state, context) {
   normalizeQuickbarLegacy(s);
   switch (action) {
     case "ai_generate_segment_img": {
-      const seg = Math.round(num2(params?.seg, 0));
+      const segKey = String(params?.seg ?? 0);
       const prompt = str(params?.prompt, "");
       const refImages = Array.isArray(params?.refImages) ? params.refImages.map(String) : [];
       if (!prompt) {
@@ -6297,22 +6309,22 @@ async function handle_action(action, params, state, context) {
       }
       const r = await generateSegmentImageAI(context, prompt, refImages);
       if (!r.ok) {
-        s.convoySegImg = { seg, status: "failed", error: r.error, at: Date.now() };
+        s.convoySegImg = { seg: segKey, status: "failed", error: r.error, at: Date.now() };
         return { code: 0, message: "ok", state: s, response: `路段生图失败：${r.error}` };
       }
       try {
         const api = context?.tsApi?.pluginData;
         if (api?.set) {
-          await api.set(`convoy_img:${seg}`, { dataUrl: r.image, prompt, at: Date.now() });
-          s.convoySegImg = { seg, status: "done", ref: `convoy_img:${seg}`, at: Date.now() };
+          await api.set(`convoy_img:${segKey}`, { dataUrl: r.image, prompt, at: Date.now() });
+          s.convoySegImg = { seg: segKey, status: "done", ref: `convoy_img:${segKey}`, at: Date.now() };
         } else {
-          s.convoySegImg = { seg, status: "done", dataUrl: r.image, at: Date.now() };
+          s.convoySegImg = { seg: segKey, status: "done", dataUrl: r.image, at: Date.now() };
         }
       } catch (e) {
-        s.convoySegImg = { seg, status: "failed", error: String(e?.message || e), at: Date.now() };
+        s.convoySegImg = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
         return { code: 0, message: "ok", state: s, response: `路段图片落库失败：${String(e?.message || e)}` };
       }
-      return { code: 0, message: "ok", state: s, response: `路段 #${seg} 背景图已生成` };
+      return { code: 0, message: "ok", state: s, response: `路段 #${segKey} 背景图已生成` };
     }
     case "init":
     case "start_init": {

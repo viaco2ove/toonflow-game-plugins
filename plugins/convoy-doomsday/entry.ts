@@ -7148,7 +7148,8 @@ export async function handle_action(
       // ★ M7 路段背景生图：prompt/refImages 由前端从路段 meta 组好传入。
       //  图片资产外置：pluginData key `convoy_img:<seg>`（不进 state，避免推送膨胀）；
       //  state 只写轻量标记 convoySegImg{seg,status} 供前端感知完成。
-      const seg = Math.round(num(params?.seg, 0));
+      // ★ seg 支持分叉变体后缀（"3" / "3#2" / "3#3"），图库 key 用原样字符串
+      const segKey = String(params?.seg ?? 0);
       const prompt = str(params?.prompt, "");
       const refImages = Array.isArray(params?.refImages) ? params.refImages.map(String) : [];
       if (!prompt) {
@@ -7156,23 +7157,23 @@ export async function handle_action(
       }
       const r = await generateSegmentImageAI(context, prompt, refImages);
       if (!r.ok) {
-        (s as any).convoySegImg = { seg, status: "failed", error: r.error, at: Date.now() };
+        (s as any).convoySegImg = { seg: segKey, status: "failed", error: r.error, at: Date.now() };
         return { code: 0, message: "ok", state: s, response: `路段生图失败：${r.error}` };
       }
       try {
         const api = context?.tsApi?.pluginData;
         if (api?.set) {
-          await api.set(`convoy_img:${seg}`, { dataUrl: r.image, prompt, at: Date.now() });
-          (s as any).convoySegImg = { seg, status: "done", ref: `convoy_img:${seg}`, at: Date.now() };
+          await api.set(`convoy_img:${segKey}`, { dataUrl: r.image, prompt, at: Date.now() });
+          (s as any).convoySegImg = { seg: segKey, status: "done", ref: `convoy_img:${segKey}`, at: Date.now() };
         } else {
           // 无 pluginData 通道（极端降级）：直接把图给出去（体积风险自担）
-          (s as any).convoySegImg = { seg, status: "done", dataUrl: r.image, at: Date.now() };
+          (s as any).convoySegImg = { seg: segKey, status: "done", dataUrl: r.image, at: Date.now() };
         }
       } catch (e: any) {
-        (s as any).convoySegImg = { seg, status: "failed", error: String(e?.message || e), at: Date.now() };
+        (s as any).convoySegImg = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
         return { code: 0, message: "ok", state: s, response: `路段图片落库失败：${String(e?.message || e)}` };
       }
-      return { code: 0, message: "ok", state: s, response: `路段 #${seg} 背景图已生成` };
+      return { code: 0, message: "ok", state: s, response: `路段 #${segKey} 背景图已生成` };
     }
 
     case "init":
