@@ -35,6 +35,7 @@ import {
   PROMPT_FIELD_SURVIVAL_TRADE_GIFT_IN,
   PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT,
   PROMPT_CONVOY_SEG_IMG,
+  PROMPT_CONVOY_TERRAIN,
   getAgentSystemPrompt,
 } from "./src/agents/plugins.prompts";
 /** ★ 2026-11-22：群聊编排器（插件业务：提示词/编排规则/输出校验都在插件仓） */
@@ -680,6 +681,73 @@ const SPRITE_AGENT_TIMEOUT_MS = 150000;
 /** ★ M7 路段背景生图 agent 名：整改后宿主通用通道按 channel:"image" 契约路由，
  *  零插件名硬编码；本名仅日志。人设在本插件的 PROMPT_CONVOY_SEG_IMG 里。 */
 const SEG_IMG_AGENT = "convoy-doomsday-seg-img";
+
+/** ★ 路段地形生成 agent（真 LLM 文本）：路段生成（convoy_drive meta）→ terrain-list.json
+ *  挑参考地形 → 本 agent 结合参考地形+meta 生成 Tiled 图块层 → 前端合并对象层后覆盖注册。
+ *  失败/超时/校验不过时前端保持确定性拼装器（buildSegmentTiled）的结果，玩法零阻断。 */
+const TERRAIN_AGENT = "convoy-doomsday-terrain";
+const TERRAIN_AGENT_TIMEOUT_MS = 120000;
+
+/** 校验 agent 返回的地形图块层：层数/尺寸/数据长度/gid 全部合格才收 */
+function validateTerrainLayers(tiled: any, width: number, height: number): { ok: boolean; layers?: any[]; error?: string } {
+  const layers = Array.isArray(tiled?.layers) ? tiled.layers : null;
+  if (!layers || !layers.length) return { ok: false, error: "无 layers" };
+  const allowed = new Set<number>([0, 7865, 7985, 7866, 9298, 9305, 7858, 7356, 8298]);
+  const out: any[] = [];
+  for (const l of layers) {
+    if (!l || typeof l !== "object") return { ok: false, error: "layer 非对象" };
+    if (Number(l.width) !== width || Number(l.height) !== height) return { ok: false, error: `尺寸不符 (${l.width}x${l.height})` };
+    const data = l.data;
+    if (!Array.isArray(data) || data.length !== width * height) return { ok: false, error: `${l.name} data 长度不符` };
+    for (let i = 0; i < data.length; i++) {
+      const g = Number(data[i] || 0);
+      if (!Number.isInteger(g) || !allowed.has(g)) return { ok: false, error: `非法 gid ${data[i]} @${i}` };
+    }
+    out.push({ name: String(l.name || `layer${out.length}`), width, height, data: data.map(Number) });
+  }
+  return { ok: true, layers: out };
+}
+
+/** 调地形生成 agent。入参：路段 meta 摘要 + 参考地形 JSON + 目标尺寸。 */
+async function generateSegmentTerrainAI(
+  context: PluginGameContext | undefined,
+  meta: Record<string, unknown>,
+  terrainRef: Record<string, unknown>,
+  width: number,
+  height = 20,
+): Promise<{ ok: boolean; layers?: any[]; error?: string; note?: string }> {
+  if (!context?.tsApi?.agent && !(context as any)?.tsApi) {
+    return { ok: false, error: "agent 通道不可用" };
+  }
+  const userPrompt = [
+    `【参考地形 terrainRef】\n${JSON.stringify(terrainRef)}`,
+    `【路段 meta】\n${JSON.stringify(meta)}`,
+    `width=${width}，height=${height}。请直接输出 JSON。`,
+  ].join("\n\n");
+  try {
+    const run = context?.tsApi?.agent?.run;
+    if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
+    const r = await withTimeout(
+      run(TERRAIN_AGENT, { systemPrompt: PROMPT_CONVOY_TERRAIN, userPrompt, channel: "text", timeoutMs: TERRAIN_AGENT_TIMEOUT_MS }),
+      TERRAIN_AGENT_TIMEOUT_MS,
+      `地形生成超时（>${Math.round(TERRAIN_AGENT_TIMEOUT_MS / 1000)}s）`,
+    );
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "地形生成失败") };
+    const out: any = r?.output ?? {};
+    let raw = "";
+    if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+    else if (typeof out === "string") raw = out;
+    raw = raw.replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    if (!raw) return { ok: false, error: str(r?.error, "LLM 返回空") };
+    let tiled: any;
+    try { tiled = JSON.parse(raw); } catch { return { ok: false, error: "返回不是合法 JSON" }; }
+    const v = validateTerrainLayers(tiled, width, height);
+    if (!v.ok) return { ok: false, error: v.error };
+    return { ok: true, layers: v.layers, note: str(out.note, "") || undefined };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
 
 /** ★ M7：调宿主生图 agent 生成路段背景图。
  *  返回 data:URL / http(s) 图片；宿主 agent 通道不可用或失败返回 ok:false（前端回落渐变天空）。 */
@@ -7174,6 +7242,46 @@ export async function handle_action(
         return { code: 0, message: "ok", state: s, response: `路段图片落库失败：${String(e?.message || e)}` };
       }
       return { code: 0, message: "ok", state: s, response: `路段 #${segKey} 背景图已生成` };
+    }
+
+    case "ai_generate_segment_terrain": {
+      // ★ 路段地形 agent：入参 segKey/spec 摘要/terrainRef/width。
+      //  结果落 pluginData `convoy_terrain:<segKey>`（Tiled 图块层，不进 state）；
+      //  state 只写 convoyTerrain{seg,status,ref} 供前端感知后合并覆盖。
+      const segKey = String(params?.seg ?? "");
+      const width = Number(params?.width || 0);
+      const spec = (params?.spec && typeof params.spec === "object") ? params.spec : {};
+      const terrainRef = (params?.terrainRef && typeof params.terrainRef === "object") ? params.terrainRef : null;
+      if (!segKey || !width || !terrainRef) {
+        return { code: 400, message: "params required", state: s, response: "缺少 seg/width/terrainRef" };
+      }
+      (s as any).convoyTerrain = { seg: segKey, status: "pending", at: Date.now() };
+      const meta = {
+        seg: segKey, type: str((spec as any).type, ""), weather: str((spec as any).weather, ""), time: str((spec as any).time, ""),
+        risk: str((spec as any).risk, ""), encounter: str((spec as any).encounter, ""),
+        narration: str((spec as any).narration, "").slice(0, 300),
+        enemies: Array.isArray((spec as any).enemies) ? (spec as any).enemies : [],
+        chests: Array.isArray((spec as any).chests) ? (spec as any).chests : [],
+        seed: Number((spec as any).seed || 0),
+      };
+      const r = await generateSegmentTerrainAI(context, meta, terrainRef, width, 20);
+      if (!r.ok) {
+        (s as any).convoyTerrain = { seg: segKey, status: "failed", error: r.error, at: Date.now() };
+        return { code: 0, message: "ok", state: s, response: `路段地形生成失败（用确定性拼装兜底）：${r.error}` };
+      }
+      try {
+        const api = context?.tsApi?.pluginData;
+        if (api?.set) {
+          await api.set(`convoy_terrain:${segKey}`, { layers: r.layers, width, height: 20, at: Date.now() });
+          (s as any).convoyTerrain = { seg: segKey, status: "done", ref: `convoy_terrain:${segKey}`, at: Date.now() };
+        } else {
+          (s as any).convoyTerrain = { seg: segKey, status: "done", layers: r.layers, at: Date.now() };
+        }
+      } catch (e: any) {
+        (s as any).convoyTerrain = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
+        return { code: 0, message: "ok", state: s, response: `路段地形落库失败：${String(e?.message || e)}` };
+      }
+      return { code: 0, message: "ok", state: s, response: `路段 #${segKey} 地形已由 agent 生成` };
     }
 
     case "init":

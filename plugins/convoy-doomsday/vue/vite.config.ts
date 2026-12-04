@@ -1455,6 +1455,35 @@ function buildEntryCtx() {
             //   名字不含 "sprite"，此前不进上面生图分支 → 落到末尾 throw「桩无插件 agent 通道」
             //   → 段图永远生成不出来（画布一片黑占位渐变）。按 input.channel==="image" 契约
             //   路由（与整改后的通用通道同口径），storyImageModel 配置。
+            // ★ 2026-12-04：路段地形生成 agent（convoy-doomsday-terrain，文本）——
+            //   真模型出 Tiled 图块层 JSON；与 seg-img 同路（/plugin/agentRun），用文本模型。
+            if (n.indexOf("terrain") >= 0) {
+              try {
+                const headers = { "Content-Type": "application/json" };
+                if (typeof window !== "undefined" && window.__AUTH_TOKEN__) {
+                  headers["Authorization"] = "Bearer " + window.__AUTH_TOKEN__;
+                }
+                const r = await fetch("/toon-api/plugin/agentRun", {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify({ agentName: n, input: args || {}, aiConfigKey: (args && args.aiConfigKey) || "storyMiniGameModel" }),
+                });
+                const j = await r.json();
+                if (j && j.code === 200 && j.data && j.data.ok && j.data.output) {
+                  const out = j.data.output;
+                  const text = typeof out === "string" ? out : (typeof out.text === "string" ? out.text : JSON.stringify(out));
+                  log("✓ 地形 agent(真LLM) " + n + " → " + text.slice(0, 60) + "…");
+                  return { ok: true, output: { text } };
+                }
+                const errMsg = (j && j.data && j.data.error) || (j && (j.msg || j.message)) || "后端地形 agent 返回失败";
+                log("✗ 地形 agent 失败：" + errMsg);
+                return { ok: false, error: errMsg };
+              } catch (err) {
+                const errMsg = String((err && err.message) || err);
+                log("✗ 地形 agent 异常：" + errMsg + "（确定性拼装兜底，玩法不受阻断）");
+                return { ok: false, error: errMsg };
+              }
+            }
             if (n.indexOf("seg-img") >= 0 || (args && args.channel === "image")) {
               try {
                 const headers = { "Content-Type": "application/json" };

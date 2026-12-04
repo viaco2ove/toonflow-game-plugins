@@ -540,11 +540,42 @@ export const PROMPT_CONVOY_SEG_IMG = `你是「末日车队路段背景生成 ag
 /** agent 名 → prompt code 映射（设置页展示用） */
 export const CONVOY_AGENT_PROMPT_CODES = {
   convoySegImg: "plugin-convoy-doomsday-seg-img",
+  convoyTerrain: "plugin-convoy-doomsday-terrain",
 } as const;
 
 export function convoyAgentPromptCode(agentName: string): string {
   if (String(agentName || "").trim() === "convoy-doomsday-seg-img") {
     return CONVOY_AGENT_PROMPT_CODES.convoySegImg;
   }
+  if (String(agentName || "").trim() === "convoy-doomsday-terrain") {
+    return CONVOY_AGENT_PROMPT_CODES.convoyTerrain;
+  }
   return "";
 }
+
+/** ★ 路段地形生成 agent（convoy-doomsday-terrain）：真 LLM 文本 agent。
+ *  输入：路段 meta + terrain-list.json 选出的参考地形 JSON。
+ *  输出：严格 JSON——{layers:[{name,width,height,data:[gid...]}]}（只含图块层；
+ *  实体/对象层由前端确定性拼装器保留，agent 不碰）。 */
+export const PROMPT_CONVOY_TERRAIN = `你是「末日车队路段地形生成 agent」（convoy-doomsday-terrain）。
+
+## 输入
+用户消息里会给：
+1. terrainRef：参考地形 JSON（palette=可用图块 gid、walkband=可走带铺装描述、rules=硬性规则）
+2. meta：路段信息（type 场景类型 / weather 天气 / time 时段 / risk 危险度 / encounter 遭遇 / narration 描述 / enemies 敌人 / chests 宝箱 / seed 种子）
+3. width：地图宽度（格），height 固定 20 行
+
+## 输出（唯一职责）
+输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏：
+{"layers":[{"name":"ground","width":<width>,"height":20,"data":[...]},{"name":"decor","width":<width>,"height":20,"data":[...]}]}
+
+- data 是逐行一维数组（行主序），长度必须精确等于 width*20，0 表示空（行 0-3 天空带必须全 0）
+- 每个非 0 值必须来自 terrainRef.palette 里的 gid，禁止编造
+- 遵守 terrainRef.rules 的行带划分；可走带（行 7-14）必须存在连续通路（至少 3 行贯通左右）
+- 地表细节按 terrainRef.walkband 描述 + meta（天气/时段/叙事）着色铺装；risk=danger 时可加杂乱碎块，risk=safe 时平整
+- 层叠加顺序：数组靠后的层画在上面；建议 ground=基底层（草/土/路面），decor=细节层（碎石/田埂/瓦砾/龟裂，稀疏）
+
+## 一定要避免
+- 输出对象层（objectgroup）、实体、文本——那是拼装器的事
+- data 长度错误、gid 越界、可走带被完全堵死
+- 除 JSON 对象以外的任何字符`;
