@@ -1,0 +1,193 @@
+{
+ "version": 1,
+ "map": "lichLair",
+ "events": [
+  {
+   "id": "HT_E01_morning",
+   "comment": "phase_1 开局：闹钟 → 早餐 → 第一个谜题",
+   "trigger": {
+    "type": "enter_map"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_P1_morning"
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "phase_1_done",
+     "op": "missing"
+    }
+   ]
+  },
+  {
+   "id": "HT_E02_mom",
+   "comment": "妈妈：双份早餐（潜意识残留的痕迹）",
+   "trigger": {
+    "type": "interact",
+    "uid": "10"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "妈妈：\"给你双份。对了，你那个同桌今天不来吗？\"",
+     "color": "gold"
+    },
+    {
+     "type": "event_log",
+     "text": "phase 1：妈妈的双份早餐"
+    },
+    {
+     "type": "set_flag",
+     "key": "met_mom",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "HT_E03_desk",
+   "comment": "书桌：没写完的卷子",
+   "trigger": {
+    "type": "interact",
+    "uid": "11"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "卷子最后一道题是林凡借你的笔记——那道题你还记得。",
+     "color": "white"
+    },
+    {
+     "type": "event_log",
+     "text": "发现：卷子上的笔记"
+    },
+    {
+     "type": "set_flag",
+     "key": "saw_note",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "HT_E04_to_school",
+   "comment": "出门 → 延城一中",
+   "trigger": {
+    "type": "interact",
+    "uid": "2"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "你背上书包。下楼的时候，你回头看了一眼自己的床——像是忘了什么。",
+     "color": "white"
+    },
+    {
+     "type": "teleport",
+     "map": "Mulberry Town",
+     "x": 27,
+     "y": 16
+    }
+   ]
+  },
+  {
+   "id": "HT_F01_bedroom_flashback",
+   "comment": "特色F01：超忆闪回·窗台残影 #1/5",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "窗台"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F01_flashback"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_F04_name_03",
+   "comment": "特色F04：名字纸条①（03 号，棒球社的）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "窗台"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "窗台缝隙里塞着一张纸条，折了四折。"
+    },
+    {
+     "type": "toast",
+     "text": "上面写着：「03 号，棒球社的。」字很用力，笔画都划破了纸。"
+    },
+    {
+     "type": "event_log",
+     "text": "名字纸条：03 号，棒球社的"
+    },
+    {
+     "type": "set_flag",
+     "key": "name_1",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "name_1",
+     "op": "missing"
+    }
+   ]
+  },
+  {
+   "id": "HT_F10_notebook",
+   "comment": "特色F10：错题本墙（超忆起源伏笔）",
+   "trigger": {
+    "type": "interact",
+    "uid": "11"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "错题本摞了半张桌。你随手翻最底下那本——字迹是你的，科目栏是空的。"
+    },
+    {
+     "type": "toast",
+     "text": "空科目栏里被人补了三个字：同学录。那不是你的字。",
+     "color": "red"
+    },
+    {
+     "type": "event_log",
+     "text": "卧室：科目栏为空的错题本"
+    },
+    {
+     "type": "set_flag",
+     "key": "notebook_found",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "notebook_found",
+     "op": "missing"
+    }
+   ]
+  },
+  {
+   "id": "HT_F11_alarm",
+   "comment": "特色F11：闹钟快了一分钟（计数）",
+   "trigger": {
+    "type": "enter_map"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F11_alarm"
+    }
+   ],
+   "repeat": true
+  }
+ ]
+}

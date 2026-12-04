@@ -1,0 +1,69 @@
+{
+ "version": 1,
+ "map": "orcCastle",
+ "events": [
+  {
+   "id": "HT_F01_tower_flashback",
+   "comment": "特色F01+F80：超忆闪回·塔影残影 #5/5（五十年前的跑道线）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "塔影停留处"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F01_flashback"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_F81_shadow_dir",
+   "comment": "特色F81：塔影指向（方位轮换彩蛋）",
+   "trigger": {
+    "type": "enter_map"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F81_shadow"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_F04_name_47",
+   "comment": "特色F04：名字纸条⑦（47 号，刻痕的第 47 道）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "塔影停留处"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "跑道线尽头的草窝里压着一张纸条，边缘被磨圆了，像被人在口袋里装了很多年。"
+    },
+    {
+     "type": "toast",
+     "text": "「47 号，刻痕的第 47 道。」"
+    },
+    {
+     "type": "event_log",
+     "text": "名字纸条：47 号，刻痕的第 47 道"
+    },
+    {
+     "type": "set_flag",
+     "key": "name_7",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "name_7",
+     "op": "missing"
+    }
+   ]
+  }
+ ]
+}

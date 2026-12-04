@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>末日车队 · 原型</title>
+<style>
+  :root{
+    --bg:#0d1016; --panel:#171c26; --line:#2a3346; --gold:#c9a24b;
+    --ink:#e8e3d6; --dim:#8b93a5; --red:#b3403a; --green:#5f9e6e; --amber:#d98e3a;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#05070a;color:var(--ink);font-family:"Microsoft YaHei",system-ui,sans-serif;
+    display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px}
+  h1{font-size:16px;font-weight:600;color:var(--gold);letter-spacing:2px}
+  .stage{width:960px;height:540px;background:var(--bg);border:1px solid var(--line);
+    border-radius:10px;overflow:hidden;position:relative;display:flex;flex-direction:column;
+    box-shadow:0 20px 60px rgba(0,0,0,.6)}
+
+  /* ===== 顶部 HUD ===== */
+  .hud{height:52px;display:flex;align-items:center;gap:18px;padding:0 18px;
+    background:linear-gradient(#1b212d,#141821);border-bottom:1px solid var(--line)}
+  .hud .brand{font-weight:700;color:var(--gold);letter-spacing:1px;font-size:14px}
+  .stat{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--dim)}
+  .stat b{color:var(--ink);font-weight:600}
+  .bar{width:90px;height:8px;background:#0a0d12;border-radius:5px;overflow:hidden}
+  .bar i{display:block;height:100%;border-radius:5px}
+  .fuel i{width:64%;background:var(--amber)}
+  .hp i{width:82%;background:var(--green)}
+  .hud .spacer{flex:1}
+  .seg{font-size:12px;color:var(--dim)}
+  .seg b{color:var(--ink)}
+
+  /* ===== 场景卷轴 ===== */
+  .world{flex:1;position:relative;display:flex}
+  .seg-view{flex:1;position:relative;overflow:hidden}
+  .seg-view + .seg-view{border-left:1px dashed #333c50}
+  /* 三段不同天色：废墟夜 / 公路昏 / 加油站晴 */
+  .seg-view.s0{background:linear-gradient(#1a1620 0%,#2b2030 55%,#141016 100%)}
+  .seg-view.s1{background:linear-gradient(#3a2a1c 0%,#5a3d22 55%,#1c1410 100%)}
+  .seg-view.s2{background:linear-gradient(#2c3a34 0%,#4a5a44 55%,#161a14 100%)}
+  .sky{position:absolute;inset:0 0 40% 0}
+  .sun{position:absolute;right:18%;top:18%;width:34px;height:34px;border-radius:50%;
+    background:rgba(230,180,90,.55);filter:blur(2px)}
+  .cloud{position:absolute;height:10px;background:rgba(255,255,255,.06);border-radius:8px}
+  .ground{position:absolute;left:0;right:0;bottom:0;height:34%;
+    background:linear-gradient(#221a14,#120e0a)}
+  .road{position:absolute;left:0;right:0;bottom:14%;height:26%;
+    background:linear-gradient(#2b2b2e,#1a1a1c)}
+  .road::after{content:"";position:absolute;left:0;right:0;top:50%;height:3px;
+    background:repeating-linear-gradient(90deg,#c9a24b 0 26px,transparent 26px 52px);opacity:.5}
+  .ruin{position:absolute;bottom:34%;width:42px;background:#15131a;opacity:.85}
+  .ruin::before{content:"";position:absolute;inset:0;
+    background:repeating-linear-gradient(#0a090c 0 6px,transparent 6px 12px)}
+  .tree{position:absolute;bottom:34%;width:14px;height:44px;background:#1c2418;border-radius:4px}
+
+  /* 车队 */
+  .convoy{position:absolute;left:0;right:0;bottom:16%;display:flex;align-items:flex-end;gap:22px;
+    padding-left:12%}
+  .car{position:relative;width:74px;height:34px}
+  .car .body{position:absolute;bottom:0;width:74px;height:20px;border-radius:6px 6px 3px 3px;
+    background:#3d4a5c;border:1px solid #55637a}
+  .car .cab{position:absolute;bottom:16px;left:14px;width:34px;height:14px;border-radius:4px 4px 0 0;
+    background:#2c3644}
+  .car .wheel{position:absolute;bottom:-3px;width:14px;height:14px;border-radius:50%;background:#0a0a0a;
+    border:3px solid #333}
+  .car .w1{left:10px}.car .w2{right:10px}
+  .car.ally .body{background:#5c4a3d}
+  .car.npc .body{background:#4a5c44}
+  .car .tag{position:absolute;top:-18px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--dim)}
+
+  /* 右侧队友/NPC 面板 */
+  .side{width:190px;background:var(--panel);border-left:1px solid var(--line);
+    padding:14px;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+  .side h3{font-size:12px;color:var(--gold);letter-spacing:1px}
+  .member{display:flex;gap:10px;align-items:center;padding:8px;background:#1f2530;border-radius:8px}
+  .avatar{width:36px;height:36px;border-radius:50%;background:#333c50;flex:none;
+    display:flex;align-items:center;justify-content:center;font-size:16px}
+  .member .info{flex:1;min-width:0}
+  .member .nm{font-size:12px;font-weight:600}
+  .member .sub{font-size:10px;color:var(--dim)}
+  .member .hp{margin-top:3px}
+  .chip{font-size:10px;padding:2px 8px;border-radius:10px;background:#26303f;color:var(--dim)}
+  .chip.hot{background:#3a2522;color:var(--red)}
+
+  /* ===== 底部操作栏 ===== */
+  .actions{height:74px;display:flex;align-items:center;gap:12px;padding:0 18px;
+    background:linear-gradient(#141821,#10131a);border-top:1px solid var(--line)}
+  .btn{padding:11px 18px;border:1px solid var(--line);border-radius:8px;background:#1f2530;
+    color:var(--ink);font-size:13px;cursor:pointer}
+  .btn.primary{background:var(--gold);color:#1a1408;border-color:var(--gold);font-weight:700}
+  .btn.danger{border-color:var(--red);color:var(--red)}
+  .btn .k{display:block;font-size:10px;color:var(--dim)}
+  .btn.primary .k{color:#5a4618}
+  .hint{flex:1;font-size:11px;color:var(--dim);line-height:1.6}
+
+  /* ===== 分叉路弹层 ===== */
+  .modal{position:absolute;inset:0;background:rgba(5,7,10,.72);display:flex;align-items:center;
+    justify-content:center;z-index:10}
+  .card{width:420px;background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    padding:22px;box-shadow:0 20px 50px rgba(0,0,0,.7)}
+  .card h2{font-size:16px;color:var(--gold);margin-bottom:6px}
+  .card p{font-size:12px;color:var(--dim);line-height:1.7;margin-bottom:16px}
+  .fork{display:flex;flex-direction:column;gap:10px}
+  .fork .opt{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;
+    background:#1f2530;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+  .fork .opt:hover{border-color:var(--gold)}
+  .fork .opt .t{font-size:13px}
+  .fork .opt .d{font-size:10px;color:var(--dim);margin-top:2px}
+  .fork .opt .go{font-size:11px;color:var(--gold)}
+  .note{margin-top:14px;font-size:10px;color:#5c6478;line-height:1.6}
+
+  .legend{display:flex;gap:18px;font-size:11px;color:var(--dim)}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px}
+</style>
+</head>
+<body>
+  <h1>末日车队 CONVOY DOOMSDAY · 界面原型 v0.1（静态示意）</h1>
+
+  <div class="stage">
+    <!-- 顶部 HUD -->
+    <div class="hud">
+      <span class="brand">末日车队</span>
+      <span class="stat">⛽ 油量 <div class="bar fuel"><i></i></div><b>64%</b></span>
+      <span class="stat">🚙 耐久 <div class="bar hp"><i></i></div><b>82%</b></span>
+      <span class="stat">💰 <b>128</b> 瓶盖</span>
+      <span class="stat">🕒 第 <b>3</b> 日 · 黄昏</span>
+      <div class="spacer"></div>
+      <span class="seg">路段 <b>#5</b> / 窗口 1·10</span>
+    </div>
+
+    <!-- 场景卷轴：左邻段 - 当前段 - 右邻段 -->
+    <div class="world">
+      <div class="seg-view s0">
+        <div class="sky"><div class="cloud" style="left:20%;top:22%;width:70px"></div></div>
+        <div class="ruin" style="left:12%;height:58px"></div>
+        <div class="ruin" style="left:34%;height:40px"></div>
+        <div class="ground"></div><div class="road"></div>
+      </div>
+      <div class="seg-view s1">
+        <div class="sky"><div class="sun"></div></div>
+        <div class="tree" style="right:14%"></div>
+        <div class="ground"></div><div class="road"></div>
+        <!-- 车队 -->
+        <div class="convoy">
+          <div class="car ally">
+            <span class="tag">队长车</span>
+            <div class="cab"></div><div class="body"></div>
+            <div class="wheel w1"></div><div class="wheel w2"></div>
+          </div>
+          <div class="car ally">
+            <span class="tag">队友车</span>
+            <div class="cab"></div><div class="body"></div>
+            <div class="wheel w1"></div><div class="wheel w2"></div>
+          </div>
+          <div class="car npc">
+            <span class="tag">NPC 搭车客</span>
+            <div class="cab"></div><div class="body"></div>
+            <div class="wheel w1"></div><div class="wheel w2"></div>
+          </div>
+        </div>
+      </div>
+      <div class="seg-view s2">
+        <div class="sky"><div class="cloud" style="left:30%;top:18%;width:60px"></div></div>
+        <div class="ground"></div><div class="road"></div>
+      </div>
+
+      <!-- 右侧面板：队友 / NPC -->
+      <div class="side">
+        <h3>车队成员</h3>
+        <div class="member">
+          <div class="avatar">🧍</div>
+          <div class="info"><div class="nm">阿岚</div><div class="sub">队长 · 驾驶员</div>
+            <div class="bar hp"><i style="width:88%"></i></div></div>
+          <span class="chip">忠诚 高</span>
+        </div>
+        <div class="member">
+          <div class="avatar">🧟</div>
+          <div class="info"><div class="nm">老周</div><div class="sub">队友 · 修理工</div>
+            <div class="bar hp"><i style="width:61%"></i></div></div>
+          <span class="chip hot">伤势</span>
+        </div>
+        <h3>路段遭遇</h3>
+        <div class="member">
+          <div class="avatar">🏪</div>
+          <div class="info"><div class="nm">流动商贩</div><div class="sub">加油站 · 可交易</div></div>
+        </div>
+        <div class="member">
+          <div class="avatar">👥</div>
+          <div class="info"><div class="nm">游荡变异体 ×2</div><div class="sub">距离 40m · 敌意</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部操作 -->
+    <div class="actions">
+      <button class="btn">⬅ 后退<span class="k">-1 段</span></button>
+      <button class="btn primary">▶ 前进<span class="k">+1 段</span></button>
+      <button class="btn">🛠 修理 / 补给</button>
+      <button class="btn">🔍 停车搜刮</button>
+      <button class="btn danger">⚔ 交战</button>
+      <div class="hint">驶入新段时异步生成下一段背景；窗口满 10 淘汰最远段。<br>分叉路、商店、NPC 对话以停车弹层呈现。</div>
+    </div>
+
+    <!-- 分叉路弹层（示意） -->
+    <div class="modal">
+      <div class="card">
+        <h2>分叉路 · 桥梁塌方</h2>
+        <p>前方公路被断裂的桥体堵住。地图上出现两条绕行路线，车队需要选择其一。路段由 seed 动态生成，折返可回到此处。</p>
+        <div class="fork">
+          <div class="opt">
+            <div><div class="t">北行 · 废墟城区</div><div class="d">搜刮物资概率高，可能遭遇路霸伏击</div></div>
+            <span class="go">前往 →</span>
+          </div>
+          <div class="opt">
+            <div><div class="t">南行 · 郊野农田</div><div class="d">路况平缓油耗低，可遇到搭车幸存者</div></div>
+            <span class="go">前往 →</span>
+          </div>
+        </div>
+        <div class="note">原型说明：背景三段为示意配色，实际由 AI 生图填充；车辆/角色精灵复用故事角色立绘与载具图鉴（tbg 设定包）。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span><i style="background:#3d4a5c"></i>我方车队</span>
+    <span><i style="background:#5c4a3d"></i>队友车</span>
+    <span><i style="background:#4a5c44"></i>NPC / 商贩</span>
+    <span><i style="background:#c9a24b"></i>金=主操作 / 标题</span>
+  </div>
+</body>
+</html>

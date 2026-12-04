@@ -1,0 +1,45 @@
+{
+ "version": 1,
+ "map": "lootGoblinLair",
+ "events": [
+  {
+   "id": "HT_F110_hook_tip",
+   "comment": "特色F110：带钩子的情报（信息战）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "百晓生的摊位"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "百晓生卖你三条情报。第三条你用不着，但她执意搭售。"
+    },
+    {
+     "type": "toast",
+     "text": "第三条是：\"今天别走校门。\"你今天本来就走的校门。"
+    },
+    {
+     "type": "toast",
+     "text": "有人很希望你别走校门。或者，有人很希望你以为有人希望你别走校门。",
+     "color": "red"
+    },
+    {
+     "type": "event_log",
+     "text": "旧货市场：带钩子的情报"
+    },
+    {
+     "type": "set_flag",
+     "key": "hook_tip",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "hook_tip",
+     "op": "missing"
+    }
+   ]
+  }
+ ]
+}

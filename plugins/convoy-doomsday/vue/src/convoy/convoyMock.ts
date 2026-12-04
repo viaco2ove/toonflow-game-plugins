@@ -1,0 +1,290 @@
+/**
+ * convoyMock.ts - 末日车队 · standalone/mock 宿主的 convoy_* action 后端镜像
+ *
+ * 与 Python 侧 convoy_window/segment/vehicle/events/combat 保持同构：
+ *   - 窗口：有符号段轴，current±1 就绪，最多 10 段，淘汰只清 imageUrl
+ *   - 段拼装：按种子选模板/天气/时段/风险/敌人宝箱/遭遇类型
+ *   - 载具/商店/NPC/分叉/遭遇战：与 Python action 同名同参
+ * 状态存于 (state as any).__convoyDb，推送前把顶层键镜像进 mockState。
+ */
+
+type Seg = Record<string, any>;
+interface ConvoyDb {
+  convoy: { current: number; seedBase: string; window: Record<string, Seg>; visited: Record<string, Seg> };
+  fleet: Seg[];
+  shop: Seg[];
+  npc: Seg | null;
+  fork: Seg[];
+  money: number;
+  battle: Seg | null;
+  rewards: Seg | null;
+}
+
+const TEMPLATES = [
+  { id: "ruins_city", type: "废墟城市", weather: ["雾", "夜", "阴"], time: ["黄昏", "夜"], narration: "坍塌的楼宇压住断裂的街道。", danger: 0.6, loot: 2 },
+  { id: "highway", type: "高速公路", weather: ["晴", "沙暴"], time: ["午", "昏"], narration: "开裂的柏油路伸向天际。", danger: 0.55, loot: 1 },
+  { id: "gas_station", type: "加油站", weather: ["任意"], time: ["晨", "昏"], narration: "歪斜的加油棚还立在路边。", danger: 0.35, loot: 2 },
+  { id: "bridge_collapse", type: "桥梁塌方", weather: ["雨夜"], time: ["夜", "昏"], narration: "断桥悬在黑水河上。", danger: 0.7, loot: 1 },
+  { id: "farmland", type: "郊野农田", weather: ["昏", "晨"], time: ["晨", "昏"], narration: "荒草没过田埂。", danger: 0.3, loot: 1 },
+];
+const ARCHS = [
+  { id: "enemy_wanderer", name: "游荡变异体", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 } },
+  { id: "enemy_raider", name: "路霸", lv: 2, hp: 55, atk: 9, def: 3, speed: 1.2, bounty: { exp: 16, money: 14 } },
+];
+const SHOP_POOL = [
+  { id: "food", name: "干粮", price: 12, icon: "🍞" },
+  { id: "medkit", name: "急救包", price: 28, icon: "🧰" },
+  { id: "fuel_can", name: "油桶", price: 22, icon: "🛢" },
+  { id: "parts", name: "修理零件", price: 18, icon: "🔧" },
+  { id: "blade", name: "近战武器", price: 40, icon: "🗡" },
+];
+const NPC_ARCH = [
+  { id: "trader", attitude: "trade", desc: "愿意用物资交换瓶盖或零件" },
+  { id: "rescue", attitude: "rescue", desc: "请求搭车，入队后可担任队员" },
+  { id: "refugee", attitude: "neutral", desc: "谨慎观望，可能分享消息" },
+  { id: "raider", attitude: "hostile", desc: "索要买路财，不给就动手" },
+];
+const NPC_NAMES = ["阿岚", "老周", "麦琪", "石头", "妮娜", "大块头", "口哨", "哑叔"];
+const FORKS = [
+  { branch: "north", label: "北行 · 废墟城区", desc: "搜刮物资概率高，可能遭遇路霸伏击" },
+  { branch: "south", label: "南行 · 郊野农田", desc: "路况平缓油耗低，可遇到搭车幸存者" },
+];
+const WEATHER_FUEL: Record<string, number> = { 雾: 1.1, 夜: 1.2, 沙暴: 1.4, 雨夜: 1.3 };
+
+// ---------- 种子工具（与 Python derive_seed 口径一致：大整数种子） ----------
+function seedOf(db: ConvoyDb, seg: number, sessionId = "mock"): number {
+  let h = 5381;
+  const s = `${db.convoy.seedBase}|${sessionId}|${seg}`;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h;
+}
+/** mulberry32：确定性伪随机，与 Python random.Random 语义近似（不要求逐位一致） */
+function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a += 0x6d2b79f5;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---------- 段拼装 ----------
+function assemble(db: ConvoyDb, seg: number, neighbor?: Seg): Seg {
+  const r = rng(seedOf(db, seg));
+  const tpl = TEMPLATES[Math.floor(r() * TEMPLATES.length)];
+  const weather = tpl.weather[Math.floor(r() * tpl.weather.length)];
+  const time = tpl.time[Math.floor(r() * tpl.time.length)];
+  const risk = r() < tpl.danger ? "danger" : "safe";
+  const arch = ARCHS[Math.floor(r() * ARCHS.length)];
+  const enemies: Seg[] = [];
+  if (risk === "danger") {
+    enemies.push({ ...arch, count: 2 + Math.floor(r() * 3), placement: "entry" });
+  } else if (r() < 0.5) {
+    enemies.push({ ...arch, count: 1, placement: "loot-ambush" });
+  }
+  const chests: Seg[] = [];
+  const chestCount = risk === "safe" ? 1 + Math.floor(r() * 2) : r() < 0.5 ? 1 : 0;
+  for (let i = 0; i < chestCount; i++) {
+    chests.push({ tier: tpl.loot, loot: { exp: 10 * tpl.loot, money: 8 * tpl.loot, item: "干粮" } });
+  }
+  const roll = r();
+  const encounter = roll < 0.12 ? "fork" : roll < 0.28 ? "shop" : roll < 0.45 ? "npc" : "normal";
+  return {
+    seg, seed: seedOf(db, seg), templateId: tpl.id, type: tpl.type,
+    weather, time, risk, encounter, narration: tpl.narration,
+    enemies, chests, prompt: `${tpl.type}｜${weather}｜${time}。${tpl.narration}`,
+    refImages: neighbor?.imageUrl ? [neighbor.imageUrl] : [], imageUrl: null,
+  };
+}
+
+// ---------- 战斗（与 convoy_combat.py 同构） ----------
+function damage(r: () => number, atk: number, def: number): { dmg: number; crit: boolean } {
+  const base = Math.max(1, Math.round(atk * (0.85 + r() * 0.3)) - def);
+  const crit = r() < 0.1;
+  return { dmg: Math.max(1, Math.round(base * (crit ? 1.5 : 1))), crit };
+}
+function battleAuto(db: ConvoyDb, battle: Seg): { reports: Seg[]; rewards: Seg } {
+  const r = rng(battle.seed);
+  const reports: Seg[] = [];
+  for (let round = 1; round <= 50; round++) {
+    const log: string[] = [];
+    const actors: Array<[string, Seg]> = [
+      ...battle.enemies.filter((e: Seg) => e.hp > 0).map((e: Seg) => ["enemy", e] as [string, Seg]),
+      ...battle.party.filter((a: Seg) => a.hp > 0).map((a: Seg) => ["ally", a] as [string, Seg]),
+    ];
+    actors.sort((x, y) => (y[1].speed || 1) - (x[1].speed || 1) || (x[0] === "enemy" ? -1 : 1));
+    for (const [side, u] of actors) {
+      if (u.hp <= 0) continue;
+      const targets = (side === "ally" ? battle.enemies : battle.party).filter((t: Seg) => t.hp > 0);
+      if (!targets.length) break;
+      const tgt = targets[0];
+      const hit = damage(r, u.atk, tgt.def);
+      tgt.hp = Math.max(0, tgt.hp - hit.dmg);
+      log.push(`${u.name} → ${tgt.name} -${hit.dmg}${hit.crit ? "（暴击）" : ""}`);
+    }
+    const outcome =
+      battle.enemies.every((e: Seg) => e.hp <= 0) ? "victory"
+        : battle.party.every((a: Seg) => a.hp <= 0) ? "defeat" : "ongoing";
+    reports.push({ round, outcome, log });
+    if (outcome !== "ongoing") break;
+  }
+  const victory = battle.enemies.every((e: Seg) => e.hp <= 0);
+  const rewards: Seg = victory
+    ? {
+        victory: true,
+        exp: battle.enemies.reduce((s: number, e: Seg) => s + (e.bounty?.exp || 10), 0),
+        money: battle.enemies.reduce((s: number, e: Seg) => s + (e.bounty?.money || 8), 0),
+        kills: battle.enemies.length,
+        items: [],
+      }
+    : { victory: false, exp: 0, money: 0, items: [] };
+  return { reports, rewards };
+}
+
+// ---------- 主入口 ----------
+export function handleConvoyMock(action: string, params: Record<string, any>, state: any): void {
+  const db: ConvoyDb = state.__convoyDb || (state.__convoyDb = {
+    convoy: { current: 0, seedBase: "", window: {}, visited: {} },
+    fleet: [
+      { id: "v1", name: "队长车", kind: "皮卡", fuel: 100, durability: 100, cargoCap: 6 },
+      { id: "v2", name: "队友车", kind: "吉普", fuel: 100, durability: 100, cargoCap: 6 },
+    ],
+    shop: [], npc: null, fork: [], money: 128, battle: null, rewards: null,
+  });
+  const cv = db.convoy;
+  const vehicleState = (v: Seg) =>
+    v.durability <= 0 || v.fuel <= 0 ? "broken" : v.durability < 30 ? "damaged" : "running";
+
+  switch (action) {
+    case "convoy_init":
+      cv.seedBase = String(params.seedBase ?? cv.seedBase ?? "");
+      break;
+    case "convoy_drive": {
+      const target = Number(params.target ?? 0);
+      cv.visited[String(cv.current)] = { ...(cv.visited[String(cv.current)] || {}), lastVisited: cv.current };
+      cv.current = target;
+      // 就绪邻段：缺则拼装登记（mock 同步生成，无 inflight）
+      for (const seg of [target - 1, target + 1]) {
+        const k = String(seg);
+        if (!cv.window[k]) {
+          const nb = cv.window[String(target)] || null;
+          cv.window[k] = assemble(db, seg, nb);
+        }
+      }
+      // 淘汰：窗口 > 10 时清离 current 最远端（痕迹保留在 visited）
+      const keys = Object.keys(cv.window).map(Number).sort((a, b) => a - b);
+      while (keys.length > 10) {
+        const drop = (cv.current - keys[0]) >= (keys[keys.length - 1] - cv.current) ? keys[0] : keys[keys.length - 1];
+        const meta = cv.window[String(drop)];
+        cv.visited[String(drop)] = { ...(cv.visited[String(drop)] || {}), ...meta, imageUrl: undefined };
+        delete cv.window[String(drop)];
+        keys.splice(keys.indexOf(drop), 1);
+      }
+      cv.visited[String(target)] = { ...(cv.visited[String(target)] || {}), seg: target, seed: seedOf(db, target) };
+      break;
+    }
+    case "convoy_register_segment": {
+      const k = String(params.seg);
+      cv.window[k] = { ...(cv.window[k] || {}), ...(params.meta || {}) };
+      cv.visited[k] = { ...(cv.visited[k] || {}), ...cv.window[k], imageUrl: undefined };
+      break;
+    }
+    case "convoy_assemble_segment": {
+      const seg = Number(params.seg ?? cv.current + 1);
+      const nb = cv.window[String(seg - 1)] || cv.window[String(seg + 1)] || null;
+      const meta = assemble(db, seg, nb);
+      cv.window[String(seg)] = meta;
+      cv.visited[String(seg)] = { ...cv.visited[String(seg)], ...meta, imageUrl: undefined };
+      break;
+    }
+    case "convoy_fleet": {
+      const v = db.fleet.find((x) => x.id === params.vehicleId) || db.fleet[0];
+      if (params.op === "consume") v.fuel = Math.max(0, +(v.fuel - 6 * (WEATHER_FUEL[params.weather] || 1)).toFixed(1));
+      else if (params.op === "damage") v.durability = Math.max(0, v.durability - Number(params.dmg || 5));
+      else if (params.op === "repair" && Number(params.parts || 1) > 0) v.durability = Math.min(100, v.durability + Number(params.amount || 20));
+      else if (params.op === "refuel" && Number(params.cans || 1) > 0) v.fuel = Math.min(100, v.fuel + Number(params.units || 30));
+      break;
+    }
+    case "convoy_shop":
+      if (params.op === "open") {
+        const r = rng(Number(params.seed || 0));
+        const picks = SHOP_POOL.filter(() => r() < 0.7).slice(0, 4);
+        db.shop = (picks.length >= 3 ? picks : SHOP_POOL.slice(0, 3)).map((g) => ({ ...g, stock: 1 + Math.floor(r() * 3) }));
+      } else {
+        const it = db.shop.find((x) => x.id === params.itemId);
+        if (it && it.stock > 0 && db.money >= it.price) { it.stock--; db.money -= it.price; }
+      }
+      break;
+    case "convoy_npc":
+      if (params.op === "meet") {
+        const r = rng(Number(params.seed || 0));
+        const a = NPC_ARCH[Math.floor(r() * NPC_ARCH.length)];
+        db.npc = { ...a, name: NPC_NAMES[Math.floor(r() * NPC_NAMES.length)] };
+      } else {
+        const att = db.npc?.attitude;
+        if (att === "rescue") {
+          const joined = params.choice === "rescue";
+          if (joined) state.__convoyDb.party = state.__convoyDb.party || [];
+          db.npc = { ...db.npc, outcome: joined ? "rescue" : "neutral", joined };
+          if (joined) db.fleet.push({ id: `v${db.fleet.length + 1}`, name: db.npc.name, kind: "随行", fuel: 80, durability: 80, cargoCap: 4 });
+        } else if (att === "hostile") {
+          db.npc = { ...db.npc, outcome: params.choice === "fight" ? "fight" : "extorted", joined: false };
+        } else {
+          db.npc = { ...db.npc, outcome: params.choice === "trade" ? "trade" : "neutral", joined: false };
+        }
+      }
+      break;
+    case "convoy_fork": {
+      const r = rng(Number(params.seed || 0));
+      db.fork = [...FORKS].sort(() => r() - 0.5);
+      break;
+    }
+    case "convoy_battle":
+      if (params.op === "start") {
+        const segMeta: Seg = params.segMeta || cv.window[String(cv.current)] || {};
+        const enemies: Seg[] = [];
+        let idx = 0;
+        for (const g of segMeta.enemies || []) {
+          for (let i = 0; i < Number(g.count || 1); i++) {
+            enemies.push({ id: `e${++idx}`, name: g.name, lv: g.lv, hp: g.hp, maxHp: g.hp, atk: g.atk, def: g.def, speed: g.speed, bounty: g.bounty, dropTable: g.dropTable });
+          }
+        }
+        db.battle = enemies.length ? {
+          seg: segMeta.seg, seed: Number(segMeta.seed || 0),
+          party: [{ id: "p1", name: "队长", hp: 120, maxHp: 120, atk: 14, def: 5, speed: 1.5 }],
+          enemies,
+        } : null;
+      } else if (params.op === "round" && db.battle) {
+        // 单回合走 battleAuto 的首轮（简化：mock 逐回合推进共用同一路径）
+        const one = battleAuto(db, JSON.parse(JSON.stringify(db.battle)));
+        db.battle = null;
+        db.rewards = one.rewards;
+      } else if (params.op === "auto") {
+        if (db.battle) {
+          const { rewards } = battleAuto(db, db.battle);
+          if (rewards.victory) {
+            db.money += rewards.money;
+            const k = String(db.battle.seg ?? cv.current);
+            cv.visited[k] = { ...(cv.visited[k] || {}), battle: { kills: rewards.kills, exp: rewards.exp, money: rewards.money } };
+          }
+          db.battle = null;
+          db.rewards = rewards;
+        }
+      }
+      break;
+    default:
+      return; // 非 convoy action 不动状态
+  }
+
+  // 镜像顶层键，push() 时前端 store 才能同步
+  state.convoy = JSON.parse(JSON.stringify(cv));
+  state.fleet = JSON.parse(JSON.stringify(db.fleet));
+  state.shop = db.shop;
+  state.npc = db.npc;
+  state.fork = db.fork;
+  state.money = db.money;
+  state.battle = db.battle;
+  state.rewards = db.rewards;
+}

@@ -1,0 +1,255 @@
+{
+ "version": 1,
+ "map": "mulberryForest",
+ "events": [
+  {
+   "id": "HT_E20_court_open",
+   "comment": "phase_4 开局：黄昏的球场",
+   "trigger": {
+    "type": "enter_map"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_P4_court_shadow"
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "has_ball",
+     "value": true
+    },
+    {
+     "type": "flag_check",
+     "key": "phase_4_done",
+     "op": "missing"
+    }
+   ]
+  },
+  {
+   "id": "HT_E21_court_center",
+   "comment": "球场中央：影子不对劲",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "球场中央"
+   },
+   "actions": [
+    {
+     "type": "subtitle",
+     "text": "球网的影子，长得不像这个太阳能投出来的。",
+     "duration": 3000
+    },
+    {
+     "type": "toast",
+     "text": "你手里那颗球开始发烫。",
+     "color": "red"
+    },
+    {
+     "type": "event_log",
+     "text": "phase 4：球场中央的异常影子"
+    },
+    {
+     "type": "set_flag",
+     "key": "court_shadow_seen",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "phase_4_active",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "HT_E22_wei_shu_court",
+   "comment": "球场上的魏叔（另一个视角的证人）",
+   "trigger": {
+    "type": "interact",
+    "uid": "200"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "魏叔：\"废话，那天当然有人在。是我带的课。\"",
+     "color": "white"
+    },
+    {
+     "type": "toast",
+     "text": "魏叔（停顿）：\"……我带的是一个人吧？\"",
+     "color": "gold"
+    },
+    {
+     "type": "event_log",
+     "text": "魏叔的记忆裂开一道缝"
+    },
+    {
+     "type": "set_flag",
+     "key": "wei_shu_recall",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "wei_shu_met",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "HT_E23_equip",
+   "comment": "★ ai.gather=other：器材房（收容物材料）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "器材房",
+    "ai": {
+     "gather": "other"
+    }
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "器材房角落有几支废弃的球拍，拍柄上刻着不属于球拍的刻度。",
+     "color": "white"
+    },
+    {
+     "type": "event_log",
+     "text": "器材房：刻度异常的球拍"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_E24_to_rooftop",
+   "comment": "phase_5 引导：往天台",
+   "trigger": {
+    "type": "interact",
+    "uid": "38"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "张晚意：\"跟我来。有个人在天台等你——她也在等一个答案。\"",
+     "color": "gold"
+    },
+    {
+     "type": "teleport",
+     "map": "Mulberry Graveyard",
+     "x": 26,
+     "y": 27
+    }
+   ]
+  },
+  {
+   "id": "HT_F01_court_flashback",
+   "comment": "特色F01：超忆闪回·网带阴影残影 #3/5",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "网带阴影"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F01_flashback"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_F30_shadow",
+   "comment": "特色F30：影子方向矛盾（HT_F121 前置）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "网带阴影"
+   },
+   "actions": [
+    {
+     "type": "subtitle",
+     "text": "夕阳在西边。你的影子在东。",
+     "duration": 2600
+    },
+    {
+     "type": "toast",
+     "text": "你看了一眼自己，又看了一眼影子。你，和它，只有一个在撒谎。",
+     "color": "red"
+    },
+    {
+     "type": "set_flag",
+     "key": "shadow_check",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "shadow_check",
+     "op": "missing"
+    }
+   ]
+  },
+  {
+   "id": "HT_F31_ball_trail",
+   "comment": "特色F31：球的轨迹残留（收容物伏笔）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "球场中央"
+   },
+   "actions": [
+    {
+     "type": "subtitle",
+     "text": "地上有一道虚线轨迹，从底线延伸到——没有人站的地方。",
+     "duration": 2600
+    },
+    {
+     "type": "toast",
+     "text": "轨迹末端站着\"没有人\"。那个人在接球。",
+     "color": "white"
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "court_shadow_seen",
+     "op": "exists"
+    }
+   ]
+  },
+  {
+   "id": "HT_F04_name_11",
+   "comment": "特色F04：名字纸条③（11 号，总坐第三排）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "看台"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "看台的水泥台阶缝里夹着一张纸条，被雨泡过又干了。"
+    },
+    {
+     "type": "toast",
+     "text": "「11 号，总坐第三排。」第三排在教室里。这里没有第三排。"
+    },
+    {
+     "type": "event_log",
+     "text": "名字纸条：11 号，总坐第三排"
+    },
+    {
+     "type": "set_flag",
+     "key": "name_3",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "name_3",
+     "op": "missing"
+    }
+   ]
+  }
+ ]
+}

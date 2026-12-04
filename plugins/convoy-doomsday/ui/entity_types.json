@@ -1,0 +1,829 @@
+{
+  "meta": {
+    "generator": "src/tools/toonflow-field-survival/build_entity_types.py",
+    "note": "本文件由地图集自己维护：插件只做通用解析，不含任何地图集业务。改怪数值/中文名/贴图/NPC 名请改这里，不要改插件。",
+    "story": "通天传授-收徒系统",
+    "base_source": "map_design/base/entity_types.json（Rotten-Soup 原始数据）"
+  },
+  "enemies": [
+    {
+      "entity_type": "RAT",
+      "name": "rat",
+      "description": "A small, fat rat.",
+      "description_zh": "一只又小又肥的老鼠。",
+      "hp": 3,
+      "maxhp": 3,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 1,
+      "def": 1,
+      "range": 7,
+      "morale": 1,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        2365
+      ],
+      "spawn": [
+        {
+          "theme": "RUINS",
+          "weight": 30,
+          "generatable": true
+        },
+        {
+          "theme": "HELL",
+          "weight": 10,
+          "generatable": false
+        }
+      ],
+      "playable_now": true,
+      "name_zh": "老鼠",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "BAT",
+      "name": "bat",
+      "description": "A creature of the night.",
+      "description_zh": "暗夜中的生物。",
+      "hp": 7,
+      "maxhp": 7,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 2,
+      "def": 1,
+      "range": 7,
+      "morale": 0.4,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        3704,
+        3706
+      ],
+      "spawn": [
+        {
+          "theme": "RUINS",
+          "weight": 20,
+          "generatable": true
+        },
+        {
+          "theme": "HELL",
+          "weight": 10,
+          "generatable": false
+        }
+      ],
+      "playable_now": true,
+      "name_zh": "暗夜生物",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "SNAKE",
+      "name": "snake",
+      "description": "A sneaky, slithering reptile.",
+      "description_zh": "鬼鬼祟祟、贴地滑行的爬虫。",
+      "hp": 7,
+      "maxhp": 7,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 4,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        4360,
+        4361,
+        4362,
+        4363,
+        4364,
+        4365,
+        4366,
+        4367
+      ],
+      "spawn": [
+        {
+          "theme": "RUINS",
+          "weight": 25,
+          "generatable": true
+        }
+      ],
+      "playable_now": true,
+      "name_zh": "爬虫",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "WILD_GOAT",
+      "name": "wild goat",
+      "description": "A really pissed off goat!",
+      "description_zh": "一只被彻底惹毛了的山羊！",
+      "hp": 8,
+      "maxhp": 8,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 2,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [],
+      "spawn": [],
+      "playable_now": false,
+      "name_zh": "山羊",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "GOBLIN",
+      "name": "goblin",
+      "description": "A mean and green goblin.",
+      "description_zh": "卑劣的绿皮地精。",
+      "hp": 10,
+      "maxhp": 10,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 3,
+      "def": 1,
+      "range": 7,
+      "morale": 0.2,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        7440,
+        7441,
+        7442,
+        7443,
+        7444,
+        7445,
+        7446
+      ],
+      "spawn": [
+        {
+          "theme": "RUINS",
+          "weight": 30,
+          "generatable": true
+        },
+        {
+          "theme": "MINE",
+          "weight": 5,
+          "generatable": true
+        },
+        {
+          "theme": "HELL",
+          "weight": 7,
+          "generatable": false
+        }
+      ],
+      "playable_now": true,
+      "name_zh": "哥布林",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "ZOMBIE",
+      "name": "zombie",
+      "description": "A deadful, limping humanoid made of rotten flesh.",
+      "description_zh": "由腐肉拼凑而成、跛足蹒跚的人形亡者。",
+      "hp": 13,
+      "maxhp": 13,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 3,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        2314,
+        2317
+      ],
+      "spawn": [
+        {
+          "theme": "CATACOMBS",
+          "weight": 30,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "人形亡者",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "IMP",
+      "name": "imp",
+      "description": "A small, mischevous demon.",
+      "description_zh": "个头不大、专爱捣乱的小恶魔。",
+      "hp": 15,
+      "maxhp": 15,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 5,
+      "def": 1,
+      "range": 7,
+      "morale": 1,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        5412,
+        5413
+      ],
+      "spawn": [
+        {
+          "theme": "ICE",
+          "weight": 10,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "小恶魔",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "SKELETON",
+      "name": "skeleton",
+      "description": "An undead collection of bones!",
+      "description_zh": "一副被唤醒的白骨！",
+      "hp": 18,
+      "maxhp": 18,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 5,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        2552,
+        2553,
+        2554,
+        2555
+      ],
+      "spawn": [
+        {
+          "theme": "CATACOMBS",
+          "weight": 30,
+          "generatable": true
+        },
+        {
+          "theme": "ICE",
+          "weight": 20,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "骷髅兵",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "KOBOLD",
+      "name": "kobold",
+      "description": "A sneaky and shrewd reptile.",
+      "description_zh": "既狡猾又精明的爬虫类。",
+      "hp": 20,
+      "maxhp": 20,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 7,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        5532,
+        5533,
+        5534,
+        5535,
+        5536,
+        5537,
+        5538,
+        5539
+      ],
+      "spawn": [
+        {
+          "theme": "MINE",
+          "weight": 2,
+          "generatable": true
+        },
+        {
+          "theme": "HELL",
+          "weight": 1,
+          "generatable": false
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "狗头人",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "ICE_ELEMENTAL",
+      "name": "ice elemental",
+      "description": "A living icicle.",
+      "description_zh": "一根活着的冰锥。",
+      "hp": 25,
+      "maxhp": 25,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 15,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        2460,
+        2461
+      ],
+      "spawn": [
+        {
+          "theme": "ICE",
+          "weight": 3,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "冰元素",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "ORC",
+      "name": "orc",
+      "description": "A large, green-skinned brute.",
+      "description_zh": "体型庞大、绿皮獠牙的蛮兽。",
+      "hp": 30,
+      "maxhp": 30,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 7,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        5292,
+        5293,
+        5294,
+        5295,
+        5296,
+        5297,
+        5299
+      ],
+      "spawn": [
+        {
+          "theme": "RUINS",
+          "weight": 7,
+          "generatable": true
+        },
+        {
+          "theme": "MINE",
+          "weight": 5,
+          "generatable": true
+        },
+        {
+          "theme": "HELL",
+          "weight": 2,
+          "generatable": false
+        }
+      ],
+      "playable_now": true,
+      "name_zh": "半兽人",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "BONEMAN",
+      "name": "boneman",
+      "description": "A mysterious creature with a skull for a head.",
+      "description_zh": "头颅是一颗骷髅的神秘生物。",
+      "hp": 35,
+      "maxhp": 35,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 6,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        3392,
+        3393
+      ],
+      "spawn": [
+        {
+          "theme": "MINE",
+          "weight_key": "BONE_MAN",
+          "weight": 10,
+          "generatable": true,
+          "id_mismatch": "xlsx 为 BONEMAN，刷怪表写 BONE_MAN"
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "白骨人",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "DEMON",
+      "name": "demon",
+      "description": "A being born out of demonic energy from another plane.",
+      "description_zh": "由异位面魔能孕育而生的存在。",
+      "hp": 35,
+      "maxhp": 35,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 6,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        2409,
+        2410,
+        2411,
+        2412,
+        2413,
+        2414,
+        2415
+      ],
+      "spawn": [],
+      "playable_now": false,
+      "name_zh": "恶魔",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "GHOST",
+      "name": "ghost",
+      "description": "A dead soul trapped in this corporeal realm.",
+      "description_zh": "被困于物质位面的亡魂。",
+      "hp": 35,
+      "maxhp": 35,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 3,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        2792,
+        2793,
+        2794
+      ],
+      "spawn": [
+        {
+          "theme": "CATACOMBS",
+          "weight": 10,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "幽灵",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "MUMMY",
+      "name": "mummy",
+      "description": "A member of the undead, wrapped in linen.",
+      "description_zh": "身缠亚麻布的不死族成员。",
+      "hp": 40,
+      "maxhp": 40,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 5,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        2432,
+        2433,
+        2434,
+        2435,
+        2436,
+        2437,
+        2438,
+        2439
+      ],
+      "spawn": [
+        {
+          "theme": "CATACOMBS",
+          "weight": 30,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "木乃伊",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "SIREN",
+      "name": "siren",
+      "description": "A beautiful woman…serpent with wings.",
+      "description_zh": "长着美女上半身、蛇身带翼的妖物。",
+      "hp": 40,
+      "maxhp": 40,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 8,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        2289,
+        2295
+      ],
+      "spawn": [
+        {
+          "theme": "ICE",
+          "weight": 1,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "塞壬",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "TROLL",
+      "name": "troll",
+      "description": "A large, strong and stupid creature.",
+      "description_zh": "巨大、强壮又愚蠢的生物。",
+      "hp": 45,
+      "maxhp": 45,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 12,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        9481,
+        9480
+      ],
+      "spawn": [
+        {
+          "theme": "ICE",
+          "weight": 3,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "巨魔",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "BANSHEE",
+      "name": "banshee",
+      "description": "A cursed, screaming female spirit.",
+      "description_zh": "受诅咒、尖啸不止的女妖魂。",
+      "hp": 50,
+      "maxhp": 50,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 8,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        3154
+      ],
+      "spawn": [
+        {
+          "theme": "CATACOMBS",
+          "weight": 5,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "报丧女偶",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "GOLEM",
+      "name": "golem",
+      "description": "A being weaved together by magical elements.",
+      "description_zh": "以魔法元素编织而成的造物。",
+      "hp": 50,
+      "maxhp": 50,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 15,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        2457
+      ],
+      "spawn": [
+        {
+          "theme": "MINE",
+          "weight": 1,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "石魔",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "CYCLOPS",
+      "name": "cyclops",
+      "description": "A towering giant humanoid with one eye.",
+      "description_zh": "高耸的独眼人形巨人。",
+      "hp": 55,
+      "maxhp": 55,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 14,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        7081
+      ],
+      "spawn": [
+        {
+          "theme": "ICE",
+          "weight": 1,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "独眼巨人",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "MINOTAUR",
+      "name": "minotaur",
+      "description": "An enraged beast with the head of a bull and body of a man.",
+      "description_zh": "牛首人身、暴怒成性的凶兽。",
+      "hp": 60,
+      "maxhp": 60,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 16,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        7080
+      ],
+      "spawn": [
+        {
+          "theme": "MINE",
+          "weight": 1,
+          "generatable": true
+        },
+        {
+          "theme": "ICE",
+          "weight": 1,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "牛头人",
+      "camp": "hostile"
+    },
+    {
+      "entity_type": "VAMPIRE",
+      "name": "vampire",
+      "description": "A powerful magister of the undead.",
+      "description_zh": "不死族中强大的术法掌控者。",
+      "hp": 70,
+      "maxhp": 70,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 22,
+      "def": 1,
+      "range": 7,
+      "morale": 0,
+      "wanders": true,
+      "ai": "StatelessAI",
+      "textures": [
+        2672
+      ],
+      "spawn": [
+        {
+          "theme": "CATACOMBS",
+          "weight": 1,
+          "generatable": true
+        }
+      ],
+      "playable_now": false,
+      "name_zh": "血族",
+      "camp": "hostile"
+    }
+  ],
+  "special_enemies": [
+    {
+      "entity_type": "LICH",
+      "name": "Lich",
+      "description": "Once a powerful necromancer, now transformed into a lich.",
+      "description_zh": "曾是一名强大的死灵法师，如今已蜕变为巫妖。",
+      "hp": 40,
+      "maxhp": 40,
+      "mana": 25,
+      "maxmana": 25,
+      "str": 5,
+      "def": 2,
+      "kind": "boss",
+      "class": "entities/actors/enemies/boss/Lich.js",
+      "hostile": true,
+      "spells": [
+        "Regeneration",
+        "Pain",
+        "VampiricDraining",
+        "AnimateDead"
+      ],
+      "placed_in": [
+        "mulberryGraveyard.json"
+      ]
+    },
+    {
+      "entity_type": "LOOT_GOBLIN",
+      "name": "Loot Goblin",
+      "description": "A goblin with an unfulfillable desire for treasure & loot.",
+      "description_zh": "一只对财宝与战利品有着永不满足欲望的地精。",
+      "hp": 20,
+      "maxhp": 20,
+      "mana": 5,
+      "maxmana": 5,
+      "str": 4,
+      "def": 2,
+      "kind": "goal_based",
+      "class": "entities/actors/enemies/GoalBasedEnemy.js",
+      "weight_in_RUINS": 5,
+      "behavior": "逃跑型，掉落 GOLD",
+      "placed_in": [
+        "lootGoblinLair.json"
+      ]
+    }
+  ],
+  "non_hostile_entity_types": [
+    "NPC",
+    "LEVEL_TRANSITION",
+    "CHEST",
+    "DOOR",
+    "LOCKED_DOOR",
+    "LADDER",
+    "ZOMBIE_CORPSE",
+    "SKELETON_CORPSE"
+  ],
+  "corpse_entity_types": [
+    "ZOMBIE_CORPSE",
+    "SKELETON_CORPSE"
+  ],
+  "item_types": [
+    "GOLD",
+    "BEER",
+    "HEALTH_POTION",
+    "STRENGTH_POTION",
+    "MANA_POTION",
+    "SWORD",
+    "BATTLEAXE",
+    "HELMET",
+    "CHEST_ARMOR",
+    "LEG_ARMOR",
+    "BOOTS",
+    "BOW",
+    "STEEL_ARROW",
+    "KEY",
+    "NECROMANCY_SPELLBOOK",
+    "MAP_REVEALING_SCROLL"
+  ],
+  "npc_dialogs": {
+    "NANI_AND_BILI_RESCUE": "外门弟子·阿竹",
+    "BOARD": "任务板",
+    "CHEN_NANXUAN": "陈南璇",
+    "SU_MO": "苏沫",
+    "MO_LAO": "墨老",
+    "XIAO_ZHONG": "萧肿",
+    "XUANCHEN": "玄尘长老",
+    "WAIMEN_ZHOU": "外门弟子·周宁",
+    "WAIMEN_SU": "外门弟子·苏婉",
+    "ZAYI_AFU": "杂役·阿福",
+    "ZANGJING": "藏经阁管事",
+    "YANWU": "演武大师兄",
+    "XIAOBAI": "小白",
+    "DWARF_BILI": "矮人比利",
+    "BARTENDER": "酒馆老板",
+    "MAYOR_LEONARD": "镇长 Leonard",
+    "LEONARD": "镇长 Leonard",
+    "BARKEEP": "酒馆老板"
+  }
+}

@@ -1,0 +1,35 @@
+{
+ "version": 1,
+ "map": "forestDungeon4",
+ "events": [
+  {
+   "id": "HT_F03_whisper_f4",
+   "comment": "特色F03：黑塔低语·二级（回廊四层）",
+   "trigger": {
+    "type": "enter_map"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F03_whisper"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_F121_shadow_doubt",
+   "comment": "特色F121：影子异常区复核（自我怀疑）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "影子异常区"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F121_shadow_doubt"
+    }
+   ],
+   "repeat": true
+  }
+ ]
+}

@@ -1,0 +1,141 @@
+{
+  "id": "com.toonflow.convoy-doomsday",
+  "name": "末日车队",
+  "version": "0.2.0",
+  "author": "Toonflow Team",
+  "toonflow-game-app-ver": "1.0.37",
+  "description": "末世公路生存：带队沿双向无限公路行进，动态生成路段背景，搜刮物资、招募幸存者、抵御伏击。",
+  "main": "entry.ts",
+  "entry": "entry.js",
+  "contributes": {
+    "minigame": {
+      "type": "convoy_doomsday",
+      "title": "末日车队",
+      "width": 960,
+      "height": 540,
+      "entry": "ui/game.html"
+    },
+    "sidebar": [
+      {
+        "id": "convoy-doomsday-cmd",
+        "label": "末日车队",
+        "command": "#末日车队"
+      }
+    ],
+    "mcpTools": [
+      {
+        "name": "query_state",
+        "title": "查询末日车队状态",
+        "kind": "read",
+        "action": "ai_query_state",
+        "description": "读取末日车队实时状态（权威 state，无滞后）：当前段号/段类型/天气时段/风险、本段敌人（id/名字/血量/攻击）、车队油量耐久、瓶盖、宝箱列表、遭遇类型。kill_mob 前先用它选目标（记下 enemy id）。session 必填（game.sessionId）。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "successPattern": "^seg="
+      },
+      {
+        "name": "kill_mob",
+        "title": "攻击野怪（权威结算）",
+        "kind": "action",
+        "action": "ai_kill",
+        "description": "对指定野怪发起一次攻击（走 convoy_combat 权威结算：伤害/暴击/击倒/奖励一致）。先用 query_state 拿 enemy id，再传 targetId；敌人全部击倒即战斗胜利并结算奖励。",
+        "required": ["targetId"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "targetId": { "type": "string", "description": "野怪 id（来自 query_state 的敌人列表，如 e1）" }
+          },
+          "required": ["targetId"],
+          "additionalProperties": false
+        },
+        "successPattern": "^普攻 → .+ -\\d+$"
+      },
+      {
+        "name": "clear_effect",
+        "title": "清除打击特效",
+        "kind": "action",
+        "action": "ai_clear_vfx",
+        "description": "清除车队画面的打击特效（车队模式为轻特效实现，通常 0 个；effectId 与 all 二选一，都不传视为全部）。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "effectId": { "type": "string", "description": "要清除的特效 id（vfx_*）" },
+            "all": { "type": "boolean", "description": "true=清除全部特效" }
+          },
+          "additionalProperties": false
+        },
+        "successPattern": "^已清除"
+      },
+      {
+        "name": "spawn_entity",
+        "title": "刷出野怪",
+        "kind": "action",
+        "action": "ai_spawn",
+        "description": "在当前路段刷出野怪（与正常路段拼装同一图鉴与奖励口径）。archetypeId 缺省用图鉴第一个；count 1~6。可用类型可用 query_state 查看或留空。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "archetypeId": { "type": "string", "description": "敌人图鉴 id（如 enemy_wanderer）；缺省用图鉴第一个" },
+            "count": { "type": "integer", "minimum": 1, "maximum": 6, "description": "数量（1~6，缺省 1）" }
+          },
+          "additionalProperties": false
+        },
+        "successPattern": "^已刷出"
+      },
+      {
+        "name": "convoy_drive",
+        "title": "车队移动",
+        "kind": "action",
+        "action": "convoy_drive",
+        "description": "让车队移动到相邻段（前进 +1 / 后退 -1，分叉路可用任意段号）。触发窗口管理与缺段自动拼装。",
+        "required": ["target"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "target": { "type": "integer", "description": "目标段号（当前段 ±1 为常规行进）" }
+          },
+          "required": ["target"],
+          "additionalProperties": false
+        },
+        "successPattern": "^\"current\""
+      },
+      {
+        "name": "convoy_interact",
+        "title": "车队互动",
+        "kind": "action",
+        "action": "convoy_interact",
+        "description": "与当前段事件互动：op=shop_open/buy（开货架/购买）、npc_meet/npc_interact（遭遇路人/抉择）、fork（拉取分叉选项）、fleet（载具状态与修理加油）。choice 取值 trade/rescue/refuse/fight。",
+        "required": ["op"],
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "op": { "type": "string", "enum": ["shop_open", "buy", "npc_meet", "npc_interact", "fork", "fleet"], "description": "互动类型" },
+            "itemId": { "type": "string", "description": "op=buy 时的商品 id" },
+            "choice": { "type": "string", "description": "op=npc_interact 时的抉择：trade/rescue/refuse/fight" },
+            "seed": { "type": "integer", "description": "事件种子（缺省用当前段 seed）" },
+            "fleetOp": { "type": "string", "description": "op=fleet 时的载具操作：status/consume/damage/repair/refuel" }
+          },
+          "required": ["op"],
+          "additionalProperties": false
+        },
+        "successPattern": "^\\{"
+      },
+      {
+        "name": "convoy_scavenge",
+        "title": "停车搜刮",
+        "kind": "action",
+        "action": "convoy_scavenge",
+        "description": "在当前路段搜刮宝箱：获得物资/经验/瓶盖并写入 visited 账本；安全段搜刮可能惊出伏击野怪（loot-ambush），惊出后需 kill_mob 处理。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "successPattern": "^搜刮完成"
+      }
+    ]
+  }
+}

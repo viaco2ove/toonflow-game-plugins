@@ -1,0 +1,83 @@
+{
+ "version": 1,
+ "map": "taintedForest",
+ "events": [
+  {
+   "id": "HT_F03_whisper_t",
+   "comment": "特色F03：黑塔低语·一级（污染带·远）",
+   "trigger": {
+    "type": "enter_map"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F03_whisper"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_F71_taint",
+   "comment": "特色F71：你确定是第一次来吗（记忆可信度）",
+   "trigger": {
+    "type": "enter_map"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F71_taint"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_F70_plates",
+   "comment": "特色F70：数不清的门牌（找不同解谜）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "失焦街区"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F70_plates"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_F04_name_23",
+   "comment": "特色F04：名字纸条⑥（23 号，门牌写在手心里）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "失焦街区"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "街区长椅底下粘着一张纸条，用的是口香糖。"
+    },
+    {
+     "type": "toast",
+     "text": "「23 号，门牌写在手心里。」"
+    },
+    {
+     "type": "event_log",
+     "text": "名字纸条：23 号，门牌写在手心里"
+    },
+    {
+     "type": "set_flag",
+     "key": "name_6",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "name_6",
+     "op": "missing"
+    }
+   ]
+  }
+ ]
+}

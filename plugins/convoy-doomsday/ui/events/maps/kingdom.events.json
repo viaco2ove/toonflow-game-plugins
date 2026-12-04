@@ -1,0 +1,117 @@
+{
+ "version": 1,
+ "map": "kingdom",
+ "events": [
+  {
+   "id": "HT_F90_ball_000",
+   "comment": "特色F90：编号 000 的球（体系外收容物）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "界域市集"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "收容物登记窗口排着队。你把球放上台面。工作人员扫了一眼——动作停了半秒。"
+    },
+    {
+     "type": "toast",
+     "text": "\"编号栏里没有这一栏。\"他在编号表背面手写了个 000，笔画和印刷体一样工整。",
+     "color": "red"
+    },
+    {
+     "type": "event_log",
+     "text": "界域：编号 000"
+    },
+    {
+     "type": "set_flag",
+     "key": "ball_000",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "ball_000",
+     "op": "missing"
+    }
+   ]
+  },
+  {
+   "id": "HT_F91_farmer_card",
+   "comment": "特色F91：农民卡歧视链（翻盘伏笔）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "界域市集"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "你把身份卡放在台面上。摊主笑了：\"农民？今年还有人抽这个？\""
+    },
+    {
+     "type": "toast",
+     "text": "隔壁摊的火系超凡者连头都没抬。"
+    },
+    {
+     "type": "event_log",
+     "text": "界域：农民卡被鄙视（\"人人平等\"伏笔）"
+    },
+    {
+     "type": "set_flag",
+     "key": "farmer_mocked",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "farmer_mocked",
+     "op": "missing"
+    }
+   ]
+  },
+  {
+   "id": "HT_S1_stall_equip",
+   "comment": "界域市集·装备兑换摊（forge 通道：149 种）",
+   "trigger": {
+    "type": "proximity",
+    "uid": "1",
+    "radius": 2.8
+   },
+   "proximity": {
+    "label": "兑换",
+    "icon": "🪓",
+    "hint": "用界域券换一身能活下去的东西"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_S1_stall_equip"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_S2_stall_supply",
+   "comment": "界域市集·收容物补给摊（alchemy 通道：163 种）",
+   "trigger": {
+    "type": "proximity",
+    "uid": "2",
+    "radius": 2.8
+   },
+   "proximity": {
+    "label": "补给",
+    "icon": "🧪",
+    "hint": "界域特调：急救、清醒、以及压住低语的东西"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_S2_stall_supply"
+    }
+   ],
+   "repeat": true
+  }
+ ]
+}

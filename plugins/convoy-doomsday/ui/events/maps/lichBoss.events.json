@@ -1,0 +1,75 @@
+{
+ "version": 1,
+ "map": "lichBoss",
+ "events": [
+  {
+   "id": "HT_F100_note_w",
+   "comment": "特色F100：笔记里唯一的\"我\"（拟态破绽）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "讲台"
+   },
+   "actions": [
+    {
+     "type": "subtitle",
+     "text": "黑板上整版课堂笔记，通篇是「我们」。",
+     "duration": 2600
+    },
+    {
+     "type": "toast",
+     "text": "我们收容。我们编号。我们——等等。倒数第二行，用的是「我」。"
+    },
+    {
+     "type": "toast",
+     "text": "只有\"一个人\"才会用「我」。教室里坐着的那位，是几个人？",
+     "color": "red"
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "note_w_seen",
+     "op": "missing"
+    }
+   ]
+  },
+  {
+   "id": "HT_F101_vials",
+   "comment": "特色F101：记忆试管架（林凡已用，AI 可取证）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "试管架",
+    "ai": {
+     "gather": "other"
+    }
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "试管架上 47 支试管，标签全是名字，字迹工整得不像手写。"
+    },
+    {
+     "type": "toast",
+     "text": "第 23 支试管的标签是：林凡（已用）。",
+     "color": "red"
+    },
+    {
+     "type": "event_log",
+     "text": "伪人总部：林凡（已用）"
+    },
+    {
+     "type": "set_flag",
+     "key": "vial_linfan",
+     "value": true
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "vial_linfan",
+     "op": "missing"
+    }
+   ]
+  }
+ ]
+}

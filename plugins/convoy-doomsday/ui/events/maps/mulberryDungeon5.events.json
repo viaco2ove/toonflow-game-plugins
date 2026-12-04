@@ -1,0 +1,104 @@
+{
+ "version": 1,
+ "map": "mulberryDungeon5",
+ "events": [
+  {
+   "id": "HT_E60_mirror",
+   "comment": "phase_8 开局：塔心的镜子",
+   "trigger": {
+    "type": "enter_map"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_P8_enter_surreal"
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "phase_7_done",
+     "value": true
+    },
+    {
+     "type": "flag_check",
+     "key": "phase_8_done",
+     "op": "missing"
+    }
+   ]
+  },
+  {
+   "id": "HT_E61_heart",
+   "comment": "塔心：镜子在学你",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "塔心"
+   },
+   "actions": [
+    {
+     "type": "subtitle",
+     "text": "镜子里的动作比你慢半拍。它在学你——而且学得很快。",
+     "duration": 3600
+    },
+    {
+     "type": "toast",
+     "text": "张晚意：\"别盯着看太久。它会以为你是它的模板。\"",
+     "color": "gold"
+    },
+    {
+     "type": "event_log",
+     "text": "phase 8：塔心的镜子"
+    }
+   ],
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "phase_8_active",
+     "value": true
+    }
+   ]
+  },
+  {
+   "id": "HT_F03_whisper_d5",
+   "comment": "特色F03：黑塔低语·三级（黑塔五层）",
+   "trigger": {
+    "type": "enter_map"
+   },
+   "actions": [
+    {
+     "type": "run_script",
+     "script": "HT_F03_whisper"
+    }
+   ],
+   "repeat": true
+  },
+  {
+   "id": "HT_F05_mirror_card",
+   "comment": "特色F05：镜子里的农民卡（塔心·镜子戏后）",
+   "trigger": {
+    "type": "area_enter",
+    "zone": "塔心"
+   },
+   "actions": [
+    {
+     "type": "toast",
+     "text": "镜子里的人出示了一张卡。也是农民。",
+     "color": "red"
+    }
+   ],
+   "repeat": true,
+   "conditions": [
+    {
+     "type": "flag_check",
+     "key": "phase_8_done",
+     "value": true
+    },
+    {
+     "type": "flag_check",
+     "key": "mirror_card_seen",
+     "op": "missing"
+    }
+   ]
+  }
+ ]
+}
