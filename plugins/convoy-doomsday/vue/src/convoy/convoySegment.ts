@@ -12,7 +12,7 @@
 import { sendTick } from "../bridge";
 import { registerStoryMapFile } from "../storyMap";
 import { buildSegmentTiled, isSegmentLevel, parseSegmentLevel, segmentLevelName, type BuiltSegment, type SegmentSpec } from "./segmentMap";
-export { isSegmentLevel, segmentLevelName, segmentIndexOf, parseSegmentLevel } from "./segmentMap";
+export { isSegmentLevel, segmentLevelName, segmentIndexOf, parseSegmentLevel, nextSegmentLevel } from "./segmentMap";
 import { segmentIndexOf } from "./segmentMap";
 import { segImageState } from "./segImage.mjs";
 import { loadConvoyPack, packToBackendParams } from "./tbgPack";

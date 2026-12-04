@@ -4,7 +4,6 @@ import BagPanel from "./panels/BagPanel.vue";
 import RingPanel from "./panels/RingPanel.vue";
 import ShopPanel from "./panels/ShopPanel.vue";
 import SkillPanel from "./panels/SkillPanel.vue";
-import MapPanel from "./panels/MapPanel.vue";
 import RolePanel from "./panels/RolePanel.vue";
 import EventPanel from "./panels/EventPanel.vue";
 import QuestLogPanel from "./panels/QuestLogPanel.vue";
@@ -20,7 +19,7 @@ import { sfx } from "./audio/gameSounds";
 import type { AISettings } from "./ai/aiConfig";
 import { DEFAULT_AI_SETTINGS } from "./ai/aiConfig";
 
-type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "map" | "role" | "event" | "quest" | "segment" | "vehicle" | "ai" | "config";
+type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "role" | "event" | "quest" | "segment" | "vehicle" | "ai" | "config";
 
 const props = defineProps<{
   player: any;
@@ -37,7 +36,6 @@ const props = defineProps<{
   currentMap: string;
   playerX: number;
   playerY: number;
-  mapNodes: any[];
   navPath: string[];
   notice: string;
   /** 事件系统：当前地图事件定义 + flag 状态 + 区域定义 + repeat fire 次数 */
@@ -83,12 +81,13 @@ const emit = defineEmits<{ (e: string, ...args: any[]): void }>();
 
 const tabs: { id: TabId; label: string; icon: string }[] = [
   // ★ 通信放第一位 —— 未读消息是高频入口，应该最容易被看到
+  // ★ 车队模式无 fs 传统地图：原「地图」页签（21 张 fs 遗留关卡传送）已删除，
+  //   出行信息由「路段」页签承担（路段进度 + 背景图状态 + 岔路选项）。
   { id: "sms", label: "通信", icon: "💬" },
   { id: "bag", label: "背包", icon: "🎒" },
   { id: "ring", label: "纳戒", icon: "💍" },
   { id: "shop", label: "商城", icon: "🏪" },
   { id: "skill", label: "技能", icon: "✨" },
-  { id: "map", label: "地图", icon: "🗺" },
   { id: "role", label: "角色", icon: "👥" },
   { id: "event", label: "事件", icon: "⚡" },
   { id: "quest", label: "任务", icon: "📜" },
@@ -221,16 +220,6 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @edit-skill="(p: any) => emit('edit-skill', p)"
         @sell-skill="(s: any, idx: number) => emit('sell-skill', s, idx)"
         @move-skill="(i: number, dir: number) => emit('move-skill', i, dir)"
-      />
-      <MapPanel
-        v-else-if="activeTab === 'map'"
-        :nodes="mapNodes"
-        :current-map="currentMap"
-        :player-x="playerX"
-        :player-y="playerY"
-        :cards="npcs"
-        :player="player"
-        @travel="(name: string) => emit('travel', name)"
       />
       <RolePanel
         v-else-if="activeTab === 'role'"

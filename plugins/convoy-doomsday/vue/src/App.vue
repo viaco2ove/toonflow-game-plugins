@@ -17,11 +17,11 @@ declare global {
  *   - 默认 zoom = 20，相机看到 ±15 米（30×30 米窗口）
  *   - zoom ∈ [10, 30]：zoom 越大 → 视野越小（放大看脚下）
  */
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from "vue";
+import { ref, reactive, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from "vue";
 import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased } from "./bridge";
 // ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景 / 预生成与就绪闸门
 import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment,
-  isSegmentReady, waitSegmentReady, pregenNextSegment, nextSegmentCandidates, parseSegmentLevel, segmentLevelName,
+  isSegmentReady, waitSegmentReady, pregenNextSegment, nextSegmentCandidates, parseSegmentLevel, segmentLevelName, nextSegmentLevel,
   segmentImageInfo, segmentBackgroundUrl, regenerateSegmentBackground, getSegMeta } from "./convoy/convoySegment";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
@@ -708,6 +708,18 @@ const sysGold = computed(() => Math.round(Number(sysCard.value?.money ?? 0)));
 // ★ 系统面板-路段页 / 载具页（末世车队）
 const sysSegmentInfo = computed(() => (isSegmentLevel(currentLevelName.value) ? segmentImageInfo(currentLevelName.value) : null));
 const sysSegmentBgPreview = computed(() => (isSegmentLevel(currentLevelName.value) ? segmentBackgroundUrl(currentLevelName.value) : null));
+// ★ minimap 路段进度条：本段总长 / 已走比例 / 剩余米数（X 从出生端 -半宽 → 出口端 +半宽）
+const segTotalM = computed(() => {
+  const built = isSegmentLevel(currentLevelName.value) ? getBuiltSegment(currentLevelName.value) : null;
+  return built ? built.width : Math.round(mapCfg.value?.size[0] ?? 137);
+});
+const segProgressPct = computed(() => {
+  const half = segTotalM.value / 2;
+  const x = me.value?.x ?? 0;
+  return Math.round(Math.max(0, Math.min(100, ((x + half) / segTotalM.value) * 100)));
+});
+const segRemainM = computed(() => Math.max(0, Math.round(segTotalM.value / 2 - (me.value?.x ?? 0))));
+const segIdxNow = computed(() => parseSegmentLevel(currentLevelName.value)?.seg ?? 1);
 const sysSegmentMeta = computed(() => {
   const lv = currentLevelName.value;
   const ref = parseSegmentLevel(lv);
@@ -3132,8 +3144,11 @@ function onCanvasClick(e: MouseEvent) {
     tx = (px / kInv - Wl / 2) / 22 + ppx0;
     ty = ((py / kInv - SPLIT) / (Hl - SPLIT)) * 16 - 6;
     // 夹取到路段地图可走范围（x: 地图宽一半；z: 行 4~20 对应 -6~10）
+    // ★ 宽度优先取路段拼装结果的实际宽（110~150m），mapCfg 未跟上时不至于放到 ±1500
+    const builtSeg = getBuiltSegment(currentLevelName.value);
     const cfg = mapCfg.value;
-    const limX = (cfg ? cfg.size[0] : 137) / 2;
+    const segW = builtSeg ? builtSeg.width : (cfg ? cfg.size[0] : 137);
+    const limX = segW / 2 - 1;
     tx = Math.max(-limX, Math.min(limX, tx));
     ty = Math.max(-6, Math.min(10, ty));
   } else {
@@ -3744,6 +3759,10 @@ let pendingDeadMobIds: Set<string> = new Set();
  * 保证「区域名」在各处的口径一致（否则怪物的 zoneName 记账会对不上）。
  */
 function resolvedZones(): Array<any> {
+  // ★ 路段模式：程序生成路段没有 zone 概念，state.map / mapCfg 残留的 fs 旧图
+  //   zone（安全区/危险区）一律不生效——否则 minimap 上画出张冠李戴的彩色
+  //   区域圈（2026-12-05 用户实测指出），刷怪点也会被残留安全区推到怪位置。
+  if (isSegmentLevel(currentLevelName.value)) return [];
   const raw = ((state.value?.map?.zones?.length ? state.value.map.zones : mapCfg.value?.zones) || []) as Array<any>;
   if (!raw.length) return raw;
   // 城镇显示名：优先当前地图的中文显示名，其次当前关卡名，都没有就不改（保持原名）
@@ -3766,7 +3785,11 @@ function activeSafeZones(): Array<any> {
  */
 function publishSafeZones(cfg: { zones?: any[] } | null | undefined): void {
   try {
-    const zones = ((cfg?.zones || []) as Array<any>).filter((z) => z?.kind === "safe");
+    // ★ 路段模式：程序生成路段无安全区概念，残留的 fs 图 zone（如「城镇」）
+    //   一律不发——否则 mockHost 会拿旧图安全区做刷怪推离/追击判定（2026-12-05）。
+    const zones = isSegmentLevel(currentLevelName.value)
+      ? []
+      : (((cfg?.zones || []) as Array<any>).filter((z) => z?.kind === "safe"));
     (window as any).__mapSafeZones = zones;
   } catch { /* ignore */ }
 }
@@ -5070,6 +5093,14 @@ function localTick(): void {
     // 限制玩家在世界范围内（±1490，与 entry.ts 一致）
     me.x = Math.max(-worldLimitM(), Math.min(worldLimitM(), me.x));
     me.y = Math.max(-worldLimitM(), Math.min(worldLimitM(), me.y));
+    // ★ 路段模式：硬夹在路段地图内——左端贴出生墙、右端留 1.5m 给出口触发
+    //   （出口判据是 x ≥ 半宽-2，见下方 portal 检查），纵向夹可走带 z∈[-6,10]。
+    //   修复：此前只有点击路径夹了 limX，摇杆/WASD 能一路走出地图（实测 X=258m）。
+    if (isSegmentLevel(currentLevelName.value)) {
+      const segHalf = (mapCfg.value ? mapCfg.value.size[0] : 137) / 2;
+      me.x = Math.max(-segHalf + 1, Math.min(segHalf - 1.5, me.x));
+      me.y = Math.max(-6, Math.min(10, me.y));
+    }
 
     // —— 旧版装饰物推挤（★ 仅在无 Tiled 网格时生效）——
     //   Tiled 真实关卡里 decorations 只含 NPC / portal（无 tree/fence），这段本来就不触发；
@@ -5179,7 +5210,23 @@ function localTick(): void {
     void tickAllAIs(s, s.tick || 0);
     const portals = (mapCfg.value?.decorations || []).filter((d: any) => (d as any).kind === "portal");
     const distTo = (p: any) => Math.hypot(p.x - (meNow?.x ?? 0), p.y - (meNow?.y ?? 0));
-    if (portalLatchPending) {
+    if (isSegmentLevel(currentLevelName.value)) {
+      // ★ 路段横向卷轴：走到路段右端（x ≥ 地图半宽 - 2m）任意 z 都算到达出口。
+      //   原 portal 圆形触发（半径 1.2m）在横版里太苛刻——玩家 z 不对齐就永远触发不了，
+      //   又能一路走出地图（实测 X=258m 还在走，"没有尽头"）。
+      //   latch 解除条件同步改为「回到路段中后段」，防落点仍在右端时反复切图。
+      const segHalf = (mapCfg.value ? mapCfg.value.size[0] : 137) / 2;
+      const segExitX = segHalf - 2;
+      if (portalLatchPending) {
+        if (!meNow || meNow.x < segHalf - 6) portalLatchPending = false;
+      } else if (meNow && meNow.x >= segExitX) {
+        // 出口目标沿用 portal 的 name（岔路选项由 switchLevel 内部守卫处理）
+        const exit = portals.slice().sort((a: any, b: any) => b.x - a.x)[0];
+        const target = levelKeyOf(String(exit?.name || "")) || nextSegmentLevel(currentLevelName.value);
+        portalLatchPending = true;
+        void switchLevel(target).then((ok) => { if (!ok) portalLatchPending = false; });
+      }
+    } else if (portalLatchPending) {
       // 重新武装条件：已离开所有触发圈
       if (!portals.some((p: any) => distTo(p) < PORTAL_TRIGGER_M)) portalLatchPending = false;
     } else {
@@ -7728,7 +7775,12 @@ function drawMinimapTiled(
   });
 
   // 区域着色 + 图内区域名 + 当前区域徽标（左上角）
-  const zoneList = resolvedZones() as Array<{ name: string; x: number; y: number; r: number; kind?: string; rx?: number; ry?: number }>;
+  // ★ 路段模式：不画 fs 遗留 zone（safe=绿圈 / danger=红圈 + 区域名）——
+  //   路段是程序生成的，没有 zone 数据；state.map 残留的 fs 旧图 zone 套在
+  //   路段 AI 缩略图上就是张冠李戴的彩色大圈（2026-12-05 用户实测指出）。
+  //   「当前位置」语义由 minimap 下方进度条 + 左上角「路段N」徽标承担。
+  const segLvNow = isSegmentLevel(currentLevelName.value);
+  const zoneList = (segLvNow ? [] : resolvedZones()) as Array<{ name: string; x: number; y: number; r: number; kind?: string; rx?: number; ry?: number }>;
   g.save();
   g.font = "bold 8px 'Microsoft YaHei', sans-serif";
   g.textAlign = "center";
@@ -7757,22 +7809,35 @@ function drawMinimapTiled(
     g.fillText(label, lx, ly + 2.5);
   });
 
-  const curZone = zoneList.find((z) => {
-    if (z.rx !== undefined && z.ry !== undefined) {
-      return Math.abs(z.x - px) <= z.rx && Math.abs(z.y - py) <= z.ry;
-    }
-    return Math.hypot(z.x - px, z.y - py) <= z.r;
-  });
-  const curName = curZone ? curZone.name : "荒野";
-  const isSafeCur = !!curZone && curZone.kind === "safe";
-  const badge = isSafeCur ? `${curName}（安全区）` : curName;
-  g.font = "bold 10px 'Microsoft YaHei', sans-serif";
-  g.textAlign = "left";
-  const bw2 = g.measureText(badge).width;
-  g.fillStyle = isSafeCur ? "rgba(24,60,34,0.82)" : "rgba(20,18,14,0.72)";
-  g.fillRect(2, 2, bw2 + 8, 14);
-  g.fillStyle = isSafeCur ? "#9df08a" : "#f0e2b4";
-  g.fillText(badge, 6, 12.5);
+  if (segLvNow) {
+    // 路段模式徽标：路段号（配合下方进度条，替代 fs「当前区域」语义）
+    const segRef = parseSegmentLevel(currentLevelName.value);
+    const badge = `路段${segRef?.seg ?? ""}`;
+    g.font = "bold 10px 'Microsoft YaHei', sans-serif";
+    g.textAlign = "left";
+    const bw2 = g.measureText(badge).width;
+    g.fillStyle = "rgba(20,18,14,0.72)";
+    g.fillRect(2, 2, bw2 + 8, 14);
+    g.fillStyle = "#f0e2b4";
+    g.fillText(badge, 6, 12.5);
+  } else {
+    const curZone = zoneList.find((z) => {
+      if (z.rx !== undefined && z.ry !== undefined) {
+        return Math.abs(z.x - px) <= z.rx && Math.abs(z.y - py) <= z.ry;
+      }
+      return Math.hypot(z.x - px, z.y - py) <= z.r;
+    });
+    const curName = curZone ? curZone.name : "荒野";
+    const isSafeCur = !!curZone && curZone.kind === "safe";
+    const badge = isSafeCur ? `${curName}（安全区）` : curName;
+    g.font = "bold 10px 'Microsoft YaHei', sans-serif";
+    g.textAlign = "left";
+    const bw2 = g.measureText(badge).width;
+    g.fillStyle = isSafeCur ? "rgba(24,60,34,0.82)" : "rgba(20,18,14,0.72)";
+    g.fillRect(2, 2, bw2 + 8, 14);
+    g.fillStyle = isSafeCur ? "#9df08a" : "#f0e2b4";
+    g.fillText(badge, 6, 12.5);
+  }
   g.restore();
 
   // 玩家箭头（按 facing 向量；无向量退化为圆点）
@@ -7984,6 +8049,10 @@ function drawMinimapRadar(g: CanvasRenderingContext2D, s: GameState) {
 
 /* ---------------- 主循环 ---------------- */
 let raf = 0;
+// ★ 挂机兜底哨兵（onMounted 挂载）：页面 hidden 后浏览器停调 rAF，主循环全停 →
+//   路段推进/切段/战斗冻结。哨兵 1Hz 检查，hidden 且 playing 时手动跑 10 个
+//   localTick（与前台 10Hz 等速），不渲染、不上报宿主 tick；前台时 loop 正常接管。
+let hiddenTickTimer: number | null = null;
 let lastTickAt = 0;
 let lastSendAt = 0;
 let lastMinimapAt = 0;
@@ -8937,7 +9006,9 @@ function loop(ts: number) {
   // ★ 409 连击防护：宿主通知游戏已结束（如聊天框 #退出 指针被清），
   //   停止上报 tick（否则每帧 409 刷屏 + UI 冻结）。收到新宿主状态会自动解除。
   if (tickHalted.value) return;
-  // ★ fix①（性能）：页面切到后台（锁屏 / 切走）时既不应渲染也不应上报 tick
+  // ★ fix①（性能）：页面切到后台（锁屏 / 切走）时既不应渲染也不应上报 tick。
+  //   ★ 挂机兜底见 onMounted 的 __hiddenTickSentry：独立 1Hz 哨兵补偿 10 tick/秒
+  //   （不放这里——hidden 时 rAF 根本不会被调度，loop 内启动的 timer 永远跑不到）。
   if (typeof document !== "undefined" && document.hidden) return;
   // ★ 打击感顿帧：顿帧计数器 >0 时跳过本次渲染（等效"冻结"画面）
   if (hitStopFrames > 0) {
@@ -9414,6 +9485,23 @@ onMounted(async () => {
   unlockGestureCleanup = bindUnlockGesture();
   // ★ 调试句柄：standalone/dev-host 下可从控制台切图（window.__switchLevel("Mulberry Forest")）
   (window as any).__switchLevel = switchLevel;
+  // ★ 挂机兜底哨兵：hidden 时 rAF 停摆 → 1Hz 补偿 10 个 localTick（等速推进/切段）
+  hiddenTickTimer = window.setInterval(() => {
+    const stH = state.value;
+    if (!stH || stH.phase !== "playing" || tickHalted.value) return;
+    if (typeof document !== "undefined" && document.hidden) {
+      for (let i = 0; i < 10; i++) localTick();
+    }
+  }, 1000);
+  onUnmounted(() => { if (hiddenTickTimer != null) { window.clearInterval(hiddenTickTimer); hiddenTickTimer = null; } });
+  // ★ TEMP-TEST（2026-12-04 路段切段/夹取验证用，验完删）：瞬移玩家到指定 x 米
+  (window as any).__segTestJump = (m: number) => {
+    const st = state.value;
+    const meE = st?.entities.find((e) => e.side === "player");
+    if (!meE) return "no player";
+    meE.x = m;
+    return `jumped x=${m}`;
+  };
   // ★ 事件系统初始化（map_design 事件引擎）：注入游戏钩子
   initEventEngine({
     currentMapFile: () => levelNameToFileSafe(currentLevelName.value),
@@ -10663,6 +10751,11 @@ watch(() => state.value?.phase, (p) => {
             <span class="lg lg--ally">盟友</span>
             <span class="lg lg--enemy">野怪</span>
           </div>
+          <!-- ★ 路段模式：进度条（走到最右自动进入下一段），替代 fs 旧地图的「当前区域」语义 -->
+          <div v-if="isSegmentLevel(currentLevelName)" class="minimap__segbar" :title="`本路段共 ${segTotalM}m，走到最右端进入下一段`">
+            <div class="minimap__segbar-fill" :style="{ width: segProgressPct + '%' }"></div>
+            <span class="minimap__segbar-txt">路段{{ segIdxNow }} · 剩{{ segRemainM }}m</span>
+          </div>
         </div>
         <div class="coord-box" :title="`当前世界坐标（米）：X ${(me?.x ?? 0).toFixed(1)} / Z ${(me?.y ?? 0).toFixed(1)}`">
           <div class="coord-box__row">X <b>{{ (me?.x ?? 0).toFixed(1) }}</b> m</div>
@@ -10863,7 +10956,6 @@ watch(() => state.value?.phase, (p) => {
         :current-map="currentLevelName || 'Mulberry Town'"
         :player-x="sysPlayerX"
         :player-y="sysPlayerY"
-        :map-nodes="sysMapNodes"
         :nav-path="[]"
         :notice="sysNotice"
         :event-defs="sysEventDefs"
@@ -11569,6 +11661,33 @@ body {
 .lg--me::before { background: #8ce07a; }
 .lg--ally::before { background: #5b9bff; }
 .lg--enemy::before { background: #ff5b5b; }
+/* ★ 路段进度条：走满进下一段（替代 fs 旧地图「区域」语义） */
+.minimap__segbar {
+  position: relative;
+  height: 10px;
+  margin: 0 2px 2px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.minimap__segbar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #5b9bff, #8ce07a);
+  transition: width 0.2s linear;
+}
+.minimap__segbar-txt {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 6px;
+  letter-spacing: 0.5px;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  white-space: nowrap;
+}
 .coord-box {
   min-width: 69px;
   padding: 4px 8px;

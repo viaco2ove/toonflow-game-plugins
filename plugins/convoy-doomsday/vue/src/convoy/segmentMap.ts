@@ -112,26 +112,49 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     if (col < 0 || col >= W || row < 0 || row >= H) return;
     layer[row * W + col] = gid;
   };
+  // ★ 段内沿 X 分主题 patch（每 ~25~35m 一段）：草地明暗/路面材质/边界密树比例各不相同，
+  //   解决「一整个路段都是差不多的感觉」——横向看过去有明显的分区节奏。
+  const PATCH_W = 25 + Math.floor(r() * 10);
+  type PatchTheme = { grassAltP: number; edgeP: number; brickP: number; treeP: number; wallP: number; propP: number };
+  const PATCH_THEMES: PatchTheme[] = [
+    { grassAltP: 0.22, edgeP: 0.10, brickP: 0.10, treeP: 0.75, wallP: 0.25, propP: 0.9 },  // 草甸·密树
+    { grassAltP: 0.05, edgeP: 0.18, brickP: 0.35, treeP: 0.45, wallP: 0.55, propP: 1.3 },  // 砖路·疏林
+    { grassAltP: 0.30, edgeP: 0.06, brickP: 0.05, treeP: 0.85, wallP: 0.15, propP: 0.7 },  // 原野·浓密
+    { grassAltP: 0.12, edgeP: 0.14, brickP: 0.55, treeP: 0.35, wallP: 0.65, propP: 1.5 },  // 石板·荒芜
+    { grassAltP: 0.18, edgeP: 0.10, brickP: 0.15, treeP: 0.65, wallP: 0.35, propP: 1.1 },  // 混合·常态
+  ];
+  const patchThemes: PatchTheme[] = [];
+  for (let p = 0; p < Math.ceil(W / PATCH_W); p++) {
+    const base = PATCH_THEMES[(p + seg) % PATCH_THEMES.length];
+    // 每个 patch 有 15% 概率被替换成随机主题，避免每段节奏完全一样
+    patchThemes.push(r() < 0.15 ? PATCH_THEMES[Math.floor(r() * PATCH_THEMES.length)] : base);
+  }
   for (let row = 4; row < H; row++) {
     for (let col = 0; col < W; col++) {
+      const th = patchThemes[Math.floor(col / PATCH_W)] || PATCH_THEMES[0];
       let gid = G.grass;
-      if (row >= ROAD_TOP && row <= ROAD_BOT) gid = r() < 0.85 ? G.dirt : G.brick;
-      else if (r() < 0.12) gid = G.grassAlt;
-      else if (r() < 0.08) gid = G.grassEdge;
+      if (row >= ROAD_TOP && row <= ROAD_BOT) gid = r() < (1 - th.brickP) ? G.dirt : G.brick;
+      else if (r() < th.grassAltP) gid = G.grassAlt;
+      else if (r() < th.edgeP) gid = G.grassEdge;
       put(ground, col, row, gid);
     }
   }
-  // 纵深边界：密树带封住可走区域（路 ± 路肩 ≈ 8m 纵深），树/墙交替、无缺口
+  // 纵深边界：密树带封住可走区域（路 ± 路肩 ≈ 8m 纵深），树/墙比例按 patch 主题变化
   for (let col = 0; col < W; col++) {
-    for (const row of [4, 5, 6]) put(props, col, row, r() < 0.7 ? G.tree : G.wall);
-    for (const row of [15, 16, 17, 18]) put(props, col, row, r() < 0.6 ? G.tree : G.wall);
-    put(props, col, H - 1, r() < 0.5 ? G.tree : G.wall);
+    const th = patchThemes[Math.floor(col / PATCH_W)] || PATCH_THEMES[0];
+    for (const row of [4, 5, 6]) put(props, col, row, r() < th.treeP ? G.tree : G.wall);
+    for (const row of [15, 16, 17, 18]) put(props, col, row, r() < (th.treeP - 0.1) ? G.tree : G.wall);
+    put(props, col, H - 1, r() < th.wallP ? G.wall : G.tree);
   }
-  // 路边零散景物（不占路面、不进可走带：只放边界带外侧作装饰不画/可走带内不放）
-  for (let i = 0; i < Math.floor(W / 10); i++) {
-    const col = 6 + Math.floor(r() * (W - 12));
-    const row = r() < 0.5 ? 7 : 14;
-    put(props, col, row, G.tree);
+  // 路边零散景物（不占路面、不进可走带）：数量按 patch 的 propP 加权 → 有的区段茂密有的空旷
+  for (let col = 0; col < W; col += 10) {
+    const th = patchThemes[Math.floor(col / PATCH_W)] || PATCH_THEMES[0];
+    const n = Math.max(0, Math.round(th.propP));
+    for (let i = 0; i < n; i++) {
+      const c = col + Math.floor(r() * 10);
+      const row = r() < 0.5 ? 7 : 14;
+      put(props, c, row, G.tree);
+    }
   }
   // 偶尔一滩积水（安全段才有）
   if (!danger && r() < 0.5) {
