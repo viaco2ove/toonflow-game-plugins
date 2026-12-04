@@ -897,6 +897,324 @@ async function pluginAgentRun(context, agentName, input) {
   return { ok: false, error: `未知插件 agent: ${name}（宿主已不认识插件 agent 名，请在插件 pluginAgentClient 内实现）` };
 }
 
+// src/convoy/convoyMock.ts
+var TEMPLATES = [
+  { id: "ruins_city", type: "废墟城市", weather: ["雾", "夜", "阴"], time: ["黄昏", "夜"], narration: "坍塌的楼宇压住断裂的街道。", danger: 0.6, loot: 2 },
+  { id: "highway", type: "高速公路", weather: ["晴", "沙暴"], time: ["午", "昏"], narration: "开裂的柏油路伸向天际。", danger: 0.55, loot: 1 },
+  { id: "gas_station", type: "加油站", weather: ["任意"], time: ["晨", "昏"], narration: "歪斜的加油棚还立在路边。", danger: 0.35, loot: 2 },
+  { id: "bridge_collapse", type: "桥梁塌方", weather: ["雨夜"], time: ["夜", "昏"], narration: "断桥悬在黑水河上。", danger: 0.7, loot: 1 },
+  { id: "farmland", type: "郊野农田", weather: ["昏", "晨"], time: ["晨", "昏"], narration: "荒草没过田埂。", danger: 0.3, loot: 1 }
+];
+var ARCHS = [
+  { id: "enemy_wanderer", name: "游荡变异体", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 } },
+  { id: "enemy_raider", name: "路霸", lv: 2, hp: 55, atk: 9, def: 3, speed: 1.2, bounty: { exp: 16, money: 14 } }
+];
+var SHOP_POOL = [
+  { id: "food", name: "干粮", price: 12, icon: "🍞" },
+  { id: "medkit", name: "急救包", price: 28, icon: "🧰" },
+  { id: "fuel_can", name: "油桶", price: 22, icon: "🛢" },
+  { id: "parts", name: "修理零件", price: 18, icon: "🔧" },
+  { id: "blade", name: "近战武器", price: 40, icon: "🗡" }
+];
+var NPC_ARCH = [
+  { id: "trader", attitude: "trade", desc: "愿意用物资交换瓶盖或零件" },
+  { id: "rescue", attitude: "rescue", desc: "请求搭车，入队后可担任队员" },
+  { id: "refugee", attitude: "neutral", desc: "谨慎观望，可能分享消息" },
+  { id: "raider", attitude: "hostile", desc: "索要买路财，不给就动手" }
+];
+var NPC_NAMES = ["阿岚", "老周", "麦琪", "石头", "妮娜", "大块头", "口哨", "哑叔"];
+var FORKS = [
+  { branch: "north", label: "北行 · 废墟城区", desc: "搜刮物资概率高，可能遭遇路霸伏击" },
+  { branch: "south", label: "南行 · 郊野农田", desc: "路况平缓油耗低，可遇到搭车幸存者" }
+];
+var WEATHER_FUEL = { 雾: 1.1, 夜: 1.2, 沙暴: 1.4, 雨夜: 1.3 };
+function seedOf(db, seg, sessionId = "mock") {
+  let h = 5381;
+  const s = `${db.convoy.seedBase}|${sessionId}|${seg}`;
+  for (let i = 0; i < s.length; i++) h = (h << 5) + h + s.charCodeAt(i) >>> 0;
+  return h;
+}
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a += 1831565813;
+    let t = a;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function assemble(db, seg, neighbor) {
+  const r = rng(seedOf(db, seg));
+  const tplPool = db.templates.length ? db.templates : TEMPLATES;
+  const archPool = db.archetypes.length ? db.archetypes : ARCHS;
+  const tpl = tplPool[Math.floor(r() * tplPool.length)];
+  const weather = tpl.weather[Math.floor(r() * tpl.weather.length)];
+  const time = tpl.time[Math.floor(r() * tpl.time.length)];
+  const danger = Number(tpl.danger ?? tpl.danger_bias ?? 0.4);
+  const loot = Number(tpl.loot ?? tpl.loot_tier ?? 1);
+  const risk = r() < danger ? "danger" : "safe";
+  const arch = archPool[Math.floor(r() * archPool.length)];
+  const enemies = [];
+  if (risk === "danger") {
+    enemies.push({ ...arch, count: 2 + Math.floor(r() * 3), placement: "entry" });
+  } else if (r() < 0.5) {
+    enemies.push({ ...arch, count: 1, placement: "loot-ambush" });
+  }
+  const chests = [];
+  const chestCount = risk === "safe" ? 1 + Math.floor(r() * 2) : r() < 0.5 ? 1 : 0;
+  for (let i = 0; i < chestCount; i++) {
+    chests.push({ tier: loot, loot: { exp: 10 * loot, money: 8 * loot, item: "干粮" } });
+  }
+  const roll = r();
+  const encounter = roll < 0.12 ? "fork" : roll < 0.28 ? "shop" : roll < 0.45 ? "npc" : "normal";
+  return {
+    seg,
+    seed: seedOf(db, seg),
+    templateId: tpl.id,
+    type: tpl.type,
+    weather,
+    time,
+    risk,
+    encounter,
+    narration: tpl.narration,
+    enemies,
+    chests,
+    prompt: `${tpl.type}｜${weather}｜${time}。${tpl.narration}`,
+    refImages: neighbor?.imageUrl ? [neighbor.imageUrl] : [],
+    imageUrl: null
+  };
+}
+function damage(r, atk, def) {
+  const base = Math.max(1, Math.round(atk * (0.85 + r() * 0.3)) - def);
+  const crit = r() < 0.1;
+  return { dmg: Math.max(1, Math.round(base * (crit ? 1.5 : 1))), crit };
+}
+function battleAuto(db, battle) {
+  const r = rng(battle.seed);
+  const reports = [];
+  for (let round = 1; round <= 50; round++) {
+    const log = [];
+    const actors = [
+      ...battle.enemies.filter((e) => e.hp > 0).map((e) => ["enemy", e]),
+      ...battle.party.filter((a) => a.hp > 0).map((a) => ["ally", a])
+    ];
+    actors.sort((x, y) => (y[1].speed || 1) - (x[1].speed || 1) || (x[0] === "enemy" ? -1 : 1));
+    for (const [side, u] of actors) {
+      if (u.hp <= 0) continue;
+      const targets = (side === "ally" ? battle.enemies : battle.party).filter((t) => t.hp > 0);
+      if (!targets.length) break;
+      const tgt = targets[0];
+      const hit = damage(r, u.atk, tgt.def);
+      tgt.hp = Math.max(0, tgt.hp - hit.dmg);
+      log.push(`${u.name} → ${tgt.name} -${hit.dmg}${hit.crit ? "（暴击）" : ""}`);
+    }
+    const outcome = battle.enemies.every((e) => e.hp <= 0) ? "victory" : battle.party.every((a) => a.hp <= 0) ? "defeat" : "ongoing";
+    reports.push({ round, outcome, log });
+    if (outcome !== "ongoing") break;
+  }
+  const victory = battle.enemies.every((e) => e.hp <= 0);
+  const rewards = victory ? {
+    victory: true,
+    exp: battle.enemies.reduce((s, e) => s + (e.bounty?.exp || 10), 0),
+    money: battle.enemies.reduce((s, e) => s + (e.bounty?.money || 8), 0),
+    kills: battle.enemies.length,
+    items: []
+  } : { victory: false, exp: 0, money: 0, items: [] };
+  return { reports, rewards };
+}
+function handleConvoyMock(action, params, state) {
+  const db = state.__convoyDb || (state.__convoyDb = {
+    convoy: { current: 0, seedBase: "", window: {}, visited: {}, party: [], segment: null },
+    fleet: [
+      { id: "v1", name: "队长车", kind: "皮卡", fuel: 100, durability: 100, cargoCap: 6 },
+      { id: "v2", name: "队友车", kind: "吉普", fuel: 100, durability: 100, cargoCap: 6 }
+    ],
+    shop: [],
+    npc: null,
+    fork: [],
+    money: 128,
+    battle: null,
+    rewards: null,
+    templates: [],
+    archetypes: [],
+    stylePrefix: ""
+  });
+  if (!Array.isArray(db.templates)) db.templates = [];
+  if (!Array.isArray(db.archetypes)) db.archetypes = [];
+  if (typeof db.stylePrefix !== "string") db.stylePrefix = "";
+  if (!Array.isArray(db.convoy.party)) db.convoy.party = [];
+  const cv = db.convoy;
+  const vehicleState = (v) => v.durability <= 0 || v.fuel <= 0 ? "broken" : v.durability < 30 ? "damaged" : "running";
+  switch (action) {
+    case "convoy_init": {
+      cv.seedBase = String(params.seedBase ?? cv.seedBase ?? "");
+      if (state.convoy && Array.isArray(state.convoy.party) && state.convoy.party.length) {
+        cv.party = state.convoy.party;
+      }
+      if (Array.isArray(params.templates)) db.templates = params.templates.filter(Boolean);
+      if (Array.isArray(params.archetypes)) db.archetypes = params.archetypes.filter(Boolean);
+      if (typeof params.stylePrefix === "string" && params.stylePrefix) db.stylePrefix = params.stylePrefix;
+      if (Array.isArray(params.vehicles) && params.vehicles.length) {
+        db.fleet = params.vehicles.map((v, i) => ({
+          id: String(v.id ?? `v${i + 1}`),
+          name: String(v.name ?? `载具${i + 1}`),
+          kind: String(v.kind ?? v.name ?? "载具"),
+          fuel: Number(v.fuel ?? 100),
+          durability: Number(v.durability ?? 100),
+          cargoCap: Number(v.cargoCap ?? 6)
+        }));
+      }
+      break;
+    }
+    case "convoy_drive": {
+      const target = Number(params.target ?? 0);
+      cv.visited[String(cv.current)] = { ...cv.visited[String(cv.current)] || {}, lastVisited: cv.current };
+      cv.current = target;
+      for (const seg of [target - 1, target + 1]) {
+        const k = String(seg);
+        if (!cv.window[k]) {
+          const nb = cv.window[String(target)] || null;
+          cv.window[k] = assemble(db, seg, nb);
+        }
+      }
+      const keys = Object.keys(cv.window).map(Number).sort((a, b) => a - b);
+      while (keys.length > 10) {
+        const drop = cv.current - keys[0] >= keys[keys.length - 1] - cv.current ? keys[0] : keys[keys.length - 1];
+        const meta = cv.window[String(drop)];
+        cv.visited[String(drop)] = { ...cv.visited[String(drop)] || {}, ...meta, imageUrl: void 0 };
+        delete cv.window[String(drop)];
+        keys.splice(keys.indexOf(drop), 1);
+      }
+      cv.visited[String(target)] = { ...cv.visited[String(target)] || {}, seg: target, seed: seedOf(db, target) };
+      cv.segment = cv.window[String(target)] || cv.visited[String(target)] || null;
+      break;
+    }
+    case "convoy_register_segment": {
+      const k = String(params.seg);
+      cv.window[k] = { ...cv.window[k] || {}, ...params.meta || {} };
+      cv.visited[k] = { ...cv.visited[k] || {}, ...cv.window[k], imageUrl: void 0 };
+      break;
+    }
+    case "convoy_assemble_segment": {
+      const seg = Number(params.seg ?? cv.current + 1);
+      const nb = cv.window[String(seg - 1)] || cv.window[String(seg + 1)] || null;
+      const meta = assemble(db, seg, nb);
+      cv.window[String(seg)] = meta;
+      cv.visited[String(seg)] = { ...cv.visited[String(seg)], ...meta, imageUrl: void 0 };
+      break;
+    }
+    case "convoy_fleet": {
+      const v = db.fleet.find((x) => x.id === params.vehicleId) || db.fleet[0];
+      if (params.op === "consume") v.fuel = Math.max(0, +(v.fuel - 6 * (WEATHER_FUEL[params.weather] || 1)).toFixed(1));
+      else if (params.op === "damage") v.durability = Math.max(0, v.durability - Number(params.dmg || 5));
+      else if (params.op === "repair" && Number(params.parts || 1) > 0) v.durability = Math.min(100, v.durability + Number(params.amount || 20));
+      else if (params.op === "refuel" && Number(params.cans || 1) > 0) v.fuel = Math.min(100, v.fuel + Number(params.units || 30));
+      break;
+    }
+    case "convoy_shop":
+      if (params.op === "open") {
+        const r = rng(Number(params.seed || 0));
+        const picks = SHOP_POOL.filter(() => r() < 0.7).slice(0, 4);
+        db.shop = (picks.length >= 3 ? picks : SHOP_POOL.slice(0, 3)).map((g) => ({ ...g, stock: 1 + Math.floor(r() * 3) }));
+      } else {
+        const it = db.shop.find((x) => x.id === params.itemId);
+        if (it && it.stock > 0 && db.money >= it.price) {
+          it.stock--;
+          db.money -= it.price;
+        }
+      }
+      break;
+    case "convoy_npc":
+      if (params.op === "meet") {
+        const r = rng(Number(params.seed || 0));
+        const a = NPC_ARCH[Math.floor(r() * NPC_ARCH.length)];
+        db.npc = { ...a, name: NPC_NAMES[Math.floor(r() * NPC_NAMES.length)] };
+      } else {
+        const att = db.npc?.attitude;
+        if (att === "rescue") {
+          const joined = params.choice === "rescue";
+          if (joined) state.__convoyDb.party = state.__convoyDb.party || [];
+          db.npc = { ...db.npc, outcome: joined ? "rescue" : "neutral", joined };
+          if (joined) db.fleet.push({ id: `v${db.fleet.length + 1}`, name: db.npc.name, kind: "随行", fuel: 80, durability: 80, cargoCap: 4 });
+        } else if (att === "hostile") {
+          db.npc = { ...db.npc, outcome: params.choice === "fight" ? "fight" : "extorted", joined: false };
+        } else {
+          db.npc = { ...db.npc, outcome: params.choice === "trade" ? "trade" : "neutral", joined: false };
+        }
+      }
+      break;
+    case "convoy_fork": {
+      const r = rng(Number(params.seed || 0));
+      db.fork = [...FORKS].sort(() => r() - 0.5);
+      break;
+    }
+    case "convoy_battle":
+      if (params.op === "start") {
+        const segMeta = params.segMeta || cv.window[String(cv.current)] || {};
+        const enemies = [];
+        let idx = 0;
+        for (const g of segMeta.enemies || []) {
+          for (let i = 0; i < Number(g.count || 1); i++) {
+            enemies.push({ id: `e${++idx}`, name: g.name, lv: g.lv, hp: g.hp, maxHp: g.hp, atk: g.atk, def: g.def, speed: g.speed, bounty: g.bounty, dropTable: g.dropTable });
+          }
+        }
+        db.battle = enemies.length ? {
+          seg: segMeta.seg,
+          seed: Number(segMeta.seed || 0),
+          party: [{ id: "p1", name: "队长", hp: 120, maxHp: 120, atk: 14, def: 5, speed: 1.5 }],
+          enemies
+        } : null;
+      } else if (params.op === "round" && db.battle) {
+        const one = battleAuto(db, JSON.parse(JSON.stringify(db.battle)));
+        db.battle = null;
+        db.rewards = one.rewards;
+      } else if (params.op === "auto") {
+        if (db.battle) {
+          const { rewards } = battleAuto(db, db.battle);
+          if (rewards.victory) {
+            db.money += rewards.money;
+            const k = String(db.battle.seg ?? cv.current);
+            cv.visited[k] = { ...cv.visited[k] || {}, battle: { kills: rewards.kills, exp: rewards.exp, money: rewards.money } };
+          }
+          db.battle = null;
+          db.rewards = rewards;
+        }
+      }
+      break;
+    case "convoy_seg_enter": {
+      const segN = Number(params.seg ?? cv.current);
+      const prev = Array.isArray(state.chests) ? state.chests : [];
+      state.chests = prev.filter((c) => !String(c?.id || "").startsWith("chest_seg_"));
+      const ambushArch = (cv.segment?.enemies || []).find((g) => g.placement === "loot-ambush") || null;
+      (Array.isArray(params.chests) ? params.chests : []).forEach((c, i) => {
+        state.chests.push({
+          id: `chest_seg_${segN}_${i}`,
+          x: Number(c.x) || 0,
+          y: Number(c.y) || 0,
+          opened: false,
+          tier: Number(c.tier || 1),
+          loot: c.loot || { exp: 10, money: 8, item: "干粮" },
+          ambush: Math.max(0, Number(c.ambush || 0)),
+          ambushArch: ambushArch ? { name: ambushArch.name, lv: ambushArch.lv, hp: ambushArch.hp, atk: ambushArch.atk, def: ambushArch.def, bounty: ambushArch.bounty } : null,
+          seg: segN
+        });
+      });
+      break;
+    }
+    default:
+      return;
+  }
+  state.convoy = JSON.parse(JSON.stringify(cv));
+  state.fleet = JSON.parse(JSON.stringify(db.fleet));
+  state.shop = db.shop;
+  state.npc = db.npc;
+  state.fork = db.fork;
+  state.money = db.money;
+  state.battle = db.battle;
+  state.rewards = db.rewards;
+}
+
 // ../entry.ts
 var TERRAIN_BLOCK_SIZE_M = 0.5;
 var CHUNK_SIZE_BLOCKS = 32;
@@ -1841,7 +2159,7 @@ function standDummyRegen(s) {
     ex[STAND_REGEN_TIMER] = t;
   }
 }
-function damage(s, target, amount, attacker, src) {
+function damage2(s, target, amount, attacker, src) {
   if (amount > 0 && (target?.side === "player" || attacker?.side === "player")) {
     const pc = s.playerCombat || (s.playerCombat = {
       level: "none",
@@ -2553,7 +2871,7 @@ function step(s, input, poseHint) {
       }
     }
     if (target && dist(a, target) < ALLY_ATK_M && a.cooldown <= 0) {
-      damage(s, target, a.atk, a);
+      damage2(s, target, a.atk, a);
       a.cooldown = 30;
     }
   });
@@ -2634,7 +2952,7 @@ function step(s, input, poseHint) {
             e.vx = 0;
             e.vy = 0;
             if (e.cooldown <= 0) {
-              damage(s, tgt2, e.atk, e);
+              damage2(s, tgt2, e.atk, e);
               e.cooldown = 45;
             }
             return;
@@ -2669,7 +2987,7 @@ function step(s, input, poseHint) {
       e.vx = 0;
       e.vy = 0;
       if (e.cooldown <= 0) {
-        damage(s, prey, e.atk, e);
+        damage2(s, prey, e.atk, e);
         e.cooldown = 45;
       }
       return;
@@ -2684,7 +3002,7 @@ function step(s, input, poseHint) {
       e.vx = 0;
       e.vy = 0;
       if (e.cooldown <= 0) {
-        damage(s, prey, e.atk, e);
+        damage2(s, prey, e.atk, e);
         e.cooldown = 45;
       }
       return;
@@ -2820,6 +3138,30 @@ function step(s, input, poseHint) {
       floater(s, `宝箱 +${expGain}exp`, c.x, c.y);
       floater(s, `+${drop}`, c.x, c.y - 1.1);
       pushEvent(s, `${opener === player ? "你" : opener.name}打开宝箱：${drop}，+${expGain} 经验，+${moneyGain} 金钱`);
+      const ambN = Math.round(num2(c.ambush, 0));
+      if (ambN > 0) {
+        const aa = c.ambushArch || {};
+        const lv = Math.max(1, Math.round(num2(aa.lv, 1)));
+        const hpBase = Math.round(num2(aa.hp, 40));
+        for (let i = 0; i < ambN; i++) {
+          const ang = Math.PI * 2 * i / ambN + rnd(0, 0.8);
+          const amb = makeEntity(
+            { id: `ambush_${s.tick}_${i}`, name: String(aa.name || "游荡变异体"), hp: hpBase, level: lv },
+            "enemy",
+            clampX(c.x + Math.cos(ang) * 2.2),
+            clampY(c.y + Math.sin(ang) * 2.2),
+            i
+          );
+          amb.atk = Math.round(num2(aa.atk, 6));
+          amb.def = Math.round(num2(aa.def, 2));
+          amb.bounty = aa.bounty ? { ...aa.bounty } : { exp: 10, money: 8 };
+          amb.camp = "hostile";
+          amb.homeX = amb.x;
+          amb.homeY = amb.y;
+          s.entities.push(amb);
+        }
+        pushEvent(s, `⚠ 翻动补给箱惊动了附近的野怪：${String(aa.name || "野怪")}×${ambN} 从路边的阴影里扑出！`);
+      }
     }
   });
   s.potions = s.potions.filter((p) => {
@@ -4872,7 +5214,7 @@ function useBagItem(s, name) {
       pushVfx(s, { kind: "slash_arc", entityId: me.id, x: me.x, y: me.y, facing: me.facing, life: 12, total: 12, color: effectColor(it.effects_type, "#fff"), icon: effectIcon(it.effects_type), size: 1.6 });
     }
     if (num2(it.power, 0) > 0 && targets.length) {
-      damage(s, targets[0], num2(it.power, 0), me, { icon: effectIcon(it.effects_type), label: it.name });
+      damage2(s, targets[0], num2(it.power, 0), me, { icon: effectIcon(it.effects_type), label: it.name });
       msg += `，命中 ${targets[0].name}`;
     }
     if (t === "attribute") {
@@ -5098,8 +5440,8 @@ function hexToRgb(hex) {
 }
 function renderSpriteProgrammatically(prompt) {
   const W = 96, H = 96;
-  const rng = spritePromptRng(prompt);
-  const pick = (arr) => arr[Math.floor(rng() * arr.length)] || arr[0];
+  const rng2 = spritePromptRng(prompt);
+  const pick = (arr) => arr[Math.floor(rng2() * arr.length)] || arr[0];
   let hair = "#5a4632", cloth = "#3a5a3a";
   const lower = prompt;
   for (const [k, v] of Object.entries(SPRITE_PALETTES.hair)) {
@@ -5114,7 +5456,7 @@ function renderSpriteProgrammatically(prompt) {
       break;
     }
   }
-  const skinHex = ["#e8b88a", "#d8a878", "#c89868"][Math.floor(rng() * 3)];
+  const skinHex = ["#e8b88a", "#d8a878", "#c89868"][Math.floor(rng2() * 3)];
   const hairC = hexToRgb(hair), clothC = hexToRgb(cloth), skinC = hexToRgb(skinHex);
   const edgeC = [24, 24, 30];
   const px = new Uint8Array(W * H * 4);
@@ -5150,7 +5492,7 @@ function renderSpriteProgrammatically(prompt) {
   rect(33, 82, 10, 5, [70, 50, 34]);
   for (let y = 14; y < 84; y++) {
     for (let x = 14; x < 48; x++) {
-      if (rng() < 0.08) {
+      if (rng2() < 0.08) {
         const i = (y * W + x) * 4;
         if (px[i + 3] === 255) {
           px[i] = Math.max(0, px[i] - 22);
@@ -5993,6 +6335,11 @@ async function handle_action(action, params, state, context) {
       const byId = (id) => roles.find((r) => String(r.id) === id || String(r.name) === id);
       const playerRole = roles.find((r) => String(r.roleType) === "player") || roles[0];
       s.selections = { participants, spectators, enemies };
+      if (!s.convoy || typeof s.convoy !== "object") s.convoy = {};
+      s.convoy.party = participants.map((id) => {
+        const r = byId(id);
+        return { id: String(id), name: r ? String(r.name) : String(id), avatar: "🧍", role: "队友" };
+      });
       await restoreSys(context, s);
       s._sysRestored = true;
       if (!s.parked || typeof s.parked !== "object") s.parked = {};
@@ -6264,7 +6611,7 @@ async function handle_action(action, params, state, context) {
       }
       targets.slice(0, 3).forEach((t) => (
         // ★ V2：致伤来源 = 该技能（头顶徽章圈内显示技能的 effects_type 图标）
-        damage(s, t, skill.power, player, { icon: effectIcon(skill.effects_type), label: skill.name })
+        damage2(s, t, skill.power, player, { icon: effectIcon(skill.effects_type), label: skill.name })
       ));
       pushEvent(s, targets.length ? `施放 ${skill.name}，命中 ${Math.min(3, targets.length)} 个目标` : `施放 ${skill.name}`);
       return okResp(targets.length ? `${skill.name}` : `${skill.name}（空放）`);
@@ -6321,7 +6668,7 @@ async function handle_action(action, params, state, context) {
       });
       const mainItem = mainItem0;
       pushVfx(s, { kind: "slash_arc", entityId: player.id, x: player.x, y: player.y, facing: player.facing, life: 12, total: 12, color: effectColor(mainItem?.effects_type, "#fff"), size: 1.2 });
-      damage(s, target, dmg, player, { icon: effectIcon(mainItem?.effects_type), label: "普攻" });
+      damage2(s, target, dmg, player, { icon: effectIcon(mainItem?.effects_type), label: "普攻" });
       pushEvent(s, `普攻命中 ${target.name}，伤害 ${dmg}`);
       return okResp(`普攻 → ${target.name} -${dmg}`);
     }
@@ -7188,7 +7535,7 @@ async function handle_action(action, params, state, context) {
       }
       skTargets.slice(0, 3).forEach((t) => (
         // ★ V2：致伤来源 = 该技能
-        damage(s, t, sk.power, meSk, { icon: effectIcon(sk.effects_type), label: sk.name })
+        damage2(s, t, sk.power, meSk, { icon: effectIcon(sk.effects_type), label: sk.name })
       ));
       pushEvent(s, `施放 ${sk.name}，命中 ${Math.min(3, skTargets.length)} 个目标`);
       return okResp(`${sk.name}`);
@@ -7674,7 +8021,7 @@ ${listText}
           const hitCount = Math.min(3, ordered.length);
           ordered.slice(0, 3).forEach((t) => (
             // ★ V2：致伤来源 = AI 角色放的技能
-            damage(s, t, skPower, ent, { icon: effectIcon(sk.effects_type), label: sk.name })
+            damage2(s, t, skPower, ent, { icon: effectIcon(sk.effects_type), label: sk.name })
           ));
           pushEvent(s, `${ent.name} 释放 ${sk.name}，命中 ${hitCount} 个目标`);
           return okResp(`${sk.name}（命中 ${hitCount}）`);
@@ -8308,6 +8655,31 @@ ${listText}
       return okResp(`溶解完成，获得 ${giveText.join("、") || "无返还"}`);
     }
     default:
+      if (action.startsWith("convoy_")) {
+        if (s.phase !== "playing") {
+          return {
+            code: 0,
+            message: "select_phase",
+            state: s,
+            response: "请先完成角色选择并点击「开始游戏」。"
+          };
+        }
+        handleConvoyMock(action, params || {}, s);
+        const cvNow = s.convoy;
+        const respMap = {
+          convoy_init: "车队编组完成，准备出发",
+          convoy_assemble_segment: cvNow ? `路段 #${cvNow.current ?? 0} 拼装完成` : "路段拼装完成",
+          convoy_drive: cvNow ? `驶入路段 #${cvNow.current ?? 0}` : "车队已移动",
+          convoy_register_segment: "路段登记完成",
+          convoy_seg_enter: "路段物资已登记",
+          convoy_fleet: "载具状态已更新",
+          convoy_shop: "商店结算完成",
+          convoy_npc: "NPC 互动完成",
+          convoy_fork: "分叉路已生成",
+          convoy_battle: "遭遇战结算完成"
+        };
+        return okResp(respMap[action] || "已执行");
+      }
       if (s.phase === "select") {
         return {
           code: 0,

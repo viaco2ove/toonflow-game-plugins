@@ -10,7 +10,7 @@
 
 type Seg = Record<string, any>;
 interface ConvoyDb {
-  convoy: { current: number; seedBase: string; window: Record<string, Seg>; visited: Record<string, Seg> };
+  convoy: { current: number; seedBase: string; window: Record<string, Seg>; visited: Record<string, Seg>; party?: Seg[]; segment?: Seg | null };
   fleet: Seg[];
   shop: Seg[];
   npc: Seg | null;
@@ -18,6 +18,10 @@ interface ConvoyDb {
   money: number;
   battle: Seg | null;
   rewards: Seg | null;
+  /** ★ convoy_init 注入的 tbg 设定包（故事专属模板/图鉴/风格前缀，空数组回落内置） */
+  templates: Seg[];
+  archetypes: Seg[];
+  stylePrefix: string;
 }
 
 const TEMPLATES = [
@@ -73,11 +77,17 @@ function rng(seed: number): () => number {
 // ---------- 段拼装 ----------
 function assemble(db: ConvoyDb, seg: number, neighbor?: Seg): Seg {
   const r = rng(seedOf(db, seg));
-  const tpl = TEMPLATES[Math.floor(r() * TEMPLATES.length)];
+  // ★ 优先用 convoy_init 注入的故事专属模板/图鉴（tbg 设定包），空则回落内置兜底；
+  //   tbg 字段 danger_bias/loot_tier 与内置 danger/loot 双口径兼容（同 Python SegmentAssembler）。
+  const tplPool = db.templates.length ? db.templates : TEMPLATES;
+  const archPool = db.archetypes.length ? db.archetypes : ARCHS;
+  const tpl = tplPool[Math.floor(r() * tplPool.length)];
   const weather = tpl.weather[Math.floor(r() * tpl.weather.length)];
   const time = tpl.time[Math.floor(r() * tpl.time.length)];
-  const risk = r() < tpl.danger ? "danger" : "safe";
-  const arch = ARCHS[Math.floor(r() * ARCHS.length)];
+  const danger = Number(tpl.danger ?? tpl.danger_bias ?? 0.4);
+  const loot = Number(tpl.loot ?? tpl.loot_tier ?? 1);
+  const risk = r() < danger ? "danger" : "safe";
+  const arch = archPool[Math.floor(r() * archPool.length)];
   const enemies: Seg[] = [];
   if (risk === "danger") {
     enemies.push({ ...arch, count: 2 + Math.floor(r() * 3), placement: "entry" });
@@ -87,7 +97,7 @@ function assemble(db: ConvoyDb, seg: number, neighbor?: Seg): Seg {
   const chests: Seg[] = [];
   const chestCount = risk === "safe" ? 1 + Math.floor(r() * 2) : r() < 0.5 ? 1 : 0;
   for (let i = 0; i < chestCount; i++) {
-    chests.push({ tier: tpl.loot, loot: { exp: 10 * tpl.loot, money: 8 * tpl.loot, item: "干粮" } });
+    chests.push({ tier: loot, loot: { exp: 10 * loot, money: 8 * loot, item: "干粮" } });
   }
   const roll = r();
   const encounter = roll < 0.12 ? "fork" : roll < 0.28 ? "shop" : roll < 0.45 ? "npc" : "normal";
@@ -146,21 +156,47 @@ function battleAuto(db: ConvoyDb, battle: Seg): { reports: Seg[]; rewards: Seg }
 // ---------- 主入口 ----------
 export function handleConvoyMock(action: string, params: Record<string, any>, state: any): void {
   const db: ConvoyDb = state.__convoyDb || (state.__convoyDb = {
-    convoy: { current: 0, seedBase: "", window: {}, visited: {} },
+    convoy: { current: 0, seedBase: "", window: {}, visited: {}, party: [], segment: null },
     fleet: [
       { id: "v1", name: "队长车", kind: "皮卡", fuel: 100, durability: 100, cargoCap: 6 },
       { id: "v2", name: "队友车", kind: "吉普", fuel: 100, durability: 100, cargoCap: 6 },
     ],
     shop: [], npc: null, fork: [], money: 128, battle: null, rewards: null,
+    templates: [], archetypes: [], stylePrefix: "",
   });
+  // 旧存档兼容：持久化 db 缺 tbg 注入字段时补默认值
+  if (!Array.isArray(db.templates)) db.templates = [];
+  if (!Array.isArray(db.archetypes)) db.archetypes = [];
+  if (typeof db.stylePrefix !== "string") db.stylePrefix = "";
+  if (!Array.isArray(db.convoy.party)) db.convoy.party = [];
   const cv = db.convoy;
   const vehicleState = (v: Seg) =>
     v.durability <= 0 || v.fuel <= 0 ? "broken" : v.durability < 30 ? "damaged" : "running";
 
   switch (action) {
-    case "convoy_init":
+    case "convoy_init": {
       cv.seedBase = String(params.seedBase ?? cv.seedBase ?? "");
+      // ★ 收编 entry start 写入的选人编队（state.convoy.party → 账本，镜像时带回前端 MemberPanel）
+      if (state.convoy && Array.isArray(state.convoy.party) && state.convoy.party.length) {
+        cv.party = state.convoy.party;
+      }
+      // ★ M5：接收 tbg 设定包（templates/archetypes/stylePrefix/vehicles），
+      //   与 entry.py handle_convoy_init 同口径——vehicles 覆盖初始编队。
+      if (Array.isArray(params.templates)) db.templates = params.templates.filter(Boolean);
+      if (Array.isArray(params.archetypes)) db.archetypes = params.archetypes.filter(Boolean);
+      if (typeof params.stylePrefix === "string" && params.stylePrefix) db.stylePrefix = params.stylePrefix;
+      if (Array.isArray(params.vehicles) && params.vehicles.length) {
+        db.fleet = params.vehicles.map((v: Seg, i: number) => ({
+          id: String(v.id ?? `v${i + 1}`),
+          name: String(v.name ?? `载具${i + 1}`),
+          kind: String(v.kind ?? v.name ?? "载具"),
+          fuel: Number(v.fuel ?? 100),
+          durability: Number(v.durability ?? 100),
+          cargoCap: Number(v.cargoCap ?? 6),
+        }));
+      }
       break;
+    }
     case "convoy_drive": {
       const target = Number(params.target ?? 0);
       cv.visited[String(cv.current)] = { ...(cv.visited[String(cv.current)] || {}), lastVisited: cv.current };
@@ -183,6 +219,8 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
         keys.splice(keys.indexOf(drop), 1);
       }
       cv.visited[String(target)] = { ...(cv.visited[String(target)] || {}), seg: target, seed: seedOf(db, target) };
+      // ★ 当前段 meta 上浮到 convoy.segment（ConvHud 的 segLabel / MemberPanel 路段遭遇数据源）
+      cv.segment = cv.window[String(target)] || cv.visited[String(target)] || null;
       break;
     }
     case "convoy_register_segment": {
@@ -274,6 +312,24 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
         }
       }
       break;
+    case "convoy_seg_enter": {
+      // ★ 路段实体化（fs 横板化）：前端切进路段 N 时，把该段地图上生成的补给箱落到 state.chests
+      //   （替换上一段的箱子）；安全段箱子带 ambush=1~2 → 开箱时刷野怪（entry.ts 宝箱结算处）
+      const segN = Number(params.seg ?? cv.current);
+      const prev = Array.isArray(state.chests) ? state.chests : [];
+      state.chests = prev.filter((c: any) => !String(c?.id || "").startsWith("chest_seg_"));
+      const ambushArch = (cv.segment?.enemies || []).find((g: Seg) => g.placement === "loot-ambush") || null;
+      (Array.isArray(params.chests) ? params.chests : []).forEach((c: any, i: number) => {
+        state.chests.push({
+          id: `chest_seg_${segN}_${i}`, x: Number(c.x) || 0, y: Number(c.y) || 0, opened: false,
+          tier: Number(c.tier || 1), loot: c.loot || { exp: 10, money: 8, item: "干粮" },
+          ambush: Math.max(0, Number(c.ambush || 0)),
+          ambushArch: ambushArch ? { name: ambushArch.name, lv: ambushArch.lv, hp: ambushArch.hp, atk: ambushArch.atk, def: ambushArch.def, bounty: ambushArch.bounty } : null,
+          seg: segN,
+        });
+      });
+      break;
+    }
     default:
       return; // 非 convoy action 不动状态
   }

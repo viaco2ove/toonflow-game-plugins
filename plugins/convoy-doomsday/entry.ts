@@ -40,6 +40,10 @@ import {
 /** ★ 2026-11-22：群聊编排器（插件业务：提示词/编排规则/输出校验都在插件仓） */
 import { runGroupOrchestrator, speakAsCharacter } from "./src/agents/groupOrchestrator";
 import { pluginAgentRun } from "./src/agents/pluginAgentClient";
+// ★ convoy_* 玩法层后端镜像（M1/M4/M5）：与 entry.py convoy_* action 同参同构的 TS 实现。
+//   此前 --conn 真宿主侧没有 convoy_* 处理器，前端发的 convoy_init/assemble/drive 全部
+//   落 default 被丢弃 → 车队永不编队（MemberPanel「尚未编队」）、路段恒 #0「尚未出发」。
+import { handleConvoyMock } from "./vue/src/convoy/convoyMock";
 
 interface PluginGameContext {
   pluginId: string;
@@ -3246,6 +3250,30 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       floater(s, `宝箱 +${expGain}exp`, c.x, c.y);
       floater(s, `+${drop}`, c.x, c.y - 1.1);
       pushEvent(s, `${opener === player ? "你" : opener.name}打开宝箱：${drop}，+${expGain} 经验，+${moneyGain} 金钱`);
+      // ★ 车队安全段伏击：路肩补给箱被打开 → 周围窜出 1~2 只野怪（placement=loot-ambush）
+      const ambN = Math.round(num((c as any).ambush, 0));
+      if (ambN > 0) {
+        const aa = ((c as any).ambushArch || {}) as Record<string, any>;
+        const lv = Math.max(1, Math.round(num(aa.lv, 1)));
+        const hpBase = Math.round(num(aa.hp, 40));
+        for (let i = 0; i < ambN; i++) {
+          const ang = (Math.PI * 2 * i) / ambN + rnd(0, 0.8);
+          const amb = makeEntity(
+            { id: `ambush_${s.tick}_${i}`, name: String(aa.name || "游荡变异体"), hp: hpBase, level: lv },
+            "enemy",
+            clampX(c.x + Math.cos(ang) * 2.2),
+            clampY(c.y + Math.sin(ang) * 2.2),
+            i,
+          );
+          amb.atk = Math.round(num(aa.atk, 6));
+          (amb as any).def = Math.round(num(aa.def, 2));
+          (amb as any).bounty = aa.bounty ? { ...aa.bounty } : { exp: 10, money: 8 };
+          (amb as any).camp = "hostile";
+          amb.homeX = amb.x; amb.homeY = amb.y;
+          s.entities.push(amb);
+        }
+        pushEvent(s, `⚠ 翻动补给箱惊动了附近的野怪：${String(aa.name || "野怪")}×${ambN} 从路边的阴影里扑出！`);
+      }
     }
   });
 
@@ -7175,6 +7203,13 @@ export async function handle_action(
       const playerRole = roles.find((r) => String((r as any).roleType) === "player") || roles[0];
 
       s.selections = { participants, spectators, enemies };
+      // ★ 车队编队（2026-12-04）：把选人结果写进 convoy.party —— MemberPanel 的数据源。
+      //   随后 convoy_init 时由 convoyMock 收进窗口账本并在后续镜像中带回前端。
+      if (!(s as any).convoy || typeof (s as any).convoy !== "object") (s as any).convoy = {};
+      (s as any).convoy.party = participants.map((id) => {
+        const r = byId(id);
+        return { id: String(id), name: r ? String((r as any).name) : String(id), avatar: "🧍", role: "队友" };
+      });
       // ★ 必须在生成实体「之前」恢复库数据：要拿到上局的 level 与每个角色的位置/地图，
       //   否则 ally 会先按 start_map 默认落点生成，库里的驻留位置被覆盖（上一局白玩）。
       await restoreSys(context, s);
@@ -9915,6 +9950,32 @@ export async function handle_action(
     }
 
     default:
+      // ★ convoy_* 玩法层拦截（2026-12-04 黑屏整改②）：convoy_init / convoy_drive /
+      //   convoy_assemble_segment / convoy_fleet / convoy_shop / convoy_npc / convoy_fork /
+      //   convoy_battle / convoy_register_segment 全部交由 convoyMock 在权威 state 上执行
+      //   （写 s.__convoyDb 账本 + 把 convoy/fleet/shop/npc/fork/money/battle/rewards
+      //   镜像到 state 顶层，convoyStore.onHostState 依赖这些顶层键同步 UI）。
+      if (action.startsWith("convoy_")) {
+        if (s.phase !== "playing") {
+          return { code: 0, message: "select_phase", state: s,
+                   response: "请先完成角色选择并点击「开始游戏」。" };
+        }
+        handleConvoyMock(action, (params || {}) as Record<string, any>, s as any);
+        const cvNow = (s as any).convoy as { current?: number } | undefined;
+        const respMap: Record<string, string> = {
+          convoy_init: "车队编组完成，准备出发",
+          convoy_assemble_segment: cvNow ? `路段 #${cvNow.current ?? 0} 拼装完成` : "路段拼装完成",
+          convoy_drive: cvNow ? `驶入路段 #${cvNow.current ?? 0}` : "车队已移动",
+          convoy_register_segment: "路段登记完成",
+          convoy_seg_enter: "路段物资已登记",
+          convoy_fleet: "载具状态已更新",
+          convoy_shop: "商店结算完成",
+          convoy_npc: "NPC 互动完成",
+          convoy_fork: "分叉路已生成",
+          convoy_battle: "遭遇战结算完成",
+        };
+        return okResp(respMap[action] || "已执行");
+      }
       // ★ 防御：用户聊天消息触发 handle_action 时，若仍处于选人阶段则提示用户先选人开始
       if (s.phase === "select") {
         return { code: 0, message: "select_phase", state: s,

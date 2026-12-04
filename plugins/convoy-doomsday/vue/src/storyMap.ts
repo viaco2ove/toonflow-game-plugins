@@ -602,6 +602,21 @@ export function getStoryMapBundle(): StoryMapBundle | null {
   return bundle;
 }
 
+/**
+ * ★ 车队路段（convoy-doomsday）：把运行时生成的横向卷轴 Tiled JSON 注册进地图包，
+ *   之后 loadMapConfig / loadLevelByName 走 getStoryMapRaw(file) 即可像普通关卡一样加载、
+ *   listLevelNames 也会把它算作合法关卡（levelKeyOf 不再做前缀误匹配）。
+ */
+export function registerStoryMapFile(file: string, json: any): void {
+  if (!file || !json) return;
+  if (!bundle) bundle = { files: {}, mapFiles: {}, first: null, story: null, entityTypes: null, tileset: null };
+  bundle.mapFiles = bundle.mapFiles || {};
+  bundle.files = bundle.files || {};
+  bundle.mapFiles[file] = json;
+  bundle.files[`maps/${file}.json`] = json;
+  loaded = true;
+}
+
 /** 取某张地图的原始 JSON（兼容三种形态：mapFiles[name] / files["maps/<name>.json"] / files[name] 旧形态） */
 export function getStoryMapRaw(file: string): any | null {
   if (!bundle || !file) return null;

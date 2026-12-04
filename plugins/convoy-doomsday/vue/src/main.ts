@@ -30,10 +30,11 @@ const connMode = (() => {
     console.info("[convoy-doomsday] --conn 模式：等待真实宿主推送 state");
     notifyLoaded();
   }
-  // ★ 默认挂新车队 UI（M4 已收口）；legacy 野剩系统用 ?legacy=1 兜底查看
-  const useLegacy = /[?&]legacy=1/.test(location.search);
-  const { default: App } = useLegacy
-    ? await import("./App.vue")
-    : await import("./convoy/ConvApp.vue");
+  // ★ 挂 fs 引擎（field-survival 横板化）：精灵/移动/野怪 AI/AI 托管/角色卡/背包/对话全部沿用。
+  //   旧色块 demo（convoy/ConvApp.vue）用 ?demo=1 兜底查看
+  const useDemo = /[?&]demo=1/.test(location.search);
+  const { default: App } = useDemo
+    ? await import("./convoy/ConvApp.vue")
+    : await import("./App.vue");
   createApp(App).mount("#app");
 })();

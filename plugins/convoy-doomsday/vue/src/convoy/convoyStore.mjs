@@ -2,7 +2,10 @@
 //
 // M4：补载具/商店/NPC/分叉动作；宿主回包同步权威 state（convoy/fleet/shop/npc/money）。
 import { reactive } from "vue";
-import { sendToHost, onHostState } from "../bridge";
+// ★ 2026-12-04 修复：sendToHost 发的是 {type:"tf_plugin_action"}，而宿主（真机
+//   ScenePlay.vue / dev-host 桩）只监听 tf_plugin_tick → convoy_init/assemble/drive
+//   全部被静默丢弃（「尚未编队」「路段 #0 尚未出发」的根因三）。统一改走 sendTick。
+import { sendTick, onHostState } from "../bridge";
 
 export const convoy = reactive({
   current: 0,
@@ -32,22 +35,22 @@ export const convoy = reactive({
 export async function initConvoy() {
   const { loadConvoyPack, packToBackendParams } = await import("./tbgPack");
   const pack = await loadConvoyPack();
-  sendToHost("convoy_init", packToBackendParams(pack));
+  sendTick("convoy_init", packToBackendParams(pack));
 }
 
 /** 车队移动到目标段号 */
 export function driveTo(target) {
-  sendToHost("convoy_drive", { target });
+  sendTick("convoy_drive", { target });
 }
 
 /** 拼装待生成路段（挑模板/配风险/组 prompt） */
 export function assembleSegment(seg) {
-  sendToHost("convoy_assemble_segment", { seg });
+  sendTick("convoy_assemble_segment", { seg });
 }
 
 /** 登记已生成路段 meta（含回包图 URL） */
 export function registerSegment(seg, meta) {
-  sendToHost("convoy_register_segment", { seg, meta });
+  sendTick("convoy_register_segment", { seg, meta });
 }
 
 // ============================================================
@@ -55,49 +58,49 @@ export function registerSegment(seg, meta) {
 // ============================================================
 /** 载具：status / consume / damage / repair / refuel */
 export function fleetAction(op, extra = {}) {
-  sendToHost("convoy_fleet", { op, ...extra });
+  sendTick("convoy_fleet", { op, ...extra });
 }
 
 /** 打开商店（按段种子 + 层数定价） */
 export function openShop(seed, tier = 1) {
-  sendToHost("convoy_shop", { op: "open", seed, tier });
+  sendTick("convoy_shop", { op: "open", seed, tier });
   convoy.modal = { type: "shop" };
 }
 
 /** 购买商品 */
 export function buyItem(itemId) {
-  sendToHost("convoy_shop", { op: "buy", itemId });
+  sendTick("convoy_shop", { op: "buy", itemId });
 }
 
 /** 遭遇 NPC */
 export function meetNpc(seed) {
-  sendToHost("convoy_npc", { op: "meet", seed });
+  sendTick("convoy_npc", { op: "meet", seed });
   convoy.modal = { type: "npc" };
 }
 
 /** NPC 互动抉择：trade / rescue / refuse / fight */
 export function interactNpc(choice) {
-  sendToHost("convoy_npc", { op: "interact", choice });
+  sendTick("convoy_npc", { op: "interact", choice });
 }
 
 /** 拉取分叉路选项并弹出抉择层 */
 export function showFork(seed) {
   convoy.forkOptions = [];
-  sendToHost("convoy_fork", { seed });
+  sendTick("convoy_fork", { seed });
   convoy.modal = { type: "fork" };
 }
 
 /** 发起遭遇战（start → 回包建会话 → auto 自动结算） */
 let awaitingAuto = false;
 export function engageBattle(segMeta) {
-  sendToHost("convoy_battle", { op: "start", segMeta });
+  sendTick("convoy_battle", { op: "start", segMeta });
   awaitingAuto = true;
   convoy.modal = { type: "battle" };
 }
 
 /** 选择一条分叉（分支落库在 M6 路线生成时闭环） */
 export function chooseFork(branch) {
-  sendToHost("convoy_fork", { seed: convoy.current, branch });
+  sendTick("convoy_fork", { seed: convoy.current, branch });
   closeModal();
 }
 
@@ -107,6 +110,8 @@ export function closeModal() {
 }
 
 // 宿主回包同步：convoy 窗口账本 + 顶层 fleet/shop/npc/money/battle
+/** 已弹过的奖励签名（同一份 rewards 只弹一次，见下方注释） */
+let lastRewardsSig = "";
 onHostState(({ state }) => {
   if (!state || typeof state !== "object") return;
   const conv = state.convoy;
@@ -121,9 +126,16 @@ onHostState(({ state }) => {
   // 遭遇战链路：start 回包建会话 → 自动接 auto；终局 rewards 进弹层
   if (awaitingAuto && state.battle) {
     awaitingAuto = false;
-    sendToHost("convoy_battle", { op: "auto" });
+    sendTick("convoy_battle", { op: "auto" });
   }
+  // ★ 修复（2026-12-04）：state.rewards 留存在权威 state 里（后端不清理），
+  //   每帧推送都会把弹层重设回「战斗胜利」→ 点「离开」下一帧又被弹回。
+  //   按内容签名去重：同一份 rewards 只弹一次，玩家关闭后不再打扰。
   if (state.rewards) {
-    convoy.modal = { type: "battle", rewards: state.rewards };
+    const sig = JSON.stringify(state.rewards);
+    if (sig !== lastRewardsSig) {
+      lastRewardsSig = sig;
+      convoy.modal = { type: "battle", rewards: state.rewards };
+    }
   }
 });

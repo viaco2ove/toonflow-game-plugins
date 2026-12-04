@@ -208,6 +208,13 @@ plugins/convoy-doomsday/
 └── README.md
 ```
 
+### 设计初稿
+设定上是横板界面 路上有各种npc和 物资 ，有时有敌人。ai 托管能力有搬过来某种角度就是 toonflow-field-survival 的横板化，轻地图 化的效果。我甚至认为完成直接复制  toonflow-field-survival 的代码到 plugins\convoy-doomsday 再进行修改。
+每次生成时从 地图地形 里获取一份预制的，agent 去挑。有兜底的地图集，也有专属的地图集。
+agent 在去到下一个路段时 去挑选一个地图模板 然后加背景图，加路段描述和路段属性。有没有敌人等。安全的路段收集物资例如宝箱时可能除非一两只野怪。不安全的路段就是 直接一进去 就分别有野怪。
+然后是横板是怎样的横板。 一种是上下左右移动可以跳的。一种是类似合金装备的只有前后和纵向的 也能跳。
+既然是抄toonflow-field-survival  上下左右移动可以跳的 只是把效果做的更横板一点。
+
 ## 9. 里程碑
 
 1. **M0 复制裁剪** ✅：整体复制 field-survival → 改 manifest/id/文案 → 砍掉迷宫/锻造等无关系统，跑通空壳。
@@ -227,3 +234,4 @@ plugins/convoy-doomsday/
 - 战斗结算口径（复刻 field-survival entry.ts）：敌人由 archetype count 展开；伤害 = max(1, atk×浮动 − def)，10% 暴击 ×1.5；速度排序出手；掉落表优先级 实体 dropTable → 全局 → DEFAULT_DROP_TABLE；击杀宝箱概率 0.3（对齐 KILL_DROP_CHEST_P）。
 - 前端：`convoyStore.mjs` 补编队/货架/NPC/分叉/战斗状态与动作（engageBattle start→auto 链路）；`EventModal.vue` 按 fork/shop/npc/battle/loot 分类型渲染；`ConvApp.vue` 底部栏接修理/加油/商店/路人/分叉/交战；HUD 按编队平均油量耐久展示。
 - 测试：`test_convoy_window/segment/vehicle/events/combat.py` 与 `convoy-movement.test.mjs` 全绿。
+

@@ -1,4 +1,4 @@
-<script setup>
+<script setup lang="ts">
 /**
  * ConvApp.vue — 末日车队主界面
  * ============================================================
@@ -25,7 +25,7 @@ import EventModal from "./EventModal.vue";
 
 /* ---------------- 阶段门槛（复刻 fs select → playing） ---------------- */
 const phase = ref("");
-const roles = ref<any[]>([]);
+const roles = ref([]);
 let convoyStarted = false;
 
 onHostState(({ state }) => {

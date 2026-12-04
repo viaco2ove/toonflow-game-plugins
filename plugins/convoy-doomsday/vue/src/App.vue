@@ -19,6 +19,8 @@ declare global {
  */
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased } from "./bridge";
+// ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景
+import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment } from "./convoy/convoySegment";
 import { startProactivePoller, stopProactivePoller } from "./sms/proactivePoller";
 import { toonflowJsApi } from "./toonflowJsApi";
 import { loadStoryMapBundle, getStoryFirstMap, getStoryTilesetObjectUrl, getStoryMapBundle, setStoryContext, readStoryJson, envInfo, mapPackState } from "./storyMap";
@@ -4032,6 +4034,16 @@ async function switchLevel(levelName: string): Promise<boolean> {
   levelSwitching.value = true;
   switchingLevel.value = true;
   try {
+    // ★ 车队模式：任何非路段关卡 → 重定向到当前路段；路段切图前先把该段地图生成并注册进地图包
+    const redirect = convoyRedirectLevel(levelName, state.value);
+    if (redirect) levelName = redirect;
+    if (isSegmentLevel(levelName)) {
+      const seg = await prepareConvoySegment(levelName, () => state.value);
+      if (!seg) {
+        showToast("⚠ 路段数据未就绪，请稍后重试");
+        return false;
+      }
+    }
     const next = await loadLevelByName(levelName);
     if (!next) {
       console.warn("[field-survival] 关卡不存在：", levelName);
@@ -4069,7 +4081,11 @@ async function switchLevel(levelName: string): Promise<boolean> {
     const s = state.value;
     const me = (s?.entities ?? []).find((e) => e.side === "player");
     if (me) {
-      const spawn = settleSpawn(0, 0);
+      // ★ 车队路段：从路段左端出生点进图（地图 PLAYER/SPAWN_POINT 对象），不走中心落点
+      const segSpawn = isSegmentLevel(levelName) ? next.playerSpawn : null;
+      const spawn = segSpawn
+        ? settleSpawn(Number(segSpawn.x) || 0, Number(segSpawn.y) || 0)
+        : settleSpawn(0, 0);
       me.x = spawn.x;
       me.y = spawn.z;
       lastLocalPose = { x: me.x, y: me.y, facing: me.facing };
@@ -4100,7 +4116,8 @@ async function switchLevel(levelName: string): Promise<boolean> {
     //      一起清掉就变成「一传送货物就丢失」（任务板显示 货物：已丢失）。
     //      获取 start_map 时用 DEFAULT_START_LEVEL 兜底（永不抛错）。
     const startMap = (await import("./mapConfig")).DEFAULT_START_LEVEL;
-    if (s && levelName !== startMap) {
+    if (s && levelName !== startMap && !isSegmentLevel(levelName)) {
+      // ★ 车队路段：队友（车队成员）必须跟着玩家跨段，不清 allies
       const before = s.entities.length;
       s.entities = s.entities.filter((e) => e.side !== "ally" || isQuestCargo(e));
       if (before !== s.entities.length) {
@@ -4187,6 +4204,8 @@ async function switchLevel(levelName: string): Promise<boolean> {
     // ★ 事件系统：切图后加载新图事件 + 触发 enter_map + 注入 eventZones
     const evMapFile = levelNameToFileSafe(levelName);
     if (evMapFile) void afterMapSwitchForEvents(evMapFile);
+    // ★ 车队路段：进入即请求该段背景生图（无图前渲染层画程序化天空）
+    if (isSegmentLevel(levelName)) requestSegmentBackground(levelName);
     return true;
   } catch (e) {
     console.error("[field-survival] 切图异常：", levelName, e);
@@ -6488,6 +6507,49 @@ function groundTileAtFast(gx: number, gz: number): number {
   return v;
 }
 
+/**
+ * ★ 车队路段背景（横板卷轴天际线）：
+ *   - 有生图：整幅铺满（cover），地图图块叠在上面（地图上方 4 行留空 → 露出天空）；
+ *   - 无生图：按路段天气/时段画程序化天空 + 远景剪影，地图下缘以下填暗色地面。
+ */
+function drawSegmentBackdrop(ctx: CanvasRenderingContext2D, W: number, H: number, mapBottomPy: number): void {
+  const lv = currentLevelName.value;
+  const bg = getSegmentBackground(lv);
+  if (bg) {
+    const sc = Math.max(W / bg.naturalWidth, H / bg.naturalHeight);
+    const bw = bg.naturalWidth * sc, bh = bg.naturalHeight * sc;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(bg, (W - bw) / 2, (H - bh) / 2, bw, bh);
+    ctx.imageSmoothingEnabled = false;
+    return;
+  }
+  const seg = getBuiltSegment(lv)?.spec;
+  const t = `${seg?.weather || ""}${seg?.time || ""}`;
+  const sky = /夜|昏/.test(t) ? ["#2a1f3d", "#6b3a3a"] : /雾|阴/.test(t) ? ["#8a95a0", "#c9cfd3"] : /沙/.test(t) ? ["#c9a86a", "#e8d3a3"] : ["#7fb3d5", "#d8ecf7"];
+  const g = ctx.createLinearGradient(0, 0, 0, H * 0.6);
+  g.addColorStop(0, sky[0]);
+  g.addColorStop(1, sky[1]);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // 远景剪影（废墟轮廓）
+  ctx.fillStyle = /夜|昏/.test(t) ? "rgba(20,14,30,.55)" : "rgba(60,70,80,.35)";
+  const horizon = Math.max(40, mapBottomPy - 16 * 20);
+  ctx.beginPath();
+  ctx.moveTo(0, horizon);
+  for (let x = 0; x <= W; x += 48) {
+    const h = 18 + ((x * 7919) % 61) + ((x * 104729) % 37);
+    ctx.lineTo(x, horizon - h);
+    ctx.lineTo(x + 24, horizon - h);
+  }
+  ctx.lineTo(W, horizon);
+  ctx.closePath();
+  ctx.fill();
+  if (mapBottomPy < H) {
+    ctx.fillStyle = "#1b2a14";
+    ctx.fillRect(0, Math.max(0, mapBottomPy), W, H - mapBottomPy);
+  }
+}
+
 function render() {
   const c = canvasEl.value;
   const s = state.value;
@@ -6577,6 +6639,8 @@ function render() {
     : null;
 
   if (baked) {
+    // ★ 车队路段背景：横板卷轴的天际线（生图就绪用图；否则按天气/时段画程序化天空）
+    if (isSegmentLevel(currentLevelName.value)) drawSegmentBackdrop(ctx, W, H, wz2py(-baked.rows / 2));
     // A) 烘焙图贴屏：世界米 → 烘焙像素（地图中心 = 烘焙图中心）
     const bakeScale = sx / baked.meterToBakePx;            // 屏幕px / 烘焙px
     const bakeW = baked.canvas.width * bakeScale;

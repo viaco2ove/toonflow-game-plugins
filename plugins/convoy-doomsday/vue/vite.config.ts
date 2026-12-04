@@ -984,7 +984,7 @@ let entryMod = null;
 let entryCtx = null;
 let entryState = null;
 let entryBroken = false;
-window.__devHostPluginState = () => (entryState ? { phase: entryState.phase, tick: entryState.tick, card: entryState.playerCard, bag: (entryState.playerCard || {}).items, ring: entryState.ring, entities: (entryState.entities || []).map(e => ({ id: e.id, name: e.name, side: e.side, hasCS: !!e.customSprite, customSprite: e.customSprite || null })), spriteBinds: entryState.spriteBinds || {}, spriteGallery: entryState.spriteGallery || [] } : null);
+window.__devHostPluginState = () => (entryState ? { phase: entryState.phase, tick: entryState.tick, card: entryState.playerCard, bag: (entryState.playerCard || {}).items, ring: entryState.ring, entities: (entryState.entities || []).map(e => ({ id: e.id, name: e.name, side: e.side, hasCS: !!e.customSprite, customSprite: e.customSprite || null })), spriteBinds: entryState.spriteBinds || {}, spriteGallery: entryState.spriteGallery || [], convoy: entryState.convoy || null, fleet: entryState.fleet || null, convoyDb: entryState.__convoyDb || null } : null);
 
 // 插件会话数据（模拟 t_plugin_session_data）：内存 Map + localStorage 双写，刷新不丢
 const __PD_PREFIX = "devhost_pd_v1_";
@@ -1448,6 +1448,35 @@ function buildEntryCtx() {
               } catch (err) {
                 const errMsg = String((err && err.message) || err);
                 log("✗ 生图 agent 异常：" + errMsg + "（mock 兜底已移除；后端未启动时请先启动，或用「程序生成」）");
+                return { ok: false, error: errMsg };
+              }
+            }
+            // ★ 2026-12-04：M7 路段背景生图 agent（convoy-doomsday-seg-img）——
+            //   名字不含 "sprite"，此前不进上面生图分支 → 落到末尾 throw「桩无插件 agent 通道」
+            //   → 段图永远生成不出来（画布一片黑占位渐变）。按 input.channel==="image" 契约
+            //   路由（与整改后的通用通道同口径），storyImageModel 配置。
+            if (n.indexOf("seg-img") >= 0 || (args && args.channel === "image")) {
+              try {
+                const headers = { "Content-Type": "application/json" };
+                if (typeof window !== "undefined" && window.__AUTH_TOKEN__) {
+                  headers["Authorization"] = "Bearer " + window.__AUTH_TOKEN__;
+                }
+                const r = await fetch("/toon-api/plugin/agentRun", {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify({ agentName: n, input: args || {}, aiConfigKey: (args && args.aiConfigKey) || "storyImageModel" }),
+                });
+                const j = await r.json();
+                if (j && j.code === 200 && j.data && j.data.ok && j.data.output && (j.data.output.image || j.data.output.url)) {
+                  log("✓ 段生图 agent(真LLM) " + n + " → " + String(j.data.output.image || j.data.output.url).slice(0, 24) + "…");
+                  return j.data;
+                }
+                const errMsg = (j && j.data && j.data.error) || "后端段生图 agent 返回失败";
+                log("✗ 段生图 agent 失败：" + errMsg);
+                return { ok: false, error: errMsg };
+              } catch (err) {
+                const errMsg = String((err && err.message) || err);
+                log("✗ 段生图 agent 异常：" + errMsg + "（后端 60002 未启动时属于预期失败，玩法不受阻断）");
                 return { ok: false, error: errMsg };
               }
             }
@@ -1997,6 +2026,14 @@ window.addEventListener("message", async (e) => {
   // ★ 薄宿主：--conn 桩下所有动作优先交给真实插件 entry.js 执行（与「安装后」路径一致）
   if (d.type === "tf_plugin_tick" && typeof d.action === "string") {
     log("[dev-host] → entry " + d.action);
+    if (await queueEntryAction(d.action, d.params || {})) return;
+  }
+  // ★ 2026-12-04：tf_plugin_action 同样转发（与真机宿主协议对齐）——
+  //   segImage.mjs 的 ai_generate_segment_img 走 tf_plugin_action（M7 设计：真机由
+  //   PluginAiChannel/插件后端处理），此前 dev-host 只认 tf_plugin_tick → 段生图请求
+  //   被静默丢弃 → imageUrl 永远 null → 画布永远画占位渐变（用户看到的一片黑）。
+  if (d.type === "tf_plugin_action" && typeof d.action === "string") {
+    log("[dev-host] → entry(action) " + d.action);
     if (await queueEntryAction(d.action, d.params || {})) return;
   }
   if (d.type === "tf_plugin_tick" && d.action === "start") {
