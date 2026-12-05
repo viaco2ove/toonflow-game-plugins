@@ -36,6 +36,7 @@ import {
   PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT,
   PROMPT_CONVOY_SEG_IMG,
   PROMPT_CONVOY_TERRAIN,
+  PROMPT_CONVOY_ROADSECTION_INFO,
   getAgentSystemPrompt,
 } from "./src/agents/plugins.prompts";
 /** ★ 2026-11-22：群聊编排器（插件业务：提示词/编排规则/输出校验都在插件仓） */
@@ -688,6 +689,11 @@ const SEG_IMG_AGENT = "convoy-doomsday-seg-img";
 const TERRAIN_AGENT = "convoy-doomsday-terrain";
 const TERRAIN_AGENT_TIMEOUT_MS = 120000;
 
+/** ★ 路段信息生成 agent：路段叙述 + 分叉路选项文案（失败静默回落确定性文案，玩法零阻断）。
+ *  人设在本插件的 PROMPT_CONVOY_ROADSECTION_INFO 里。 */
+const ROADSECTION_INFO_AGENT = "convoy-doomsday-roadsection-info";
+const ROADSECTION_INFO_TIMEOUT_MS = 45000;
+
 /** 校验 agent 返回的地形图块层：层数/尺寸/gid 全部合格才收。
  *  ★ 输入是 RLE 行（rows: ["gid xN", ...]，N 之和=width），在此解码为 width*20 一维 data；
  *    兼容旧的全量 data 数组格式（不解码直接校验）。 */
@@ -770,6 +776,59 @@ async function generateSegmentTerrainAI(
     const v = validateTerrainLayers(tiled, width, height);
     if (!v.ok) return { ok: false, error: v.error };
     return { ok: true, layers: v.layers, note: str(out.note, "") || undefined };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
+/** ★ 调路段信息 agent：生成路段叙述 + 分叉路选项文案。
+ *  校验：narration 为非空字符串；forks 与骨架 branch 逐条对应（数量/顺序一致）；
+ *  任一不过 → ok:false（前端回落确定性文案）。 */
+async function generateRoadsectionInfoAI(
+  context: PluginGameContext | undefined,
+  meta: Record<string, unknown>,
+  forks: Array<Record<string, unknown>>,
+): Promise<{ ok: boolean; narration?: string; forks?: Array<{ branch: string; name: string; desc: string }>; error?: string }> {
+  const run = context?.tsApi?.agent?.run;
+  if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
+  const userPrompt = [
+    `【路段 meta】\n${JSON.stringify(meta)}`,
+    `【分叉骨架 forks】\n${JSON.stringify(forks)}`,
+    "请按系统提示词输出 JSON。",
+  ].join("\n\n");
+  try {
+    const r = await withTimeout(
+      run(ROADSECTION_INFO_AGENT, {
+        systemPrompt: PROMPT_CONVOY_ROADSECTION_INFO, userPrompt,
+        channel: "text", timeoutMs: ROADSECTION_INFO_TIMEOUT_MS,
+      }),
+      ROADSECTION_INFO_TIMEOUT_MS,
+      `路段信息生成超时（>${Math.round(ROADSECTION_INFO_TIMEOUT_MS / 1000)}s）`,
+    );
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "路段信息生成失败") };
+    const out: any = r?.output ?? {};
+    let raw = "";
+    if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+    else if (typeof out === "string") raw = out;
+    raw = raw.replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    if (!raw) return { ok: false, error: "LLM 返回空" };
+    let doc: any;
+    try { doc = JSON.parse(raw); } catch { return { ok: false, error: "返回不是合法 JSON" }; }
+    const narration = str(doc?.narration, "");
+    if (!narration) return { ok: false, error: "缺 narration" };
+    const got = Array.isArray(doc?.forks) ? doc.forks : [];
+    if (got.length !== forks.length) return { ok: false, error: `forks 数量不符（${got.length}/${forks.length}）` };
+    const built: Array<{ branch: string; name: string; desc: string }> = [];
+    for (let i = 0; i < forks.length; i++) {
+      const want = String(forks[i]?.branch || "");
+      const g = got[i] || {};
+      if (String(g.branch || "") !== want) return { ok: false, error: `forks[${i}] branch 不符` };
+      const name = str(g.name, "");
+      const desc = str(g.desc, "");
+      if (!name) return { ok: false, error: `forks[${i}] 缺 name` };
+      built.push({ branch: want, name: name.slice(0, 12), desc: desc.slice(0, 40) });
+    }
+    return { ok: true, narration: narration.slice(0, 200), forks: built };
   } catch (e: any) {
     return { ok: false, error: String(e?.message || e) };
   }
@@ -7308,6 +7367,37 @@ export async function handle_action(
         return { code: 0, message: "ok", state: s, response: `路段地形落库失败：${String(e?.message || e)}` };
       }
       return { code: 0, message: "ok", state: s, response: `路段 #${segKey} 地形已由 agent 生成` };
+    }
+
+    case "ai_generate_roadsection_info": {
+      // ★ 路段信息 agent：叙述 + 分叉选项文案。结果落 pluginData `convoy_info:<segKey>`；
+      //   state 只写 convoyInfo{seg,status,ref} 供前端感知后回填 fork.name / 段叙述。
+      //   失败静默（status=failed），前端保持确定性文案，玩法零阻断。
+      const segKey = String(params?.seg ?? "");
+      const meta = (params?.meta && typeof params.meta === "object") ? params.meta as Record<string, unknown> : {};
+      const forks = Array.isArray(params?.forks) ? (params.forks as Array<Record<string, unknown>>) : [];
+      if (!segKey) {
+        return { code: 400, message: "params required", state: s, response: "缺少 seg" };
+      }
+      (s as any).convoyInfo = { seg: segKey, status: "pending", at: Date.now() };
+      const r = await generateRoadsectionInfoAI(context, meta, forks);
+      if (!r.ok) {
+        (s as any).convoyInfo = { seg: segKey, status: "failed", error: r.error, at: Date.now() };
+        return { code: 0, message: "ok", state: s, response: `路段信息生成失败（用确定性文案）：${r.error}` };
+      }
+      try {
+        const api = context?.tsApi?.pluginData;
+        if (api?.set) {
+          await api.set(`convoy_info:${segKey}`, { narration: r.narration, forks: r.forks, at: Date.now() });
+          (s as any).convoyInfo = { seg: segKey, status: "done", ref: `convoy_info:${segKey}`, at: Date.now() };
+        } else {
+          (s as any).convoyInfo = { seg: segKey, status: "done", narration: r.narration, forks: r.forks, at: Date.now() };
+        }
+      } catch (e: any) {
+        (s as any).convoyInfo = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
+        return { code: 0, message: "ok", state: s, response: `路段信息落库失败：${String(e?.message || e)}` };
+      }
+      return { code: 0, message: "ok", state: s, response: `路段 #${segKey} 信息已由 agent 生成` };
     }
 
     case "init":

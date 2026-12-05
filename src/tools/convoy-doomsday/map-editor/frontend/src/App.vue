@@ -103,6 +103,7 @@ const terrainView = reactive({
   source: 'fallback',     // 画布上的图块层：fallback 兜底拼装 | agent 地形
   mode: 'game',           // game 游戏视角 | tiles 原始图块
   showGuides: true,       // 游戏视角下画行带参考线
+  showBackground: true,   // 游戏视角上半屏画背景图；关掉 = 整幅只看地形样例插画
 })
 const terrainRequest = ref(null)         // { id, n }：左侧列表 / 顶栏请求 TerrainPanel 打开某地形
 const terrainResult = ref(null)          // 最近一次贴上画布的结果
@@ -813,6 +814,38 @@ function ensureSky(key) {
   return img
 }
 
+// 样例插画缓存（terrainId → Image）：关背景时整幅显示 maps/terrain-sample/<id>.json 的专属图集
+const sampleArts = new Map()
+function ensureSampleArt(terrainId) {
+  if (!terrainId || !currentColl.value) return null
+  const cacheKey = `${currentColl.value.name}|${terrainId}`
+  let img = sampleArts.get(cacheKey)
+  if (!img) {
+    img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => { skyRev.value++; render() }
+    img.onerror = () => { sampleArts.delete(cacheKey) }
+    img.src = api.mapImageUrl(currentColl.value.name, `terrain-sample/${terrainId}.png`)
+    sampleArts.set(cacheKey, img)
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null
+}
+/** 样例地图行数（插画行高换算用）：读样例 JSON 的 height（缓存） */
+const sampleRowsCache = new Map()
+async function loadSampleRows(terrainId) {
+  const cacheKey = `${currentColl.value?.name}|${terrainId}`
+  if (sampleRowsCache.has(cacheKey)) return sampleRowsCache.get(cacheKey)
+  try {
+    const d = await api.getMap(currentColl.value.name, `terrain-sample/${terrainId}`)
+    const rows = Number(d?.height) || 0
+    sampleRowsCache.set(cacheKey, rows)
+    return rows
+  } catch (e) {
+    sampleRowsCache.set(cacheKey, 0)
+    return 0
+  }
+}
+
 // ─── 游戏视角的镜头 ───
 // 画面横向是 ±17 米的窗口。镜头夹在路段本身之内（两端不露出镜像补图）；
 // 放大后画面左右超出画布，超出的那部分折成米算作余量 —— 路段最左 / 最右几米才不会被画布边裁掉。
@@ -861,6 +894,9 @@ function renderGameView(ctx, W, H) {
     skyImg: ready ? ensureSky(skyKey) : null,
     skyKey,
     spriteFor: terrainSpriteFor,
+    showBackground: terrainView.showBackground,
+    sampleImg: terrainView.showBackground ? null : ensureSampleArt(terrainView.terrainId),
+    sampleRows: sampleRowsCache.get(`${currentColl.value?.name}|${terrainView.terrainId}`) || 0,
   })
   // 纵向偏移像素 = 镜头偏离居中的行数 × 每米像素 × 缩放（装得下时夹成 0 → 居中）
   const offY = (clampGameCamY(camY.value) - (tiled.height || 20) / 2) * PX_PER_M * zoom.value
@@ -2172,6 +2208,14 @@ watch([zoom, camX, camY, showGrid, showCollision, currentMap, activeLayerIdx, ()
   render()
 })
 
+// 关掉背景图（只看样例插画）时预加载样例插画与行数：到位后 bump 重渲染
+watch([() => terrainView.showBackground, () => terrainView.terrainId, () => terrainView.active], async ([showBg, tid, active]) => {
+  if (!showBg || !active || !tid || !currentColl.value) return
+  ensureSampleArt(tid)
+  const rows = await loadSampleRows(tid)
+  if (rows) { skyRev.value++; render() }
+})
+
 // ─── Computed ───
 const currentMapInfo = computed(() => {
   if (!currentMap.value) return null
@@ -2439,6 +2483,7 @@ function onPropApply() {
         :source="terrainView.source"
         :mode="terrainView.mode"
         :show-guides="terrainView.showGuides"
+        :show-background="terrainView.showBackground"
         :request="terrainRequest"
         :tileset-img="tileset.img"
         :confirm-leave="confirmLeaveMap"

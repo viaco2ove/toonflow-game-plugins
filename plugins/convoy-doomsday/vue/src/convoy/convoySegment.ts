@@ -143,6 +143,8 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
   registerStoryMapFile(b.levelName, b.tiled);
   // ★ 地形 agent：确定性拼装先行，agent 出图后异步合并覆盖（前景路径同样触发）
   void requestSegmentTerrain(levelName);
+  // ★ 路段信息 agent：叙述 + 分叉文案（失败静默回落确定性文案）
+  requestRoadsectionInfo(levelName, getS);
   // 宝箱（含安全段伏击标记）落宿主账本：开箱由宿主结算 / 刷怪
   sendTick("convoy_seg_enter", { seg, chests: b.chests });
   return b;
@@ -223,7 +225,10 @@ export function pregenNextSegment(currentLevelName: string, getS: () => any): vo
   const kick = () => {
     for (const lv of nextSegmentCandidates(currentLevelName, getS)) {
       void ensureSegmentMeta(lv, getS, true).then((b) => {
-        if (b) requestSegmentBackground(lv);
+        if (b) {
+          requestSegmentBackground(lv);
+          requestRoadsectionInfo(lv, getS);
+        }
       });
     }
   };
@@ -306,6 +311,7 @@ export async function waitSegmentReady(levelName: string, getS: () => any, timeo
 import { onHostState } from "../bridge";
 import { toonflowJsApi } from "../toonflowJsApi";
 import { getStoryMapEntry } from "../storyMap";
+import { ref } from "vue";
 
 interface TerrainRef { id: string; name?: string; palette?: Record<string, number>; [k: string]: any }
 
@@ -366,7 +372,10 @@ export async function loadTerrainRef(spec: SegmentSpec): Promise<TerrainRef | nu
   return terrainCache.refs[id] || null;
 }
 
-/** 触发地形 agent：拿到参考地形后发 ai_generate_segment_terrain（带 spec 摘要与目标宽度） */
+/** 触发地形 agent：拿到参考地形后发 ai_generate_segment_terrain（带 spec 摘要与目标宽度）。
+ *  ★ 2026-12-05 样例图概率：按「样例图概率」设置掷骰，命中且该地形有样例地图
+ *  （maps/terrain-sample/<id>.json，插画切片）时直接用样例图块层（裁中间 20 行 + 横向循环
+ *  平铺到段宽，对象层保留拼装产物），不调 LLM；未命中 / 无样例 / 校验不过 → 照旧发 agent。 */
 export async function requestSegmentTerrain(levelName: string): Promise<void> {
   const b = getBuiltSegment(levelName);
   const key = imgKey(levelName);
@@ -376,6 +385,14 @@ export async function requestSegmentTerrain(levelName: string): Promise<void> {
   try { terrainRef = await ref; } catch { terrainRef = null; }
   if (!terrainRef) return;
   if (terrainRequested.has(key)) return;
+  // ── 样例图概率掷骰（在 agent 之前；__forceSample 调试探针：true 强制样例 / false 强制 agent）──
+  const force = (window as any).__forceSample;
+  const rate = await loadSampleRate();
+  const hit = force === true || (force !== false && Math.random() < rate);
+  if (hit && await applySampleTerrain(levelName, b, key, String(terrainRef.id || ""))) {
+    terrainRequested.add(key);
+    return;                                     // 样例已覆盖注册，不调 agent
+  }
   terrainRequested.add(key);
   sendTick("ai_generate_segment_terrain", {
     seg: key,
@@ -385,6 +402,83 @@ export async function requestSegmentTerrain(levelName: string): Promise<void> {
   });
 }
 const terrainRequested = new Set<string>();
+
+// ---------- 样例图概率（maps/terrain-sample/<地形id>.json 替代现场生成）----------
+
+const SAMPLE_RATE_KEY = "convoy_settings";
+let sampleRateCache: number | null = null;
+
+/** 读「样例图概率」（0~1，默认 0.5）：pluginData convoy_settings.sampleRate，module 级缓存 */
+async function loadSampleRate(): Promise<number> {
+  if (sampleRateCache != null) return sampleRateCache;
+  try {
+    const pd = toonflowJsApi?.pluginData;
+    const v = await pd?.get?.(SAMPLE_RATE_KEY);
+    const n = Number(v?.sampleRate);
+    if (Number.isFinite(n) && n >= 0 && n <= 1) sampleRateCache = n;
+  } catch { /* 静默用默认 */ }
+  return sampleRateCache != null ? sampleRateCache : 0.5;
+}
+
+/** 保存样例图概率（SystemPanel 设置页调用；立即生效于后续路段） */
+export function setSampleRate(rate: number): void {
+  const n = Math.max(0, Math.min(1, Number(rate) || 0));
+  sampleRateCache = n;
+  try {
+    toonflowJsApi?.pluginData?.set?.(SAMPLE_RATE_KEY, { sampleRate: n });
+  } catch { /* 静默 */ }
+}
+
+/** 读当前概率（设置 UI 回显用） */
+export function getSampleRate(): number {
+  return sampleRateCache != null ? sampleRateCache : 0.5;
+}
+
+/** 样例图块层适配段宽：取样例中间 rows 行、横向循环平铺到 segW 列 */
+function fitSampleLayer(src: any, segW: number, rows: number): number[] | null {
+  const data = Array.isArray(src?.data) ? src.data : null;
+  const sw = Number(src?.width) | 0, sh = Number(src?.height) | 0;
+  if (!data || !sw || !sh || data.length !== sw * sh) return null;
+  const top = Math.max(0, Math.min(sh - rows, Math.floor((sh - rows) / 2)));   // 中间 rows 行
+  const out: number[] = new Array(segW * rows);
+  for (let r = 0; r < rows; r++) {
+    const srcRow = (top + r) * sw;
+    for (let c = 0; c < segW; c++) {
+      out[r * segW + c] = data[srcRow + (c % sw)] | 0;
+    }
+  }
+  return out;
+}
+
+/** 用样例图块层覆盖路段：Ground/Props 裁行+循环平铺到段宽（插画切片 gid 不过白名单——
+ *  它们指向地图自带图集，渲染层按 tilesets[0].image 加载），对象层保留拼装产物 → 重新注册。 */
+async function applySampleTerrain(levelName: string, b: { width: number; height: number; tiled: any }, key: string, terrainId: string): Promise<boolean> {
+  if (!terrainId) return false;
+  const sample = await readTerrainFile(`terrain-sample/${terrainId}.json`);
+  if (!sample || !Array.isArray(sample.layers)) return false;
+  const segH = b.height || 20;
+  const fitted: any[] = [];
+  for (const l of sample.layers) {
+    if (l?.type !== "tilelayer") continue;
+    const nm = String(l.name || "").toLowerCase();
+    if (nm !== "ground" && nm !== "props") continue;
+    const data = fitSampleLayer(l, b.width, segH);
+    if (!data) return false;
+    fitted.push({ name: nm === "ground" ? "Ground" : "Props", width: b.width, height: segH, data });
+  }
+  if (!fitted.length) return false;
+  const tiled: any = JSON.parse(JSON.stringify(b.tiled));
+  for (const l of Array.isArray(tiled.layers) ? tiled.layers : []) {
+    if (l?.type !== "tilelayer") continue;
+    const hit = fitted.find((x) => x.name === String(l.name));
+    if (hit) l.data = hit.data;
+  }
+  b.tiled = tiled;
+  registerStoryMapFile(levelName, tiled);
+  console.info(`[convoy] 段 ${key} 使用样例图（terrain-sample/${terrainId}），跳过地形 agent`);
+  return true;
+}
+
 
 const ALLOWED_GIDS = new Set<number>([0, 7865, 7985, 7866, 9298, 9305, 7858, 7356, 8298]);
 
@@ -414,23 +508,86 @@ async function mergeAgentTerrain(segKey: string, layers: any[]): Promise<void> {
 /** 宿主回包监听：convoyTerrain done → 拉 pluginData 里的图层 → 合并覆盖 */
 onHostState(({ state }) => {
   const info = state?.convoyTerrain;
-  if (!info || typeof info !== "object" || info.status !== "done") return;
-  const segKey = String(info.seg || "");
-  if (terrainMerged.has(segKey)) return;
-  terrainMerged.add(segKey);
-  const layers = Array.isArray(info.layers) ? info.layers : null;
-  const apply = (ls: any[]) => { void mergeAgentTerrain(segKey, ls); };
-  if (layers) { apply(layers); return; }
-  const ref = String(info.ref || "");
-  if (!ref) return;
-  void (async () => {
-    try {
-      const pd = toonflowJsApi?.pluginData;
-      if (!pd?.get) return;
-      const v = await pd.get(ref);
-      const ls = Array.isArray(v?.layers) ? v.layers : null;
-      if (ls?.length) apply(ls);
-    } catch { /* 静默：保持确定性拼装结果 */ }
-  })();
+  if (info && typeof info === "object" && info.status === "done") {
+    const segKey = String(info.seg || "");
+    if (!terrainMerged.has(segKey)) {
+      terrainMerged.add(segKey);
+      const layers = Array.isArray(info.layers) ? info.layers : null;
+      const apply = (ls: any[]) => { void mergeAgentTerrain(segKey, ls); };
+      if (layers) { apply(layers); }
+      else {
+        const ref = String(info.ref || "");
+        if (ref) {
+          void (async () => {
+            try {
+              const pd = toonflowJsApi?.pluginData;
+              if (!pd?.get) return;
+              const v = await pd.get(ref);
+              const ls = Array.isArray(v?.layers) ? v.layers : null;
+              if (ls?.length) apply(ls);
+            } catch { /* 静默：保持确定性拼装结果 */ }
+          })();
+        }
+      }
+    }
+  }
+  // ★ 路段信息 agent 回包：convoyInfo done → 缓存叙述/分叉文案（UI 读取点优先用它）
+  const ri = state?.convoyInfo;
+  if (ri && typeof ri === "object" && ri.status === "done") {
+    const segKey = String(ri.seg || "");
+    if (segKey && !roadInfoMerged.has(segKey)) {
+      roadInfoMerged.add(segKey);
+      const applyInfo = (doc: any) => {
+        if (!doc || typeof doc !== "object") return;
+        roadInfoCache.set(segKey, { narration: String(doc.narration || ""), forks: Array.isArray(doc.forks) ? doc.forks : [] });
+        roadInfoRev.value++;
+      };
+      if (ri.narration || Array.isArray(ri.forks)) applyInfo(ri);
+      else {
+        const ref = String(ri.ref || "");
+        if (ref) {
+          void (async () => {
+            try {
+              const pd = toonflowJsApi?.pluginData;
+              if (!pd?.get) return;
+              applyInfo(await pd.get(ref));
+            } catch { /* 静默：回落确定性文案 */ }
+          })();
+        }
+      }
+    }
+  }
 });
 const terrainMerged = new Set<string>();
+
+// ---------- 路段信息 agent（convoy-doomsday-roadsection-info）----------
+const roadInfoCache = new Map<string, { narration: string; forks: Array<{ branch: string; name: string; desc: string }> }>();
+const roadInfoMerged = new Set<string>();
+/** 回包计数（Vue 响应式）：UI computed 读它即可在 agent 文案到达时刷新 */
+export const roadInfoRev = ref(0);
+
+/** 取某段（key "N" / "N#k"）的 agent 路段信息；无则 null（UI 回落确定性文案） */
+export function getRoadsectionInfo(segKey: string): { narration: string; forks: Array<{ branch: string; name: string; desc: string }> } | null {
+  void roadInfoRev.value;   // 注册响应式依赖
+  return roadInfoCache.get(String(segKey || "")) || null;
+}
+
+/** 触发路段信息 agent（预生成路径调用；按 segKey 去重，失败静默） */
+export function requestRoadsectionInfo(levelName: string, getS: () => any): void {
+  const b = getBuiltSegment(levelName);
+  const key = imgKey(levelName);
+  if (!b || !key || roadInfoMerged.has(key) || roadInfoCache.has(key)) return;
+  roadInfoMerged.add(key);
+  const s = getS();
+  const forks = Array.isArray(s?.fork) ? s.fork.slice(0, 3) : [];
+  const spec: any = b.spec || {};
+  sendTick("ai_generate_roadsection_info", {
+    seg: key,
+    meta: {
+      seg: spec.seg, type: spec.type, weather: spec.weather, time: spec.time, risk: spec.risk,
+      encounter: spec.encounter, narration: String(spec.narration || "").slice(0, 300),
+      enemies: spec.enemies, chests: spec.chests,
+    },
+    forks: forks.map((f: any) => ({ branch: String(f?.branch || ""), label: String(f?.label || ""), desc: String(f?.desc || "") })),
+  });
+}

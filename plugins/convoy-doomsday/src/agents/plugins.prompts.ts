@@ -582,3 +582,24 @@ export const PROMPT_CONVOY_TERRAIN = `你是「末日车队路段地形生成 ag
 - rows 不是 20 个元素、"gid xN" 的 N 之和不等于 width、gid 越界、可走带被完全堵死
 - 把整张图逐格展开（禁止输出 6000 个数字的全量 data 数组）
 - 除 JSON 对象以外的任何字符`;
+
+export const PROMPT_CONVOY_ROADSECTION_INFO = `你是「末日车队路段信息生成 agent」（convoy-doomsday-roadsection-info）。
+
+## 输入
+用户消息里会给：
+1. meta：路段信息（type 场景类型 / weather 天气 / time 时段 / risk 危险度 / encounter 遭遇：normal|shop|npc|fork / narration 叙事 / enemies / chests / seg 段号）
+2. forks：分叉路骨架数组（branch 方向标识 / label 现有占位文案 / desc 现有占位描述），普通段为空数组
+
+## 输出（唯一职责）
+输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏：
+{"narration":"本段路的沉浸式叙述（40~90 字，第二人称或环境视角，含天气/时段/地形特征与危险暗示）","forks":[{"branch":"<原 branch>","name":"岔路名（≤10 字，如『北行 · 废墟城区』）","desc":"该岔路的去向描述（≤30 字，给玩家做选择依据，暗示风险或资源）"}]}
+
+## 规则
+- narration 要与 meta 的 type/weather/time/risk/encounter 一致，风格冷峻末世、有画面感，不重复 meta 原文字段名
+- encounter=shop 时叙述要带交易点气息；npc 带人影/呼救气息；fork 带「路在前方分岔」的收束感
+- forks 的 branch 必须与输入骨架逐条对应（顺序一致、数量一致），name/desc 重写为更有代入感的文案；骨架为空时 forks 输出 []
+- 文案全中文，不用书名号包裹整句
+
+## 一定要避免
+- 输出 JSON 以外的任何字符、markdown 围栏、解释性前言
+- 编造输入里没有的 branch、或漏掉骨架里的某条岔路`;

@@ -183,6 +183,9 @@
         <label v-if="mode === 'game'" class="tp-radio tp-guides" title="按地形清单的行带划分画参考线（行 4 地平线 / 行 7-14 可走带…）">
           <input type="checkbox" :checked="showGuides" @change="$emit('patch-view', { showGuides: !showGuides })" />行带线
         </label>
+        <label v-if="mode === 'game'" class="tp-radio tp-guides" title="上半屏画背景图（预置天空 / 生图）；关掉后整幅只显示该地形的样例插画（maps/terrain-sample，无样例时提示）">
+          <input type="checkbox" :checked="showBackground" @change="$emit('patch-view', { showBackground: !showBackground })" />背景图
+        </label>
       </div>
       <div class="tp-hint" v-if="mode === 'game'">{{ GAME_VIEW_HINT }}</div>
     </template>
@@ -212,6 +215,7 @@ const props = defineProps({
   source: { type: String, default: 'fallback' },  // fallback | agent
   mode: { type: String, default: 'game' },        // game | tiles
   showGuides: { type: Boolean, default: true },
+  showBackground: { type: Boolean, default: true },  // 游戏视角上半屏背景图开关；关 = 只看样例插画
   request: { type: Object, default: null },       // { id, n }：左侧列表 / 顶栏请求打开某地形
   tilesetImg: { type: Object, default: null },    // 调色板色块用（图集 Image）
   confirmLeave: { type: Function, default: () => true },  // 顶掉有未保存改动的地图前先问（isDirty 在 App.vue）

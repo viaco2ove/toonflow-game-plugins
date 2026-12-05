@@ -18,6 +18,7 @@ import { getLevelDisplayName } from "./mapConfig";
 import { sfx } from "./audio/gameSounds";
 import type { AISettings } from "./ai/aiConfig";
 import { DEFAULT_AI_SETTINGS } from "./ai/aiConfig";
+import { getSampleRate, setSampleRate } from "./convoy/convoySegment";
 
 type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "role" | "event" | "quest" | "segment" | "vehicle" | "ai" | "config";
 
@@ -98,8 +99,15 @@ const tabs: { id: TabId; label: string; icon: string }[] = [
 
 const activeTab = ref<TabId>("sms");
 
-/** ★ 设置页内部分区（AI 托管 / 音效） */
-const configSection = ref<"ai" | "sound">("ai");
+/** ★ 设置页内部分区（AI 托管 / 音效 / 路段生成） */
+const configSection = ref<"ai" | "sound" | "convoy">("ai");
+
+/** ★ 样例图概率（0~100，默认 50）：进段时按此概率直接用对应地形的样例图（插画切片），不调地形 agent */
+const sampleRatePct = ref(Math.round(getSampleRate() * 100));
+function onSampleRate(v: number): void {
+  sampleRatePct.value = v;
+  setSampleRate(v / 100);
+}
 
 /** 切页签：播一声轻 UI 音（音效关闭时静默） */
 function onTabClick(id: TabId): void {
@@ -109,7 +117,7 @@ function onTabClick(id: TabId): void {
 }
 
 /** 切设置页内部分区 */
-function onConfigSection(s: "ai" | "sound"): void {
+function onConfigSection(s: "ai" | "sound" | "convoy"): void {
   if (configSection.value === s) return;
   configSection.value = s;
   sfx.tab();
@@ -284,6 +292,11 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
             :class="{ 'sp-config__tab--on': configSection === 'sound' }"
             @click="onConfigSection('sound')"
           >🔊 音效</button>
+          <button
+            class="sp-config__tab"
+            :class="{ 'sp-config__tab--on': configSection === 'convoy' }"
+            @click="onConfigSection('convoy')"
+          >🛣 路段生成</button>
         </div>
         <AIPanel
           v-if="configSection === 'ai'"
@@ -292,7 +305,24 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
           @save="(s: AISettings) => emit('ai-settings-save', s)"
           @reset="() => emit('ai-settings-reset')"
         />
-        <SoundPanel v-else />
+        <SoundPanel v-else-if="configSection === 'sound'" />
+        <!-- ★ 路段生成：样例图概率（插画切片样例替代 convoy-doomsday-terrain 现场生成） -->
+        <div v-else class="sp-convoy">
+          <div class="sp-convoy__row">
+            <span class="sp-convoy__label">样例图概率</span>
+            <input
+              type="range" min="0" max="100" step="5"
+              :value="sampleRatePct"
+              @input="onSampleRate(Number(($event.target as HTMLInputElement).value))"
+            >
+            <span class="sp-convoy__val">{{ sampleRatePct }}%</span>
+          </div>
+          <p class="sp-convoy__hint">
+            进新路段时按此概率直接使用对应地形的「样例图」（maps/terrain-sample 的插画切片，秒出、零模型成本）；
+            未命中时照旧调 convoy-doomsday-terrain 现场生成（约 30~120 秒）。
+            0% = 永远现场生成；100% = 永远样例图（该地形无样例时自动回落现场生成）。
+          </p>
+        </div>
       </div>
     </div>
 
@@ -345,6 +375,12 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
 .sp-config__tabs { display: flex; gap: 6px; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 6px; }
 .sp-config__tab { padding: 4px 12px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.05); color: #cfd8e3; cursor: pointer; font-size: 12px; }
 .sp-config__tab--on { background: #2f6fd0; border-color: #5a9bff; color: #fff; }
+.sp-convoy { padding: 10px 2px; display: flex; flex-direction: column; gap: 8px; }
+.sp-convoy__row { display: flex; align-items: center; gap: 10px; }
+.sp-convoy__label { font-size: 12px; color: #cfd8e3; flex-shrink: 0; }
+.sp-convoy__row input[type="range"] { flex: 1; accent-color: #5a9bff; }
+.sp-convoy__val { font-size: 12px; color: #5a9bff; width: 42px; text-align: right; flex-shrink: 0; }
+.sp-convoy__hint { font-size: 11px; color: #8b95a5; line-height: 1.7; margin: 0; }
 /* ★ 通信 tab：短信面板自己管滚动 → 关掉外层滚动，避免双滚动条 */
 .sp-body--flush { overflow: hidden; padding: 6px; }
 .sp-foot { padding: 6px 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); color: #93a2b3; font-size: 11px; min-height: 24px; }

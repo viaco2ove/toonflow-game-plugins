@@ -280,11 +280,16 @@ export function drawBandGuides(ctx, bands, tiled, vp, zoom, canvasW) {
  * @param deps.skyImg     预置天空 Image（可为 null → 渐变）
  * @param deps.skyKey     day / dusk / night / wasteland（决定渐变配色）
  * @param deps.spriteFor  (obj, props) => 图集 tile id；0 / 负数 = 画点
+ * @param deps.showBackground 默认 true：上半屏画背景图 + 下半屏画拼装地形；
+ *                        false = 「只看样例图」模式：整幅画样例插画（行 4 对齐地平线），不画天空与拼装图块
+ * @param deps.sampleImg  样例插画 Image（showBackground=false 时用；null → 暗底 + 提示）
+ * @param deps.sampleRows 样例地图行数（插画切片行高 = 图高 / 行数；缺省按 32px/行推）
  */
 export function renderSegmentFrame(deps) {
   const {
     tiled, tilesetImg = null, firstGid = 1, camXm = 0,
     skyImg = null, skyKey = 'day', spriteFor = null,
+    showBackground = true, sampleImg = null, sampleRows = 0,
   } = deps
   const W = GAME_W
   const H = GAME_H
@@ -294,6 +299,34 @@ export function renderSegmentFrame(deps) {
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.imageSmoothingEnabled = false
   ctx.clearRect(0, 0, W, H)
+
+  // ── 只看样例图模式：整幅 = 样例插画（行 0~4 映射上半屏、行 4~end 映射下半屏）──
+  if (!showBackground) {
+    const ready = sampleImg && sampleImg.complete && sampleImg.naturalWidth > 0
+    if (ready) {
+      const rows = sampleRows || Math.round(sampleImg.naturalHeight / TILE)
+      const rowSplit = Math.min(SKY_ROWS, rows)
+      ctx.imageSmoothingEnabled = true
+      // 上半：插画行 [0, rowSplit) → (0,0,W,SPLIT_Y)
+      ctx.drawImage(sampleImg, 0, 0, sampleImg.naturalWidth, (rowSplit / rows) * sampleImg.naturalHeight, 0, 0, W, SPLIT_Y)
+      // 下半：插画行 [rowSplit, rows) → (0,SPLIT_Y,W,H-SPLIT_Y)
+      ctx.drawImage(
+        sampleImg, 0, (rowSplit / rows) * sampleImg.naturalHeight,
+        sampleImg.naturalWidth, sampleImg.naturalHeight - (rowSplit / rows) * sampleImg.naturalHeight,
+        0, SPLIT_Y, W, H - SPLIT_Y,
+      )
+      ctx.imageSmoothingEnabled = false
+    } else {
+      ctx.fillStyle = '#141414'
+      ctx.fillRect(0, 0, W, H)
+      ctx.fillStyle = '#e0b24a'
+      ctx.font = '14px Consolas, "Microsoft YaHei", monospace'
+      ctx.textAlign = 'center'
+      ctx.fillText('该地形暂无样例图（maps/terrain-sample/<地形id>.json）', W / 2, H / 2)
+      ctx.textAlign = 'left'
+    }
+    return buf
+  }
 
   drawSky(ctx, skyImg, skyKey, camXm, W, H, SPLIT_Y)
   if (tilesetImg && tilesetImg.naturalWidth > 0) {

@@ -22,7 +22,8 @@ import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable,
 // ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景 / 预生成与就绪闸门
 import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment,
   isSegmentReady, waitSegmentReady, pregenNextSegment, nextSegmentCandidates, parseSegmentLevel, segmentLevelName, nextSegmentLevel,
-  segmentImageInfo, segmentBackgroundUrl, regenerateSegmentBackground, getSegMeta } from "./convoy/convoySegment";
+  segmentImageInfo, segmentBackgroundUrl, regenerateSegmentBackground, getSegMeta,
+  getRoadsectionInfo } from "./convoy/convoySegment";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
 import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
@@ -39,6 +40,63 @@ const FALLBACK_SKIES: Record<string, HTMLImageElement> = {};
 }
 import { startProactivePoller, stopProactivePoller } from "./sms/proactivePoller";
 import { toonflowJsApi } from "./toonflowJsApi";
+import { getStoryMapEntry } from "./storyMap";
+
+// ── 地图自带图集（插画切片样例：maps/terrain-sample/<id>.json 的 tilesets[0].image）──
+// 样例路段的 Ground/Props gid 指向专属图集（maps/images/terrain-sample/<id>.png），
+// 烘焙时用它替代公共图集；加载是异步的，ready 前先用公共图集顶位，完成后 bump 触发重渲染。
+const sampleTilesetCache = new Map<string, HTMLImageElement>();   // relPath → Image
+const sampleTilesetReady = new Set<string>();
+const sampleTilesetRev = ref(0);                                  // 加载完成计数 → 触发重渲染
+
+/** 解析样例地图的图集相对路径（"../images/terrain-sample/ruins.png" → "images/terrain-sample/ruins.png"） */
+function sampleTilesetRelPath(tiledRaw: any): string | null {
+  try {
+    const ts = (tiledRaw?.tilesets ?? [])[0];
+    const image = String(ts?.image || "");
+    if (!image) return null;
+    return image.replace(/^(\.\.\/)+/, "") || null;
+  } catch { return null; }
+}
+
+/** 同步取缓存中的专属图集（未就绪返回 null → 调用方回退公共图集） */
+function sampleTilesetFor(tiledRaw: any): HTMLImageElement | null {
+  const rel = sampleTilesetRelPath(tiledRaw);
+  if (!rel) return null;
+  return sampleTilesetReady.has(rel) ? (sampleTilesetCache.get(rel) ?? null) : null;
+}
+
+/** 异步确保专属图集加载（bundle Uint8Array → blob，dev 退路 /story-data fetch）；完成 bump 重渲染 */
+function ensureSampleTileset(tiledRaw: any): void {
+  const rel = sampleTilesetRelPath(tiledRaw);
+  if (!rel || sampleTilesetCache.has(rel)) return;
+  const img = new Image();
+  sampleTilesetCache.set(rel, img);           // 占位防并发重复加载
+  img.onload = () => {
+    sampleTilesetReady.add(rel);
+    sampleTilesetRev.value++;
+    invalidateBake();          // 专属图集就绪前烘焙用的是公共图集（gid 错图）→ 失效重烘
+  };
+  img.onerror = () => { sampleTilesetCache.delete(rel); };
+  void (async () => {
+    try {
+      let blob: Blob | null = null;
+      const entry = getStoryMapEntry(`maps/${rel}`) as any;
+      if (entry && typeof entry === "object" && typeof (entry as any).byteLength === "number") {
+        blob = new Blob([entry as unknown as BlobPart], { type: "image/png" });
+      } else if (!entry) {
+        const story = new URLSearchParams(location.search).get("story") || (window as any).__STORY__ || "";
+        if (story) {
+          const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/maps/${rel}`);
+          if (r.ok) blob = await r.blob();
+        }
+      }
+      if (blob) img.src = URL.createObjectURL(blob);
+      else sampleTilesetCache.delete(rel);
+    } catch { sampleTilesetCache.delete(rel); }
+  })();
+}
+
 import { loadStoryMapBundle, getStoryFirstMap, getStoryTilesetObjectUrl, getStoryMapBundle, setStoryContext, readStoryJson, envInfo, mapPackState } from "./storyMap";
 import { readZipEntries } from "./zipTbg";
 import type { GameState, Entity, RoleOption, MapData } from "./types";
@@ -724,9 +782,28 @@ const sysSegmentMeta = computed(() => {
   const lv = currentLevelName.value;
   const ref = parseSegmentLevel(lv);
   if (!ref) return null;
-  return getSegMeta(state.value, ref.seg, ref.variant);
+  const meta = getSegMeta(state.value, ref.seg, ref.variant);
+  // ★ 路段信息 agent 的叙述优先（convoy-doomsday-roadsection-info；失败/未到时回落 meta 原文）
+  const info = getRoadsectionInfo(windowKeyOf(ref));
+  return info?.narration && meta ? { ...meta, narration: info.narration } : meta;
 });
-const sysForkOptions = computed(() => (Array.isArray((state.value as any)?.fork) ? (state.value as any).fork : []));
+/** 分叉选项：agent 文案（name/desc）优先回填，骨架字段兜底 */
+const sysForkOptions = computed(() => {
+  const base = Array.isArray((state.value as any)?.fork) ? (state.value as any).fork : [];
+  const lv = currentLevelName.value;
+  const ref = parseSegmentLevel(lv);
+  const info = ref ? getRoadsectionInfo(windowKeyOf(ref)) : null;
+  if (!info?.forks?.length) return base;
+  return base.map((f: any, i: number) => {
+    const a = info.forks[i];
+    return a?.name ? { ...f, name: a.name, title: a.name, desc: a.desc || f?.desc } : f;
+  });
+});
+/** 路段 key（"N" / "N#k"），与 imgKey 同口径 */
+function windowKeyOf(ref: { seg: number; variant: number } | null): string {
+  if (!ref) return "";
+  return ref.variant > 0 ? `${ref.seg}#${ref.variant}` : String(ref.seg);
+}
 const sysFleet = computed(() => (state.value as any)?.__convoyDb?.fleet || (state.value as any)?.fleet || []);
 const sysActiveVehicleId = computed(() => (state.value as any)?.__convoyDb?.convoy?.leadVehicleId || "");
 function onSysSegRegen(): void {
@@ -3138,11 +3215,16 @@ function onCanvasClick(e: MouseEvent) {
   let tx: number, ty: number;
   if (segLv) {
     // ★ 路段模式：与 render() 的专用映射严格互逆——
-    //   X: wx2px = (mx - pp.x) * 22 + W/2（sx 固定 22，绝对坐标）
+    //   X: wx2px = (mx - pp.x) * sx + W/2（sx = zoom 缩放值，10~30 px/米；玩家居中）
     //   Y: wz2py = SPLIT_Y + ((mz + 6) / 16) * (H - SPLIT_Y)（行 4=世界 z=-6 对齐地平线，行 20=z=10 对齐屏幕底；相机 Z 不参与）
+    const sxSeg = Math.max(4, Math.round(zoom.value));   // 与 render() 的 segMode sx 同源（缩放联动）
     const SPLIT = Math.round(Hl * 0.5);
-    tx = (px / kInv - Wl / 2) / 22 + ppx0;
-    ty = ((py / kInv - SPLIT) / (Hl - SPLIT)) * 16 - 6;
+    // 纵向与 render() 的滚动相机严格互逆：vs = max(sx, 铺满比)，camTop 同公式
+    const vsSeg = Math.max(sxSeg, (Hl - SPLIT) / 16);
+    const viewRows = (Hl - SPLIT) / vsSeg;
+    const camTop = Math.min(Math.max(ppy0 - viewRows / 2, -6), 10 - viewRows);
+    tx = (px / kInv - Wl / 2) / sxSeg + ppx0;
+    ty = camTop + (py / kInv - SPLIT) / vsSeg;
     // 夹取到路段地图可走范围（x: 地图宽一半；z: 行 4~20 对应 -6~10）
     // ★ 宽度优先取路段拼装结果的实际宽（110~150m），mapCfg 未跟上时不至于放到 ±1500
     const builtSeg = getBuiltSegment(currentLevelName.value);
@@ -6656,9 +6738,12 @@ function drawSegmentSky(ctx: CanvasRenderingContext2D, W: number, H: number, SPL
     //   （50% 地平线 + 5% 地面前景余量，兼容模型 ±10% 漂移）映射到 (0, SPLIT_Y)，
     //   缩放按高度定标 → 构图 1:1 不放大，草/车/路基等地平线特征贴着 SPLIT_Y 可见；
     //   宽度不足 SPLIT_Y 定标后不够铺满时，用镜像平铺补齐（左右边缘无缝）+ 0.15 倍视差。
+    //   ★ 2026-12-05 缩放联动：宽度密度再乘 sxPx/22（zoom=22 为基准）——调 +/- 时
+    //   背景图与下半屏地图一起缩放（放大=视野更近，缩小=视野更远），纵向仍铺满上半屏。
+    const zoomK = sxPx / 22;
     const halfH = bg.naturalHeight * 0.55;
     const sc = SPLIT_Y / halfH;
-    const bw = bg.naturalWidth * sc;
+    const bw = bg.naturalWidth * sc * zoomK;
     const bh = SPLIT_Y;
     const period = Math.max(1, bw);
     const shift = ((camX * 0.15 * sxPx) % period + period) % period;
@@ -6684,10 +6769,12 @@ function drawSegmentSky(ctx: CanvasRenderingContext2D, W: number, H: number, SPL
     const key = forceKey || (/夜/.test(t) ? "night" : /昏|晚|暮/.test(t) ? "dusk" : /沙|废土|暴/.test(t) ? "wasteland" : "day");
     const fb = FALLBACK_SKIES[key];
     if (fb && fb.complete && fb.naturalWidth > 0) {
-      // ★ 与 AI 图同规则：顶部 50% 整段高度定标映射到 (0, SPLIT_Y)，镜像平铺 + 视差
+      // ★ 与 AI 图同规则：顶部 50% 整段高度定标映射到 (0, SPLIT_Y)，镜像平铺 + 视差；
+      //   ★ 缩放联动同 AI 图：宽度密度乘 sxPx/22
+      const zoomK = sxPx / 22;
       const halfH = fb.naturalHeight * 0.5;
       const sc = SPLIT_Y / halfH;
-      const bw = fb.naturalWidth * sc;
+      const bw = fb.naturalWidth * sc * zoomK;
       const bh = SPLIT_Y;
       const period = Math.max(1, bw);
       const shift = ((camX * 0.15 * sxPx) % period + period) % period;
@@ -6792,11 +6879,12 @@ function render() {
   //   保证 1 格 = 1 米 = 整数像素时精灵与图块 1:1 贴图（默认 zoom=20 → 32px，
   //   与 Rotten-Soup tileSize=32 一致）；若取 min 会得到 20px，
   //   画布两侧多出 9m 无实体区域且图块被 0.625 非整数缩小，产生新接缝。
-  // ★ 车队路段（横板卷轴）：固定 22px/米（横向 ±17m 窗口）——
-  //   可走带 8m×DEPTH0.5 与下半屏比例匹配，1 格精灵 22px 起步可见
+  // ★ 车队路段（横板卷轴）：sx = zoom 缩放值（10~30 px/米）——
+  //   ★ 2026-12-05 起随缩放联动：调 +/- 时地图与上半屏背景图一起缩放
+  //   （此前固定 22px/米，zoom 在路段模式只改 HUD 数字不改画面）
   const segMode = isSegmentLevel(currentLevelName.value);
   const SPLIT_Y = segMode ? Math.round(H * 0.5) : 0;   // 地平线：背景图（上）/ 地图（下）分界
-  const sx = segMode ? 22 : Math.max(4, Math.round(Math.max(ppm_x, ppm_y)));
+  const sx = segMode ? Math.max(4, Math.round(zoom.value)) : Math.max(4, Math.round(Math.max(ppm_x, ppm_y)));
   const sy = sx;
 
   // ★ 动态同步 ready 状态（data URL 图片解码完成时）
@@ -6838,10 +6926,16 @@ function render() {
      sprite 尺寸常量保持「像素」单位（不会再被 sx 缩放成几十米）
      ============================================================ */
   const wx2px = (mx: number) => (mx - pp.x) * sx + W / 2;       // 世界米 X → 屏幕像素 X
-  // ★ 路段模式：纵向改为"行比例映射"——地图行 4 对齐地平线 SPLIT_Y、行 20 对齐屏幕底，
-  //   相机 Z 不再参与（地面区永远铺满下半屏，不会露底）；非路段保持原 2.5D 压缩映射
+  // ★ 路段纵向滚动相机（2026-12-05）：纵向 px/米 vs = max(sx, 铺满比)；可视行数 viewRows；
+  //   camTop = 玩家 z − 半屏 夹在 [-6, 10-viewRows] —— 放大到地图纵向超出下半屏时，
+  //   玩家走近显示区上/下缘画面即滚动露出未显示行；拉远装得下时 viewRows=16、camTop=-6，与旧固定映射逐像素一致
+  const segVertScale = segMode ? Math.max(sx, (H - SPLIT_Y) / 16) : 0;
+  const segViewRows = segMode ? (H - SPLIT_Y) / segVertScale : 0;
+  const segCamTop = segMode
+    ? Math.min(Math.max((pp?.y ?? 0) - segViewRows / 2, -6), 10 - segViewRows)
+    : 0;
   const wz2py = segMode
-    ? (mz: number) => SPLIT_Y + ((mz + 10 - 4) / 16) * (H - SPLIT_Y)
+    ? (mz: number) => SPLIT_Y + (mz - segCamTop) * segVertScale
     : (mz: number) => (mz - pp.y) * sx * DEPTH + H / 2;         // 世界米 Z → 屏幕像素 Y（带 2.5D 压缩）
   const m2px = (m: number) => m * sx;                           // 任意米数 → 屏幕像素
 
@@ -6849,8 +6943,9 @@ function render() {
      A) Tiled 城镇图（mulberryTown）：整图已烘焙（mapBake），每帧 1 次 drawImage —— 流畅的关键
      B) 无 Tiled 原始数据（fallback 图）：噪声地表平铺（地图边界外纯黑） */
   const tiledRaw = getTiledRaw();
+  ensureSampleTileset(tiledRaw);                       // 插画切片样例：确保专属图集在加载
   const baked = (tiledRaw && SHEET_TILESET.ready)
-    ? bakeTiledMap(tiledRaw as any, currentLevelName.value, SHEET_TILESET.img)
+    ? bakeTiledMap(tiledRaw as any, currentLevelName.value, sampleTilesetFor(tiledRaw) ?? SHEET_TILESET.img)
     : null;
 
   // ★ 车队路段：先画上半屏背景图（地平线以上），下半屏由下方烘焙图块路径接管
@@ -6863,12 +6958,10 @@ function render() {
     const bakeH = baked.canvas.height * bakeScale;
     const mapOriginPx = wx2px(-baked.cols / 2);            // 地图左上角世界坐标 → 屏幕
     if (segMode) {
-      // ★ 路段：地图行 4~20 裁出贴进下半屏（行 4 = 地平线，行 20 = 屏幕底），
-      //   纵向铺满不露底；行 0~3 是空行不画。
-      //   ★ 横向：bakeW 只有地图宽（60m×22px≈1320px），画布更宽（浏览器缩小页面）
-      //   时右侧露黑 → 以地图原位为基准镜像平铺补满（复制体在可走范围外，纯装饰）。
-      const srcY = (4 / baked.rows) * baked.canvas.height;
-      const srcH = baked.canvas.height - srcY;
+      // ★ 路段：地图可视行窗口裁出贴进下半屏（纵向滚动相机：源窗口 [camTop+10, +viewRows) 行，
+      //   行 4 = 世界 z=-6 ↔ 烘焙行号 = z+10；行 0~3 天空带不画），横向镜像平铺补满画布宽。
+      const srcY = ((segCamTop + 10) / baked.rows) * baked.canvas.height;
+      const srcH = (segViewRows / baked.rows) * baked.canvas.height;
       ctx.imageSmoothingEnabled = false;
       const period = Math.max(1, bakeW);
       let x0 = mapOriginPx;
@@ -7677,7 +7770,7 @@ function drawMinimap() {
 
   const tiledRaw = getTiledRaw();
   const baked = (tiledRaw && SHEET_TILESET.ready)
-    ? bakeTiledMap(tiledRaw as any, currentLevelName.value, SHEET_TILESET.img)
+    ? bakeTiledMap(tiledRaw as any, currentLevelName.value, sampleTilesetFor(tiledRaw) ?? SHEET_TILESET.img)
     : null;
   if (baked) {
     drawMinimapTiled(g, c, s, baked);
@@ -10380,7 +10473,7 @@ watch(() => state.value?.phase, (p) => {
           class="fork-pick__opt"
           @click="switchLevel(lv)"
         >
-          {{ (state as any)?.fork?.[i]?.name || `岔路 ${i + 1}` }}
+          {{ sysForkOptions[i]?.name || sysForkOptions[i]?.label || `岔路 ${i + 1}` }}
         </button>
         <button class="fork-pick__cancel" @click="forkPick = null">先不走</button>
       </div>
