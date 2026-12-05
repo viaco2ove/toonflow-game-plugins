@@ -127,7 +127,7 @@
 
       <!-- 功能绑定 -->
       <div v-else-if="tab==='bind'" class="tab-body">
-        <p class="hint">将各功能绑定到某个 <b>image</b> 类型模型（复刻 app 的 t_aiModelMap 槽位）。执行时若未显式传配置，则使用此绑定。</p>
+        <p class="hint">将各功能绑定到对应类型的模型（复刻 app 的 t_aiModelMap 槽位）。执行时若未显式传配置，则使用此绑定。</p>
 
         <div class="row">
           <label>贴图替换模型</label>
@@ -145,6 +145,16 @@
           </select>
         </div>
         <p class="hint sub">可绑定本地模型（local_birefnet / local_modnet / local_u2net，离线不耗额度）或云端厂商（Bria / 阿里云视觉 / 腾讯云数据万象，按量计费）；绑定后在「背景分离」页完成安装或填 Key。</p>
+
+        <!-- ★ 末日车队「路段地形」查看器调地形 agent 用的文本模型（text 类型） -->
+        <div class="row">
+          <label>路段地形模型</label>
+          <select v-model.number="terrainBindId">
+            <option :value="null">— 未绑定 —</option>
+            <option v-for="m in textModels" :key="m.id" :value="m.id">{{ m.manufacturer }} / {{ m.model || '(未命名)' }}</option>
+          </select>
+        </div>
+        <p class="hint sub">需要 <b>text</b> 类型。建议与游戏内的「故事小游戏模型」用同一个，编辑器里看到的地形就是游戏里会生成的那份；右侧「路段地形」面板里也能直接切。</p>
 
         <button class="btn primary" @click="saveBind" :disabled="savingBind">{{ savingBind ? '保存中…' : '保存绑定' }}</button>
         <div v-if="bindMsg" :class="['test-msg', bindOk ? 'ok' : 'err']">{{ bindMsg }}</div>
@@ -330,6 +340,7 @@ const testOk = ref(false)
 
 const bindId = ref(null)
 const mattingBindId = ref(null)
+const terrainBindId = ref(null)     // 路段地形查看器的文本模型槽位（terrainAgentModel）
 const savingBind = ref(false)
 const bindMsg = ref('')
 const bindOk = ref(false)
@@ -388,6 +399,7 @@ const form = reactive({
 })
 
 const imageModels = computed(() => models.value.filter(m => m.type === 'image'))
+const textModels = computed(() => models.value.filter(m => m.type === 'text'))
 
 function isLocalMattingManufacturer(mfr) {
   const v = String(mfr || '').trim().toLowerCase()
@@ -469,6 +481,7 @@ async function load() {
   const b = await api.getBindings()
   bindId.value = b.bindings?.textureReplaceModel ?? null
   mattingBindId.value = b.bindings?.storyAvatarMattingModel ?? null
+  terrainBindId.value = b.bindings?.terrainAgentModel ?? null
 }
 
 async function loadMattingCatalog() {
@@ -718,6 +731,7 @@ async function saveBind() {
   try {
     await api.bindSlot('textureReplaceModel', bindId.value)
     await api.bindSlot('storyAvatarMattingModel', mattingBindId.value)
+    await api.bindSlot('terrainAgentModel', terrainBindId.value)
     bindOk.value = true
     bindMsg.value = '绑定已保存 ✓'
   } catch (e) {

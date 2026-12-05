@@ -40,6 +40,9 @@ env_loader.load_env(force=True)
 
 import logger
 
+# 地图集列表要区分「Tiled 地图 / 参考地形 / 地形清单」（纯函数模块，不依赖本文件）
+from convoy_terrain.terrain_ref import KIND_MAP, KIND_TERRAIN, KIND_TERRAIN_LIST, classify_maps_entry
+
 from fastapi import FastAPI, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
@@ -103,11 +106,19 @@ def ensure_collection(name: str) -> Path:
     return p
 
 
+def refuse_terrain_file(map_file: Path, map_name: str, action: str) -> None:
+    """保存 / 删除前的防护：maps/ 下的路段地形文件（terrain.*.json、terrain-list.json）
+    是末日车队插件的参考数据，不是编辑器画出来的地图 —— 覆盖或删掉会直接改坏插件的地形链路。"""
+    if classify_maps_entry(map_file) in (KIND_TERRAIN, KIND_TERRAIN_LIST):
+        raise HTTPException(400, f"「{map_name}」是末日车队的路段地形文件，不是地图：编辑器不{action}它")
+
+
 # ───────────────────────── Schema ─────────────────────────
 class CollectionInfo(BaseModel):
     name: str
     path: str
     map_count: int
+    terrain_count: int = 0    # ★ maps/ 下的参考地形文件数（terrain.<id>.json），不算真地图
     has_story: bool
     has_dawnlike: bool
 
@@ -117,6 +128,9 @@ class MapEntry(BaseModel):
     display_name: str     # "Mulberry Town"
     size: Optional[List[int]] = None  # [w, h]
     object_count: int = 0
+    # ★ maps/ 下条目类型：map = Tiled 地图；terrain = 参考地形；terrain-list = 地形清单
+    #   （convoy-doomsday 的地形文件不是地图，不能再当成 0×0 空图去解析）
+    kind: str = "map"
 
 
 class CollectionDetail(BaseModel):
@@ -153,14 +167,17 @@ def list_collections() -> List[CollectionInfo]:
             continue
         if not (entry / "maps").exists():
             continue
-        map_count = sum(
-            1 for f in (entry / "maps").iterdir()
+        entries = [
+            f for f in (entry / "maps").iterdir()
             if f.is_file() and f.suffix == ".json" and f.name != "first.map.json"
-        )
+        ]
+        # 每个文件只读一次：map_count 只数真地图，地形清单和参考地形不算「张」
+        kinds = [classify_maps_entry(f) for f in entries]
         out.append(CollectionInfo(
             name=entry.name,
             path=str(entry),
-            map_count=map_count,
+            map_count=kinds.count(KIND_MAP),
+            terrain_count=kinds.count(KIND_TERRAIN),
             has_story=(entry / "story.json").exists(),
             has_dawnlike=(entry / "compiled_dawnlike.json").exists(),
         ))
@@ -181,26 +198,36 @@ def get_collection(name: str) -> CollectionDetail:
         size = None
         obj_count = 0
         display_name = map_name
+        kind = classify_maps_entry(f)
         try:
-            with open(f, "r", encoding="utf-8") as fp:
+            # utf-8-sig：手写 / Windows 工具存出的 JSON 可能带 BOM，照常读
+            with open(f, "r", encoding="utf-8-sig") as fp:
                 data = json.load(fp)
-            size = [data.get("width", 0), data.get("height", 0)]
-            for layer in data.get("layers", []):
-                if layer.get("type") == "objectgroup":
-                    obj_count += len(layer.get("objects", []))
-            # 显示名：从 layers 第一张 objectgroup 的对象上找 full_name，否则 pascal case
-            n = data.get("name")
-            if isinstance(n, str) and n.strip() and not n.isdigit():
-                display_name = n
+            kind = classify_maps_entry(f, data)
+            if kind == KIND_MAP:
+                size = [data.get("width", 0), data.get("height", 0)]
+                for layer in data.get("layers", []):
+                    if layer.get("type") == "objectgroup":
+                        obj_count += len(layer.get("objects", []))
+                # 显示名：取地图 name，否则 pascal case（"mulberryTown" -> "Mulberry Town"）
+                n = data.get("name")
+                if isinstance(n, str) and n.strip() and not n.isdigit():
+                    display_name = n
+                else:
+                    import re
+                    display_name = re.sub(r"([A-Z])", r" \1", map_name).strip().title()
             else:
-                # pascal case: "mulberryTown" -> "Mulberry Town"
-                import re
-                display_name = re.sub(r"([A-Z])", r" \1", map_name).strip().title()
+                # ★ 参考地形 / 地形清单不是 Tiled 地图：显示名取文件里的 name，尺寸留空
+                n = data.get("name") if isinstance(data, dict) else None
+                if isinstance(n, str) and n.strip():
+                    display_name = n.strip()
+                elif kind == KIND_TERRAIN_LIST:
+                    display_name = "路段地形清单"
         except Exception:
-            pass
+            pass   # 读不出来：按文件名定的 kind 照常登记，前端会提示而不是画黑屏
         maps.append(MapEntry(
             name=map_name, display_name=display_name,
-            size=size, object_count=obj_count,
+            size=size, object_count=obj_count, kind=kind,
         ))
 
     # first.map.json
@@ -298,6 +325,7 @@ def save_map(name: str, map_name: str, body: dict = Body(...)) -> dict:
     if "/" in map_name or "\\" in map_name or ".." in map_name:
         raise HTTPException(400, "invalid map name")
     map_file = safe_path(p / "maps", f"{map_name}.json")
+    refuse_terrain_file(map_file, map_name, "覆盖")
     # 备份旧版本
     if map_file.exists():
         bak_dir = p / "maps" / "bak"
@@ -331,6 +359,7 @@ def delete_map(name: str, map_name: str) -> dict:
     if "/" in map_name or "\\" in map_name or ".." in map_name:
         raise HTTPException(400, "invalid map name")
     map_file = safe_path(p / "maps", f"{map_name}.json")
+    refuse_terrain_file(map_file, map_name, "删除")
     if not map_file.exists():
         raise HTTPException(404, f"map not found: {map_name}")
     bak_dir = p / "maps" / "bak"
@@ -1167,6 +1196,13 @@ from avatar_matting_routes import router as matting_router
 app.include_router(matting_router)
 
 
+# ───────────────────────── 路段地形图查看器（convoy-doomsday） ─────────────────────────
+# 地图集 maps/ 下的 terrain-list.json / terrain.<id>.json 在这里变成可查看的地形图：
+#   兜底拼装（esbuild + Node 直跑游戏内 segmentMap.ts）+ 地形 agent（同提示词 / 同校验 / 同合并）。
+# 实现按功能分层放在 convoy_terrain/ 包里。
+from convoy_terrain.routes import router as convoy_terrain_router
+app.include_router(convoy_terrain_router)
+
 # ───────────────────────── 健康检查 ─────────────────────────
 @app.get("/api/health")
 def health() -> dict:
@@ -1184,8 +1220,9 @@ def health() -> dict:
 if __name__ == "__main__":
     import uvicorn
 
-    # 端口优先取 env 的 PORT，默认 8000
-    port = env_loader.get_env_int("PORT", 8000) or 8000
+    # 端口：进程环境里的 TFS_PORT 优先（env 文件的 PORT 会覆盖外部注入的 PORT，
+    # 所以多开一个实例要用单独的变量名；前端用 ?api=<端口> 指过来），否则取 env 的 PORT，默认 8000
+    port = env_loader.get_env_int("TFS_PORT", 0) or env_loader.get_env_int("PORT", 8000) or 8000
     logger.info(f"[map-editor] TFS_MAP_ROOT = {MAP_ROOT}")
     logger.info(f"[map-editor] exists: {MAP_ROOT.exists()}")
     logger.info(f"[map-editor] NODE_ENV = {env_loader.get_env('NODE_ENV')}")

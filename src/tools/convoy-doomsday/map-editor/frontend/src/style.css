@@ -258,6 +258,15 @@ input:focus, select:focus {
   opacity: 1;
 }
 
+/* 路段地形条目（convoy-doomsday）：参考地形 / 地形清单不是地图，用淡绿区分 */
+.map-item.terrain .name {
+  color: #c5e1a5;
+}
+
+.map-item.terrain.selected .name {
+  color: var(--accent);
+}
+
 .add-map-row {
   display: flex;
   gap: 4px;

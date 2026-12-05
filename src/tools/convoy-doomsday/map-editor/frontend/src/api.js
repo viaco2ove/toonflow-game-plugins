@@ -1,5 +1,9 @@
 // 地图编辑器后端 API 客户端
-const BASE = 'http://127.0.0.1:8000/api'
+// ★ BASE 端口默认 8000；URL 加 ?api=<端口> 可指向其他后端实例（多实例/调试用）
+const BASE = (() => {
+  const m = /(?:\?|&)api=(\d+)/.exec(window.location.search || '')
+  return m ? `http://127.0.0.1:${m[1]}/api` : 'http://127.0.0.1:8000/api'
+})()
 
 async function req(path, options = {}) {
   // ★ 默认禁缓存：编辑器读的都是会被外部改写的磁盘文件（地图 JSON / 图集 / dawnlike），
@@ -53,6 +57,27 @@ export const api = {
   // ★ 人物/怪物动画帧清单（换实体形象用；/dawnlike 不含无 description 的人物帧）
   sprites: (coll) => req(`/collections/${encodeURIComponent(coll)}/sprites?_=${Date.now()}`),
   dataSheets: (coll) => req(`/collections/${encodeURIComponent(coll)}/data-sheets?_=${Date.now()}`),
+
+  // ── 路段地形图查看器（convoy-doomsday）：与游戏内同一条链路 ──
+  // 地形清单（maps/terrain-list.json + 各 terrain.<id>.json）；清单缺失返回 available=false
+  terrains: (coll) => req(`/convoy-terrain/collections/${encodeURIComponent(coll)}/terrains`),
+  // 游戏同款路段 meta + 游戏对该段命中的地形（只读提示）
+  gameMeta: (coll, seg, sessionId) =>
+    req(`/convoy-terrain/game-meta?coll=${encodeURIComponent(coll)}&seg=${seg}&sessionId=${encodeURIComponent(sessionId)}`),
+  // 确定性兜底拼装（秒出，不调模型）
+  terrainFallback: (spec) => req('/convoy-terrain/fallback', {
+    method: 'POST',
+    body: JSON.stringify(spec),
+  }),
+  // 地形 agent（30~120 秒；req 不设超时，由后端的 120s 兜底）
+  terrainAgent: (spec) => req('/convoy-terrain/agent', {
+    method: 'POST',
+    body: JSON.stringify(spec),
+  }),
+  // 可选的文本模型（不含 API Key）+ 当前绑定的地形模型
+  terrainModels: () => req('/convoy-terrain/models'),
+  // 游戏内预置天空图（返回 URL，不是 JSON；day / dusk / night / wasteland）
+  terrainSkyUrl: (key) => `${BASE}/convoy-terrain/sky/${key}`,
 
   // dev-host（--conn 拟真宿主预览）
   devhostStart: (coll) => req(`/devhost/start?name=${encodeURIComponent(coll)}`, { method: 'POST' }),

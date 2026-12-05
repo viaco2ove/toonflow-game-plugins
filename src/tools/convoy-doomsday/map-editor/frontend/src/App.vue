@@ -1,11 +1,17 @@
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { api } from './api.js'
 import TileStylePanel from './tile-style-change/TileStylePanel.vue'
 import ModelSettingsModal from './tile-style-change/ModelSettingsModal.vue'
 import MaterialPicker from './tile-style-change/MaterialPicker.vue'
 import TilesetWorkspace from './tile-style-change/TilesetWorkspace.vue'
 import SpritePicker from './SpritePicker.vue'
+import TerrainPanel from './convoy-terrain/TerrainPanel.vue'
+import TerrainListModal from './convoy-terrain/TerrainListModal.vue'
+import {
+  GAME_H, GAME_W, PX_PER_M, blitFrame, drawBandGuides, fitZoom, invalidateSegmentBake,
+  renderSegmentFrame, skyKeyFor, viewportRect,
+} from './convoy-terrain/terrainView.js'
 
 // ─── 常量 ───
 const TILE_SIZE = 32
@@ -78,6 +84,27 @@ const isDirty = ref(false)
 const collectionsLoading = ref(false)
 const mapLoading = ref(false)
 const error = ref('')
+
+// ★ 路段地形图查看器（convoy-doomsday）
+// 地图集 maps/ 下的 terrain-list.json / terrain.<id>.json 不是地图，是给地形 agent 的参考。
+// 这里把它们变成可查看的地形图：左侧点地形 → TerrainPanel 取数 → emit 回来贴到画布。
+// 画布相关的状态（是否在看点段地形 / 哪份图层 / 哪种视角）由本文件持有；参数与请求在 TerrainPanel。
+const TERRAIN_PREFIX = 'terrain.'
+const terrains = ref([])                 // 当前地图集的地形清单（后端 /terrains）
+const terrainListDoc = ref(null)         // terrain-list.json 的说明部分（行带 / 命中规则）
+const terrainView = reactive({
+  active: false,          // 画布上正在显示路段地形（不落盘、不可保存）
+  terrainId: null,        // 选中的参考地形 id
+  source: 'fallback',     // 画布上的图块层：fallback 兜底拼装 | agent 地形
+  mode: 'game',           // game 游戏视角 | tiles 原始图块
+  showGuides: true,       // 游戏视角下画行带参考线
+})
+const terrainRequest = ref(null)         // { id, n }：左侧列表 / 顶栏请求 TerrainPanel 打开某地形
+const terrainResult = ref(null)          // 最近一次贴上画布的结果
+const showTerrainList = ref(false)       // 地形清单弹窗
+// 预置天空图：非响应式缓存，加载完 bump skyRev 触发重绘
+const skyImages = new Map()
+const skyRev = ref(0)
 
 // 工具
 const tool = ref('select')
@@ -434,12 +461,18 @@ async function selectCollection(name) {
     currentColl.value = detail
     currentMapName.value = null
     currentMap.value = null
+    terrainView.active = false
+    terrainRequest.value = null      // 上个地图集遗留的「打开某地形」请求不再有效
     selectedObj.value = null
-    // 加载资源
-    await loadResources(name)
-    // 选中第一张地图
-    if (detail.maps.length > 0) {
-      await selectMap(detail.maps[0].name)
+    // 加载资源 + 地形清单
+    await Promise.all([loadResources(name), loadTerrains(name)])
+    // 选中第一张地图；只有地形文件、没有真地图的车队地图集 → 直接打开第一个地形
+    const firstMap = detail.maps.find((m) => m.kind === 'map')
+    if (firstMap) {
+      await selectMap(firstMap.name)
+    } else if (terrains.value.length) {
+      await nextTick()
+      requestTerrain(terrains.value[0].id)
     } else {
       render()
     }
@@ -448,6 +481,14 @@ async function selectCollection(name) {
   } finally {
     mapLoading.value = false
   }
+}
+
+function backToCollections() {
+  currentColl.value = null
+  currentMap.value = null
+  currentMapName.value = null
+  terrainView.active = false
+  terrainRequest.value = null
 }
 
 async function loadResources(collName) {
@@ -523,6 +564,7 @@ async function selectMap(mapName) {
   if (isDirty.value) {
     if (!confirm('当前地图有未保存的更改，是否继续？')) return
   }
+  terrainView.active = false   // 切回普通地图 → 退出地形查看态
   try {
     const data = await api.getMap(currentColl.value.name, mapName)
     currentMapName.value = mapName
@@ -541,6 +583,240 @@ async function selectMap(mapName) {
   } catch (e) {
     error.value = e.message
   }
+}
+
+// ─── 路段地形图查看器（convoy-doomsday）───
+const isGameView = computed(() => terrainView.active && terrainView.mode === 'game' && !!currentMap.value)
+const currentTerrain = computed(() => terrains.value.find((t) => t.id === terrainView.terrainId) || null)
+/** 左侧列表头的计数：真地图张数 + 地形个数（地形清单 / 参考地形不是地图，不算进「张」） */
+const mapCountText = computed(() => {
+  const entries = currentColl.value?.maps || []
+  const real = entries.filter((m) => m.kind === 'map').length
+  const terrain = entries.filter((m) => m.kind === 'terrain').length
+  return terrain ? `${real} 张 · ${terrain} 地形` : `${real} 张`
+})
+/** 地形清单里的行带划分 → 参考线（键 "7-14" → { key, from, to, label }） */
+const terrainBands = computed(() => {
+  const rows = terrainListDoc.value?.canvas?.rows || {}
+  return Object.entries(rows).map(([key, text]) => {
+    const [from, to = from] = String(key).split('-').map(Number)
+    return { key, from, to, label: String(text || '').split(/[（(]/)[0].trim() }
+  }).filter((b) => Number.isFinite(b.from))
+})
+
+async function loadTerrains(collName) {
+  terrains.value = []
+  terrainListDoc.value = null
+  if (!collName) return
+  try {
+    const d = await api.terrains(collName)
+    if (currentColl.value?.name !== collName) return   // 期间切走了
+    if (d.available) {
+      terrains.value = d.terrains || []
+      terrainListDoc.value = d.list || null
+    }
+  } catch (e) {
+    console.warn('terrains load failed:', e)
+  }
+}
+
+function isMapEntrySelected(m) {
+  if (m.kind === 'terrain') {
+    return terrainView.active && currentTerrain.value?.refFile === `${m.name}.json`
+  }
+  return m.name === currentMapName.value
+}
+
+/** 有未保存改动的真地图要被地形预览顶掉之前，先问一句 */
+function confirmLeaveMap() {
+  return !(isDirty.value && currentMapName.value) || confirm('当前地图有未保存的更改，是否继续？')
+}
+
+function onMapEntryClick(m) {
+  if (m.kind === 'terrain-list') {
+    showTerrainList.value = true
+    return
+  }
+  if (m.kind === 'terrain') {
+    const t = terrains.value.find((x) => x.refFile === `${m.name}.json`)
+      || terrains.value.find((x) => x.id === m.name.slice(TERRAIN_PREFIX.length))
+    if (!t) {
+      toast('地形清单里没有这一项（maps/terrain-list.json）')
+      return
+    }
+    if (confirmLeaveMap()) requestTerrain(t.id)
+    return
+  }
+  selectMap(m.name)
+}
+
+/** 请求在画布上打开某地形（TerrainPanel 负责取数，结果走 onTerrainResult 贴上来） */
+function requestTerrain(id) {
+  terrainRequest.value = { id, n: Date.now() }
+}
+
+/** 顶栏「路段地形」：打开当前选中的（或第一个）地形；没选地图集就挑第一个带地形的 */
+async function openFirstTerrain() {
+  if (!currentColl.value) {
+    const target = collections.value.find((c) => c.terrain_count > 0)
+    if (!target) {
+      toast('没有带路段地形清单的地图集')
+      return
+    }
+    await selectCollection(target.name)   // 纯地形地图集会自动打开第一个地形
+    return
+  }
+  if (!terrains.value.length) {
+    toast('当前地图集没有路段地形清单（maps/terrain-list.json）')
+    return
+  }
+  if (confirmLeaveMap()) requestTerrain((currentTerrain.value || terrains.value[0]).id)
+}
+
+/** TerrainPanel 取回结果 → 贴到画布（兜底 / Agent、换地形、改参数都走这里） */
+async function onTerrainResult(p) {
+  const tiled = p?.tiled
+  if (!tiled) return
+  const prev = terrainResult.value
+  // 同尺寸的更新（切图层 / 改 meta）保留镜头，不要一看一跳
+  const keepCam = terrainView.active && prev && prev.tiled.width === tiled.width && prev.tiled.height === tiled.height
+  terrainView.active = true
+  // 后端回显 terrainId；万一没带（旧后端），保留请求时已经记下的那个，不能把它冲成 undefined
+  terrainView.terrainId = p.terrainId || terrainView.terrainId
+  terrainView.source = p.source
+  terrainResult.value = p
+  currentMapName.value = null      // 预览图不绑定地图名 → 保存 / 预览按钮自动禁用
+  currentMap.value = tiled
+  selectedObj.value = null
+  maskRev.value++
+  activeLayerIdx.value = 0
+  history.value = [JSON.parse(JSON.stringify(tiled))]
+  histIdx.value = 0
+  isDirty.value = false
+  if (!keepCam) {
+    // 游戏视角从路段左端（出生点）开始看；原始图块缩到能看全貌
+    if (terrainView.mode === 'game') {
+      camX.value = Math.min(17, (tiled.width || 120) / 2)
+      zoom.value = fitZoom(canvasRef.value?.width || 1200, canvasRef.value?.height || 800)
+    } else {
+      camX.value = (tiled.width || 120) / 2
+      zoom.value = 0.4
+    }
+    camY.value = (tiled.height || 20) / 2
+  }
+  await nextTick()
+  render()
+}
+
+/** 视角 / 参考线等只影响画布的状态（TerrainPanel → 这里） */
+function onTerrainPatch(patch) {
+  Object.assign(terrainView, patch)
+  if (!terrainView.active) return
+  if ('mode' in patch) {
+    const w = currentMap.value?.width || 120
+    const h = currentMap.value?.height || 20
+    if (terrainView.mode === 'game') {
+      zoom.value = fitZoom(canvasRef.value?.width || 1200, canvasRef.value?.height || 800)
+      // 从原始图块切回来：镜头可能停在路段外，重新夹进游戏视角的范围
+      camX.value = clampGameCamX(camX.value)
+      camY.value = clampGameCamY(camY.value)
+    } else {
+      camX.value = w / 2
+      camY.value = h / 2
+      zoom.value = 0.4
+    }
+  }
+  render()
+}
+
+/** 游戏视角里对象画哪张图：obj.gid（Tiled 对象指向图集）> OBJ_META 按类型映射 */
+function terrainSpriteFor(obj, props) {
+  if (obj.gid) return obj.gid - firstGid.value
+  return OBJ_META[props.entity_type]?.sprite || 0
+}
+
+function ensureSky(key) {
+  let img = skyImages.get(key)
+  if (!img) {
+    img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => { skyRev.value++; render() }
+    img.src = api.terrainSkyUrl(key)
+    skyImages.set(key, img)
+  }
+  return img
+}
+
+// ─── 游戏视角的镜头 ───
+// 画面横向是 ±17 米的窗口。镜头夹在路段本身之内（两端不露出镜像补图）；
+// 放大后画面左右超出画布，超出的那部分折成米算作余量 —— 路段最左 / 最右几米才不会被画布边裁掉。
+const GAME_HALF_WINDOW_M = GAME_W / 2 / PX_PER_M     // 17
+
+/** 镜头中心允许的路段坐标范围（米）：[半窗口, 路段长 − 半窗口] */
+function gameCamRange() {
+  const w = currentMap.value?.width || 120
+  const half = Math.min(GAME_HALF_WINDOW_M, w / 2)
+  return [half, Math.max(w - half, half)]
+}
+
+/** 画面某个方向比画布长出来的那一段（米）；装得下就是 0 */
+function gameOverflowM(frameLen, canvasLen) {
+  return Math.max(0, frameLen - canvasLen) / 2 / (PX_PER_M * zoom.value)
+}
+
+function clampGameCamX(x) {
+  const [lo, hi] = gameCamRange()
+  const slack = gameOverflowM(GAME_W * zoom.value, canvasRef.value?.width || 1200)
+  return Math.min(Math.max(x, lo - slack), hi + slack)
+}
+
+/** 纵向：camY 在游戏视角里 = 行数的一半即画面居中；画面比画布高时才允许上下走，范围 = 超出量 */
+function clampGameCamY(y) {
+  const mid = (currentMap.value?.height || 20) / 2
+  const slack = gameOverflowM(GAME_H * zoom.value, canvasRef.value?.height || 800)
+  return Math.min(Math.max(y, mid - slack), mid + slack)
+}
+
+/** 游戏视角：复刻游戏内路段模式的画面（预置天空 + 地平线 + 地图行 4~20） */
+function renderGameView(ctx, W, H) {
+  void skyRev.value
+  const tiled = currentMap.value
+  ctx.fillStyle = '#080808'
+  ctx.fillRect(0, 0, W, H)
+  const ready = tileset.value.loaded && tileset.value.img.naturalWidth > 0
+  const spec = terrainResult.value?.spec || {}
+  const skyKey = skyKeyFor(spec)
+  const camXm = clampGameCamX(camX.value) - tiled.width / 2
+  const frame = renderSegmentFrame({
+    tiled,
+    tilesetImg: ready ? tileset.value.img : null,
+    firstGid: firstGid.value,
+    camXm,
+    skyImg: ready ? ensureSky(skyKey) : null,
+    skyKey,
+    spriteFor: terrainSpriteFor,
+  })
+  // 纵向偏移像素 = 镜头偏离居中的行数 × 每米像素 × 缩放（装得下时夹成 0 → 居中）
+  const offY = (clampGameCamY(camY.value) - (tiled.height || 20) / 2) * PX_PER_M * zoom.value
+  const vp = blitFrame(ctx, frame, W, H, zoom.value, 0, offY)
+  if (ready && terrainView.showGuides) drawBandGuides(ctx, terrainBands.value, tiled, vp, zoom.value, W)
+  ctx.strokeStyle = 'rgba(212,161,62,0.5)'
+  ctx.lineWidth = 1
+  ctx.strokeRect(vp.x - 0.5, vp.y - 0.5, vp.w + 1, vp.h + 1)
+  ctx.font = '12px Consolas, "Microsoft YaHei", monospace'
+  ctx.textAlign = 'center'
+  if (ready) {
+    ctx.fillStyle = 'rgba(216,212,190,0.85)'
+    ctx.fillText(
+      `🏔 ${currentTerrain.value?.name || ''} · ${terrainResult.value?.levelName || ''} · ` +
+      `${terrainView.source === 'agent' ? 'Agent 地形' : '兜底拼装'} · 游戏视角`,
+      W / 2, Math.max(14, vp.y - 8),
+    )
+  } else {
+    ctx.fillStyle = '#e0b24a'
+    ctx.fillText('图集加载中…', W / 2, vp.y + vp.h / 2)
+  }
+  ctx.textAlign = 'left'
 }
 
 // ─── 新建地图集 ───
@@ -603,8 +879,9 @@ async function deleteMap(mapName) {
     }
     const detail = await api.getCollection(currentColl.value.name)
     currentColl.value = detail
-    if (!currentMap.value && detail.maps.length > 0) {
-      await selectMap(detail.maps[0].name)
+    const firstMap = detail.maps.find((m) => m.kind === 'map')
+    if (!currentMap.value && firstMap) {
+      await selectMap(firstMap.name)
     } else {
       render()
     }
@@ -616,6 +893,7 @@ async function deleteMap(mapName) {
 // ─── 保存当前地图 ───
 async function saveCurrentMap() {
   if (!currentMap.value || !currentMapName.value) return
+  if (terrainView.active) return   // ★ 路段地形预览不落盘（currentMapName 为空本就进不来，双保险）
   saving.value = true
   try {
     await api.saveMap(currentColl.value.name, currentMapName.value, currentMap.value)
@@ -693,6 +971,8 @@ function setTool(t) {
 
 // ─── 撤销/重做 ───
 function pushHistory() {
+  // 图层数组是原地改的：游戏视角的烘焙缓存要跟着作废，否则切回去看到的还是旧图块
+  if (terrainView.active) invalidateSegmentBake(currentMap.value)
   history.value = history.value.slice(0, histIdx.value + 1)
   history.value.push(JSON.parse(JSON.stringify(currentMap.value)))
   histIdx.value = history.value.length - 1
@@ -1064,6 +1344,12 @@ function render() {
     return
   }
 
+  // ★ 路段地形 · 游戏视角：另一套投影（预置天空 + 行 4~20），不走下面的平铺渲染
+  if (isGameView.value) {
+    renderGameView(ctx, W, H)
+    return
+  }
+
   const map = currentMap.value
   const cols = map.width, rows = map.height
   ctx.fillStyle = '#080808'
@@ -1354,6 +1640,14 @@ function findObjAt(tx, ty) {
 function onPointerDown(e) {
   mouseDownAt = { x: e.clientX, y: e.clientY }
   mouseMoved = false
+  // ★ 游戏视角是只读视图：左键 / 中键按下都是拖动画面（横向沿路段走；纵向只在放大后画面高出画布时有用）
+  if (isGameView.value && (e.button === 0 || e.button === 1)) {
+    isPanning = true
+    updateCursor()
+    canvasRef.value?.setPointerCapture(e.pointerId)
+    e.preventDefault()
+    return
+  }
   // ★ 中键 / Ctrl+左键 → 平移；Shift+左键 → 笔刷绘制；Alt+左键 → 移动实体；普通左键 → 选择
   if (e.button === 1 || (e.button === 0 && e.ctrlKey)) {
     isPanning = true
@@ -1432,9 +1726,16 @@ function onPointerMove(e) {
   const dy = e.clientY - (mouseDownAt?.y || e.clientY)
   if (mouseDownAt && (Math.abs(dx) > 2 || Math.abs(dy) > 2)) mouseMoved = true
   if (isPanning) {
-    const sz = TILE_SIZE * zoom.value
-    camX.value -= dx / sz
-    camY.value -= dy / sz
+    if (isGameView.value) {
+      // 游戏视角：屏幕上每米 = 22px × 缩放；横向沿路段走，纵向只在画面高出画布的范围内走
+      const ppm = PX_PER_M * zoom.value
+      camX.value = clampGameCamX(camX.value - dx / ppm)
+      camY.value = clampGameCamY(camY.value + dy / ppm)
+    } else {
+      const sz = TILE_SIZE * zoom.value
+      camX.value -= dx / sz
+      camY.value -= dy / sz
+    }
     mouseDownAt = { x: e.clientX, y: e.clientY }
     render()
     return
@@ -1472,7 +1773,12 @@ function onPointerMove(e) {
 }
 
 function onPointerUp(e) {
-  if (isPanning) { isPanning = false; updateCursor(); return }
+  if (isPanning) {
+    isPanning = false
+    try { canvasRef.value?.releasePointerCapture(e.pointerId) } catch { /* 未捕获时忽略 */ }
+    updateCursor()
+    return
+  }
   if (e.button !== 0) return
   canvasRef.value?.releasePointerCapture(e.pointerId)
   // ★ Alt+左键拖动结束
@@ -1505,6 +1811,32 @@ function onPointerUp(e) {
 
 function onWheel(e) {
   e.preventDefault()
+  // ★ 游戏视角：滚轮缩放整幅画面，以鼠标位置为锚（鼠标下面那一格缩放前后不动），再按新画面把镜头夹回范围内
+  if (isGameView.value) {
+    const canvas = canvasRef.value
+    const rect = canvas.getBoundingClientRect()
+    const z0 = zoom.value
+    const z1 = Math.max(0.15, Math.min(6, z0 * (e.deltaY < 0 ? 1.12 : 0.89)))
+    if (z1 !== z0) {
+      const mx = e.clientX - rect.left
+      const my = e.clientY - rect.top
+      const ppm = PX_PER_M * z1
+      // 缩放前：鼠标处的画面内坐标 fx / fy，对应的世界列
+      const vp0 = viewportRect(rect.width, rect.height, z0, 0, (camY.value - (currentMap.value?.height || 20) / 2) * PX_PER_M * z0)
+      const fx = (mx - vp0.x) / z0
+      const fy = (my - vp0.y) / z0
+      // 缩放后：同样的鼠标位置对应的画面内坐标（横向画面恒居中，只有纵向偏移随 camY 变）
+      const vp1 = viewportRect(rect.width, rect.height, z1, 0, (camY.value - (currentMap.value?.height || 20) / 2) * ppm)
+      const fx1 = (mx - vp1.x) / z1
+      const fy1 = (my - vp1.y) / z1
+      zoom.value = z1
+      // 画面里某一列的世界坐标 = (画面内 x − 画面中心) / 每米像素 + camX
+      camX.value = clampGameCamX(camX.value + (fx - fx1) / PX_PER_M)
+      camY.value = clampGameCamY(camY.value + (fy - fy1) / PX_PER_M)
+    }
+    render()
+    return
+  }
   const { tx, ty } = screenToTile(e.clientX, e.clientY)
   const factor = e.deltaY < 0 ? 1.12 : 0.89
   zoom.value = Math.max(0.15, Math.min(10, zoom.value * factor))
@@ -1739,8 +2071,16 @@ function maybeShowCoord(sx, sy) {
 function resizeCanvas() {
   if (!canvasRef.value || !canvasWrapRef.value) return
   const rect = canvasWrapRef.value.getBoundingClientRect()
+  // 游戏视角默认「整幅画面刚好放进画布」：窗口变了就跟着重新贴合；
+  // 但用户手动缩放过的倍率要保留（只把镜头重新夹回范围内）
+  const keepGameZoom = isGameView.value && Math.abs(zoom.value - fitZoom(canvasRef.value.width, canvasRef.value.height)) > 1e-6
   canvasRef.value.width = rect.width
   canvasRef.value.height = rect.height
+  if (isGameView.value) {
+    if (!keepGameZoom) zoom.value = fitZoom(rect.width, rect.height)
+    camX.value = clampGameCamX(camX.value)
+    camY.value = clampGameCamY(camY.value)
+  }
   render()
 }
 
@@ -1769,7 +2109,8 @@ const currentMapInfo = computed(() => {
   const L = getTileLayer()
   const O = getObjLayer()
   return {
-    name: currentMapName.value,
+    // 路段地形预览没有地图文件名：显示地形名
+    name: currentMapName.value || (terrainView.active ? `${currentTerrain.value?.name || '地形'}（预览）` : null),
     size: `${currentMap.value.width} × ${currentMap.value.height}`,
     tile: `${currentMap.value.tilewidth}×${currentMap.value.tileheight}`,
     count: L ? L.data.length : 0,
@@ -1908,8 +2249,10 @@ function onPropApply() {
         {{ saving ? '保存中…' : '💾 保存' }}
       </button>
       <button class="btn" :disabled="!currentMapName" @click="openPreview" title="保存并在游戏中预览">🎮 预览</button>
+      <button class="btn" @click="openFirstTerrain" title="查看 convoy-doomsday 路段地形图：左侧选地形，右侧面板出图（兜底拼装 / 地形 agent）">🏔 路段地形</button>
     </div>
     <div style="flex:1"></div>
+    <span v-if="terrainView.active" style="font-size:10px;color:#e0b24a">🏔 地形查看：{{ currentTerrain?.name }} · {{ terrainView.source === 'agent' ? 'Agent 地形' : '兜底拼装' }}（预览，不可保存）</span>
     <span style="font-size:10px;color:#444">地图编辑器 v0.3</span>
   </div>
 
@@ -1919,12 +2262,12 @@ function onPropApply() {
     <div class="map-list-panel">
       <div class="map-list-header">
         <span>📋 {{ currentColl ? currentColl.name : '地图集' }}</span>
-        <span style="font-size:10px">{{ currentColl ? currentColl.maps.length + ' 张' : collections.length + ' 个' }}</span>
+        <span style="font-size:10px;white-space:nowrap;flex-shrink:0;margin-left:6px">{{ currentColl ? mapCountText : collections.length + ' 个' }}</span>
       </div>
 
       <!-- 选了地图集：顶部放返回按钮 -->
       <div class="coll-back-row" v-if="currentColl">
-        <button class="btn" @click="currentColl = null; currentMap = null; currentMapName = null">← 返回地图集列表</button>
+        <button class="btn" @click="backToCollections">← 返回地图集列表</button>
       </div>
 
       <!-- 未选地图集：列出所有地图集 -->
@@ -1938,7 +2281,7 @@ function onPropApply() {
         >
           <span class="icon">📁</span>
           <span class="name">{{ c.name }}</span>
-          <span class="meta">{{ c.map_count }}张</span>
+          <span class="meta">{{ c.map_count }}张<template v-if="c.terrain_count"> · {{ c.terrain_count }}地形</template></span>
         </div>
       </div>
 
@@ -1947,21 +2290,22 @@ function onPropApply() {
         <div v-if="!currentColl.maps || currentColl.maps.length === 0" class="map-list-empty">
           暂无地图<br>点击下方 + 添加
         </div>
+        <!-- kind：map = Tiled 地图；terrain = 参考地形（点开看地形图）；terrain-list = 地形清单 -->
         <div
           v-for="m in currentColl.maps" :key="m.name"
           class="map-item"
-          :class="{selected: m.name === currentMapName}"
-          @click="selectMap(m.name)"
+          :class="{selected: isMapEntrySelected(m), terrain: m.kind !== 'map'}"
+          @click="onMapEntryClick(m)"
         >
           <div class="map-item-line">
-           <span class="icon">🗺</span>
+            <span class="icon">{{ m.kind === 'terrain' ? '🏔' : m.kind === 'terrain-list' ? '📜' : '🗺' }}</span>
             <span class="name">{{ m.display_name }}</span>
-            <span class="meta">{{ m.size ? m.size.join('×') : '' }}</span>
-            <button class="del-btn" @click.stop="deleteMap(m.name)" title="删除">✕</button>
+            <span class="meta">{{ m.kind === 'terrain' ? '地形' : m.kind === 'terrain-list' ? '清单' : (m.size ? m.size.join('×') : '') }}</span>
+            <button v-if="m.kind === 'map'" class="del-btn" @click.stop="deleteMap(m.name)" title="删除">✕</button>
           </div>
-         <div class="map-item-line-little">
-          <span class="portal-id" :title="'portal_id / 文件名'">（{{ m.name }}）</span>
-         </div>
+          <div class="map-item-line-little">
+            <span class="portal-id" :title="m.kind === 'map' ? 'portal_id / 文件名' : 'maps/ 下的文件名'">（{{ m.name }}）</span>
+          </div>
         </div>
       </div>
 
@@ -1996,6 +2340,24 @@ function onPropApply() {
 
     <!-- 右侧：属性面板 -->
     <div class="side-panel">
+      <!-- 路段地形（convoy-doomsday）：地图集带地形清单时才出现。参数 / 生成在组件内，画布状态在本文件 -->
+      <TerrainPanel
+        v-if="currentColl && terrains.length"
+        :coll="currentColl.name"
+        :terrains="terrains"
+        :active="terrainView.active"
+        :terrain-id="terrainView.terrainId"
+        :source="terrainView.source"
+        :mode="terrainView.mode"
+        :show-guides="terrainView.showGuides"
+        :request="terrainRequest"
+        :tileset-img="tileset.img"
+        :confirm-leave="confirmLeaveMap"
+        @result="onTerrainResult"
+        @patch-view="onTerrainPatch"
+        @open-list="showTerrainList = true"
+      />
+
       <div class="panel-section">
         <div class="panel-title">地图信息</div>
         <div class="info-row"><span class="info-key">文件</span><span class="info-val">{{ currentMapInfo?.name || '—' }}</span></div>
@@ -2309,6 +2671,14 @@ function onPropApply() {
     </div>
   </div>
 
+  <!-- 弹窗：路段地形清单（只读查看 maps/terrain-list.json；点地形行可打开） -->
+  <TerrainListModal
+    v-if="showTerrainList"
+    :list="terrainListDoc"
+    :terrains="terrains"
+    @close="showTerrainList = false"
+    @pick="(id) => { showTerrainList = false; if (confirmLeaveMap()) requestTerrain(id) }"
+  />
   <!-- 模态框：游戏预览（dev-host --conn 拟真宿主） -->
   <div v-if="showPreviewModal" class="modal-overlay" style="background:rgba(0,0,0,0.85)">
     <div class="modal" style="width:90vw;height:90vh;max-width:none;max-height:none;display:flex;flex-direction:column">

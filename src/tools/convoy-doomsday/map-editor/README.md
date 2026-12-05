@@ -26,7 +26,16 @@
 src/tools/convoy-doomsday/map-editor/
 ├── backend/                    # Python FastAPI
 │   ├── requirements.txt        # fastapi + uvicorn + pydantic
-│   └── server.py               # REST API
+│   ├── server.py               # REST API
+│   ├── ai_store.py             # AI 模型配置 / 功能绑定槽位（SQLite）
+│   ├── convoy_terrain/         # ★ 路段地形查看器（APIRouter 子包）
+│   │   ├── routes.py           #   /api/convoy-terrain/*
+│   │   ├── assembler.py        #   esbuild 桥：执行插件 segmentMap.buildSegmentTiled
+│   │   ├── agent.py            #   地形 agent：提示词 / 调模型 / RLE 校验 / 合并
+│   │   ├── terrain_ref.py      #   地形清单与参考地形读取 / 命中规则
+│   │   ├── meta.py             #   游戏同款路段 meta 复现（derive_seed）
+│   │   └── jscompat.py         #   JS 语义兼容层（Number/JSON.stringify …）
+│   └── tests/                  # 对照插件 TS 原函数的等价测试
 ├── frontend/                   # Vue 3 + Vite
 │   ├── package.json
 │   ├── vite.config.js          # 端口 5176
@@ -35,7 +44,8 @@ src/tools/convoy-doomsday/map-editor/
 │       ├── main.js
 │       ├── style.css           # 深色主题
 │       ├── api.js              # 后端 API 客户端
-│       └── App.vue             # 编辑器主组件
+│       ├── App.vue             # 编辑器主组件
+│       └── convoy-terrain/     # ★ 路段地形面板 / 游戏视角渲染 / 清单弹窗
 ├── start.bat                   # 一键启动（双击）
 ├── README.md                   # 本文件
 └── SPEC.md                     # API + 功能规格
@@ -79,6 +89,51 @@ npm run dev
 | DELETE | `/api/collections/{name}/maps/{map}` | 删除地图（移到 bak/） |
 | GET | `/api/collections/{name}/tileset` | 瓦片图集（PNG） |
 | GET | `/api/collections/{name}/dawnlike` | 编译后的 tile 属性表 |
+
+## 路段地形查看器（★ convoy-doomsday 专属）
+
+`backend/convoy_terrain/` 子包（FastAPI APIRouter，前缀 `/api/convoy-terrain`）。末日车队的
+「路段地形」文件（`maps/terrain-list.json` + `maps/terrain.<id>.json`）不是 Tiled 地图，
+是给地形 agent 的参考数据 —— 编辑器按 `kind` 识别它们并提供完整的查看器：
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/convoy-terrain/collections/{name}/terrains` | 地形清单 + 各参考地形内容 |
+| GET | `/api/convoy-terrain/game-meta` | 游戏同款路段 meta（故事+会话+段号 → seed → 拼装） |
+| POST | `/api/convoy-terrain/fallback` | 确定性兜底拼装（= 游戏内 buildSegmentTiled） |
+| POST | `/api/convoy-terrain/agent` | 调地形 agent 出图块层并合并（同提示词/同校验/同合并） |
+| GET | `/api/convoy-terrain/models` | 可选文本模型清单 + 当前绑定的地形模型 |
+| GET | `/api/convoy-terrain/sky/{key}` | 游戏内预置天空图（day/dusk/night/wasteland） |
+
+功能（进入带地形清单的地图集后，右侧「🏔 路段地形」面板）：
+
+- **两种出图**：兜底拼装（秒出，确定性，不调模型）；🤖 Agent 地形（30~120s，与游戏内
+  convoy-doomsday-terrain 同一份系统提示词 / 同一套 RLE 校验与合并，模型在面板下拉里选，
+  绑定记在「⚙️ 模型设置 → 功能绑定 → 路段地形模型」槽位 `terrainAgentModel`）。
+  agent 失败时画布保持不变（游戏内同样是回落兜底拼装）。
+- **两种视角**：游戏视角（复刻游戏内路段模式画面：预置天空 + 地平线 50% + 地图行 4~20，
+  22px/米，可平移缩放、行带参考线）；原始图块（Tiled 平铺，逐格检查用）。
+- **路段参数**：「游戏同款」按 故事+会话+段号 复现游戏 meta（并提示游戏实际命中的地形，
+  清单未命中时标「兜底地形」）；「自定义」手动填 场景/天气/时段/风险/敌人/宝箱。
+- 左侧列表 📜 清单 / 🏔 地形条目可点开；画布预览不落盘（保存/预览按钮自动禁用）；
+  地形文件受保护：保存 / 删除路由一律拒绝覆盖或删除 `terrain*` 文件。
+
+移植一致性：RLE 校验（`validateTerrainLayers`）、参考地形命中（`loadTerrainRef`）、图层合并
+（`mergeAgentTerrain`）、系统提示词（`PROMPT_CONVOY_TERRAIN`）均从插件 TS 源逐行移植，
+并有对照测试（`backend/tests/test_convoy_terrain.py`，32 用例，用 Node 直接执行插件原函数逐值比对）：
+
+```bash
+cd src/tools/convoy-doomsday/map-editor/backend
+python -m unittest tests.test_convoy_terrain -v
+```
+
+注意：
+
+- 模型按「功能绑定」或面板下拉所选调用；MiniMax / 硅基流动等账户余额不足时会返回 HTTP 402，
+  错误会显示在面板里。
+- 后端默认端口 8000（`.env.local` 的 `PORT` 会覆盖进程环境变量）；进程级用 `TFS_PORT` 覆盖
+  （多实例调试），前端 URL 加 `?api=<端口>` 指向对应实例。
+- 旧的 `POST /api/segment/preview` 已移除（被上面的查看器取代）。
 
 ## 关键设计
 
