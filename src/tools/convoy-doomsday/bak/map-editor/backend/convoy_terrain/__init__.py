@@ -1,5 +1,5 @@
 """
-convoy_terrain —— 末日车队「路段地形图」查看器后端（功能分层：地图编辑器专属业务）
+convoy_terrain —— 末日车队「路段地形图」查看器后端（功能分层：地形路段编辑器专属业务）
 
 地图集 maps/ 下的 terrain-list.json + terrain.<id>.json 不是 Tiled 地图，而是给
 「地形生成 agent」的参考（调色板 gid / 可走带描述 / 硬性规则）。本包把它们变成可在

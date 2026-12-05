@@ -1,4 +1,4 @@
-# 地图编辑器 v0.3 — Python (FastAPI) + Vue 3
+# 地形路段编辑器 v0.3 — Python (FastAPI) + Vue 3
 
 > 日期：2026-10-10
 > 路径：`src/tools/convoy-doomsday/map-editor/`

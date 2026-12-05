@@ -8,7 +8,7 @@ python server.py local
 # 配置来自 backend/env/.env.<环境名>，详见 backend/env/README.md
 # 健康检查: http://127.0.0.1:8000/api/health
 
-# WIN2 —— 地图编辑器前端
+# WIN2 —— 地形路段编辑器前端
 cd $toonflow-game-plugins
 cd src/tools/convoy-doomsday/map-editor/frontend
 npm run dev

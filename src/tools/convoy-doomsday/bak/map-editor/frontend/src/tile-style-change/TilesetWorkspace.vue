@@ -194,7 +194,7 @@ function onImgLoad(e) {
   }
 }
 
-// ─── 鼠标交互（对齐地图编辑器）───
+// ─── 鼠标交互（对齐地形路段编辑器）───
 function onPointerDown(e) {
   const sc = scrollRef.value
   const rect = sc.getBoundingClientRect()

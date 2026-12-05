@@ -2100,7 +2100,7 @@ function onKeyDown(e) {
 
   // ─── 贴图替换模式下的快捷键策略 ───
   // 鼠标交互（Ctrl+左键平移 / 中键·滚轮缩放 / Shift+左键框选 / T 坐标）由 TilesetWorkspace 自行处理，
-  // 沿用地图编辑器语义；此处仅保留 Ctrl+S（保存）与 Esc（退出，弹窗约定）。
+  // 沿用地形路段编辑器语义；此处仅保留 Ctrl+S（保存）与 Esc（退出，弹窗约定）。
   // 画布工具键 (V/B/E/P/D/G/C/T)、撤销/重做、删除对象等改图快捷键在此模式下全部抑制，避免误触。
   if (tileStyleMode.value) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -2369,7 +2369,7 @@ function onPropApply() {
       🎨 地形样例：{{ sampleInfo.terrainName || sampleInfo.terrainId }}{{ sampleInfo.terrainName ? '（' + sampleInfo.terrainId + '）' : '' }} · 可编辑保存
     </span>
     <span v-if="terrainView.active" style="font-size:10px;color:#e0b24a">🏔 地形查看：{{ currentTerrain?.name }} · {{ terrainView.source === 'agent' ? 'Agent 地形' : '兜底拼装' }}（预览，不可保存）</span>
-    <span style="font-size:10px;color:#444">地图编辑器 v0.3</span>
+    <span style="font-size:10px;color:#444">地形路段编辑器 v0.3</span>
   </div>
 
   <!-- 主区域 -->
@@ -2739,7 +2739,7 @@ function onPropApply() {
           滚轮 = 缩放 &nbsp; 中键拖拽 = 平移
         </div>
         <div style="font-size:10px;color:#1976d2;line-height:1.9;margin-top:6px">
-          <b>贴图替换模式（与地图编辑器一致）</b><br>
+          <b>贴图替换模式（与地形路段编辑器一致）</b><br>
           左键 = 选一格 &nbsp; Shift+左键拖动 = 框选多格<br>
           Ctrl+左键拖动 = 平移 &nbsp; 中键拖动 / 滚轮 = 缩放<br>
           T = 切换坐标（左键查看格行列）<br>

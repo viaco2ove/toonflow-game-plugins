@@ -1,4 +1,4 @@
-// 地图编辑器后端 API 客户端
+// 地形路段编辑器后端 API 客户端
 // ★ BASE 端口默认 8000；URL 加 ?api=<端口> 可指向其他后端实例（多实例/调试用）
 const BASE = (() => {
   const m = /(?:\?|&)api=(\d+)/.exec(window.location.search || '')
