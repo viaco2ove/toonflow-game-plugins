@@ -2,7 +2,7 @@
 // ★ BASE 端口默认 8000；URL 加 ?api=<端口> 可指向其他后端实例（多实例/调试用）
 const BASE = (() => {
   const m = /(?:\?|&)api=(\d+)/.exec(window.location.search || '')
-  return m ? `http://127.0.0.1:${m[1]}/api` : 'http://127.0.0.1:8000/api'
+  return m ? `http://127.0.0.1:${m[1]}/api` : 'http://127.0.0.1:8010/api'
 })()
 
 async function req(path, options = {}) {

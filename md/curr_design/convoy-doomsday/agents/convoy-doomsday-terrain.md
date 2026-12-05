@@ -1,4 +1,6 @@
 # convoy-doomsday-terrain
+「末日车队路段地形生成 agent」
+# V1
 **降到了什么量级**
 
 - 旧契约（全量 data）：width≈137 × 20 行 × 2 层 ≈ 5500 个数字。数字对 tokenizer 很不友好（一个 gid 常拆成 2~3 个 token），约 **8k~10k tokens**，MiniMax-M3 带推理根本吐不完。
