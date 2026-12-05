@@ -101,18 +101,18 @@
       </div>
     </div>
 
-    <!-- 生成 -->
+    <!-- 生成：agent = 按地形说明生成测试图（不落盘）；满意再「另存为样例图」 -->
     <div class="tp-line tp-actions">
       <button
         class="btn" :class="{ active: active && source === 'fallback' }"
         :disabled="!!busy || !terrainId" @click="showTerrain(terrainId)"
-        title="游戏内 buildSegmentTiled 的确定性拼装（秒出，不调模型）。注意：兜底拼装不看地形模板，各种地形长一个样"
+        title="游戏内 buildSegmentTiled 的确定性拼装（秒出，不调模型）。注意：兜底拼装不看地形模板，各种地形长一个样——只当骨架对照"
       >兜底拼装</button>
       <button
         class="btn btn-agent" :class="{ active: active && source === 'agent' }"
         :disabled="!!busy || !terrainId || !modelId" @click="generateAgent(false)"
-        title="调地形 agent 生成图块层并合并回拼装结果：与游戏内同一份系统提示词、同一套校验与合并。约 30~120 秒"
-      >🤖 Agent 地形</button>
+        title="测试地形说明：调地形 agent 按当前说明生成图块层并合并回拼装结果（与游戏内同一份系统提示词、同一套校验与合并）。约 30~120 秒，结果只上画布不落盘；满意后点「另存为样例图」"
+      >🤖 Agent 测试图</button>
       <button
         class="btn" :disabled="!!busy || !terrainId || !modelId" @click="generateAgent(true)"
         title="重新调一次模型（同样的参数，结果可能不同）"
@@ -132,7 +132,7 @@
     </div>
     <div class="tp-error" v-if="error">{{ error }}</div>
 
-    <!-- Agent 结果 -->
+    <!-- Agent 结果（测试图：只上画布不落盘；满意可另存为样例地图） -->
     <div class="tp-agent" v-if="agent">
       <div>
         🤖 <b>{{ agent.model?.model }}</b>
@@ -142,6 +142,13 @@
         </span>
       </div>
       <div class="tp-dim" v-if="agent.note">{{ agent.note }}</div>
+      <div class="tp-line" style="margin-top:4px">
+        <button
+          class="btn btn-save-sample" style="flex:1"
+          :disabled="savingSample || !agent.tiled" @click="saveAsSample"
+          title="把当前测试图保存为地形样例地图：maps/terrain-sample/<地形id>.json（旧版进 bak）。之后左侧列表点「🎨」即可查看这张样例"
+        >{{ savingSample ? '保存中…' : `💾 另存为样例图（maps/terrain-sample/${terrainId || ''}.json）` }}</button>
+      </div>
       <details class="tp-more">
         <summary>模型原始输出（RLE，{{ agent.raw?.length ?? 0 }} 字符）</summary>
         <pre class="tp-raw">{{ agent.raw }}</pre>
@@ -209,7 +216,7 @@ const props = defineProps({
   tilesetImg: { type: Object, default: null },    // 调色板色块用（图集 Image）
   confirmLeave: { type: Function, default: () => true },  // 顶掉有未保存改动的地图前先问（isDirty 在 App.vue）
 })
-const emit = defineEmits(['result', 'patch-view', 'open-list'])
+const emit = defineEmits(['result', 'patch-view', 'open-list', 'sample-saved'])
 
 const ENCOUNTER = { normal: '普通段', shop: '商店', npc: '路边 NPC', fork: '分叉路' }
 const GAME_VIEW_HINT = '游戏视角：上半屏 = 预置天空（地平线 50%），下半屏 = 地图行 4~20（行 4 对齐地平线，行 0~3 是天空带不画）。实体为示意；拖动 = 平移，滚轮 = 缩放。'
@@ -228,6 +235,7 @@ const agent = ref(null)         // 最近一次 agent 的返回（含 fallbackTi
 const gamePick = ref(null)      // 游戏对「当前路段号」实际命中的地形（metaSource=game）
 const gamePickHow = ref('')
 const error = ref('')
+const savingSample = ref(false) // 另存样例图请求进行中
 
 const busy = ref('')            // '' | 'fallback' | 'agent'
 const busySeconds = ref(0)
@@ -356,6 +364,23 @@ async function generateAgent(refresh) {
   }
 }
 
+/** 把 agent 测试图另存为地形样例地图（maps/terrain-sample/<地形id>.json） */
+async function saveAsSample() {
+  const a = agent.value
+  if (!props.coll || !props.terrainId || !a?.tiled) return
+  savingSample.value = true
+  error.value = ''
+  try {
+    const resp = await api.saveSample(props.coll, props.terrainId, a.tiled,
+      `由 ${a.model?.model || 'agent'} 生成（${(a.elapsedMs / 1000).toFixed(1)}s），路段 ${a.levelName || ''}`)
+    emit('sample-saved', resp)
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    savingSample.value = false
+  }
+}
+
 // ─── 游戏会命中哪种地形（只读提示）───
 let pickSeq = 0
 async function refreshPick() {
@@ -458,6 +483,8 @@ defineExpose({ showTerrain, generateAgent, loadModels })
 .btn-agent { border-color: #6d4c8a; }
 .btn-agent:hover:not(:disabled) { border-color: #b39ddb; color: #d1c4e9; }
 .btn-agent.active { background: #7e57c2; border-color: #7e57c2; color: #fff; }
+.btn-save-sample { border-color: #8a6d3b; }
+.btn-save-sample:hover:not(:disabled) { border-color: #f0c987; color: #f0c987; }
 .tp-progress { font-size: 11px; color: var(--accent); }
 .tp-error {
   font-size: 10px; line-height: 1.55; color: #ffcdd2; background: #3a1a1a;

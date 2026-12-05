@@ -93,7 +93,8 @@ npm run dev
 ## 路段地形查看器（★ convoy-doomsday 专属）
 
 `backend/convoy_terrain/` 子包（FastAPI APIRouter，前缀 `/api/convoy-terrain`）。末日车队的
-「路段地形」文件（`maps/terrain-list.json` + `maps/terrain.<id>.json`）不是 Tiled 地图，
+「路段地形」文件（`maps/terrain/terrain-list.json` + `maps/terrain/terrain.<id>.json`，
+2026-12-05 从 maps/ 顶层移入子目录）不是 Tiled 地图，
 是给地形 agent 的参考数据 —— 编辑器按 `kind` 识别它们并提供完整的查看器：
 
 | 方法 | 路径 | 说明 |
@@ -117,6 +118,20 @@ npm run dev
   清单未命中时标「兜底地形」）；「自定义」手动填 场景/天气/时段/风险/敌人/宝箱。
 - 左侧列表 📜 清单 / 🏔 地形条目可点开；画布预览不落盘（保存/预览按钮自动禁用）；
   地形文件受保护：保存 / 删除路由一律拒绝覆盖或删除 `terrain*` 文件。
+
+### 地形样例地图（maps/terrain-sample/<地形id>.json）
+
+真 Tiled 地图（可编辑、可保存、可删除），是「地形说明」的视觉展示：左侧 🎨 条目点开即看，
+右侧面板标注对应的地形说明；「🤖 Agent 测试图」按说明生成测试图（不落盘），
+满意后「💾 另存为样例图」保存（`POST /api/convoy-terrain/save-sample`，旧版进 bak）。
+
+插画级样例走「插画切片」工艺（与 field-survival 的 mulberryForest 同源）：
+一张横向插画（32 的倍数尺寸、高 ≥640px）切成专属图集 `maps/images/terrain-sample/<id>.png`，
+样例 JSON 的 `tilesets[0].image` 指向它（每格 gid = 插画对应位置）；编辑器渲染自动加载
+地图自带图集（`GET /api/collections/<name>/map-image/<路径>`）。
+现有废墟样例的插画源 = field-survival `previews/外围废墟带_原型图.png`（1881×1254 → 58×39 格）。
+工具在仓库 `.cache/convoy-terrain/`：`slice_terrain_sample.py`（插画→样例）、
+`gen_terrain_sample_v2.py`（白名单内拼贴，无插画时的替代品）。
 
 移植一致性：RLE 校验（`validateTerrainLayers`）、参考地形命中（`loadTerrainRef`）、图层合并
 （`mergeAgentTerrain`）、系统提示词（`PROMPT_CONVOY_TERRAIN`）均从插件 TS 源逐行移植，

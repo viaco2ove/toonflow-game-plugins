@@ -107,10 +107,27 @@ def ensure_collection(name: str) -> Path:
 
 
 def refuse_terrain_file(map_file: Path, map_name: str, action: str) -> None:
-    """保存 / 删除前的防护：maps/ 下的路段地形文件（terrain.*.json、terrain-list.json）
-    是末日车队插件的参考数据，不是编辑器画出来的地图 —— 覆盖或删掉会直接改坏插件的地形链路。"""
+    """保存 / 删除前的防护：maps/（含 maps/terrain/ 子目录）下的路段地形说明文件
+    （terrain.*.json、terrain-list.json）是末日车队插件的参考数据，不是编辑器画出来的地图
+    —— 覆盖或删掉会直接改坏插件的地形链路。"""
     if classify_maps_entry(map_file) in (KIND_TERRAIN, KIND_TERRAIN_LIST):
         raise HTTPException(400, f"「{map_name}」是末日车队的路段地形文件，不是地图：编辑器不{action}它")
+
+
+SAMPLE_SUBDIR = "terrain-sample"    # maps/ 下存放「地形样例地图」的子目录（真 Tiled 地图）
+
+
+def resolve_map_file(coll_dir: Path, map_name: str) -> Path:
+    """地图名 → maps/ 下的文件。允许 terrain-sample/<name> 子目录形式（样例地图是可编辑的真地图），
+    其余带路径分隔符的名字一律拒绝。"""
+    if "/" in map_name or "\\" in map_name or ".." in map_name:
+        if not map_name.startswith(f"{SAMPLE_SUBDIR}/") or "\\" in map_name or ".." in map_name:
+            raise HTTPException(400, "invalid map name")
+        rest = map_name[len(SAMPLE_SUBDIR) + 1:]
+        if "/" in rest or not rest.strip():
+            raise HTTPException(400, "invalid map name")
+        return safe_path(coll_dir / "maps" / SAMPLE_SUBDIR, f"{rest}.json")
+    return safe_path(coll_dir / "maps", f"{map_name}.json")
 
 
 # ───────────────────────── Schema ─────────────────────────
@@ -118,19 +135,21 @@ class CollectionInfo(BaseModel):
     name: str
     path: str
     map_count: int
-    terrain_count: int = 0    # ★ maps/ 下的参考地形文件数（terrain.<id>.json），不算真地图
+    terrain_count: int = 0    # ★ maps/terrain/ 下的地形说明文件数（terrain.<id>.json 等），不算真地图
+    sample_count: int = 0     # ★ maps/terrain-sample/ 下的地形样例地图数（真 Tiled 地图，可编辑）
     has_story: bool
     has_dawnlike: bool
 
 
 class MapEntry(BaseModel):
-    name: str             # 文件名不含 .json（"mulberryTown"）
+    name: str             # 文件名不含 .json（"mulberryTown"；样例带子目录 "terrain-sample/ruins"）
     display_name: str     # "Mulberry Town"
     size: Optional[List[int]] = None  # [w, h]
     object_count: int = 0
-    # ★ maps/ 下条目类型：map = Tiled 地图；terrain = 参考地形；terrain-list = 地形清单
-    #   （convoy-doomsday 的地形文件不是地图，不能再当成 0×0 空图去解析）
+    # ★ maps/ 下条目类型：map = Tiled 地图；terrain = 地形说明；terrain-list = 地形清单；
+    #   terrain-sample = 地形样例地图（maps/terrain-sample/<地形id>.json，可编辑的真地图）
     kind: str = "map"
+    terrain_id: Optional[str] = None  # 样例地图对应的地形说明 id（terrain-sample 条目专用）
 
 
 class CollectionDetail(BaseModel):
@@ -171,13 +190,21 @@ def list_collections() -> List[CollectionInfo]:
             f for f in (entry / "maps").iterdir()
             if f.is_file() and f.suffix == ".json" and f.name != "first.map.json"
         ]
+        # ★ 2026-12-05 起地形说明文件移入 maps/terrain/ 子目录（不是地图，不该混进地图列表）
+        terrain_dir = entry / "maps" / "terrain"
+        terrain_entries = list(terrain_dir.glob("*.json")) if terrain_dir.is_dir() else []
+        # 地形样例地图（真 Tiled 地图，可编辑）
+        sample_dir = entry / "maps" / SAMPLE_SUBDIR
+        sample_entries = list(sample_dir.glob("*.json")) if sample_dir.is_dir() else []
         # 每个文件只读一次：map_count 只数真地图，地形清单和参考地形不算「张」
         kinds = [classify_maps_entry(f) for f in entries]
         out.append(CollectionInfo(
             name=entry.name,
             path=str(entry),
             map_count=kinds.count(KIND_MAP),
-            terrain_count=kinds.count(KIND_TERRAIN),
+            # terrain_count 只数参考地形（不含清单本身）；顶层残留的 terrain* 文件忽略
+            terrain_count=sum(1 for f in terrain_entries if classify_maps_entry(f) == KIND_TERRAIN),
+            sample_count=len(sample_entries),
             has_story=(entry / "story.json").exists(),
             has_dawnlike=(entry / "compiled_dawnlike.json").exists(),
         ))
@@ -189,20 +216,36 @@ def get_collection(name: str) -> CollectionDetail:
     """加载地图集详情：地图列表 + 元信息"""
     p = ensure_collection(name)
     maps_dir = p / "maps"
-    maps: List[MapEntry] = []
-    for f in sorted(maps_dir.iterdir()):
-        if not f.is_file() or f.suffix != ".json" or f.name == "first.map.json":
-            continue
-        map_name = f.stem
+    terrain_dir = maps_dir / "terrain"
+    sample_dir = maps_dir / SAMPLE_SUBDIR
+
+    def scan_entry(f: Path, subdir: str = "") -> MapEntry:
+        map_name = f"{subdir}/{f.stem}" if subdir else f.stem
         # 解析尺寸
         size = None
         obj_count = 0
-        display_name = map_name
+        display_name = f.stem
         kind = classify_maps_entry(f)
+        terrain_id = None
+        if subdir == SAMPLE_SUBDIR:
+            kind = "terrain-sample"
+            terrain_id = f.stem          # 样例文件名 = 对应地形说明的 id（ruins ↔ terrain.ruins.json）
         try:
             # utf-8-sig：手写 / Windows 工具存出的 JSON 可能带 BOM，照常读
             with open(f, "r", encoding="utf-8-sig") as fp:
                 data = json.load(fp)
+            if kind == "terrain-sample":
+                if isinstance(data, dict) and not isinstance(data.get("layers"), list):
+                    kind = "map"   # 不是 Tiled 地图 → 当普通残缺文件处理，前端会提示
+                n = data.get("name") if isinstance(data, dict) else None
+                if isinstance(n, str) and n.strip():
+                    display_name = n.strip()
+                size = ([data.get("width", 0), data.get("height", 0)] if isinstance(data, dict) else None)
+                for layer in (data.get("layers") or []) if isinstance(data, dict) else []:
+                    if layer.get("type") == "objectgroup":
+                        obj_count += len(layer.get("objects", []))
+                return MapEntry(name=map_name, display_name=display_name, size=size,
+                                object_count=obj_count, kind=kind, terrain_id=terrain_id)
             kind = classify_maps_entry(f, data)
             if kind == KIND_MAP:
                 size = [data.get("width", 0), data.get("height", 0)]
@@ -225,10 +268,25 @@ def get_collection(name: str) -> CollectionDetail:
                     display_name = "路段地形清单"
         except Exception:
             pass   # 读不出来：按文件名定的 kind 照常登记，前端会提示而不是画黑屏
-        maps.append(MapEntry(
+        return MapEntry(
             name=map_name, display_name=display_name,
             size=size, object_count=obj_count, kind=kind,
-        ))
+        )
+
+    maps: List[MapEntry] = []
+    # ① 顶层：真地图（+ 兼容尚未移走的旧地形文件，照常识别）
+    for f in sorted(maps_dir.iterdir()):
+        if not f.is_file() or f.suffix != ".json" or f.name == "first.map.json":
+            continue
+        maps.append(scan_entry(f))
+    # ② maps/terrain/ 子目录：路段地形说明文件（2026-12-05 从顶层移入，排序排在前方便点选）
+    if terrain_dir.is_dir():
+        for f in sorted(terrain_dir.glob("*.json")):
+            maps.append(scan_entry(f))
+    # ③ maps/terrain-sample/ 子目录：地形样例地图（真 Tiled 地图，可编辑）
+    if sample_dir.is_dir():
+        for f in sorted(sample_dir.glob("*.json")):
+            maps.append(scan_entry(f, SAMPLE_SUBDIR))
 
     # first.map.json
     first_map = None
@@ -305,32 +363,29 @@ def delete_collection(name: str) -> dict:
 
 
 # ───────────────────────── 地图 ─────────────────────────
-@app.get("/api/collections/{name}/maps/{map_name}")
+@app.get("/api/collections/{name}/maps/{map_name:path}")
 def get_map(name: str, map_name: str):
-    """读取地图 Tiled JSON"""
+    """读取地图 Tiled JSON（map_name 允许 terrain-sample/<名称> 子目录形式）"""
     p = ensure_collection(name)
-    if "/" in map_name or "\\" in map_name or ".." in map_name:
-        raise HTTPException(400, "invalid map name")
-    map_file = safe_path(p / "maps", f"{map_name}.json")
+    map_file = resolve_map_file(p, map_name)
     if not map_file.exists():
         raise HTTPException(404, f"map not found: {map_name}")
     with open(map_file, "r", encoding="utf-8") as fp:
         return json.load(fp)
 
 
-@app.post("/api/collections/{name}/maps/{map_name}")
+@app.post("/api/collections/{name}/maps/{map_name:path}")
 def save_map(name: str, map_name: str, body: dict = Body(...)) -> dict:
-    """保存地图 Tiled JSON"""
+    """保存地图 Tiled JSON（map_name 允许 terrain-sample/<名称> 子目录形式）"""
     p = ensure_collection(name)
-    if "/" in map_name or "\\" in map_name or ".." in map_name:
-        raise HTTPException(400, "invalid map name")
-    map_file = safe_path(p / "maps", f"{map_name}.json")
+    map_file = resolve_map_file(p, map_name)
     refuse_terrain_file(map_file, map_name, "覆盖")
     # 备份旧版本
     if map_file.exists():
-        bak_dir = p / "maps" / "bak"
-        bak_dir.mkdir(exist_ok=True)
-        shutil.copy2(map_file, bak_dir / f"{map_name}.json.bak")
+        bak_dir = p / "maps" / "bak" / map_name
+        bak_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(map_file, bak_dir / (map_file.name + ".bak"))
+    map_file.parent.mkdir(parents=True, exist_ok=True)
     with open(map_file, "w", encoding="utf-8") as fp:
         json.dump(body, fp, ensure_ascii=False, indent=2)
     return {"ok": True, "name": map_name, "size": [body.get("width", 0), body.get("height", 0)]}
@@ -352,19 +407,17 @@ def create_map(name: str, req: NewMapReq) -> dict:
     return {"ok": True, "name": map_name, "path": str(map_file)}
 
 
-@app.delete("/api/collections/{name}/maps/{map_name}")
+@app.delete("/api/collections/{name}/maps/{map_name:path}")
 def delete_map(name: str, map_name: str) -> dict:
-    """删除地图（移到 bak/）"""
+    """删除地图（移到 bak/；map_name 允许 terrain-sample/<名称> 子目录形式）"""
     p = ensure_collection(name)
-    if "/" in map_name or "\\" in map_name or ".." in map_name:
-        raise HTTPException(400, "invalid map name")
-    map_file = safe_path(p / "maps", f"{map_name}.json")
+    map_file = resolve_map_file(p, map_name)
     refuse_terrain_file(map_file, map_name, "删除")
     if not map_file.exists():
         raise HTTPException(404, f"map not found: {map_name}")
-    bak_dir = p / "maps" / "bak"
-    bak_dir.mkdir(exist_ok=True)
-    shutil.move(str(map_file), str(bak_dir / f"{map_name}.json.deleted"))
+    bak_dir = p / "maps" / "bak" / map_name
+    bak_dir.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(map_file), str(bak_dir / (map_file.name + ".deleted")))
     return {"ok": True, "name": map_name}
 
 
@@ -475,6 +528,22 @@ def get_tileset(name: str):
             resp.headers["Expires"] = "0"
             return resp
     raise HTTPException(404, "tileset not found")
+
+
+@app.get("/api/collections/{name}/map-image/{file_path:path}")
+def get_map_image(name: str, file_path: str):
+    """serve maps/images/ 下的图片（地形样例地图的专属图集：maps/images/terrain-sample/<id>.png）。
+    地图 JSON 的 tilesets[0].image 指向这里（前端拼 URL），只读、不许路径逃逸。"""
+    p = ensure_collection(name)
+    if not file_path or file_path.startswith("/") or ".." in file_path:
+        raise HTTPException(400, "invalid image path")
+    target = safe_path(p / "maps" / "images", file_path)
+    if not target.exists() or not target.is_file():
+        raise HTTPException(404, f"image not found: {file_path}")
+    resp = FileResponse(target, media_type="image/png" if target.suffix.lower() == ".png" else "image/jpeg")
+    # 插画换图重切后同名覆盖 → 禁缓存
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
 
 
 @app.get("/api/collections/{name}/sprites")
@@ -1197,7 +1266,7 @@ app.include_router(matting_router)
 
 
 # ───────────────────────── 路段地形图查看器（convoy-doomsday） ─────────────────────────
-# 地图集 maps/ 下的 terrain-list.json / terrain.<id>.json 在这里变成可查看的地形图：
+# 地图集 maps/terrain/ 下的 terrain-list.json / terrain.<id>.json 在这里变成可查看的地形图：
 #   兜底拼装（esbuild + Node 直跑游戏内 segmentMap.ts）+ 地形 agent（同提示词 / 同校验 / 同合并）。
 # 实现按功能分层放在 convoy_terrain/ 包里。
 from convoy_terrain.routes import router as convoy_terrain_router

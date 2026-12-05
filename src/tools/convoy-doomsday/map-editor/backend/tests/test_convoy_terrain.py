@@ -258,10 +258,16 @@ class TestPickTerrainEquivalence(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.list_doc = json.loads(
-            (COLL_DIR / "maps" / "terrain-list.json").read_text(encoding="utf-8-sig"))
+        # 2026-12-05 起地形文件在 maps/terrain/ 子目录（terrain_ref.load_terrain_list 有旧布局回退）
+        list_path = COLL_DIR / "maps" / "terrain" / "terrain-list.json"
+        if not list_path.exists():
+            list_path = COLL_DIR / "maps" / "terrain-list.json"
+        cls.list_doc = json.loads(list_path.read_text(encoding="utf-8-sig"))
         cls.base = cls.list_doc["terrains"]
-        if not (COLL_DIR / "maps" / cls.list_doc["terrains"][0]["refFile"]).exists():
+        ref0 = COLL_DIR / "maps" / "terrain" / cls.list_doc["terrains"][0]["refFile"]
+        if not ref0.exists():
+            ref0 = COLL_DIR / "maps" / cls.list_doc["terrains"][0]["refFile"]
+        if not ref0.exists():
             raise unittest.SkipTest("地图集里没有参考地形文件")
 
     def py_expected_file(self, terrains, type_, weather):

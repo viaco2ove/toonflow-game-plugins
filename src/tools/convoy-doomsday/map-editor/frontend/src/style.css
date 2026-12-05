@@ -267,6 +267,15 @@ input:focus, select:focus {
   color: var(--accent);
 }
 
+/* 地形样例地图条目：真 Tiled 地图（可编辑保存），用淡橙区分 */
+.map-item.sample .name {
+  color: #f0c987;
+}
+
+.map-item.sample.selected .name {
+  color: var(--accent);
+}
+
 .add-map-row {
   display: flex;
   gap: 4px;

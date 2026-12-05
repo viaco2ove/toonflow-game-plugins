@@ -1,9 +1,9 @@
 """
 路段地形清单 / 参考地形（convoy-doomsday 专属）
 ================================================
-数据源：地图集 maps/ 下的 terrain-list.json + terrain.<id>.json。
-它们不是 Tiled 地图，而是给「地形生成 agent」的参考（调色板 gid / 可走带描述 / 硬性规则 /
-提示线索）——从野外生存复制来的编辑器把它们当普通地图解析，于是列表里全是 0×0 的空图。
+数据源：地图集 maps/terrain/ 子目录下的 terrain-list.json + terrain.<id>.json
+（2026-12-05 从 maps/ 顶层移入：它们不是 Tiled 地图而是给「地形生成 agent」的说明书，
+混在 maps/ 顶层会让地图列表混入 5 个非地图条目）。
 
 本模块只做读文件 + 三件事：
   1) classify_maps_entry：让地图集列表能把地形文件和真正的地图区分开；
@@ -19,8 +19,9 @@ from .jscompat import js_falsy, js_string
 
 TERRAIN_LIST_FILE = "terrain-list.json"
 TERRAIN_PREFIX = "terrain."
+TERRAIN_SUBDIR = "terrain"          # maps/ 下存放地形说明文件的子目录
 
-# maps/ 目录下条目的类型（地图集列表用）：Tiled 地图 / 地形清单 / 参考地形
+# maps/（含 maps/terrain/）目录下条目的类型（地图集列表用）：Tiled 地图 / 地形清单 / 参考地形
 KIND_MAP = "map"
 KIND_TERRAIN_LIST = "terrain-list"
 KIND_TERRAIN = "terrain"
@@ -43,7 +44,7 @@ def is_tiled_map(doc) -> bool:
 
 
 def classify_maps_entry(file: Path, doc=None) -> str:
-    """maps/ 下一个 json 文件是「地图 / 地形清单 / 参考地形」。"""
+    """maps/（含 maps/terrain/）下一个 json 文件是「地图 / 地形清单 / 参考地形」。"""
     name = file.name
     if name == TERRAIN_LIST_FILE:
         return KIND_MAP if is_tiled_map(doc) else KIND_TERRAIN_LIST
@@ -52,9 +53,17 @@ def classify_maps_entry(file: Path, doc=None) -> str:
     return KIND_MAP
 
 
+def terrain_dir(coll_dir: Path) -> Path:
+    """地图集的地形说明目录：maps/terrain/。"""
+    return coll_dir / "maps" / TERRAIN_SUBDIR
+
+
 def load_terrain_list(coll_dir: Path) -> Optional[dict]:
-    """terrain-list.json；缺失 / 结构不对返回 None（说明这个地图集不是车队地形地图集）。"""
-    doc = read_json(coll_dir / "maps" / TERRAIN_LIST_FILE)
+    """maps/terrain/terrain-list.json；缺失 / 结构不对返回 None（说明这个地图集不是车队地形地图集）。
+    兼容旧布局：顶层 maps/terrain-list.json 还在时照常读（过渡期两处并存也能用）。"""
+    doc = read_json(terrain_dir(coll_dir) / TERRAIN_LIST_FILE)
+    if doc is None:
+        doc = read_json(coll_dir / "maps" / TERRAIN_LIST_FILE)
     if not isinstance(doc, dict) or not isinstance(doc.get("terrains"), list):
         return None
     return doc
@@ -65,10 +74,12 @@ def _safe_ref_file(ref_file: str) -> bool:
 
 
 def load_terrain_ref(coll_dir: Path, ref_file: str) -> Optional[dict]:
-    """读某个参考地形（maps/<refFile>）。"""
+    """读某个参考地形（maps/terrain/<refFile>；兼容旧布局 maps/<refFile>）。"""
     if not _safe_ref_file(ref_file):
         return None
-    ref = read_json(coll_dir / "maps" / ref_file)
+    ref = read_json(terrain_dir(coll_dir) / ref_file)
+    if ref is None:
+        ref = read_json(coll_dir / "maps" / ref_file)
     return ref if isinstance(ref, dict) else None
 
 

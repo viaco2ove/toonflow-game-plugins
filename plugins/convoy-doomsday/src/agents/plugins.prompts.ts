@@ -554,7 +554,7 @@ export function convoyAgentPromptCode(agentName: string): string {
 }
 
 /** ★ 路段地形生成 agent（convoy-doomsday-terrain）：真 LLM 文本 agent。
- *  输入：路段 meta + terrain-list.json 选出的参考地形 JSON。
+ *  输入：路段 meta + maps/terrain/terrain-list.json 选出的参考地形 JSON。
  *  输出：严格 JSON——{layers:[{name,width,height,rows:["gid xN"...]}]}（行程编码 RLE，
  *  解码后 data 为 width*20 一维数组；只含图块层；实体/对象层由前端确定性拼装器保留，agent 不碰）。
  *  ★ RLE 是为了把输出 token 压到模型 120s 时限内（全量 6000 数字必然超时）。 */

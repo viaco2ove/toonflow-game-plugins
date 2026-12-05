@@ -54,12 +54,15 @@ export const api = {
   tilesetUrl: (coll) => `${BASE}/collections/${encodeURIComponent(coll)}/tileset?_=${Date.now()}`,
   dawnlikeUrl: (coll) => `${BASE}/collections/${encodeURIComponent(coll)}/dawnlike?_=${Date.now()}`,
   dawnlike: (coll) => req(`/collections/${encodeURIComponent(coll)}/dawnlike?_=${Date.now()}`),
+  // 地图自带图集（插画切片样例）：地图 JSON tilesets[0].image 形如 "../images/terrain-sample/<id>.png"
+  mapImageUrl: (coll, imagePath) =>
+    `${BASE}/collections/${encodeURIComponent(coll)}/map-image/${imagePath.replace(/^(\.\.\/)+images\//, '')}`,
   // ★ 人物/怪物动画帧清单（换实体形象用；/dawnlike 不含无 description 的人物帧）
   sprites: (coll) => req(`/collections/${encodeURIComponent(coll)}/sprites?_=${Date.now()}`),
   dataSheets: (coll) => req(`/collections/${encodeURIComponent(coll)}/data-sheets?_=${Date.now()}`),
 
   // ── 路段地形图查看器（convoy-doomsday）：与游戏内同一条链路 ──
-  // 地形清单（maps/terrain-list.json + 各 terrain.<id>.json）；清单缺失返回 available=false
+  // 地形清单（maps/terrain/ 下的 terrain-list.json + terrain.<id>.json）；清单缺失返回 available=false
   terrains: (coll) => req(`/convoy-terrain/collections/${encodeURIComponent(coll)}/terrains`),
   // 游戏同款路段 meta + 游戏对该段命中的地形（只读提示）
   gameMeta: (coll, seg, sessionId) =>
@@ -73,6 +76,11 @@ export const api = {
   terrainAgent: (spec) => req('/convoy-terrain/agent', {
     method: 'POST',
     body: JSON.stringify(spec),
+  }),
+  // 把 agent 生成的测试图另存为样例地图（maps/terrain-sample/<地形id>.json，旧版进 bak）
+  saveSample: (coll, terrainId, tiled, note = '') => req('/convoy-terrain/save-sample', {
+    method: 'POST',
+    body: JSON.stringify({ coll, terrainId, tiled, note }),
   }),
   // 可选的文本模型（不含 API Key）+ 当前绑定的地形模型
   terrainModels: () => req('/convoy-terrain/models'),

@@ -77,6 +77,11 @@ const currentColl = ref(null)         // CollectionDetail
 const currentMapName = ref(null)      // string
 const currentMap = ref(null)          // Tiled JSON
 const tileset = ref({ img: null, loaded: false })
+// 地图自带图集（插画切片样例：tilesets[0].image 指向 maps/images/terrain-sample/<id>.png）。
+// 非 null 时 render / 对象绘制优先用它（gid 相对 firstgid=1，列数按图宽算）。
+const mapTileset = ref({ img: null, loaded: false })
+/** 画 tilelayer 用的有效图集：插画切片样例 → 地图自带图集；普通地图 → 地图集全局图集 */
+const activeTileset = computed(() => (mapTileset.value.loaded ? mapTileset.value : tileset.value))
 const dawnlike = ref(null)            // { tilewidth, tileheight, tiles: {id: {...}} }
 /** ★ 人物/怪物动画帧清单（换实体形象用；/dawnlike 不含无 description 的人物帧） */
 const spritesData = ref(null)         // { tilewidth, tileheight, columns, sprites: [...] }
@@ -101,6 +106,9 @@ const terrainView = reactive({
 })
 const terrainRequest = ref(null)         // { id, n }：左侧列表 / 顶栏请求 TerrainPanel 打开某地形
 const terrainResult = ref(null)          // 最近一次贴上画布的结果
+// 正在查看的「地形样例地图」（maps/terrain-sample/<id>.json，真 Tiled 地图可编辑保存）：
+// terrainId / terrainName = 样例对应的地形说明；null = 当前不是样例
+const sampleInfo = ref(null)
 const showTerrainList = ref(false)       // 地形清单弹窗
 // 预置天空图：非响应式缓存，加载完 bump skyRev 触发重绘
 const skyImages = new Map()
@@ -565,6 +573,7 @@ async function selectMap(mapName) {
     if (!confirm('当前地图有未保存的更改，是否继续？')) return
   }
   terrainView.active = false   // 切回普通地图 → 退出地形查看态
+  if (!String(mapName).startsWith('terrain-sample/')) sampleInfo.value = null   // 离开样例 → 清关联标
   try {
     const data = await api.getMap(currentColl.value.name, mapName)
     currentMapName.value = mapName
@@ -578,6 +587,23 @@ async function selectMap(mapName) {
     zoom.value = 1
     camX.value = (data.width || 30) / 2
     camY.value = (data.height || 20) / 2
+    // ★ 插画切片样例：tilesets[0].image 指向专属图集（maps/images/terrain-sample/<id>.png）→ 加载它做渲染
+    mapTileset.value = { img: null, loaded: false }
+    const ts = (data.tilesets || [])[0]
+    if (ts && ts.image) {
+      try {
+        const img = new Image()
+        img.crossOrigin = 'anonymous'
+        await new Promise((res, rej) => {
+          img.onload = res
+          img.onerror = () => rej(new Error('样例图集加载失败'))
+          img.src = api.mapImageUrl(currentColl.value.name, ts.image)
+        })
+        mapTileset.value = { img, loaded: true }
+      } catch (e) {
+        console.warn('sample tileset load failed:', e)
+      }
+    }
     await nextTick()
     render()
   } catch (e) {
@@ -588,12 +614,15 @@ async function selectMap(mapName) {
 // ─── 路段地形图查看器（convoy-doomsday）───
 const isGameView = computed(() => terrainView.active && terrainView.mode === 'game' && !!currentMap.value)
 const currentTerrain = computed(() => terrains.value.find((t) => t.id === terrainView.terrainId) || null)
-/** 左侧列表头的计数：真地图张数 + 地形个数（地形清单 / 参考地形不是地图，不算进「张」） */
+/** 左侧列表头的计数：真地图张数 + 地形说明数 + 样例数（清单本身不算） */
 const mapCountText = computed(() => {
   const entries = currentColl.value?.maps || []
   const real = entries.filter((m) => m.kind === 'map').length
   const terrain = entries.filter((m) => m.kind === 'terrain').length
-  return terrain ? `${real} 张 · ${terrain} 地形` : `${real} 张`
+  const sample = entries.filter((m) => m.kind === 'terrain-sample').length
+  const parts = [terrain ? `${real} 张 · ${terrain} 地形` : `${real} 张`]
+  if (sample) parts.push(`${sample} 样例`)
+  return parts.join(' · ')
 })
 /** 地形清单里的行带划分 → 参考线（键 "7-14" → { key, from, to, label }） */
 const terrainBands = computed(() => {
@@ -641,12 +670,26 @@ function onMapEntryClick(m) {
     const t = terrains.value.find((x) => x.refFile === `${m.name}.json`)
       || terrains.value.find((x) => x.id === m.name.slice(TERRAIN_PREFIX.length))
     if (!t) {
-      toast('地形清单里没有这一项（maps/terrain-list.json）')
+      toast('地形清单里没有这一项（maps/terrain/terrain-list.json）')
       return
     }
     if (confirmLeaveMap()) requestTerrain(t.id)
     return
   }
+  // 地形样例地图：真 Tiled 地图 → 走普通地图加载管线；关联的地形说明在右侧面板标出
+  if (m.kind === 'terrain-sample') {
+    if (isDirty.value) {
+      if (!confirm('当前地图有未保存的更改，是否继续？')) return
+    }
+    sampleInfo.value = {
+      name: m.name,
+      terrainId: m.terrain_id || m.name.split('/').pop(),
+      terrainName: terrains.value.find((x) => x.id === (m.terrain_id || m.name.split('/').pop()))?.name || '',
+    }
+    selectMap(m.name)
+    return
+  }
+  sampleInfo.value = null
   selectMap(m.name)
 }
 
@@ -708,9 +751,32 @@ async function onTerrainResult(p) {
   render()
 }
 
+/** 样例信息条「按此地形说明重新生成」：切 TerrainPanel 到该地形，先兜底上画布再触发 agent 测试生成 */
+function regenSample() {
+  const id = sampleInfo.value?.terrainId
+  if (!id) return
+  if (!confirmLeaveMap()) return
+  requestTerrain(id)   // 打开该地形说明（兜底拼装先上画布）
+  nextTick(() => terrainPanelRef.value?.generateAgent(false))
+}
+
+/** TerrainPanel「另存为样例图」成功：画布内容就此绑定到样例文件（可继续编辑 + Ctrl+S 覆盖保存） */
+async function onSampleSaved(resp) {
+  toast(`已保存样例：maps/${resp.name}（${resp.terrainName}）${resp.overwritten ? '，旧版进 bak' : ''}`)
+  try {
+    const detail = await api.getCollection(currentColl.value.name)
+    currentColl.value = detail
+  } catch (e) { /* 列表刷新失败不拦保存结果 */ }
+  terrainView.active = false          // 从「预览不可保存」切回正常地图编辑态
+  sampleInfo.value = { name: resp.name, terrainId: resp.terrainId, terrainName: resp.terrainName }
+  currentMapName.value = resp.name    // terrain-sample/<id> → 💾 保存 / 删除按钮随之可用
+  isDirty.value = false
+  await nextTick()
+  render()
+}
+
 /** 视角 / 参考线等只影响画布的状态（TerrainPanel → 这里） */
-function onTerrainPatch(patch) {
-  Object.assign(terrainView, patch)
+function onTerrainPatch(patch) {  Object.assign(terrainView, patch)
   if (!terrainView.active) return
   if ('mode' in patch) {
     const w = currentMap.value?.width || 120
@@ -1153,6 +1219,7 @@ function paletteTileStyle(tileId) {
 // ─── Canvas 渲染 ───
 const canvasRef = ref(null)
 const canvasWrapRef = ref(null)
+const terrainPanelRef = ref(null)      // TerrainPanel 实例（regenSample 里触发 generateAgent 用）
 let ctx = null
 let isPanning = false
 let isDragging = false
@@ -1356,8 +1423,10 @@ function render() {
   ctx.fillRect(0, 0, W, H)
 
   // tilelayer 全层叠加（与游戏运行时 mapBake 一致）
-  if (tileLayers.value.length && tileset.value.loaded) {
-    const tsCols = tileset.value.img.width / TILE_SIZE
+  // ★ 插画切片样例：用地图自带图集（activeTileset），普通地图用全局图集
+  const ats = activeTileset.value
+  if (tileLayers.value.length && ats.loaded) {
+    const tsCols = ats.img.width / TILE_SIZE
     const visL = camX.value - (W / 2) / (TILE_SIZE * zoom.value) - 1
     const visR = camX.value + (W / 2) / (TILE_SIZE * zoom.value) + 1
     const visT = camY.value - (H / 2) / (TILE_SIZE * zoom.value) - 1
@@ -1378,7 +1447,7 @@ function render() {
           const { sx, sy } = tileToScreen(tx, ty)
           const sx2 = (tileId % tsCols) * TILE_SIZE
           const sy2 = Math.floor(tileId / tsCols) * TILE_SIZE
-          ctx.drawImage(tileset.value.img, sx2, sy2, TILE_SIZE, TILE_SIZE, sx, sy, sz, sz)
+          ctx.drawImage(ats.img, sx2, sy2, TILE_SIZE, TILE_SIZE, sx, sy, sz, sz)
         }
       }
       // ★ 激活层高亮：Draw/Erase 模式下给该层非空格描金色细边
@@ -2252,6 +2321,9 @@ function onPropApply() {
       <button class="btn" @click="openFirstTerrain" title="查看 convoy-doomsday 路段地形图：左侧选地形，右侧面板出图（兜底拼装 / 地形 agent）">🏔 路段地形</button>
     </div>
     <div style="flex:1"></div>
+    <span v-if="sampleInfo && currentMapName && currentMapName.startsWith('terrain-sample/')" style="font-size:10px;color:#f0c987">
+      🎨 地形样例：{{ sampleInfo.terrainName || sampleInfo.terrainId }}{{ sampleInfo.terrainName ? '（' + sampleInfo.terrainId + '）' : '' }} · 可编辑保存
+    </span>
     <span v-if="terrainView.active" style="font-size:10px;color:#e0b24a">🏔 地形查看：{{ currentTerrain?.name }} · {{ terrainView.source === 'agent' ? 'Agent 地形' : '兜底拼装' }}（预览，不可保存）</span>
     <span style="font-size:10px;color:#444">地图编辑器 v0.3</span>
   </div>
@@ -2281,7 +2353,7 @@ function onPropApply() {
         >
           <span class="icon">📁</span>
           <span class="name">{{ c.name }}</span>
-          <span class="meta">{{ c.map_count }}张<template v-if="c.terrain_count"> · {{ c.terrain_count }}地形</template></span>
+          <span class="meta">{{ c.map_count }}张<template v-if="c.terrain_count"> · {{ c.terrain_count }}地形</template><template v-if="c.sample_count"> · {{ c.sample_count }}样例</template></span>
         </div>
       </div>
 
@@ -2290,18 +2362,19 @@ function onPropApply() {
         <div v-if="!currentColl.maps || currentColl.maps.length === 0" class="map-list-empty">
           暂无地图<br>点击下方 + 添加
         </div>
-        <!-- kind：map = Tiled 地图；terrain = 参考地形（点开看地形图）；terrain-list = 地形清单 -->
+        <!-- kind：map = Tiled 地图；terrain = 地形说明（点开看地形图）；terrain-list = 地形清单；
+             terrain-sample = 地形样例地图（真 Tiled 地图，可编辑保存） -->
         <div
           v-for="m in currentColl.maps" :key="m.name"
           class="map-item"
-          :class="{selected: isMapEntrySelected(m), terrain: m.kind !== 'map'}"
+          :class="{selected: isMapEntrySelected(m), terrain: m.kind !== 'map' && m.kind !== 'terrain-sample', sample: m.kind === 'terrain-sample'}"
           @click="onMapEntryClick(m)"
         >
           <div class="map-item-line">
-            <span class="icon">{{ m.kind === 'terrain' ? '🏔' : m.kind === 'terrain-list' ? '📜' : '🗺' }}</span>
+            <span class="icon">{{ m.kind === 'terrain' ? '🏔' : m.kind === 'terrain-list' ? '📜' : m.kind === 'terrain-sample' ? '🎨' : '🗺' }}</span>
             <span class="name">{{ m.display_name }}</span>
-            <span class="meta">{{ m.kind === 'terrain' ? '地形' : m.kind === 'terrain-list' ? '清单' : (m.size ? m.size.join('×') : '') }}</span>
-            <button v-if="m.kind === 'map'" class="del-btn" @click.stop="deleteMap(m.name)" title="删除">✕</button>
+            <span class="meta">{{ m.kind === 'terrain' ? '地形' : m.kind === 'terrain-list' ? '清单' : m.kind === 'terrain-sample' ? '样例' : (m.size ? m.size.join('×') : '') }}</span>
+            <button v-if="m.kind === 'map' || m.kind === 'terrain-sample'" class="del-btn" @click.stop="deleteMap(m.name)" title="删除">✕</button>
           </div>
           <div class="map-item-line-little">
             <span class="portal-id" :title="m.kind === 'map' ? 'portal_id / 文件名' : 'maps/ 下的文件名'">（{{ m.name }}）</span>
@@ -2340,9 +2413,25 @@ function onPropApply() {
 
     <!-- 右侧：属性面板 -->
     <div class="side-panel">
+      <!-- 正在看地形样例地图：标出对应的地形说明（TerrainPanel 的 agent 可对同一说明重新生成） -->
+      <div class="panel-section" v-if="sampleInfo && currentMapName && currentMapName.startsWith('terrain-sample/')" style="border-left:3px solid #f0c987">
+        <div class="panel-title">🎨 地形样例地图</div>
+        <div style="font-size:11px;line-height:1.6">
+          这是 <b style="color:#f0c987">{{ sampleInfo.terrainName || sampleInfo.terrainId }}</b>
+          <span class="info-key">（terrain/terrain.{{ sampleInfo.terrainId }}.json）</span> 的样例图。
+          右侧「🤖 Agent 测试图」可按该说明重新生成测试图（先看效果，不落盘），满意后「💾 另存为样例图」覆盖本文件（旧版进 bak）。
+        </div>
+        <div style="margin-top:6px">
+          <button class="btn" style="width:100%" @click="regenSample" title="按该样例对应的地形说明，调 agent 重新生成测试图（先看效果，不覆盖样例）">
+            🤖 按此地形说明重新生成
+          </button>
+        </div>
+      </div>
+
       <!-- 路段地形（convoy-doomsday）：地图集带地形清单时才出现。参数 / 生成在组件内，画布状态在本文件 -->
       <TerrainPanel
         v-if="currentColl && terrains.length"
+        ref="terrainPanelRef"
         :coll="currentColl.name"
         :terrains="terrains"
         :active="terrainView.active"
@@ -2356,6 +2445,7 @@ function onPropApply() {
         @result="onTerrainResult"
         @patch-view="onTerrainPatch"
         @open-list="showTerrainList = true"
+        @sample-saved="onSampleSaved"
       />
 
       <div class="panel-section">

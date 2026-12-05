@@ -13,6 +13,7 @@
 import copy
 import hashlib
 import json
+import shutil
 import sys
 import threading
 from collections import OrderedDict
@@ -99,7 +100,7 @@ def _resolve(req: SegmentReq) -> dict:
     coll_dir = srv.ensure_collection(req.coll)
     terrains = terrain_ref.list_terrains(coll_dir)
     if not terrains:
-        raise HTTPException(404, "该地图集没有路段地形清单（maps/terrain-list.json）")
+        raise HTTPException(404, "该地图集没有路段地形清单（maps/terrain/terrain-list.json）")
     seg = int(req.seg or 0)
 
     if req.metaSource == "custom":
@@ -307,6 +308,60 @@ def terrain_models() -> dict:
 
 
 # ─── 预置天空 ───
+class SaveSampleReq(BaseModel):
+    coll: str
+    terrainId: str                  # 样例对应的地形说明 id → 文件名 maps/terrain-sample/<id>.json
+    tiled: dict                     # agent 生成（或兜底拼装）的完整 Tiled JSON
+    note: str = ""                  # 可选备注，写进样例的 notes 字段
+
+
+@router.post("/save-sample")
+def save_sample(req: SaveSampleReq) -> dict:
+    """把 agent 生成的测试图「另存为样例地图」（maps/terrain-sample/<地形id>.json，旧版进 bak）。
+
+    样例地图 = 与 mulberryForest 同构的真 Tiled 地图：编辑器列表直接显示、点击渲染；
+    terrainId 必须是当前清单里的地形。"""
+    srv = _server()
+    coll_dir = srv.ensure_collection(req.coll)
+    terrains = terrain_ref.list_terrains(coll_dir)
+    t = terrain_ref.find_terrain(terrains, req.terrainId)
+    if t is None:
+        raise HTTPException(404, f"地形清单里没有 id={req.terrainId} 的地形")
+    tiled = req.tiled
+    if not isinstance(tiled, dict) or not isinstance(tiled.get("layers"), list):
+        raise HTTPException(400, "tiled 不是合法的 Tiled 地图（缺 layers）")
+
+    sample_dir = coll_dir / "maps" / "terrain-sample"
+    sample_dir.mkdir(exist_ok=True)
+    sample_file = sample_dir / f"{t['id']}.json"
+    bak = None
+    if sample_file.exists():
+        bak_dir = coll_dir / "maps" / "bak" / "terrain-sample"
+        bak_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sample_file, bak_dir / (sample_file.name + ".bak"))
+        bak = str(bak_dir / (sample_file.name + ".bak"))
+
+    doc = dict(tiled)
+    doc["name"] = f"{t.get('name') or t['id']}样例"
+    notes = (f"地形样例图（terrain-sample）：对应地形说明 terrain/terrain.{t['id']}.json"
+             f"（{t.get('name') or t['id']}）。")
+    if req.note.strip():
+        notes += " " + req.note.strip()
+    doc["notes"] = notes
+    doc.setdefault("theme", "convoy")
+    doc.setdefault("type", "map")
+    with open(sample_file, "w", encoding="utf-8") as fp:
+        json.dump(doc, fp, ensure_ascii=False, indent=2)
+    return {
+        "ok": True,
+        "name": f"terrain-sample/{t['id']}",
+        "file": str(sample_file),
+        "terrainId": t["id"],
+        "terrainName": t.get("name") or t["id"],
+        "overwritten": bak is not None,
+    }
+
+
 @router.get("/sky/{key}")
 def sky(key: str) -> FileResponse:
     file_name = _SKIES.get(key)

@@ -317,17 +317,25 @@ function devStoryName(): string {
   } catch { return ""; }
 }
 
-/** 读 terrain 文件：优先故事包（tbg 解包后的 bundle），退路 /story-data 直读 convoy workshops */
+/** 读 terrain 文件：优先故事包（tbg 解包后的 bundle），退路 /story-data 直读 convoy workshops。
+ *  ★ 2026-12-05 起文件在 maps/terrain/ 子目录（是给地形 agent 的说明，不是地图）；
+ *    旧布局 maps/ 顶层仍回退兼容 —— 部署机 DB 里的旧 tbg 包内路径还是顶层。 */
 async function readTerrainFile(file: string): Promise<any | null> {
-  const entry = getStoryMapEntry(`maps/${file}`);
-  if (entry != null && typeof entry === "object") return entry;
+  for (const path of [`maps/terrain/${file}`, `maps/${file}`]) {
+    const entry = getStoryMapEntry(path);
+    if (entry != null && typeof entry === "object") return entry;
+  }
   const story = devStoryName();
   if (!story) return null;
-  try {
-    const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/maps/${encodeURIComponent(file)}`);
-    if (!r.ok) return null;
-    return await r.json();
-  } catch { return null; }
+  for (const dir of ["maps/terrain", "maps"]) {
+    try {
+      const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/${dir}/${encodeURIComponent(file)}`);
+      if (!r.ok) continue;
+      const data = await r.json();
+      if (data != null && typeof data === "object") return data;
+    } catch { /* try next */ }
+  }
+  return null;
 }
 
 /** terrain-list.json + 命中参考地形（按 spec.type/weather 匹配，全不中用 grassland 兜底） */

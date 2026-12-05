@@ -682,7 +682,7 @@ const SPRITE_AGENT_TIMEOUT_MS = 150000;
  *  零插件名硬编码；本名仅日志。人设在本插件的 PROMPT_CONVOY_SEG_IMG 里。 */
 const SEG_IMG_AGENT = "convoy-doomsday-seg-img";
 
-/** ★ 路段地形生成 agent（真 LLM 文本）：路段生成（convoy_drive meta）→ terrain-list.json
+/** ★ 路段地形生成 agent（真 LLM 文本）：路段生成（convoy_drive meta）→ maps/terrain/terrain-list.json
  *  挑参考地形 → 本 agent 结合参考地形+meta 生成 Tiled 图块层 → 前端合并对象层后覆盖注册。
  *  失败/超时/校验不过时前端保持确定性拼装器（buildSegmentTiled）的结果，玩法零阻断。 */
 const TERRAIN_AGENT = "convoy-doomsday-terrain";

@@ -898,8 +898,8 @@ export const FIRST_MAP_URLS = [
 ];
 
 /** 起始关卡回退值（first.map.json 不可用时的兜底）。
- *  ★ 2026-12-04：workshops maps/ 已改为纯地形参考（terrain-list.json 等），
- *    fs 视觉地图 json 不再打包 → 起始关直接进车队路段（运行时程序化生成，无需地图文件）。 */
+ *  ★ 2026-12-04：workshops maps/ 已改为纯地形参考（terrain-list.json 等，2026-12-05 移入
+ *    maps/terrain/ 子目录），fs 视觉地图 json 不再打包 → 起始关直接进车队路段（运行时程序化生成，无需地图文件）。 */
 export const DEFAULT_START_LEVEL = "convoySeg1";
 
 /* ============================================================
