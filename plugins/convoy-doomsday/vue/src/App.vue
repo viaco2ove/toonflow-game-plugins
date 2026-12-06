@@ -817,6 +817,24 @@ function onSysSegRegen(): void {
   else showToast("路段尚未拼装，无法重绘");
 }
 
+// ★ 路段页：重新生成路段地图（换 seed 重出布局与图块层，存档同步刷新）
+function onSysSegRegenMap(): void {
+  const lv = currentLevelName.value;
+  if (!isSegmentLevel(lv)) return;
+  if (regenerateSegmentMap(lv, () => state.value)) showToast("已重新生成路段地图（新布局），稍候自动切换…");
+  else showToast("路段尚未拼装，无法重新生成");
+}
+
+// ★ 路段页：数据库存档列表（上限 10 段，FIFO）
+const sysSegList = ref<any[]>([]);
+const sysSegListLoading = ref(false);
+async function onSysSegLoadList(): Promise<void> {
+  sysSegListLoading.value = true;
+  try { sysSegList.value = await listSavedSegmentMaps(); }
+  catch { sysSegList.value = []; }
+  finally { sysSegListLoading.value = false; }
+}
+
 function guessKindLocal(name: string): string {
   const n = String(name || "");
   if (/技能|秘籍|心得|卷轴|心法|功法/.test(n)) return "skill_book";
@@ -11103,6 +11121,8 @@ watch(() => state.value?.phase, (p) => {
         :segment-meta="sysSegmentMeta"
         :fork-options="sysForkOptions"
         :segment-level="currentLevelName"
+        :seg-list="sysSegList"
+        :seg-list-loading="sysSegListLoading"
         :fleet="sysFleet"
         :active-vehicle-id="sysActiveVehicleId"
         @drag-start="onSysPanelDragStart"
@@ -11147,6 +11167,8 @@ watch(() => state.value?.phase, (p) => {
         @sms-rename="onSysSmsRename"
         @toggle-fullscreen="onSysToggleFullscreen"
         @seg-regen="onSysSegRegen"
+        @seg-regen-map="onSysSegRegenMap"
+        @seg-load-list="onSysSegLoadList"
         @close="() => { sysFullscreen = false; showSystemPanel = false; }"
       />
 
