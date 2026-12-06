@@ -75,6 +75,74 @@
         "id": "enemy_hound", "name": "辐射猎犬", "lv": 2,
         "hp": 35, "atk": 11, "def": 1, "speed": 2.0,
         "bounty": { "exp": 14, "money": 10 }, "color": "#7a5a30"
+      },
+      {
+        "id": "mob_shiwen", "name": "蚀经傀·噬文傀", "kind": "monster", "lv": 2,
+        "hp": 55, "atk": 9, "def": 3, "speed": 1.3,
+        "bounty": { "exp": 16, "money": 12 }, "color": "#8a4a5f",
+        "sprite": "npc_ex/monsters/mob_shiwen.png"
+      },
+      {
+        "id": "mob_bengjie", "name": "解析残体·崩解者", "kind": "monster", "lv": 3,
+        "hp": 70, "atk": 12, "def": 4, "speed": 1.1,
+        "bounty": { "exp": 22, "money": 16 }, "color": "#7a5a8a",
+        "sprite": "npc_ex/monsters/mob_bengjie.png"
+      },
+      {
+        "id": "mob_luxian", "name": "神纹蚀兽·露腺兽", "kind": "monster", "lv": 2,
+        "hp": 45, "atk": 11, "def": 2, "speed": 2.0,
+        "bounty": { "exp": 18, "money": 10 }, "color": "#5f8a4a",
+        "sprite": "npc_ex/monsters/mob_luxian.png"
+      },
+      {
+        "id": "mob_kuangxin", "name": "坠信者·狂信战士", "kind": "monster", "lv": 3,
+        "hp": 60, "atk": 10, "def": 3, "speed": 1.5,
+        "bounty": { "exp": 20, "money": 18 }, "color": "#8a3a3a",
+        "sprite": "npc_ex/monsters/mob_kuangxin.png"
+      },
+      {
+        "id": "mob_xugou", "name": "数据崩体·墟构者", "kind": "monster", "lv": 4,
+        "hp": 85, "atk": 14, "def": 5, "speed": 0.9,
+        "bounty": { "exp": 28, "money": 22 }, "color": "#4a5f8a",
+        "sprite": "npc_ex/monsters/mob_xugou.png"
+      },
+      {
+        "id": "mob_zhuoshi", "name": "末世鹫·啄尸鸟", "kind": "monster", "lv": 1,
+        "hp": 30, "atk": 7, "def": 1, "speed": 2.2,
+        "bounty": { "exp": 10, "money": 6 }, "color": "#6f6f5f",
+        "sprite": "npc_ex/monsters/mob_zhuoshi.png"
+      }
+    ],
+    "boss_archetypes": [
+      {
+        "id": "boss_jiegou", "name": "解析神化身·「解构」", "kind": "boss", "is_boss": true, "lv": 8,
+        "hp": 420, "atk": 26, "def": 12, "speed": 1.2,
+        "bounty": { "exp": 160, "money": 120 }, "dropTable": ["暗核", "燃油桶", "修理零件"], "color": "#b8862c",
+        "sprite": "npc_ex/boss/boss_jiegou.png"
+      },
+      {
+        "id": "boss_chixiao", "name": "堕落神性·赤霄", "kind": "boss", "is_boss": true, "lv": 9,
+        "hp": 520, "atk": 30, "def": 14, "speed": 1.4,
+        "bounty": { "exp": 200, "money": 150 }, "dropTable": ["暗核", "急救包", "瓶盖袋"], "color": "#a33a2c",
+        "sprite": "npc_ex/boss/boss_chixiao.png"
+      },
+      {
+        "id": "boss_shishen", "name": "蚀深主教·蚀神者", "kind": "boss", "is_boss": true, "lv": 10,
+        "hp": 600, "atk": 33, "def": 16, "speed": 1.0,
+        "bounty": { "exp": 240, "money": 180 }, "dropTable": ["暗核", "修理零件", "干粮"], "color": "#5f3a8a",
+        "sprite": "npc_ex/boss/boss_shishen.png"
+      },
+      {
+        "id": "boss_xuwu", "name": "末世裁决者·虚无法官", "kind": "boss", "is_boss": true, "lv": 12,
+        "hp": 760, "atk": 38, "def": 18, "speed": 1.1,
+        "bounty": { "exp": 320, "money": 240 }, "dropTable": ["暗核", "燃油桶", "急救包"], "color": "#3a3a5f",
+        "sprite": "npc_ex/boss/boss_xuwu.png"
+      },
+      {
+        "id": "boss_qianmian", "name": "千面神偶·千面之核", "kind": "boss", "is_boss": true, "lv": 15,
+        "hp": 980, "atk": 45, "def": 22, "speed": 1.3,
+        "bounty": { "exp": 450, "money": 320 }, "dropTable": ["暗核", "暗核", "修理零件"], "color": "#8a6f2c",
+        "sprite": "npc_ex/boss/boss_qianmian.png"
       }
     ],
     "npc_archetypes": [
@@ -82,7 +150,13 @@
       { "id": "rescue", "attitude": "rescue", "desc": "请求搭车，入队后可担任队员" },
       { "id": "refugee", "attitude": "neutral", "desc": "谨慎观望，可能分享消息" },
       { "id": "raider", "attitude": "hostile", "desc": "索要买路财，不给就动手" },
-      { "id": "cultist", "attitude": "neutral", "desc": "解析神明的信徒，会预言前方路段的凶吉" }
+      { "id": "cultist", "attitude": "neutral", "desc": "解析神明的信徒，会预言前方路段的凶吉" },
+      { "id": "npc_jiejing", "name": "解经信徒·岑兑", "attitude": "neutral", "desc": "解析神明的信徒，蹲在路边默诵析文，会预言前方路段的凶吉。", "sprite": "npc_ex/common/npc_jiejing.png" },
+      { "id": "npc_xifu", "name": "析符僧·残卷", "attitude": "trade", "desc": "背着满箱析符残卷的行脚僧，愿意用解读过的符页换口粮。", "sprite": "npc_ex/common/npc_xifu.png" },
+      { "id": "npc_yaoshi", "name": "末世药师·苏叶", "attitude": "trade", "desc": "在废药库里淘检可用针剂的药师，药品只换燃油或零件。", "sprite": "npc_ex/common/npc_yaoshi.png" },
+      { "id": "npc_zhuwen", "name": "神纹铁匠·铸文", "attitude": "trade", "desc": "能把神纹残片锻进装甲的铁匠，炉火从不熄，收金属收得凶。", "sprite": "npc_ex/common/npc_zhuwen.png" },
+      { "id": "npc_zhaolu", "name": "护经少女·照露", "attitude": "rescue", "desc": "抱着经匣逃难的少女，被搭救后愿入队照料伤员。", "sprite": "npc_ex/common/npc_zhaolu.png" },
+      { "id": "npc_laoheng", "name": "坠亡见证者·老亨", "attitude": "neutral", "desc": "亲眼见过一尊神明坠亡的老人，讲起那天的天光就停不下来。", "sprite": "npc_ex/common/npc_laoheng.png" }
     ]
   },
   "vehicles": [
