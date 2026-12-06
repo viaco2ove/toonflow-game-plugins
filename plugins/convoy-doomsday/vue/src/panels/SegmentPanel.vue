@@ -83,9 +83,10 @@ const prevText = computed(() => {
   return `#${p.seg} · ${String(p.type || "—")}｜${String(p.weather || "—")}·${String(p.time || "—")}`;
 });
 
-/** 岔路行：agent 文案优先回填 + 预生成状态徽章（失败可单条重新生成） */
+/** 岔路行：名字与地图传送门同源（宿主骨架 label 优先——修「岔路卡叫岔路1、传送门叫河底隧道」的不一致），
+ *  agent 润色只用于 desc（去向描述）；无骨架 label 的旧宿主回退 agent name。 */
 const forkRows = computed(() => (Array.isArray(props.forkOptions) ? props.forkOptions : []).slice(0, 3).map((f: any, i: number) => ({
-  name: String(props.roadInfo?.forks?.[i]?.name || f?.name || f?.title || `岔路 ${i + 1}`),
+  name: String(f?.label || f?.name || f?.title || props.roadInfo?.forks?.[i]?.name || `岔路 ${i + 1}`),
   desc: String(props.roadInfo?.forks?.[i]?.desc || f?.desc || ""),
   status: String(props.forkStatuses?.[i] || "pending"),
 })));

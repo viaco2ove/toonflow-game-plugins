@@ -147,6 +147,11 @@ export function segmentBlockedCells(
  */
 export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   const seg = Number(spec.seg);
+  // ★ 变体段（修正2 修复）：levelName 必须带变体后缀——之前恒返回 "convoySegN"，
+  //   变体预生成时 built 键是 "convoySegN#1" 但注册键是 "convoySegN"（还把主段注册覆盖污染），
+  //   走到变体岔路传送门时地图包里没有 "convoySegN#1" → 「地图文件缺失」加载失败（实测）。
+  //   变体号来源：宿主拼变体时 meta 带 forkVariant；显式 variant 字段兼容。
+  const variant = Math.max(0, Math.round(Number((spec as any).variant ?? (spec as any).forkVariant ?? 0)));
   const r = rng(Number(spec.seed) || seg * 7919 + 17);
   const W = 110 + Math.floor(r() * 40);           // 110~150 米长的路段
   const danger = spec.risk === "danger";
@@ -333,7 +338,7 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     ],
   };
   tiled.blockedCells = segmentBlockedCells(tiled);
-  return { levelName: segmentLevelName(seg), tiled, width: W, height: H, chests: chestDefs, spec };
+  return { levelName: segmentLevelName(seg, variant), tiled, width: W, height: H, chests: chestDefs, spec };
 }
 
 /** 本段出口指向的关卡名 */
