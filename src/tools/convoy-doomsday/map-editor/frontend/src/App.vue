@@ -991,7 +991,7 @@ function renderGameView(ctx, W, H) {
       sampleMode
         ? `🎨 ${sampleInfo.value?.name || ''} · 地形样例 · 游戏视角${showBg ? '' : '（只看样例图）'}`
         : `🏔 ${currentTerrain.value?.name || ''} · ${terrainResult.value?.levelName || ''} · ` +
-          `${terrainView.source === 'agent' ? 'Agent 地形' : '兜底拼装'} · 游戏视角`,
+          `${terrainView.source === 'agent' ? 'Agent 地形' : terrainView.source === 'proto' ? '原型切图' : '兜底拼装'} · 游戏视角`,
       W / 2, Math.max(14, vp.y - 8),
     )
   } else {
@@ -2508,7 +2508,7 @@ function onPropApply() {
     <span v-if="sampleInfo && currentMapName && currentMapName.startsWith('terrain-sample/')" style="font-size:10px;color:#f0c987">
       🎨 地形样例：{{ sampleInfo.terrainName || sampleInfo.terrainId }}{{ sampleInfo.terrainName ? '（' + sampleInfo.terrainId + '）' : '' }} · 可编辑保存
     </span>
-    <span v-if="terrainView.active" style="font-size:10px;color:#e0b24a">🏔 地形查看：{{ currentTerrain?.name }} · {{ terrainView.source === 'agent' ? 'Agent 地形' : '兜底拼装' }}（预览，不可保存）</span>
+    <span v-if="terrainView.active" style="font-size:10px;color:#e0b24a">🏔 地形查看：{{ currentTerrain?.name }} · {{ terrainView.source === 'agent' ? 'Agent 地形' : terrainView.source === 'proto' ? '原型切图' : '兜底拼装' }}（预览，不可保存）</span>
     <span style="font-size:10px;color:#444">地形路段编辑器 v0.3</span>
   </div>
 

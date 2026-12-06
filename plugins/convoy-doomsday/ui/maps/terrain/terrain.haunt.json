@@ -1,0 +1,126 @@
+{
+ "id": "haunt",
+ "name": "诡异副本（禁忌之地）",
+ "desc": "诡异禁地：血红地毯铺成甬道，两侧暗色石厅，石棺墓碑林立、白骨蛛网遍布，火炬幽光摇曳，祭坛上血池泛光。",
+ "walkband": "血毯甬道（dirt 7053 为主，dirtAlt 7058 暗纹 15%）占行 9-12，宽度可随行起伏 ±1；两侧石厅地面（grass 8697-8702，符砖 grassAlt 12%）铺满余下可走带；暗纹磨损（roadWorn 7056 系 15%）与血渍裂缝（crack 7058 系 22%）散布甬道",
+ "palette": {
+  "grass": 8697,
+  "grassAlt": 10341,
+  "grassEdge": 8703,
+  "dirt": 7053,
+  "dirtAlt": 7058,
+  "wall": 7398,
+  "tree": 7398,
+  "water": 7058,
+  "chest": 58,
+  "portal": 7905
+ },
+ "entityTiles": {
+  "SPAWN_POINT": "左端 x=2,y=12，entity_type=SPAWN_POINT",
+  "LEVEL_TRANSITION": "右端 x=width-2,y=12，entity_type=LEVEL_TRANSITION，portalID=convoySeg{N+1}",
+  "CHEST": "可走带内散布，entity_type=CHEST，数量按 meta.chests",
+  "ENEMY_SPAWN": "danger 段可走带内 1~2 点，entity_type/meta.enemies 对应 ARCH",
+  "NPC": "encounter=npc/shop 时 1 点，entity_type 按 meta"
+ },
+ "rules": [
+  "行 0-3 天空带留空（不铺图块）",
+  "行 4 地平线对齐行：铺 grassEdge 或地形基色，形成与背景图的接缝",
+  "行 5-6 与 15-18 为石墙（tree 7398 密排），密封不可穿越",
+  "行 19 底边界 wall 7398 密排",
+  "行 7-14 可走带：按本地形 walkband 描述铺血毯与石厅，敌人/宝箱/NPC 只放这里",
+  "所有输出 gid 必须来自本文件 palette，禁止编造 gid"
+ ],
+ "promptHints": "诡异副本：血红地毯、暗石厅、墓碑石棺、白骨蛛网、火炬祭坛、血池。适合诡异/副本/怪谈/禁忌/异变类路段；压抑邪异、室内感。",
+ "landmarks": [
+  "grave",
+  "coffin",
+  "bones",
+  "cobweb",
+  "torch",
+  "altar",
+  "pedestal"
+ ],
+ "tiles": {
+  "grass": [
+   8697,
+   8698,
+   8699,
+   8700,
+   8701,
+   8702
+  ],
+  "grassAlt": [
+   10341,
+   10342,
+   10343,
+   10344
+  ],
+  "edge": [
+   8703,
+   8704
+  ],
+  "roadMain": [
+   7049,
+   7052,
+   7053,
+   7054
+  ],
+  "roadWorn": [
+   7056,
+   7057,
+   7059
+  ],
+  "crack": [
+   7058,
+   7063
+  ],
+  "band": [
+   7398,
+   7399,
+   7400,
+   7401,
+   7402
+  ],
+  "scatter": [
+   5369,
+   5370,
+   6209,
+   6210
+  ],
+  "landmark": {
+   "grave": [
+    5969,
+    5970,
+    5971,
+    5972
+   ],
+   "coffin": [
+    5135,
+    5136
+   ],
+   "bones": [
+    5369,
+    5370,
+    5371,
+    5372
+   ],
+   "cobweb": [
+    6209,
+    6210,
+    6211
+   ],
+   "torch": [
+    4891,
+    4892
+   ],
+   "altar": [
+    6329,
+    6330,
+    6338
+   ],
+   "pedestal": [
+    5735
+   ]
+  }
+ }
+}

@@ -1,0 +1,106 @@
+{
+ "id": "void",
+ "name": "异空间（虚空夹缝）",
+ "desc": "异空间夹缝：奥术蓝光甬道漂浮于虚空，星夜地砖碎裂悬浮，紫水晶簇与紫篱无序生长，秘祭坛静立，规则在这里失效。",
+ "walkband": "奥术光道（dirt 10341 为主，dirtAlt 10347 点缀 15%）占行 9-12，宽度可随行起伏 ±1；两侧虚空地（grass 10337-10340，星夜砖 grassAlt 15% 混铺）铺满余下可走带；暗隙裂缝（crack 7183 系 22%）散布光道；紫篱（band 11078/11080/11086）镶边",
+ "palette": {
+  "grass": 10337,
+  "grassAlt": 7177,
+  "grassEdge": 10340,
+  "dirt": 10341,
+  "dirtAlt": 10347,
+  "wall": 11078,
+  "tree": 11078,
+  "water": 7183,
+  "chest": 58,
+  "portal": 7905
+ },
+ "entityTiles": {
+  "SPAWN_POINT": "左端 x=2,y=12，entity_type=SPAWN_POINT",
+  "LEVEL_TRANSITION": "右端 x=width-2,y=12，entity_type=LEVEL_TRANSITION，portalID=convoySeg{N+1}",
+  "CHEST": "可走带内散布，entity_type=CHEST，数量按 meta.chests",
+  "ENEMY_SPAWN": "danger 段可走带内 1~2 点，entity_type/meta.enemies 对应 ARCH",
+  "NPC": "encounter=npc/shop 时 1 点，entity_type 按 meta"
+ },
+ "rules": [
+  "行 0-3 天空带留空（不铺图块）",
+  "行 4 地平线对齐行：铺 grassEdge 或地形基色，形成与背景图的接缝",
+  "行 5-6 与 15-18 为紫篱墙（tree 11078 密排），密封不可穿越",
+  "行 19 底边界 wall 11078 密排",
+  "行 7-14 可走带：按本地形 walkband 描述铺光道与虚空地，敌人/宝箱/NPC 只放这里",
+  "所有输出 gid 必须来自本文件 palette，禁止编造 gid"
+ ],
+ "promptHints": "异空间：奥术蓝光道、星夜虚空地、紫水晶簇、紫篱、暗隙、秘祭坛。适合异空间/异界/虚空/神域/夹缝类路段；非欧几何感、神秘发光。",
+ "landmarks": [
+  "crystal",
+  "portal",
+  "rift",
+  "altar"
+ ],
+ "tiles": {
+  "grass": [
+   10337,
+   10338,
+   10339,
+   10340
+  ],
+  "grassAlt": [
+   7177,
+   7178,
+   7179,
+   7180,
+   7181
+  ],
+  "edge": [
+   10340,
+   10348
+  ],
+  "roadMain": [
+   10341,
+   10342,
+   10343,
+   10344,
+   10345,
+   10346
+  ],
+  "roadWorn": [
+   10347,
+   10348,
+   10349,
+   10350
+  ],
+  "crack": [
+   7183,
+   7184
+  ],
+  "band": [
+   11078,
+   11080,
+   11086
+  ],
+  "scatter": [
+   8525,
+   8526
+  ],
+  "landmark": {
+   "crystal": [
+    8525,
+    8526,
+    8527,
+    8528
+   ],
+   "portal": [
+    7905
+   ],
+   "rift": [
+    7182,
+    7185
+   ],
+   "altar": [
+    6329,
+    6330,
+    6338
+   ]
+  }
+ }
+}

@@ -31,6 +31,19 @@ export const MODEL_MANUFACTURERS = [
     },
   },
   {
+    // ★ V2（2026-12-08）：agnes 一等厂商（对齐宿主 app utils/ai/image/owned/agnes.ts）
+    //   image：t2i 走 /images/generations；i2i 走 extra_body.image（平台 edits 权限分离，常规 key 打 edits 403）
+    //   text：OpenAI 兼容 /chat/completions
+    value: 'agnes',
+    label: 'AgnesAI（api.agnes-ai.cn）',
+    website: 'https://api.agnes-ai.cn',
+    kinds: ['text', 'image'],
+    defaults: {
+      text: 'https://api.agnes-ai.cn/v1',
+      image: 'https://api.agnes-ai.cn/v1/images/generations',
+    },
+  },
+  {
     value: 'gemini',
     label: 'Gemini',
     website: 'https://ai.google.dev/gemini-api/docs/api-key?hl=zh-cn',

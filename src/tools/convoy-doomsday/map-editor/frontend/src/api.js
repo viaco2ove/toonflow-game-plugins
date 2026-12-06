@@ -86,6 +86,11 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(spec),
   }),
+  // ★ V2（2026-12-08）先原型后生图：图像模型出概念插画 → 切片 43×24 专属图集 → 临时样例图（生图 30~180s）
+  terrainPrototype: (spec) => req('/convoy-terrain/prototype', {
+    method: 'POST',
+    body: JSON.stringify(spec),
+  }),
   // 把 agent 生成的测试图另存为样例地图（maps/terrain-sample/<地形id>.json，旧版进 bak）
   saveSample: (coll, terrainId, tiled, note = '', name = '') => req('/convoy-terrain/save-sample', {
     method: 'POST',

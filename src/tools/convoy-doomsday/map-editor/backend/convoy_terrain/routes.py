@@ -364,6 +364,7 @@ def compose_route(req: ComposeReq) -> dict:
 class PrototypeReq(SegmentReq):
     config: Optional[dict] = None     # 请求体自带图像模型配置（测试用）；缺省读绑定槽
     refresh: bool = False
+    imageDataUrl: Optional[str] = None  # ★ 自带原型图（data URI）时跳过厂商生图（测试/外部出图接入）
 
 
 @router.post("/prototype")
@@ -373,28 +374,33 @@ def prototype_route(req: PrototypeReq) -> dict:
     对象层出生点/出口/宝箱/拾荒物约定）→ 画布临时图；另存输新名即成新样例（图集 png 已在盘上）。"""
     r = _resolve(req)
     srv = _server()
-    config = req.config or {}
-    if not config.get("manufacturer"):
-        bound = ai_store.get_bound_config(ai_store.SLOT_PROTO_IMAGE)
-        if not bound:
-            raise HTTPException(400, "未绑定原型概念图模型：请点右上角 ⚙️ 设置，添加一个 image 类型模型并绑定到「原型概念图模型」槽位")
-        config = bound
-    if not config.get("apiKey"):
-        raise HTTPException(400, "模型配置缺少 apiKey")
-    # ★ 键名坑：call_image 各分支只读 baseURL，DB 行是 baseUrl —— 先归一（照 agent.py:_base_url 口径）
-    cfg = {**config, "baseURL": config.get("baseURL") or config.get("baseUrl") or ""}
     ref = (r.get("terrain") or {}).get("ref") or {}
     meta = r.get("meta") or {}
     prompt = (f"末世公路场景概念插画：{ref.get('desc') or ref.get('name') or ''}"
               f"｜天气 {meta.get('weather', '')}｜时段 {meta.get('time', '')}。"
               "横向横幅满幅地面场景细节，俯视偏斜 45° 视角，路面横贯中部，无文字无水印。")
     t0 = time.time()
-    try:
-        b64uri = ai_clients.call_image(cfg, prompt, [], "1K", "16:9")
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(502, f"原型生图调用失败: {e}")
+    model_label = "proto-image（自带图）"
+    if req.imageDataUrl:
+        b64uri = req.imageDataUrl
+    else:
+        config = req.config or {}
+        if not config.get("manufacturer"):
+            bound = ai_store.get_bound_config(ai_store.SLOT_PROTO_IMAGE)
+            if not bound:
+                raise HTTPException(400, "未绑定原型概念图模型：请点右上角 ⚙️ 设置，添加一个 image 类型模型并绑定到「原型概念图模型」槽位")
+            config = bound
+        if not config.get("apiKey"):
+            raise HTTPException(400, "模型配置缺少 apiKey")
+        model_label = str(config.get("model") or "proto-image")
+        # ★ 键名坑：call_image 各分支只读 baseURL，DB 行是 baseUrl —— 先归一（照 agent.py:_base_url 口径）
+        cfg = {**config, "baseURL": config.get("baseURL") or config.get("baseUrl") or ""}
+        try:
+            b64uri = ai_clients.call_image(cfg, prompt, [], "1K", "16:9")
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(502, f"原型生图调用失败: {e}")
     try:
         raw = base64.b64decode(b64uri.split(",", 1)[1] if "," in b64uri else b64uri)
         img = Image.open(io.BytesIO(raw)).convert("RGBA")
@@ -461,7 +467,7 @@ def prototype_route(req: PrototypeReq) -> dict:
     out = {
         "blueprint": None, "anchors": [], "elapsedMs": int((time.time() - t0) * 1000),
         "replaced": ["Ground", "Props"], "fallbackTiled": built["tiled"], "cached": False,
-        "model": {"model": str(config.get("model") or "proto-image")},
+        "model": {"model": model_label},
         "note": f"原型插画 → 切片 {cols}×{rows} 格（图集 terrain-materials/{atlas_name}）",
         "protoAtlas": f"../images/terrain-materials/{atlas_name}",
     }

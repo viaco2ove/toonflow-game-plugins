@@ -114,6 +114,11 @@
         title="测试地形说明：调地形 agent 按当前说明生成图块层并合并回拼装结果（与游戏内同一份系统提示词、同一套校验与合并）。约 30~120 秒，结果只上画布不落盘；满意后点「另存为样例图」"
       >🤖 Agent 测试图</button>
       <button
+        class="btn btn-agent" :class="{ active: active && source === 'proto' }"
+        :disabled="!!busy || !terrainId" @click="generateProto()"
+        title="★ V2 先原型后生图：图像模型出 16:9 概念插画 → 切片 43×24 专属图集 → 临时样例图上画布（约 30~180 秒，需 ⚙️ 绑定「原型概念图模型」image 槽位）；满意后输新名另存成新样例"
+      >🖼 原型生图</button>
+      <button
         class="btn" :disabled="!!busy || !terrainId" @click="generateAgent(true)"
         title="重新调一次模型（同样的参数，结果可能不同）"
       >↻</button>
@@ -145,7 +150,7 @@
     </div>
 
     <div class="tp-progress" v-if="busy">
-      {{ busy === 'agent' ? `地形 agent 生成中… 已等待 ${busySeconds}s（游戏内超时 120s）` : '兜底拼装中…' }}
+      {{ busy === 'agent' ? `地形 agent 生成中… 已等待 ${busySeconds}s（游戏内超时 120s）` : busy === 'proto' ? `原型生图+切片中… 已等待 ${busySeconds}s（生图约 30~180s）` : '兜底拼装中…' }}
     </div>
     <div class="tp-error" v-if="error">{{ error }}</div>
 
@@ -207,10 +212,15 @@
           title="合并前的确定性兜底拼装" @click="publish('fallback')"
         >兜底</button>
         <button
-          class="palette-cat-btn" :class="{ active: source === 'agent' }" :disabled="!agent"
-          :title="agent ? 'agent 图块层 + 拼装器对象层' : '还没有生成 Agent 地形'"
+          class="palette-cat-btn" :class="{ active: source === 'agent' }" :disabled="!agent || agent._proto"
+          :title="agent && !agent._proto ? 'agent 图块层 + 拼装器对象层' : '还没有生成 Agent 地形'"
           @click="publish('agent')"
         >Agent</button>
+        <button
+          class="palette-cat-btn" :class="{ active: source === 'proto' }" :disabled="!agent || !agent._proto"
+          :title="agent && agent._proto ? '原型插画切片的专属图集图块层' : '还没跑「🖼 原型生图」'"
+          @click="publish('proto')"
+        >原型</button>
         <label v-if="mode === 'game'" class="tp-radio tp-guides" title="按地形清单的行带划分画参考线（行 4 地平线 / 行 7-14 可走带…）">
           <input type="checkbox" :checked="showGuides" @change="$emit('patch-view', { showGuides: !showGuides })" />行带线
         </label>
@@ -290,7 +300,7 @@ const palette = computed(() => {
   return Object.entries(p).map(([key, gid]) => ({ key, gid: Number(gid) }))
 })
 // 当前画布上那份结果对应的 meta
-const shown = computed(() => (props.source === 'agent' && agent.value ? agent.value : fallback.value))
+const shown = computed(() => ((props.source === 'agent' || props.source === 'proto') && agent.value ? agent.value : fallback.value))
 const lastMeta = computed(() => shown.value?.meta || null)
 const levelName = computed(() => shown.value?.levelName || '')
 const width = computed(() => shown.value?.width ?? '')
@@ -344,8 +354,12 @@ function body(extra = {}) {
 /** 把某份结果贴上画布 */
 function publish(source) {
   const a = agent.value
-  if (source === 'agent' && a) {
+  if (source === 'agent' && a && !a._proto) {
     emit('result', { ...a, source: 'agent' })
+    return
+  }
+  if (source === 'proto' && a && a._proto) {
+    emit('result', { ...a, source: 'proto' })
     return
   }
   const fb = a ? { ...a, tiled: a.fallbackTiled } : fallback.value
@@ -412,6 +426,26 @@ function switchMaterial(m) {
   if (!props.terrainId || !!busy.value) return
   if (props.source === 'agent' && agent.value?.blueprint) compileSheet(agent.value.blueprint)
   else showTerrain(props.terrainId)
+}
+
+/** ★ V2（2026-12-08）先原型后生图：图像模型出概念插画 → 后端切片 43×24 专属图集 → 临时样例图上画布 */
+async function generateProto() {
+  if (!props.coll || !props.terrainId) return
+  if (!props.confirmLeave()) return
+  const seq = ++runSeq
+  startBusy('proto')
+  error.value = ''
+  try {
+    const data = await api.terrainPrototype(body())
+    if (seq !== runSeq) return
+    agent.value = { ...data, _proto: true }
+    sheetText.value = ''
+    publish('proto')
+  } catch (e) {
+    if (seq === runSeq) error.value = e.message
+  } finally {
+    if (seq === runSeq) stopBusy()
+  }
 }
 
 /** ★ M4：零模型编译设计单（blueprint 缺省 = 该地形默认设计单，与游戏内 L0 同一路径） */

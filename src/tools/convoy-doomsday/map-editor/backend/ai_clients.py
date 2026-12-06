@@ -108,13 +108,60 @@ def call_image(
         return _call_gemini(config, prompt, ref_images or [], size, aspect_ratio)
     if mfr == "siliconflow":
         return _call_siliconflow(config, prompt, ref_images or [], size)
+    if mfr == "agnes":
+        return _call_agnes_image(config, prompt, ref_images or [], size)
     # 兜底：OpenAI 兼容
     return _call_openai_image(config, prompt, ref_images or [], size)
+
+
+def _call_agnes_image(config, prompt, ref_images, size):
+    """★ V2（2026-12-08）：agnes 一等厂商（对齐宿主 app utils/ai/image/owned/agnes.ts）。
+    平台特性：t2i 走 /images/generations；i2i **不走 /images/edits**（edits 与 generations
+    分开鉴权，常规 key 打 edits 必 403）——参考图随 generations 请求透传 body.extra_body.image。
+    baseUrl 允许根路径（…/v1）或完整端点（…/v1/images/generations），自动归一。"""
+    api_key = str(config.get("apiKey") or "").replace("Bearer ", "").strip()
+    base = str(config.get("baseURL") or config.get("baseUrl") or "https://api.agnes-ai.cn/v1/images/generations").rstrip("/")
+    if base.endswith("/images/generations"):
+        url = base
+    elif base.endswith("/v1"):
+        url = f"{base}/images/generations"
+    else:
+        url = f"{base}/v1/images/generations"
+    if not config.get("apiKey"):
+        raise RuntimeError("缺少API Key")
+    if not config.get("model"):
+        raise RuntimeError("缺少Model名称")
+    full_prompt = prompt
+    body = {
+        "model": config.get("model"),
+        "prompt": full_prompt,
+        "size": "1024x1024",
+        "response_format": "url",
+    }
+    if ref_images:
+        body["extra_body"] = {"image": [_as_dataurl(r) for r in ref_images]}
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    resp = _post_json("image_agnes", url, headers, body)
+    data = resp.json()
+    item = (data.get("data") or [{}])[0] or (data.get("images") or [{}])[0]
+    u = item.get("url") or item.get("image_url") or ""
+    if u:
+        return _to_data_uri(_url_to_b64(u))
+    b64 = item.get("b64_json") or item.get("base64") or (item if isinstance(item, str) else "")
+    if b64:
+        return b64 if b64.startswith("data:") else f"data:image/png;base64,{b64}"
+    raise RuntimeError("agnes 生图返回不含图片数据：" + json.dumps(data)[:200])
 
 
 def _call_openai_image(config, prompt, ref_images, size):
     api_key = config.get("apiKey", "")
     base_url = (config.get("baseURL") or "https://api.openai.com/v1").rstrip("/")
+    # ★ 2026-12-08（原型生图 404 修复）：部分图像模型配置的 baseUrl 以 responses 协议路径
+    #   结尾（.../v1/responses），images 端点应挂在 .../v1 下——先剥协议后缀再拼，否则 404
+    if base_url.endswith("/responses"):
+        base_url = base_url[: -len("/responses")]
+    if base_url.endswith("/images/generations"):
+        base_url = base_url[: -len("/images/generations")]
     model = config.get("model") or "gpt-image-1"
     px = SIZE_MAP.get(size, "1024x1024")
     auth = {"Authorization": f"Bearer {api_key}"}
@@ -215,7 +262,13 @@ def _call_gemini(config, prompt, ref_images, size, aspect_ratio):
 def _call_siliconflow(config, prompt, ref_images, size):
     api_key = config.get("apiKey", "")
     base = (config.get("baseURL") or "https://api.siliconflow.cn").rstrip("/")
-    url = f"{base}/v1/images/generations"
+    # ★ 2026-12-08：baseUrl 归一——配置可能已填到端点级（.../images/generations）或 .../v1，防路径拼重 404
+    if base.endswith("/images/generations"):
+        url = base
+    elif base.endswith("/v1"):
+        url = f"{base}/images/generations"
+    else:
+        url = f"{base}/v1/images/generations"
     px = SIZE_MAP.get(size, "1024x1024")
     body = {
         "model": config.get("model") or "Kwai-Kolors/Kolors",

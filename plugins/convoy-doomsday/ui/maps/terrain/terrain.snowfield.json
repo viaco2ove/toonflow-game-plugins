@@ -1,0 +1,105 @@
+{
+ "id": "snowfield",
+ "name": "积雪原（雪原/冰原）",
+ "desc": "寒带雪原：冰面甬道居中蜿蜒，两侧积雪盖地，雪松孤植，远处冰峰耸立，暴风雪中的行军地带。",
+ "walkband": "冰面道（dirt 11729 为主，dirtAlt 11733 点缀 10%）占行 9-12，宽度可随行起伏 ±1；两侧雪地（grass 9963-9968 混铺，深雪 grassAlt 15%）铺满余下可走带；融冰暗斑（roadWorn 9972 系 15%）与冰缝（crack 9971 系 22%）散布路面",
+ "palette": {
+  "grass": 9963,
+  "grassAlt": 9966,
+  "grassEdge": 9965,
+  "dirt": 11729,
+  "dirtAlt": 11733,
+  "wall": 9751,
+  "tree": 9961,
+  "water": 8429,
+  "chest": 58,
+  "portal": 7905
+ },
+ "entityTiles": {
+  "SPAWN_POINT": "左端 x=2,y=12，entity_type=SPAWN_POINT",
+  "LEVEL_TRANSITION": "右端 x=width-2,y=12，entity_type=LEVEL_TRANSITION，portalID=convoySeg{N+1}",
+  "CHEST": "可走带内散布，entity_type=CHEST，数量按 meta.chests",
+  "ENEMY_SPAWN": "danger 段可走带内 1~2 点，entity_type/meta.enemies 对应 ARCH",
+  "NPC": "encounter=npc/shop 时 1 点，entity_type 按 meta"
+ },
+ "rules": [
+  "行 0-3 天空带留空（不铺图块）",
+  "行 4 地平线对齐行：铺 grassEdge 或地形基色，形成与背景图的接缝",
+  "行 5-6 与 15-18 为雪松墙（tree 9961 密排），密封不可穿越",
+  "行 19 底边界 wall 9751 密排",
+  "行 7-14 可走带：按本地形 walkband 描述铺冰路与雪地，敌人/宝箱/NPC 只放这里",
+  "所有输出 gid 必须来自本文件 palette，禁止编造 gid"
+ ],
+ "promptHints": "积雪原：雪地盖地、冰面甬道、雪松与冰峰。适合雪原/冰原/冰川/寒带类路段；冷色调、无人工结构。",
+ "landmarks": [
+  "snowPine",
+  "iceRock",
+  "drift",
+  "campfire"
+ ],
+ "tiles": {
+  "grass": [
+   9963,
+   9964,
+   9965,
+   9966,
+   9967,
+   9968
+  ],
+  "grassAlt": [
+   9966,
+   9967,
+   9968
+  ],
+  "edge": [
+   9965,
+   9968
+  ],
+  "roadMain": [
+   11728,
+   11729,
+   11732,
+   11733,
+   11734,
+   11735,
+   11736
+  ],
+  "roadWorn": [
+   9972,
+   9974,
+   9976,
+   9978
+  ],
+  "crack": [
+   9971,
+   9977
+  ],
+  "band": [
+   9961
+  ],
+  "scatter": [
+   1723,
+   1727
+  ],
+  "landmark": {
+   "snowPine": [
+    9961,
+    9969
+   ],
+   "iceRock": [
+    9751,
+    9752,
+    9756,
+    9762
+   ],
+   "drift": [
+    9965,
+    9966
+   ],
+   "campfire": [
+    4891,
+    4892
+   ]
+  }
+ }
+}

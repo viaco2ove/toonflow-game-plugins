@@ -1,0 +1,179 @@
+// plotStore.ts - 进段剧情聊天框（2026-12-07 剧情.路段.发言.md）
+//
+// 进新路段 30% 概率：剧情旁白（ai_plot_narrate）→ 编排器定名单 → 逐人独立发言；
+// 记录落 pluginData convoy_plot_log（cap 100），系统面板「剧情」页签可查看/继续聊天。
+import { reactive, ref } from "vue";
+import { toonflowJsApi } from "../toonflowJsApi";
+import { sendTick } from "../bridge";
+import { buildSegCast, roleCardText, segmentInfoText, formatHistory, castSummary } from "./segCast";
+import type { SegLogEntry } from "./segCast";
+import { runOrchestrate, speakOne, waitForGroupResult, sleep } from "./segSpeech";
+
+const KEY = "convoy_plot_log";
+const CAP = 100;
+/** 进段剧情触发概率（设计定稿 30%） */
+export const PLOT_ROLL_P = 0.3;
+
+export const plotRev = ref(0);
+export const plotLog = reactive({ entries: [] as SegLogEntry[], loaded: false });
+/** 剧情聊天框（浮层）开关与实时消息（含打字机态） */
+export const plotBox = reactive({
+  open: false,
+  messages: [] as Array<{ id: string; from: string; name: string; text: string; typing: boolean; at: number }>,
+});
+/** 当前段剧情线（最近一条旁白，继续聊天/发言器增参用） */
+export const plotLineNow = ref("");
+let running = false;
+
+async function load(): Promise<void> {
+  if (plotLog.loaded) return;
+  try {
+    const v = await toonflowJsApi?.pluginData?.get?.(KEY);
+    if (Array.isArray(v)) plotLog.entries = v.filter((e: any) => e && e.text);
+  } catch { /* 无历史照常跑 */ }
+  plotLog.loaded = true;
+  plotRev.value++;
+}
+function save(): void {
+  void toonflowJsApi?.pluginData?.set?.(KEY, JSON.parse(JSON.stringify(plotLog.entries))).catch?.(() => {});
+}
+export async function appendPlot(e: SegLogEntry): Promise<void> {
+  await load();
+  plotLog.entries.push(e);
+  while (plotLog.entries.length > CAP) plotLog.entries.shift();
+  save();
+  plotRev.value++;
+}
+export function plotHistory(n = 20): string {
+  return formatHistory(plotLog.entries, n);
+}
+export function openPlotBox(): void { plotBox.open = true; }
+export function closePlotBox(): void { plotBox.open = false; }
+
+function pushMsg(from: string, name: string, text: string, typing = false): string {
+  const id = `pm_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+  plotBox.messages.push({ id, from, name, text, typing, at: Date.now() });
+  while (plotBox.messages.length > 60) plotBox.messages.shift();
+  return id;
+}
+async function typeInto(msgId: string, full: string): Promise<void> {
+  const m = plotBox.messages.find((x) => x.id === msgId);
+  if (!m) return;
+  for (let i = 0; i < full.length; i += 2) {
+    m.text = full.slice(0, i + 2);
+    await sleep(50);
+  }
+  m.text = full;
+  m.typing = false;
+}
+
+/** 旁白（宿主 ai_plot_narrate，groupResult 槽对账） */
+async function narrate(getState: () => any, dep: { segKey: string; info: string; members: any[] }): Promise<string | null> {
+  const reqId = `plotn_${Date.now().toString(36)}`;
+  sendTick("ai_plot_narrate", {
+    reqId,
+    segmentInfo: dep.info,
+    plotHistory: plotHistory(20),
+    castSummary: castSummary(dep.members),
+    plotLine: plotLineNow.value || "",
+  });
+  const res = await waitForGroupResult(getState, reqId);
+  return res?.ok && res.text ? String(res.text) : null;
+}
+
+/** 编排+逐人发言（剧情链与继续聊天共用） */
+async function runPlotRound(dep: {
+  getState: () => any;
+  userCard: Record<string, any>;
+  segKey: string;
+  info: string;
+  playerText: string;
+}): Promise<void> {
+  const members = buildSegCast(dep.getState(), dep.userCard);
+  if (members.length < 2) return;
+  const orch = await runOrchestrate(dep.getState, {
+    members,
+    playerText: dep.playerText,
+    history: plotHistory(20),
+    maxSpeakers: 4,
+    segmentInfo: dep.info,
+    plotLine: plotLineNow.value || "",
+  });
+  if (!orch.ok || !orch.speakerIds.length) return;
+  let hist = plotHistory(20);
+  for (const id of orch.speakerIds) {
+    const card = members.find((m) => m.id === id);
+    if (!card) continue;
+    const line = await speakOne(dep.getState, {
+      roleId: id,
+      roleName: card.name,
+      roleCard: roleCardText(dep.getState(), id) || card.description || "",
+      playerText: dep.playerText,
+      history: hist,
+      segmentInfo: dep.info,
+      plotLine: plotLineNow.value || "",
+    });
+    if (!line) continue;
+    const mid = pushMsg(id, card.name, "", true);
+    openPlotBox();
+    await typeInto(mid, line);
+    await appendPlot({ seg: dep.segKey, roleId: id, name: card.name, text: line, at: Date.now(), kind: "speak" });
+    hist += `\n- [路段#${dep.segKey}] ${card.name}：${line}`;
+    await sleep(3000);
+  }
+}
+
+/** 进段剧情链：旁白 → 编排 → 逐人发言（App.vue 进段钩子掷骰命中后调用） */
+export async function runPlotChain(dep: {
+  getState: () => any;
+  userCard: Record<string, any>;
+  segKey: string;
+  meta: any;
+  roadInfo: any;
+}): Promise<void> {
+  if (running) return;
+  running = true;
+  try {
+    await load();
+    const info = segmentInfoText(dep.meta, dep.roadInfo, dep.segKey);
+    const members = buildSegCast(dep.getState(), dep.userCard);
+    const narration = await narrate(dep.getState, { segKey: dep.segKey, info, members });
+    if (!narration) return;
+    plotLineNow.value = narration;
+    const nid = pushMsg("narration", "旁白", "", true);
+    openPlotBox();
+    await typeInto(nid, narration);
+    await appendPlot({ seg: dep.segKey, roleId: "narration", name: "旁白", text: narration, at: Date.now(), kind: "narration" });
+    await runPlotRound({ ...dep, info, playerText: `（剧情）${narration}\n路段情况：${info}` });
+  } catch (e) {
+    console.warn("[convoy][剧情] 链异常（静默）:", e);
+  } finally {
+    running = false;
+  }
+}
+
+/** 剧情页签继续聊天：玩家消息入 log → 编排+发言（plotLine=当前剧情） */
+export async function continuePlotChat(dep: {
+  getState: () => any;
+  userCard: Record<string, any>;
+  segKey: string;
+  meta: any;
+  roadInfo: any;
+  playerText: string;
+}): Promise<void> {
+  if (running || !dep.playerText.trim()) return;
+  running = true;
+  try {
+    await load();
+    const info = segmentInfoText(dep.meta, dep.roadInfo, dep.segKey);
+    const pname = String(dep.userCard?.name || "你");
+    pushMsg("player", pname, dep.playerText);
+    openPlotBox();
+    await appendPlot({ seg: dep.segKey, roleId: "player", name: pname, text: dep.playerText, at: Date.now(), kind: "player" });
+    await runPlotRound({ ...dep, info, playerText: dep.playerText });
+  } catch (e) {
+    console.warn("[convoy][剧情] 继续聊天异常（静默）:", e);
+  } finally {
+    running = false;
+  }
+}
