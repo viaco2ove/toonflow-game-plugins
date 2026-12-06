@@ -839,7 +839,15 @@ const sysForkStatuses = computed(() => {
   void forkPregenRev.value;   // 响应式：trackForkPregen 登记/完成时刷新
   const lv = currentLevelName.value;
   if (!isSegmentLevel(lv)) return [];
-  return nextSegmentCandidates(lv, () => state.value).map((c) => getForkPregenStatus(c));
+  return nextSegmentCandidates(lv, () => state.value).map((c) => {
+    const raw = getForkPregenStatus(c);
+    // ★「已就绪」必须真能走进去：正向进岔路的闸门（switchLevel isSegmentReady withImage）
+    //   还要背景图就绪或已放弃（failed）。地图注册完但图没好时显示「生成中」，
+    //   不再出现徽章就绪、踩上传送门却提示「路段生成中」的假就绪（2026-12-06 用户反馈）。
+    //   segImageState 是 reactive：图完成/失败写状态即触发本 computed 重算。
+    if (raw !== "ready") return raw;
+    return isSegmentReady(c, () => state.value, true) ? "ready" : "pending";
+  });
 });
 /** 缓存路段量（库值异步回填；UI 改动即时生效） */
 const sysSegCacheMax = ref(10);

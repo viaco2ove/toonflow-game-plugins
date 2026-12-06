@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "story": "末世选择，从解析神明开始成神",
+  "style": {
+    "prefix": "末世废土公路题材，横版卷轴游戏背景，废墟灰绿基调，残垣与荒草，无现代霓虹与科幻建筑"
+  },
+  "maps": {
+    "prefabDir": "maps/prefabs",
+    "templates": [
+      {
+        "id": "ruins_city",
+        "type": "废墟城市",
+        "prefabs": ["ruins-1", "ruins-2", "ruins-5", "ruins-9", "ruins-13"],
+        "weather": ["雾", "夜", "阴"],
+        "time": ["黄昏", "夜"],
+        "narration": "坍塌的楼宇压住断裂的街道，车窗残骸在雾里反着冷光。",
+        "danger_bias": 0.6,
+        "loot_tier": 2
+      },
+      {
+        "id": "highway",
+        "type": "高速公路",
+        "prefabs": ["ruins-3", "ruins-7", "ruins-21"],
+        "weather": ["晴", "沙暴"],
+        "time": ["午", "昏"],
+        "narration": "开裂的柏油路伸向天际，废弃车辆排成一条长队。",
+        "danger_bias": 0.55,
+        "loot_tier": 1
+      },
+      {
+        "id": "gas_station",
+        "type": "加油站",
+        "prefabs": ["ruins-8", "ruins-16"],
+        "weather": ["任意"],
+        "time": ["晨", "昏"],
+        "narration": "歪斜的加油棚还立在路边，便利店货架多半已被搬空。",
+        "danger_bias": 0.35,
+        "loot_tier": 2
+      },
+      {
+        "id": "bridge_collapse",
+        "type": "桥梁塌方",
+        "prefabs": ["ruins-11", "ruins-27"],
+        "weather": ["雨夜"],
+        "time": ["夜", "昏"],
+        "narration": "断桥悬在黑水河上，桥面钢筋外露，雨水顺着断口滴落。",
+        "danger_bias": 0.7,
+        "loot_tier": 1
+      },
+      {
+        "id": "farmland",
+        "type": "郊野农田",
+        "prefabs": ["ruins-6", "ruins-22", "ruins-31"],
+        "weather": ["昏", "晨"],
+        "time": ["晨", "昏"],
+        "narration": "荒草没过田埂，倒伏的农舍藏在枯树后面，野麦在风里摇晃。",
+        "danger_bias": 0.3,
+        "loot_tier": 1
+      }
+    ]
+  },
+  "entities": {
+    "enemy_archetypes": [
+      {
+        "id": "enemy_wanderer", "name": "游荡变异体", "lv": 1,
+        "hp": 40, "atk": 6, "def": 2, "speed": 1.4,
+        "bounty": { "exp": 10, "money": 8 }, "color": "#9b3a3a"
+      },
+      {
+        "id": "enemy_raider", "name": "路霸", "lv": 2,
+        "hp": 55, "atk": 9, "def": 3, "speed": 1.2,
+        "bounty": { "exp": 16, "money": 14 }, "color": "#6b4a2a"
+      },
+      {
+        "id": "enemy_hound", "name": "辐射猎犬", "lv": 2,
+        "hp": 35, "atk": 11, "def": 1, "speed": 2.0,
+        "bounty": { "exp": 14, "money": 10 }, "color": "#7a5a30"
+      }
+    ],
+    "npc_archetypes": [
+      { "id": "trader", "attitude": "trade", "desc": "愿意用物资交换瓶盖或零件" },
+      { "id": "rescue", "attitude": "rescue", "desc": "请求搭车，入队后可担任队员" },
+      { "id": "refugee", "attitude": "neutral", "desc": "谨慎观望，可能分享消息" },
+      { "id": "raider", "attitude": "hostile", "desc": "索要买路财，不给就动手" },
+      { "id": "cultist", "attitude": "neutral", "desc": "解析神明的信徒，会预言前方路段的凶吉" }
+    ]
+  },
+  "vehicles": [
+    { "id": "pickup", "name": "皮卡", "fuel": 100, "durability": 100, "cargoCap": 6 },
+    { "id": "jeep", "name": "吉普", "fuel": 90, "durability": 110, "cargoCap": 5 },
+    { "id": "bus", "name": "改装巴士", "fuel": 120, "durability": 90, "cargoCap": 10 },
+    { "id": "motorbike", "name": "摩托", "fuel": 60, "durability": 50, "cargoCap": 2 }
+  ]
+}

@@ -244,7 +244,8 @@ function onCacheInput(e: Event): void {
         <div class="segp__forkrow__main">
           <span class="segp__forkrow__name">{{ f.name }}</span>
           <span class="segp__forkrow__st" :style="{ color: forkStatusColor(f.status) }">{{ forkStatusBadge(f.status) }}</span>
-          <button v-if="f.status === 'failed'" class="segp__regen segp__regen--sm" @click="emit('regen-fork', i)">🔄 重新生成</button>
+          <!-- ★ 所有行恒显重新生成（2026-12-06 用户要求：无论是否就绪都可手动重生成该岔路） -->
+          <button class="segp__regen segp__regen--sm" @click="emit('regen-fork', i)">🔄 重新生成</button>
         </div>
         <div v-if="f.desc" class="segp__forkrow__desc">{{ f.desc }}</div>
       </div>

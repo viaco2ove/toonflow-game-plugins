@@ -584,10 +584,14 @@ export function regenerateFork(currentLevelName: string, forkIndex: number, getS
   const lv = segmentLevelName(n, variant);
   const key = imgKey(lv);
   if (!key) return false;
+  // ★ 换 seed：与 regenerateSegmentMap 同款 bump——否则点「重新生成」得到一模一样的
+  //   确定性拼装图，按钮看起来像假的（agent 不来时尤其明显）
+  segSeedBump.set(lv, (segSeedBump.get(lv) || 0) + 1);
   built.delete(lv);
   terrainRequested.delete(key);
   terrainMerged.delete(key);
   atlasDegraded.delete(key);
+  segGenInflight.delete(key);   // 同款清并发闸：旧 inflight 还挂着时新请求会被去重吞掉
   void deleteSavedSegmentMap(key);
   void (async () => {
     try { await toonflowJsApi?.pluginData?.remove?.(`convoy_design:${key}`); } catch { /* 设计单重新出 */ }
