@@ -19,7 +19,7 @@ import { getLevelDisplayName } from "./mapConfig";
 import { sfx } from "./audio/gameSounds";
 import type { AISettings } from "./ai/aiConfig";
 import { DEFAULT_AI_SETTINGS } from "./ai/aiConfig";
-import { getSampleRate, setSampleRate } from "./convoy/convoySegment";
+import { getSampleRate, setSampleRate, getProtoRate, setProtoRate } from "./convoy/convoySegment";
 
 type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "role" | "event" | "quest" | "segment" | "vehicle" | "plot" | "ai" | "config";
 
@@ -124,11 +124,17 @@ const activeTab = ref<TabId>("sms");
 /** ★ 设置页内部分区（AI 托管 / 音效 / 路段生成） */
 const configSection = ref<"ai" | "sound" | "convoy">("ai");
 
-/** ★ 样例图概率（0~100，默认 50）：进段时按此概率直接用对应地形的样例图（插画切片），不调地形 agent */
+/** ★ 样例图概率（0~100，默认 40，V2 调整）：进段时按此概率直接用对应地形的样例图（插画切片），不调地形 agent */
 const sampleRatePct = ref(Math.round(getSampleRate() * 100));
 function onSampleRate(v: number): void {
   sampleRatePct.value = v;
   setSampleRate(v / 100);
+}
+/** ★ V2（2026-12-08）原型切图概率（0~100，默认 30）：样例未命中后的第二掷（agent 先原型插画后切图） */
+const protoRatePct = ref(Math.round(getProtoRate() * 100));
+function onProtoRate(v: number): void {
+  protoRatePct.value = v;
+  setProtoRate(v / 100);
 }
 
 /** 切页签：播一声轻 UI 音（音效关闭时静默） */
@@ -380,10 +386,20 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
             >
             <span class="sp-convoy__val">{{ sampleRatePct }}%</span>
           </div>
+          <div class="sp-convoy__row">
+            <span class="sp-convoy__label">原型切图概率</span>
+            <input
+              type="range" min="0" max="100" step="5"
+              :value="protoRatePct"
+              @input="onProtoRate(Number(($event.target as HTMLInputElement).value))"
+            >
+            <span class="sp-convoy__val">{{ protoRatePct }}%</span>
+          </div>
           <p class="sp-convoy__hint">
-            进新路段时按此概率直接使用对应地形的「样例图」（maps/terrain-sample 的插画切片，秒出、零模型成本）；
-            未命中时照旧调 convoy-doomsday-terrain 现场生成（约 30~120 秒）。
-            0% = 永远现场生成；100% = 永远样例图（该地形无样例时自动回落现场生成）。
+            进新路段三档掷骰：①按「样例图概率」直接用对应地形的样例图（插画切片，秒出零模型）；
+            ②未命中再按「原型切图概率」（剩余空间折算）走 AI 原型插画→切片成专属图集（约 30~150 秒）；
+            ③都未命中调 convoy-doomsday-terrain 设计单现场生成（约 30~120 秒）。默认 40/30/30。
+            任一路径失败自动静默回落下一档，玩法零阻断。
           </p>
         </div>
       </div>

@@ -109,6 +109,7 @@ const SOURCE_TEXT: Record<string, string> = {
   "default+B": "🧱 设计单·插画",
   ai: "🤖 AI 生成",
   "ai+B": "🤖 AI·插画",
+  proto: "🖼 AI 原型切图",
 };
 function sourceText(s: string): string { return SOURCE_TEXT[s] || s || "—"; }
 function savedTimeText(t: number): string {

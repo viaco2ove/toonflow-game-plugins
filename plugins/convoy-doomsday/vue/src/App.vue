@@ -102,6 +102,17 @@ function ensureSampleTileset(tiledRaw: any): void {
   };
   void (async () => {
     try {
+      // ★ V2（2026-12-08）原型切图图集：image = plugindata:<key>（大图外置 pluginData，不进地图 json）
+      if (rel.startsWith("plugindata:")) {
+        const du = String(await toonflowJsApi?.pluginData?.get?.(rel.slice("plugindata:".length)) || "");
+        if (du.startsWith("data:")) {
+          img.src = du;
+          return;
+        }
+        sampleTilesetCache.delete(rel);
+        onSegmentAtlasMissing();   // 与 blob 缺失同口径：显式降级 A 包，不黑屏不花屏
+        return;
+      }
       let blob: Blob | null = null;
       const entry = getStoryMapEntry(`maps/${rel}`) as any;
       if (entry && typeof entry === "object" && typeof (entry as any).byteLength === "number") {

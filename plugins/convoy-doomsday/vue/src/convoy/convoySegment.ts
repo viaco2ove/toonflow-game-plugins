@@ -12,6 +12,7 @@
 import { sendTick } from "../bridge";
 import { registerStoryMapFile } from "../storyMap";
 import { buildSegmentTiled, isSegmentLevel, parseSegmentLevel, segmentBlockedCells, segmentLevelName, type BuiltSegment, type SegmentSpec } from "./segmentMap";
+import { sliceProtoImage, type ProtoSliceResult } from "./protoSlice";
 import { compose, ComposeError, defaultBlueprint } from "./terrainCompose";
 import { allowedGids, applyMaterialA, composeLayers, type Palette } from "./terrainMaterials";
 export { isSegmentLevel, segmentLevelName, segmentIndexOf, parseSegmentLevel, nextSegmentLevel } from "./segmentMap";
@@ -444,30 +445,47 @@ export async function requestSegmentTerrain(levelName: string): Promise<void> {
     if (!terrainRef) return;
     terrainRequested.add(key);
     terrainRefByKey.set(key, terrainRef);
-    // ── 样例图概率掷骰（在 agent 之前；__forceSample 调试探针：true 强制样例 / false 强制 agent）──
+    // ── V2（2026-12-08）三档概率掷骰：样例 40% → 原型切图 30% → agent 设计单（余量）──
+    //   探针：__forceSample true/false 强制样例/agent；__forceProto true 强制原型切图
     const force = (window as any).__forceSample;
+    const forceProto = (window as any).__forceProto;
     const rate = await loadSampleRate();
-    const hit = force === true || (force !== false && Math.random() < rate);
+    const hit = force === true || (force !== false && forceProto !== true && Math.random() < rate);
     if (hit && await applySampleTerrain(levelName, b, key, String(terrainRef.id || ""))) {
       persistSegmentMap(levelName, "sample");
       return;                                     // 样例已覆盖注册，不调 agent
     }
-    // ★ M3：白名单单源 = palette ∪ tiles（合并过滤用，避免新 gid 被清 0 出洞）
-    terrainAllowed.set(key, allowedGids(terrainRef as any));
-    // ★ M1：L0 默认设计单先覆盖（零 LLM、按地形分化）；agent 结果到达后按原契约再覆盖
-    if (applyComposedDefault(levelName, b, key, terrainRef)) {
-      persistSegmentMap(levelName, (b.tiled as any)?.tilesets?.[0]?.image ? "default+B" : "default");
+    if (forceProto === true || (force !== true && force !== false && rate < 1 && Math.random() < (await loadProtoRate()) / (1 - rate))) {
+      // ★ 原型切图路径：宿主生 16:9 原型插画 → 前端 canvas 切片 → 专属图集覆盖注册；
+      //   失败（回包 failed / 切片坏）静默回落 agent 设计单路径（protoPendingMeta 留回退上下文）
+      protoPendingMeta.set(key, { levelName, b, terrainRef });
+      sendTick("ai_generate_segment_proto", { seg: key, width: b.width, spec: { ...b.spec }, terrainRef });
+      return;
     }
-    sendTick("ai_generate_segment_terrain", {
-      seg: key,
-      width: b.width,
-      spec: { ...b.spec },
-      terrainRef,
-    });
+    agentSheetTail(levelName, b, key, terrainRef);
   })().catch(() => { /* 生成流失败保持拼装器原图 */ }).finally(() => { segGenInflight.delete(key); });
   segGenInflight.set(key, run);
   return run;
 }
+
+/** ★ V2：agent 设计单路径尾段（L0 默认设计单先行 + 发 ai_generate_segment_terrain）；
+ *  原型切图失败回落时也走这里 */
+function agentSheetTail(levelName: string, b: BuiltSegment, key: string, terrainRef: TerrainRef): void {
+  // ★ M3：白名单单源 = palette ∪ tiles（合并过滤用，避免新 gid 被清 0 出洞）
+  terrainAllowed.set(key, allowedGids(terrainRef as any));
+  // ★ M1：L0 默认设计单先覆盖（零 LLM、按地形分化）；agent 结果到达后按原契约再覆盖
+  if (applyComposedDefault(levelName, b, key, terrainRef)) {
+    persistSegmentMap(levelName, (b.tiled as any)?.tilesets?.[0]?.image ? "default+B" : "default");
+  }
+  sendTick("ai_generate_segment_terrain", {
+    seg: key,
+    width: b.width,
+    spec: { ...b.spec },
+    terrainRef,
+  });
+}
+/** proto 路径在途上下文（失败回落 agent 设计单用） */
+const protoPendingMeta = new Map<string, { levelName: string; b: BuiltSegment; terrainRef: TerrainRef }>();
 const terrainRequested = new Set<string>();
 const segGenInflight = new Map<string, Promise<void>>();
 /** segKey → 命中的参考地形（agent 合并 / 图集降级时要按地形重上色） */
@@ -488,8 +506,19 @@ const NO_BLOCKING = new Set<number>();
 
 const SAMPLE_RATE_KEY = "convoy_settings";
 let sampleRateCache: number | null = null;
+let protoRateCache: number | null = null;
 
-/** 读「样例图概率」（0~1，默认 0.5）：pluginData convoy_settings.sampleRate，module 级缓存 */
+/** ★ V2（2026-12-08）：convoy_settings 读-改-写合并补丁——修复旧 setSampleRate 整对象覆盖
+ *  抹掉 segCacheMax 的 bug；三字段（sampleRate/protoRate/segCacheMax）互不破坏。 */
+async function patchSettings(patch: Record<string, number>): Promise<void> {
+  try {
+    const pd = toonflowJsApi?.pluginData;
+    const cur = ((await pd?.get?.(SAMPLE_RATE_KEY)) || {}) as Record<string, any>;
+    await pd?.set?.(SAMPLE_RATE_KEY, { ...cur, ...patch });
+  } catch { /* 静默 */ }
+}
+
+/** 读「样例图概率」（0~1，默认 0.4，V2 调整）：pluginData convoy_settings.sampleRate，module 级缓存 */
 async function loadSampleRate(): Promise<number> {
   if (sampleRateCache != null) return sampleRateCache;
   try {
@@ -498,21 +527,39 @@ async function loadSampleRate(): Promise<number> {
     const n = Number(v?.sampleRate);
     if (Number.isFinite(n) && n >= 0 && n <= 1) sampleRateCache = n;
   } catch { /* 静默用默认 */ }
-  return sampleRateCache != null ? sampleRateCache : 0.5;
+  return sampleRateCache != null ? sampleRateCache : 0.4;
 }
 
 /** 保存样例图概率（SystemPanel 设置页调用；立即生效于后续路段） */
 export function setSampleRate(rate: number): void {
   const n = Math.max(0, Math.min(1, Number(rate) || 0));
   sampleRateCache = n;
-  try {
-    toonflowJsApi?.pluginData?.set?.(SAMPLE_RATE_KEY, { sampleRate: n });
-  } catch { /* 静默 */ }
+  void patchSettings({ sampleRate: n });
 }
 
 /** 读当前概率（设置 UI 回显用） */
 export function getSampleRate(): number {
-  return sampleRateCache != null ? sampleRateCache : 0.5;
+  return sampleRateCache != null ? sampleRateCache : 0.4;
+}
+
+/** ★ V2（2026-12-08）：「原型切图概率」（0~1，默认 0.3）：样例未命中后的第二掷（剩余空间折算整段 30%） */
+async function loadProtoRate(): Promise<number> {
+  if (protoRateCache != null) return protoRateCache;
+  try {
+    const pd = toonflowJsApi?.pluginData;
+    const v = await pd?.get?.(SAMPLE_RATE_KEY);
+    const n = Number(v?.protoRate);
+    if (Number.isFinite(n) && n >= 0 && n <= 1) protoRateCache = n;
+  } catch { /* 静默用默认 */ }
+  return protoRateCache != null ? protoRateCache : 0.3;
+}
+export function setProtoRate(rate: number): void {
+  const n = Math.max(0, Math.min(1, Number(rate) || 0));
+  protoRateCache = n;
+  void patchSettings({ protoRate: n });
+}
+export function getProtoRate(): number {
+  return protoRateCache != null ? protoRateCache : 0.3;
 }
 
 // ---------- 缓存路段量（修正2：路段页签数字控制，存 convoy_settings.segCacheMax）----------
@@ -531,13 +578,11 @@ export async function loadSegCacheMax(): Promise<number> {
   return segCacheMaxCache != null ? segCacheMaxCache : SEG_SAVE_MAX_DEFAULT;
 }
 
-/** 保存缓存路段量（1~30 立即生效于后续淘汰）；保留同 key 里的 sampleRate */
+/** 保存缓存路段量（1~30 立即生效于后续淘汰）；合并写不破坏同 key 其它字段 */
 export function setSegCacheMax(n: number): void {
   const v = Math.max(1, Math.min(30, Math.round(Number(n) || SEG_SAVE_MAX_DEFAULT)));
   segCacheMaxCache = v;
-  try {
-    toonflowJsApi?.pluginData?.set?.(SAMPLE_RATE_KEY, { sampleRate: getSampleRate(), segCacheMax: v });
-  } catch { /* 静默 */ }
+  void patchSettings({ segCacheMax: v });
 }
 
 /** 读当前缓存路段量（UI 回显用） */
@@ -686,6 +731,70 @@ async function applySampleTerrain(levelName: string, b: { width: number; height:
   console.info(`[convoy] 段 ${key} 使用样例图（terrain-sample/${terrainId}），跳过地形 agent`);
   persistSegmentMap(levelName, "sample");
   return true;
+}
+
+// ---------- V2（2026-12-08）原型切图路径：agent 先原型插画 → 前端 canvas 切片 → 专属图集覆盖 ----------
+
+const protoMerged = new Set<string>();
+
+/** 原型图集 grid-map 覆盖注册（口径同 applySampleTerrain：中间 20 行 + 横向循环平铺到段宽） */
+function applyProtoTerrain(levelName: string, b: BuiltSegment, key: string, slice: ProtoSliceResult, atlasKey: string): boolean {
+  const segH = b.height || 20;
+  const ground = fitSampleLayer({ data: slice.ground, width: slice.cols, height: slice.rows }, b.width, segH);
+  if (!ground) return false;
+  const tiled: any = JSON.parse(JSON.stringify(b.tiled));
+  for (const l of Array.isArray(tiled.layers) ? tiled.layers : []) {
+    if (l?.type !== "tilelayer") continue;
+    const nm = String(l.name || "").toLowerCase();
+    if (nm === "ground") l.data = ground;
+    else if (nm === "props" || nm === "decor") l.data = new Array(b.width * segH).fill(0);
+  }
+  // 专属图集契约（同样例 tilesets[0] 五字段）；image 走 pluginData 外置（大图不进 state/地图 json）
+  tiled.tilesets = [{
+    firstgid: 1,
+    image: `plugindata:${atlasKey}`,
+    imagewidth: slice.cols * 32,
+    imageheight: slice.rows * 32,
+    columns: slice.cols,
+  }];
+  tiled.ignoreTileFlags = true;
+  tiled.blockedCells = segmentBlockedCells(tiled, NO_BLOCKING);
+  b.tiled = tiled;
+  registerStoryMapFile(levelName, tiled);
+  segmentRev.value++;
+  return true;
+}
+
+/** proto 回包消费：拉原型图 → canvas 切片 → 图集落 pluginData → 覆盖注册 → 存档 source=proto；
+ *  任何一环失败静默回落 agent 设计单路径（玩法零阻断） */
+async function applyProtoSegment(levelName: string, key: string, refKey: string): Promise<void> {
+  const b = built.get(levelName);
+  if (!b) return;
+  try {
+    const pd = toonflowJsApi?.pluginData;
+    const dataUrl = String((await pd?.get?.(refKey)) || "");
+    if (!dataUrl.startsWith("data:")) throw new Error("原型图缺失或非 dataUrl");
+    const slice = await sliceProtoImage(dataUrl);
+    if (!slice) throw new Error("canvas 切片失败");
+    const atlasKey = `convoy_proto_atlas:${key}`;
+    await pd?.set?.(atlasKey, slice.atlasDataUrl);
+    if (!applyProtoTerrain(levelName, b, key, slice, atlasKey)) throw new Error("覆盖注册失败");
+    console.info(`[convoy] 段 ${key} 使用原型切图（专属图集 plugindata:${atlasKey}）`);
+    persistSegmentMap(levelName, "proto");
+    protoPendingMeta.delete(key);
+  } catch (e) {
+    console.warn("[convoy][proto] 切图链失败 → 回落 agent 设计单:", e);
+    const m = protoPendingMeta.get(key);
+    protoPendingMeta.delete(key);
+    if (m) agentSheetTail(m.levelName, m.b, m.terrainRef);
+  }
+}
+
+/** segKey（"3"/"3#1"）→ 关卡名 */
+function levelNameOfSegKey(segKey: string): string {
+  const m = /^(\d+)(?:#(\d+))?$/.exec(String(segKey || ""));
+  if (!m) return "";
+  return segmentLevelName(Number(m[1]), Number(m[2] || 0));
 }
 
 
@@ -866,6 +975,9 @@ export async function deleteSavedSegmentMap(key: string): Promise<void> {
   const pd = toonflowJsApi?.pluginData;
   if (!pd) return;
   try { await pd.remove?.(segSaveKey(key)); } catch { /* 单条失败不阻塞 */ }
+  // ★ V2（2026-12-08）：proto 段的外置图集/原型图随存档一起淘汰（防 pluginData 胀）
+  try { await pd.remove?.(`convoy_proto_atlas:${key}`); } catch { /* 静默 */ }
+  try { await pd.remove?.(`convoy_proto_img:${key}`); } catch { /* 静默 */ }
   try {
     const list = (await segIndex()).filter((x) => x.key !== key);
     await pd.set?.(SEG_INDEX_KEY, list);
@@ -971,6 +1083,21 @@ onHostState(({ state }) => {
           })();
         }
       }
+    }
+  }
+  // ★ V2（2026-12-08）原型切图回包：convoySegmentProto done → 拉原型图切片覆盖注册；
+  //   failed → 静默回落 agent 设计单路径（protoPendingMeta 留了回退上下文）
+  const pr = (state as any)?.convoySegmentProto;
+  if (pr && typeof pr === "object" && pr.seg) {
+    const segKey = String(pr.seg);
+    if (pr.status === "done" && pr.ref && !protoMerged.has(segKey)) {
+      protoMerged.add(segKey);
+      const lv = levelNameOfSegKey(segKey);
+      if (lv) void applyProtoSegment(lv, segKey, String(pr.ref));
+    } else if (pr.status === "failed" && protoPendingMeta.has(segKey)) {
+      const m = protoPendingMeta.get(segKey)!;
+      protoPendingMeta.delete(segKey);
+      agentSheetTail(m.levelName, m.b, m.terrainRef);
     }
   }
   // ★ 路段信息 agent 回包：convoyInfo done → 缓存叙述/分叉文案（UI 读取点优先用它）

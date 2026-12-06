@@ -40,6 +40,7 @@ import {
   PROMPT_CONVOY_VEHICLE_BLUEPRINT,
   PROMPT_CONVOY_VEHICLE_CONSENT,
   PROMPT_CONVOY_VEHICLE_IMAGE,
+  PROMPT_CONVOY_PROTO_IMG,
   getAgentSystemPrompt,
 } from "./src/agents/plugins.prompts";
 /** ★ 2026-11-22：群聊编排器（插件业务：提示词/编排规则/输出校验都在插件仓） */
@@ -962,6 +963,40 @@ async function generateSegmentImageAI(
     if (!img) return { ok: false, error: "生图 agent 未返回图片" };
     const image = /^(data:|https?:|\/)/i.test(img) ? img : `data:image/png;base64,${img}`;
     return { ok: true, image, note: str(out.note, "") || undefined };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
+// ── V2（2026-12-08）原型概念图（先原型后切图路径的生图环节） ──────────────
+/** 调宿主 image 通道生成 16:9 原型概念插画（前端切片成专属图集）；失败 ok:false 静默回落 */
+async function generateProtoImageAI(
+  context: PluginGameContext | undefined,
+  prompt: string,
+): Promise<{ ok: boolean; image?: string; error?: string }> {
+  const run = context?.tsApi?.agent?.run;
+  if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
+  const input = {
+    prompt: prompt.slice(0, 1000),
+    channel: "image",
+    refImages: [],
+    style: "side-scroll-postapoc",
+    size: "1K",
+    aspectRatio: "16:9",
+    systemPrompt: PROMPT_CONVOY_PROTO_IMG,
+  };
+  try {
+    const r = await withTimeout(
+      run(SEG_IMG_AGENT, input),
+      SPRITE_AGENT_TIMEOUT_MS,
+      `原型生图超时（>${Math.round(SPRITE_AGENT_TIMEOUT_MS / 1000)}s）`,
+    );
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "生图失败") };
+    const out: any = r.output || {};
+    const img = str(out.url || out.image || out.dataUrl || out.base64 || out.path, "");
+    if (!img) return { ok: false, error: "生图 agent 未返回图片" };
+    const image = /^(data:|https?:|\/)/i.test(img) ? img : `data:image/png;base64,${img}`;
+    return { ok: true, image };
   } catch (e: any) {
     return { ok: false, error: String(e?.message || e) };
   }
@@ -7626,6 +7661,30 @@ export async function handle_action(
         return { code: 0, message: "ok", state: s, response: `路段地形落库失败：${String(e?.message || e)}` };
       }
       return { code: 0, message: "ok", state: s, response: `路段 #${segKey} 地形已由 agent 生成` };
+    }
+
+    case "ai_generate_segment_proto": {
+      // ★ V2（2026-12-08）先原型后切图：宿主只负责生 16:9 原型插画并外置 pluginData；
+      //   切片/图集/覆盖注册全在前端（node 无图像库）。state 镜像 convoySegmentProto{seg,status,ref}。
+      //   失败 status=failed 静默 → 前端回落 agent 设计单路径（玩法零阻断）。
+      const segKey = String(params?.seg ?? "");
+      if (!segKey) return okResp("原型生图失败：缺 seg");
+      const spec = (params?.spec && typeof params.spec === "object") ? params.spec as Record<string, any> : {};
+      const tRef = (params?.terrainRef && typeof params.terrainRef === "object") ? params.terrainRef as Record<string, any> : {};
+      (s as any).convoySegmentProto = { seg: segKey, status: "pending", at: Date.now() };
+      void (async () => {
+        try {
+          const prompt = `${String(tRef?.desc || spec?.type || "末世公路场景")}｜${String(spec?.weather || "")}｜${String(spec?.time || "")}。${String(spec?.narration || tRef?.desc || "")}`;
+          const img = await generateProtoImageAI(context, prompt);
+          if (!img.ok || !img.image) throw new Error(img.error || "原型生图失败");
+          const refKey = `convoy_proto_img:${segKey}`;
+          await context?.tsApi?.pluginData?.set?.(refKey, img.image);
+          (s as any).convoySegmentProto = { seg: segKey, status: "done", ref: refKey, at: Date.now() };
+        } catch (e: any) {
+          (s as any).convoySegmentProto = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
+        }
+      })();
+      return okResp(`路段 #${segKey} 原型生图已发起`);
     }
 
     case "ai_generate_roadsection_info": {

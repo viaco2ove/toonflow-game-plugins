@@ -26,11 +26,14 @@ SLOT_TEXTURE_REPLACE = "textureReplaceModel"
 SLOT_AVATAR_MATTING = "storyAvatarMattingModel"
 # 末日车队「路段地形」查看器调地形 agent 用的文本模型槽位
 SLOT_TERRAIN_AGENT = "terrainAgentModel"
+# ★ V2（2026-12-08）「先原型后切图」生原型概念插画的图像模型槽位
+SLOT_PROTO_IMAGE = "protoImageModel"
 # 所有已知槽位（供前端下拉展示）
 KNOWN_SLOTS = [
     {"key": SLOT_TEXTURE_REPLACE, "name": "贴图替换模型", "type": "image"},
     {"key": SLOT_AVATAR_MATTING, "name": "背景分离模型", "type": "image"},
     {"key": SLOT_TERRAIN_AGENT, "name": "路段地形模型", "type": "text"},
+    {"key": SLOT_PROTO_IMAGE, "name": "原型概念图模型", "type": "image"},
 ]
 
 DB_PATH = Path(__file__).parent / "ai_models.db"

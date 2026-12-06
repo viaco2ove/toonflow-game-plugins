@@ -17,15 +17,21 @@ import re
 import shutil
 import sys
 import threading
+import base64
+import io
+import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Optional
+
+from PIL import Image
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-sys.path.insert(0, str(Path(__file__).parent.parent))   # 与 tile_style_change 同约定：导入 backend/ 下的共享模块
+
+import ai_clients
 import ai_store
 from convoy_terrain import agent, assembler
 from convoy_terrain import meta as meta_mod
@@ -350,6 +356,114 @@ def compose_route(req: ComposeReq) -> dict:
         "replaced": replaced, "fallbackTiled": built["tiled"], "cached": False,
         "model": {"model": "compose（程序编译器·零模型）"},
         "note": bp.get("note") if isinstance(bp.get("note"), str) else "",
+    }
+    return _payload(r, built, tiled, out)
+
+
+# ─── ★ V2（2026-12-08）先原型后切图 ───
+class PrototypeReq(SegmentReq):
+    config: Optional[dict] = None     # 请求体自带图像模型配置（测试用）；缺省读绑定槽
+    refresh: bool = False
+
+
+@router.post("/prototype")
+def prototype_route(req: PrototypeReq) -> dict:
+    """agent 先原型后生图：图像模型出 16:9 原型概念插画 → PIL 缩放 43×24 格落盘专属图集 →
+    grid-map 临时 tiled（口径同技能脚本 slice_terrain_sample.py：插画即图集、gid=1+r*cols+c、
+    对象层出生点/出口/宝箱/拾荒物约定）→ 画布临时图；另存输新名即成新样例（图集 png 已在盘上）。"""
+    r = _resolve(req)
+    srv = _server()
+    config = req.config or {}
+    if not config.get("manufacturer"):
+        bound = ai_store.get_bound_config(ai_store.SLOT_PROTO_IMAGE)
+        if not bound:
+            raise HTTPException(400, "未绑定原型概念图模型：请点右上角 ⚙️ 设置，添加一个 image 类型模型并绑定到「原型概念图模型」槽位")
+        config = bound
+    if not config.get("apiKey"):
+        raise HTTPException(400, "模型配置缺少 apiKey")
+    # ★ 键名坑：call_image 各分支只读 baseURL，DB 行是 baseUrl —— 先归一（照 agent.py:_base_url 口径）
+    cfg = {**config, "baseURL": config.get("baseURL") or config.get("baseUrl") or ""}
+    ref = (r.get("terrain") or {}).get("ref") or {}
+    meta = r.get("meta") or {}
+    prompt = (f"末世公路场景概念插画：{ref.get('desc') or ref.get('name') or ''}"
+              f"｜天气 {meta.get('weather', '')}｜时段 {meta.get('time', '')}。"
+              "横向横幅满幅地面场景细节，俯视偏斜 45° 视角，路面横贯中部，无文字无水印。")
+    t0 = time.time()
+    try:
+        b64uri = ai_clients.call_image(cfg, prompt, [], "1K", "16:9")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(502, f"原型生图调用失败: {e}")
+    try:
+        raw = base64.b64decode(b64uri.split(",", 1)[1] if "," in b64uri else b64uri)
+        img = Image.open(io.BytesIO(raw)).convert("RGBA")
+    except Exception as e:
+        raise HTTPException(502, f"原型图解码失败: {e}")
+    cols, rows = 43, 24
+    target = (cols * 32, rows * 32)
+    if img.size != target:
+        img = img.resize(target, Image.LANCZOS)   # ★ 必须存缩放后网格对齐图（copy2 原图会 gid 错位）
+    coll_dir = srv.ensure_collection(req.coll)
+    img_dir = coll_dir / "maps" / "images" / "terrain-materials"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    atlas_name = f"proto-{(r.get('terrain') or {}).get('id')}-{int(time.time())}.png"
+    img.save(img_dir / atlas_name, format="PNG")
+
+    built = _build_fallback(r)
+    rng = __import__("random").Random(f"proto-slice:{atlas_name}")
+    walk_mid = 12
+    p = ref.get("palette") or {}
+
+    def obj(name, col, row, gidv=None, entity="", extra=None, oid=None):
+        o = {"name": name, "rotation": 0, "x": col * 32, "y": (row + 1) * 32,
+             "width": 32, "height": 32, "id": oid}
+        if gidv:
+            o["gid"] = gidv
+        pl = [{"name": "entity_type", "type": "string", "value": entity}]
+        pl += [{"name": k, "type": "string", "value": v} for k, v in (extra or {}).items()]
+        o["properties"] = pl
+        return o
+
+    objects = [
+        obj("出生点", 2, walk_mid, entity="SPAWN_POINT", oid=1),
+        obj("出口", cols - 2, walk_mid, gidv=p.get("portal", 7905),
+            entity="LEVEL_TRANSITION", extra={"portalID": "convoySeg1"}, oid=2),
+    ]
+    nid = 3
+    for i, col in enumerate(sorted(rng.sample(range(14, cols - 16), 2))):
+        objects.append(obj(f"宝箱{i + 1}", col, walk_mid + 1, gidv=p.get("chest", 58), entity="CHEST", oid=nid))
+        nid += 1
+    for i in range(2):
+        objects.append(obj(f"拾荒物{i + 1}", rng.randrange(10, cols - 10), rng.randint(walk_mid - 2, walk_mid),
+                           gidv=p.get("chest", 58), entity="PICKUP", extra={"pickup_item": "废铁零件"}, oid=nid))
+        nid += 1
+    ground = [1 + rr * cols + cc for rr in range(rows) for cc in range(cols)]
+    tiled = {
+        "type": "map", "version": "1.10", "orientation": "orthogonal", "renderorder": "right-down",
+        "infinite": False, "width": cols, "height": rows, "tilewidth": 32, "tileheight": 32,
+        "nextlayerid": 4, "nextobjectid": nid,
+        "name": f"{ref.get('name') or (r.get('terrain') or {}).get('id')}原型",
+        "theme": "convoy",
+        "notes": f"原型切图临时图（V2）：图集 = maps/images/terrain-materials/{atlas_name}（每格 = 插画对应位置）。",
+        "tilesets": [{
+            "firstgid": 1,
+            "image": f"../images/terrain-materials/{atlas_name}",
+            "imagewidth": cols * 32, "imageheight": rows * 32, "columns": cols,
+        }],
+        "layers": [
+            {"type": "tilelayer", "name": "Ground", "id": 1, "width": cols, "height": rows, "data": ground},
+            {"type": "tilelayer", "name": "Props", "id": 2, "width": cols, "height": rows,
+             "data": [0] * (cols * rows)},
+            {"type": "objectgroup", "name": "Actors", "id": 3, "objects": objects},
+        ],
+    }
+    out = {
+        "blueprint": None, "anchors": [], "elapsedMs": int((time.time() - t0) * 1000),
+        "replaced": ["Ground", "Props"], "fallbackTiled": built["tiled"], "cached": False,
+        "model": {"model": str(config.get("model") or "proto-image")},
+        "note": f"原型插画 → 切片 {cols}×{rows} 格（图集 terrain-materials/{atlas_name}）",
+        "protoAtlas": f"../images/terrain-materials/{atlas_name}",
     }
     return _payload(r, built, tiled, out)
 
