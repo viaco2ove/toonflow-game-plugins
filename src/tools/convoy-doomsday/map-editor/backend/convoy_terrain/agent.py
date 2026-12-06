@@ -48,6 +48,10 @@ _RUN_RE = re.compile(rf"{_JS_WS}*([0-9]+){_JS_WS}*[x×*]{_JS_WS}*([0-9]+){_JS_WS
 _JS_TRIM = " \t\n\v\f\r\u00a0\ufeff\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 _FENCE_HEAD_RE = re.compile(r"^\s*```[a-zA-Z]*\s*")
 _FENCE_TAIL_RE = re.compile(r"\s*```\s*\Z")
+# ★ 2026-12-06：部分文本模型（走 chat 协议时）把推理内联成 <think> 块吐在正文前
+# （实测 MiniMax-M3 经 openai 兼容端点返回 "<think>We need produce exact JSON only…"），
+# 与游戏内 entry.ts 的清洗同口径：先剥开头的一个或多个完整 think 块，再剥围栏。
+_THINK_HEAD_RE = re.compile(r"^(?:\s*<think>[\s\S]*?</think>\s*)+", re.IGNORECASE)
 _TEMPLATE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v", "0": "\0"}
 
 # path -> (mtime, text)
@@ -233,8 +237,9 @@ def call_text_model(config: dict, system: str, user: str, timeout_s: float = GAM
 
 
 def extract_model_json(raw: str) -> str:
-    """= generateSegmentTerrainAI：剥掉 markdown 围栏后 trim。"""
-    text = _FENCE_HEAD_RE.sub("", raw, count=1)
+    """= generateSegmentTerrainAI：剥开头 think 块 + markdown 围栏后 trim。"""
+    text = _THINK_HEAD_RE.sub("", raw, count=1)
+    text = _FENCE_HEAD_RE.sub("", text, count=1)
     text = _FENCE_TAIL_RE.sub("", text)
     return text.strip()
 

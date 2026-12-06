@@ -740,5 +740,30 @@ class TestAgentEndToEndWithFakeLlm(unittest.TestCase):
         self.assertIn("HTTP 404", str(ctx.exception))
 
 
+class TestExtractModelJson(unittest.TestCase):
+    """extract_model_json：围栏 / 开头 think 块的剥离（与 entry.ts 清洗同口径）。
+    背景：MiniMax-M3 走 openai 兼容 chat 端点时会把推理内联成 <think>…
+</think>
+
+（实测落盘
+    req_1796487419118），不剥就 JSON 解析失败。"""
+
+    def test_plain_and_fenced(self):
+        self.assertEqual('{"a":1}', agent.extract_model_json('{"a":1}'))
+        self.assertEqual('{"a":1}', agent.extract_model_json('\n```json\n{"a":1}\n```\n'))
+
+    def test_think_prefix_stripped(self):
+        think = "<think>We need produce exact JSON only.</think>"
+        self.assertEqual('{"a":1}', agent.extract_model_json(think + '\n{"a":1}'))
+        self.assertEqual('{"a":1}', agent.extract_model_json(think + '\n```json\n{"a":1}\n```'))
+        self.assertEqual('{"a":1}', agent.extract_model_json(think + think + '\n{"a":1}'))
+
+    def test_prose_still_fails_like_the_game(self):
+        # think 块之后的废话不剥（游戏内同样不剥）→ 下游 JSON.parse 失败
+        out = agent.extract_model_json("<think>x</think>好的：\n{\"a\":1}")
+        with self.assertRaises(ValueError):
+            json.loads(out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

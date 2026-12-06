@@ -110,6 +110,10 @@ const terrainResult = ref(null)          // 最近一次贴上画布的结果
 // 正在查看的「地形样例地图」（maps/terrain-sample/<id>.json，真 Tiled 地图可编辑保存）：
 // terrainId / terrainName = 样例对应的地形说明；null = 当前不是样例
 const sampleInfo = ref(null)
+// 样例视图的显示状态：tiles = 原始图块编辑视图（默认）；game = 游戏视角合成（背景图 + 行 4~end）
+const sampleView = reactive({ mode: 'tiles', showBackground: true })
+const isSampleActive = computed(() =>
+  !!(sampleInfo.value && currentMapName.value && String(currentMapName.value).startsWith('terrain-sample/')))
 const showTerrainList = ref(false)       // 地形清单弹窗
 // 预置天空图：非响应式缓存，加载完 bump skyRev 触发重绘
 const skyImages = new Map()
@@ -613,7 +617,10 @@ async function selectMap(mapName) {
 }
 
 // ─── 路段地形图查看器（convoy-doomsday）───
-const isGameView = computed(() => terrainView.active && terrainView.mode === 'game' && !!currentMap.value)
+const isGameView = computed(() => !!currentMap.value && (
+  (terrainView.active && terrainView.mode === 'game') ||
+  (isSampleActive.value && sampleView.mode === 'game')
+))
 const currentTerrain = computed(() => terrains.value.find((t) => t.id === terrainView.terrainId) || null)
 /** 左侧列表头的计数：真地图张数 + 地形说明数 + 样例数（清单本身不算） */
 const mapCountText = computed(() => {
@@ -880,46 +887,78 @@ function clampGameCamY(y) {
 function renderGameView(ctx, W, H) {
   void skyRev.value
   const tiled = currentMap.value
+  const sampleMode = isSampleActive.value
   ctx.fillStyle = '#080808'
   ctx.fillRect(0, 0, W, H)
-  const ready = tileset.value.loaded && tileset.value.img.naturalWidth > 0
-  const spec = terrainResult.value?.spec || {}
+  // 样例游戏视角：图块来自地图自带图集（插画切片）；地形查看器：全局图集
+  const groundReady = sampleMode
+    ? (mapTileset.value.loaded && mapTileset.value.img.naturalWidth > 0)
+    : (tileset.value.loaded && tileset.value.img.naturalWidth > 0)
+  const spec = (terrainView.terrainId === (sampleMode ? sampleInfo.value?.terrainId : terrainView.terrainId))
+    ? (terrainResult.value?.spec || {})
+    : {}
   const skyKey = skyKeyFor(spec)
+  const showBg = sampleMode ? sampleView.showBackground : terrainView.showBackground
+  const guides = sampleMode ? false : terrainView.showGuides
   const camXm = clampGameCamX(camX.value) - tiled.width / 2
   const frame = renderSegmentFrame({
     tiled,
-    tilesetImg: ready ? tileset.value.img : null,
+    tilesetImg: groundReady ? (sampleMode ? mapTileset.value.img : tileset.value.img) : null,
+    objectTilesetImg: tileset.value.loaded ? tileset.value.img : null,   // 对象 sprite 恒用全局图集
     firstGid: firstGid.value,
     camXm,
-    skyImg: ready ? ensureSky(skyKey) : null,
+    skyImg: groundReady ? ensureSky(skyKey) : null,
     skyKey,
     spriteFor: terrainSpriteFor,
-    showBackground: terrainView.showBackground,
-    sampleImg: terrainView.showBackground ? null : ensureSampleArt(terrainView.terrainId),
-    sampleRows: sampleRowsCache.get(`${currentColl.value?.name}|${terrainView.terrainId}`) || 0,
+    showBackground: showBg,
+    sampleImg: showBg ? null : (sampleMode
+      ? (mapTileset.value.loaded ? mapTileset.value.img : null)
+      : ensureSampleArt(terrainView.terrainId)),
+    sampleRows: sampleMode ? (tiled.height || 0)
+      : (sampleRowsCache.get(`${currentColl.value?.name}|${terrainView.terrainId}`) || 0),
   })
   // 纵向偏移像素 = 镜头偏离居中的行数 × 每米像素 × 缩放（装得下时夹成 0 → 居中）
   const offY = (clampGameCamY(camY.value) - (tiled.height || 20) / 2) * PX_PER_M * zoom.value
   const vp = blitFrame(ctx, frame, W, H, zoom.value, 0, offY)
-  if (ready && terrainView.showGuides) drawBandGuides(ctx, terrainBands.value, tiled, vp, zoom.value, W)
+  if (groundReady && guides) drawBandGuides(ctx, terrainBands.value, tiled, vp, zoom.value, W)
   ctx.strokeStyle = 'rgba(212,161,62,0.5)'
   ctx.lineWidth = 1
   ctx.strokeRect(vp.x - 0.5, vp.y - 0.5, vp.w + 1, vp.h + 1)
   ctx.font = '12px Consolas, "Microsoft YaHei", monospace'
   ctx.textAlign = 'center'
-  if (ready) {
+  if (groundReady) {
     ctx.fillStyle = 'rgba(216,212,190,0.85)'
     ctx.fillText(
-      `🏔 ${currentTerrain.value?.name || ''} · ${terrainResult.value?.levelName || ''} · ` +
-      `${terrainView.source === 'agent' ? 'Agent 地形' : '兜底拼装'} · 游戏视角`,
+      sampleMode
+        ? `🎨 ${sampleInfo.value?.name || ''} · 地形样例 · 游戏视角${showBg ? '' : '（只看样例图）'}`
+        : `🏔 ${currentTerrain.value?.name || ''} · ${terrainResult.value?.levelName || ''} · ` +
+          `${terrainView.source === 'agent' ? 'Agent 地形' : '兜底拼装'} · 游戏视角`,
       W / 2, Math.max(14, vp.y - 8),
     )
   } else {
     ctx.fillStyle = '#e0b24a'
-    ctx.fillText('图集加载中…', W / 2, vp.y + vp.h / 2)
+    ctx.fillText(sampleMode ? '样例图集加载中…' : '图集加载中…', W / 2, vp.y + vp.h / 2)
   }
   ctx.textAlign = 'left'
 }
+
+/** 样例视图切视角：game = 游戏视角合成（背景图 + 行 4~end）；tiles = 原始图块编辑视图 */
+function setSampleMode(mode) {
+  sampleView.mode = mode
+  const w = currentMap.value?.width || 58
+  const h = currentMap.value?.height || 39
+  if (mode === 'game') {
+    zoom.value = fitZoom(canvasRef.value?.width || 1200, canvasRef.value?.height || 800)
+    camX.value = clampGameCamX(Math.min(17, w / 2))
+    camY.value = clampGameCamY(h / 2)
+  } else {
+    camX.value = w / 2
+    camY.value = h / 2
+    zoom.value = 0.4
+  }
+  render()
+}
+watch(() => sampleView.showBackground, () => { if (isGameView.value) render() })
 
 // ─── 新建地图集 ───
 function openNewCollModal() {
@@ -2464,6 +2503,21 @@ function onPropApply() {
           这是 <b style="color:#f0c987">{{ sampleInfo.terrainName || sampleInfo.terrainId }}</b>
           <span class="info-key">（terrain/terrain.{{ sampleInfo.terrainId }}.json）</span> 的样例图。
           右侧「🤖 Agent 测试图」可按该说明重新生成测试图（先看效果，不落盘），满意后「💾 另存为样例图」覆盖本文件（旧版进 bak）。
+        </div>
+        <div style="margin-top:6px;display:flex;gap:4px;align-items:center;flex-wrap:wrap">
+          <button
+            class="palette-cat-btn" :class="{ active: sampleView.mode === 'game' }"
+            title="游戏视角合成：上半屏背景图 + 下半屏样例地图行 4~end（与游戏内路段模式同投影）"
+            @click="setSampleMode('game')"
+          >游戏视角</button>
+          <button
+            class="palette-cat-btn" :class="{ active: sampleView.mode === 'tiles' }"
+            title="原始图块编辑视图（整张样例地图逐格可编辑）"
+            @click="setSampleMode('tiles')"
+          >原始图块</button>
+          <label v-if="sampleView.mode === 'game'" class="tp-radio" style="margin-left:6px" title="上半屏画背景图（预置天空）；关掉后整幅只显示样例插画本身">
+            <input type="checkbox" v-model="sampleView.showBackground" />背景图
+          </label>
         </div>
         <div style="margin-top:6px">
           <button class="btn" style="width:100%" @click="regenSample" title="按该样例对应的地形说明，调 agent 重新生成测试图（先看效果，不覆盖样例）">

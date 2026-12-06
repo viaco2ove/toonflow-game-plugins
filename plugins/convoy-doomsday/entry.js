@@ -1600,7 +1600,7 @@ ${JSON.stringify(meta)}`,
     let raw = "";
     if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
     else if (typeof out === "string") raw = out;
-    raw = raw.replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "").replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
     if (!raw) return { ok: false, error: str(r?.error, "LLM 返回空") };
     let tiled;
     try {
@@ -1641,7 +1641,7 @@ ${JSON.stringify(forks)}`,
     let raw = "";
     if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
     else if (typeof out === "string") raw = out;
-    raw = raw.replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "").replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
     if (!raw) return { ok: false, error: "LLM 返回空" };
     let doc;
     try {

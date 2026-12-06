@@ -183,11 +183,12 @@ function labelFor(obj, props) {
   return ''
 }
 
-function drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, spriteFor) {
+function drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, spriteFor, objectTilesetImg = null) {
   const objLayer = (tiled.layers || []).find((l) => l?.type === 'objectgroup')
   if (!objLayer || !Array.isArray(objLayer.objects)) return
   const rows = tiled.height || 20
-  const tsCols = tilesetImg ? tilesetImg.naturalWidth / TILE : 0
+  const spriteImg = objectTilesetImg || tilesetImg     // 对象 sprite 可能与图块层来自不同图集（插画切片样例）
+  const tsCols = spriteImg ? spriteImg.naturalWidth / TILE : 0
   const size = 26                 // 游戏内路段模式的实体下限（ppm ≥ 26）
   ctx.font = '10px Consolas, "Microsoft YaHei", monospace'
   ctx.textBaseline = 'alphabetic'
@@ -204,9 +205,9 @@ function drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, sprite
     ctx.beginPath()
     ctx.ellipse(px, py - 1, size * 0.3, size * 0.1, 0, 0, Math.PI * 2)
     ctx.fill()
-    if (tilesetImg && spriteId > 0) {
+    if (spriteImg && spriteId > 0) {
       ctx.drawImage(
-        tilesetImg,
+        spriteImg,
         (spriteId % tsCols) * TILE, Math.floor(spriteId / tsCols) * TILE, TILE, TILE,
         px - size / 2, py - size, size, size,
       )
@@ -287,7 +288,7 @@ export function drawBandGuides(ctx, bands, tiled, vp, zoom, canvasW) {
  */
 export function renderSegmentFrame(deps) {
   const {
-    tiled, tilesetImg = null, firstGid = 1, camXm = 0,
+    tiled, tilesetImg = null, objectTilesetImg = null, firstGid = 1, camXm = 0,
     skyImg = null, skyKey = 'day', spriteFor = null,
     showBackground = true, sampleImg = null, sampleRows = 0,
   } = deps
@@ -336,7 +337,7 @@ export function renderSegmentFrame(deps) {
     ctx.fillRect(0, SPLIT_Y, W, H - SPLIT_Y)
   }
   if (tilesetImg && tilesetImg.naturalWidth > 0) {
-    drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, spriteFor)
+    drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, spriteFor, objectTilesetImg)
   }
   return buf
 }

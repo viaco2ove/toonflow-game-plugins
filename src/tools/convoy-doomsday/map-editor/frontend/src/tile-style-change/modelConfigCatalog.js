@@ -48,6 +48,15 @@ export const MODEL_MANUFACTURERS = [
     defaults: { text: 'https://api.deepseek.com/v1' },
   },
   {
+    // ★ 对齐 toonflow-game-app modelList.ts：minimax 文本走 responses 协议
+    // （后端 convoy_terrain/agent.py 对 manufacturer=minimax 自动改写为 /v1/responses + reasoning.effort）
+    value: 'minimax',
+    label: 'MiniMax',
+    website: 'https://platform.minimaxi.com/user-center/basic-information/interface-key',
+    kinds: ['text'],
+    defaults: { text: 'https://api.minimaxi.com/v1' },
+  },
+  {
     value: 'zhipu',
     label: '智谱',
     website: 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys',

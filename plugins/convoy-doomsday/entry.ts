@@ -769,7 +769,8 @@ async function generateSegmentTerrainAI(
     let raw = "";
     if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
     else if (typeof out === "string") raw = out;
-    raw = raw.replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+      .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
     if (!raw) return { ok: false, error: str(r?.error, "LLM 返回空") };
     let tiled: any;
     try { tiled = JSON.parse(raw); } catch { return { ok: false, error: "返回不是合法 JSON" }; }
@@ -810,7 +811,8 @@ async function generateRoadsectionInfoAI(
     let raw = "";
     if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
     else if (typeof out === "string") raw = out;
-    raw = raw.replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+      .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
     if (!raw) return { ok: false, error: "LLM 返回空" };
     let doc: any;
     try { doc = JSON.parse(raw); } catch { return { ok: false, error: "返回不是合法 JSON" }; }
