@@ -173,3 +173,8 @@ export function invalidateBake(): void {
   bakedCache = null;
   bakedKey = "";
 }
+
+/** ★ M2（2026-12-06）：取当前烘焙缓存（不清掉）。覆盖注册切换时拿旧图做交叉淡化。 */
+export function peekBaked(): BakedMap | null {
+  return bakedCache;
+}

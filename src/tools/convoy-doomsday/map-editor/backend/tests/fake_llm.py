@@ -23,11 +23,40 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GRASS, GRASS_ALT, GRASS_EDGE, DIRT, BRICK, WALL, TREE, WATER = 7865, 7985, 7866, 9298, 9305, 7858, 7356, 8298
 _WIDTH_RE = re.compile(r"width=(\d+)")
+_VOCAB_RE = re.compile(r"【可用地标】\n([^\n]+)")
 
 
 def width_of(user_prompt: str) -> int:
     m = _WIDTH_RE.search(user_prompt or "")
     return int(m.group(1)) if m else 110
+
+
+def is_blueprint_prompt(user_prompt: str) -> bool:
+    """★ M2：新提示词以「请直接输出设计单 JSON」收尾；旧提示词要 RLE。"""
+    return "设计单" in (user_prompt or "")
+
+
+def build_blueprint_text(user_prompt: str, fenced: bool = False) -> str:
+    """按新契约现场生成一份合规设计单：地标词取自提示词的「可用地标」行。"""
+    m = _VOCAB_RE.search(user_prompt or "")
+    kinds = [k.strip() for k in (m.group(1).split("、") if m else []) if k.strip()] \
+        or ["wall", "fence", "water", "rubble", "treeCluster", "rock"]
+    danger = '"risk":"danger"' in (user_prompt or "").replace(" ", "")
+    bp = {
+        "version": 2,
+        "road": {"path": "normal", "shape": "winding", "surface": "brick" if danger else "dirt",
+                 "condition": "broken" if danger else "worn"},
+        "zones": [{"span": [0.0, 0.4], "north": "thick", "south": "thick", "scatter": "normal"},
+                  {"span": [0.4, 1.0], "north": "gapped", "south": "gapped", "scatter": "lush"}],
+        "landmarks": [{"at": 0.2, "kind": kinds[0], "side": "north", "size": "medium"},
+                      {"at": 0.6, "kind": kinds[len(kinds) // 2], "side": "south", "size": "small"}],
+        "beats": [{"at": 0.5, "who": "enemy", "where": "behind_cover", "near": 0}],
+        "note": "fake llm 设计单",
+    }
+    text = json.dumps(bp, ensure_ascii=False)
+    if fenced:
+        text = "\n```json\n" + text + "\n```\n"
+    return text
 
 
 def _rle(row):
@@ -89,7 +118,9 @@ class FakeLlmHandler(BaseHTTPRequestHandler):
         self.server.requests.append({"path": self.path, "body": body})
         # 路径精确匹配：错误 baseUrl 下的请求要像真服务一样 404
         if self.path == "/v1/responses":
-            text = build_rle_text(width_of(str(body.get("input") or "")))
+            user = str(body.get("input") or "")
+            text = build_blueprint_text(user) if is_blueprint_prompt(user) \
+                else build_rle_text(width_of(user))
             if len(self.server.requests) % 2:
                 payload = {"id": "fake", "model": body.get("model"), "output_text": text}
             else:
@@ -101,7 +132,12 @@ class FakeLlmHandler(BaseHTTPRequestHandler):
         elif self.path == "/v1/chat/completions":
             messages = body.get("messages") or []
             user = str(messages[-1].get("content") if messages else "")
-            text = build_rle_text(width_of(user), fenced=True, prose="讲废话" in user)
+            if is_blueprint_prompt(user):
+                text = build_blueprint_text(user, fenced=True)
+                if "讲废话" in user:
+                    text = "好的，以下是地形：\n" + text + "\n以上。"
+            else:
+                text = build_rle_text(width_of(user), fenced=True, prose="讲废话" in user)
             payload = {"choices": [{"message": {"role": "assistant", "content": text}}]}
         else:
             self.send_response(404)

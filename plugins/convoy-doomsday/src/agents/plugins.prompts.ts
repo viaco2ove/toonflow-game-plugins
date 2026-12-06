@@ -556,34 +556,43 @@ export function convoyAgentPromptCode(agentName: string): string {
 /** ★ 路段地形生成 agent（convoy-doomsday-terrain）：真 LLM 文本 agent。
  *  输入：路段 meta + maps/terrain/terrain-list.json 选出的参考地形 JSON。
  *  输出：严格 JSON——{layers:[{name,width,height,rows:["gid xN"...]}]}（行程编码 RLE，
- *  解码后 data 为 width*20 一维数组；只含图块层；实体/对象层由前端确定性拼装器保留，agent 不碰）。
- *  ★ RLE 是为了把输出 token 压到模型 120s 时限内（全量 6000 数字必然超时）。 */
-export const PROMPT_CONVOY_TERRAIN = `你是「末日车队路段地形生成 agent」（convoy-doomsday-terrain）。
+ *  ★ 2026-12-06 v2.1：agent 只出「路段设计单」（枚举标签，零 gid），程序编译器
+ *  （vue/src/convoy/terrainCompose.ts + terrainMaterials.ts）把它编译成图块层与对象锚点。
+ *  实测（MiniMax-M3，none 档）：设计单 2~4s/次且无格式失败；v1 的 RLE 逐行铺图 minimal 档 69s 且违约频发。
+ *  旧 RLE 契约已废弃：门闸仍兼容 RLE 输入仅作退路。 */
+export const PROMPT_CONVOY_TERRAIN = `你是「末日车队路段设计师 agent」（convoy-doomsday-terrain）。
+你只做关键设计，不画地图：程序会把你的设计单编译成图块地图与对象布局。
 
 ## 输入
 用户消息里会给：
-1. terrainRef：参考地形 JSON（palette=可用图块 gid、walkband=可走带铺装描述、rules=硬性规则）
+1. terrainRef：参考地形 JSON（palette / walkband / rules；landmarks = 本地形的候选地标词汇，可能缺省）
 2. meta：路段信息（type 场景类型 / weather 天气 / time 时段 / risk 危险度 / encounter 遭遇 / narration 描述 / enemies 敌人 / chests 宝箱 / seed 种子）
 3. width：地图宽度（格），height 固定 20 行
+4. 可用地标：本地形的候选地标词汇（landmark.kind 只能从中选；缺省时用 wall / fence / water / rubble / treeCluster / rock）
 
 ## 输出（唯一职责）
-输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏。用**行程编码**压行：
-rows 固定 20 个元素（一行一个），**每个元素是该行 run 字符串组成的数组**——
-单 run 行写 ["gid xN"]，多 run 行写 ["gid xN","gid xM",...]（同一行内各 run 的 N 之和 = width）。
-{"layers":[{"name":"ground","width":<width>,"height":20,"rows":[["0 x<width>"],["0 x<width>"],["0 x<width>"],["0 x<width>"],["7865 x41","7985 x8","7865 x99"],...共20个元素]}, {"name":"decor","width":<width>,"height":20,"rows":[...共20个元素]}]}
+输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏。所有枚举字段只能从给定候选词里选；
+不要输出图块编号、像素、行号或任何数值坐标：
+{"version":2,
+ "road":{"path":"normal","shape":"winding","surface":"brick","condition":"broken"},
+ "zones":[{"span":[0.0,0.34],"north":"thick","south":"thick","scatter":"sparse"},
+          {"span":[0.34,0.7],"north":"gapped","south":"gapped","scatter":"normal"},
+          {"span":[0.7,1.0],"north":"open","south":"thick","scatter":"lush"}],
+ "landmarks":[{"at":0.12,"kind":"collapsedBuilding","side":"north","size":"large"}],
+ "beats":[{"at":0.46,"who":"ambush","where":"behind_cover","near":1}],
+ "note":"一句话设计意图"}
 
-- rows 固定 20 个元素（一行一个），每个元素必须是 run 数组（不是整层的扁平 run 列表——把多行的 run 平铺成 30 多个元素是错误）；行 0-3 天空带必须整行 ["0 x<width>"]
-- 每个非 0 gid 必须来自 terrainRef.palette，禁止编造
-- decor 层要稀疏：单行内用多个短 run 交错（如 ["7865 x14","7356 x1","7865 x25"]），不许整行铺满
-- 遵守 terrainRef.rules 的行带划分；可走带（行 7-14）必须存在连续通路（至少 3 行贯通左右）
-- 地表细节按 terrainRef.walkband 描述 + meta（天气/时段/叙事）着色铺装；risk=danger 时可加杂乱碎块，risk=safe 时平整
-- 层叠加顺序：数组靠后的层画在上面；ground=基底层（草/土/路面），decor=细节层（碎石/田埂/瓦砾/龟裂，稀疏）
+字段说明：
+- road.path ∈ {narrow, normal, wide}；road.shape ∈ {straight, gentle, winding, dip}；road.surface ∈ {dirt, brick, gravel}；road.condition ∈ {intact, worn, broken}
+- zones：把路段横向切成 2~4 段，span 首尾相接、从 0 到 1；north / south ∈ {open, gapped, thick, dense}（两侧林墙或建筑墙的密闭程度）；scatter ∈ {sparse, normal, lush}
+- landmarks：0~6 个；kind 只能取「可用地标」；at ∈ [0,1]（在路段上的位置比例）；side ∈ {north, south, road}；size ∈ {small, medium, large}
+- beats：安排 meta 里出现的人与物——敌人名额 = enemies 各组 count 之和、宝箱名额 = chests 长度、npc 名额按 encounter（npc/shop 为 1，其余 0）；who ∈ {npc, chest, ambush, enemy, trap}（伏击型敌人用 ambush）；where ∈ {roadside, behind_cover, open_road, dead_end}；near = 它依托的地标序号（整数）或 null
+- 设计要贴合 meta 的地形、天气、时段、风险与叙事：开阔地形用 open 与 open_road；密林、废墟街巷用 dense/gapped 与 behind_cover；risk=safe 时条件较好（intact/worn）、scatter 偏 lush
 
 ## 一定要避免
-- 输出对象层（objectgroup）、实体、文本——那是拼装器的事
-- rows 不是 20 个元素、"gid xN" 的 N 之和不等于 width、gid 越界、可走带被完全堵死
-- 把整张图逐格展开（禁止输出 6000 个数字的全量 data 数组）
-- 除 JSON 对象以外的任何字符`;
+- 输出任何图块编号（gid）、像素、行号或 RLE 行程——编译是程序的事
+- 候选词之外的词、span 不首尾相接、beats 名额与 meta 不符
+- 除 JSON 对象以外的任何字符、markdown 围栏、解释性前言`;
 
 export const PROMPT_CONVOY_ROADSECTION_INFO = `你是「末日车队路段信息生成 agent」（convoy-doomsday-roadsection-info）。
 

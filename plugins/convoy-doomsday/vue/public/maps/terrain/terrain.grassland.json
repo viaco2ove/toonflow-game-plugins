@@ -1,29 +1,154 @@
 {
-  "id": "grassland",
-  "name": "荒草甸（默认）",
-  "desc": "荒草野地：泥径居中蜿蜒，两侧荒草没膝，倒木与石块零星分布，万金油地形。",
-  "walkband": "泥径（dirt 9298 为主，dirtAlt 9305 点缀 10%）占行 9-12，宽度可随行起伏 ±1；两侧草地（grass 7865 + grassAlt 7985 成块 15%）铺满余下可走带；倒木（tree 7356 横放单块）每 18~25 格 1 处于草地上",  "palette": {
-    "grass": 7865, "grassAlt": 7985, "grassEdge": 7866,
-    "dirt": 9298, "dirtAlt": 9305,
-    "wall": 7858, "tree": 7356, "water": 8298,
-    "chest": 58, "portal": 7905
-  },
-  "entityTiles": {
-    "SPAWN_POINT": "左端 x=2,y=12，entity_type=SPAWN_POINT",
-    "LEVEL_TRANSITION": "右端 x=width-2,y=12，entity_type=LEVEL_TRANSITION，portalID=convoySeg{N+1}",
-    "CHEST": "可走带内散布，entity_type=CHEST，数量按 meta.chests",
-    "ENEMY_SPAWN": "danger 段可走带内 1~2 点，entity_type/meta.enemies 对应 ARCH",
-    "NPC": "encounter=npc/shop 时 1 点，entity_type 按 meta"
-  },
-  "rules": [
-    "行 0-3 天空带留空（不铺图块）",
-    "行 4 地平线对齐行：铺 grassEdge 或地形基色，形成与背景图的接缝",
-    "行 5-6 与 15-18 为树墙（tree 7356 密排），密封不可穿越",
-    "行 19 底边界 wall 7858 密排",
-    "行 7-14 可走带：按本地形 walkband 描述铺路面与地表，敌人/宝箱/NPC 只放这里",
-    "所有输出 gid 必须来自本文件 palette，禁止编造 gid"
+ "id": "grassland",
+ "name": "荒草甸（默认）",
+ "desc": "荒草野地：泥径居中蜿蜒，两侧荒草没膝，倒木与石块零星分布，万金油地形。",
+ "walkband": "泥径（dirt 9298 为主，dirtAlt 9305 点缀 10%）占行 9-12，宽度可随行起伏 ±1；两侧草地（grass 7865 + grassAlt 7985 成块 15%）铺满余下可走带；倒木（tree 7356 横放单块）每 18~25 格 1 处于草地上",
+ "palette": {
+  "grass": 7865,
+  "grassAlt": 7985,
+  "grassEdge": 7866,
+  "dirt": 9298,
+  "dirtAlt": 9305,
+  "wall": 7858,
+  "tree": 7356,
+  "water": 8298,
+  "chest": 58,
+  "portal": 7905
+ },
+ "entityTiles": {
+  "SPAWN_POINT": "左端 x=2,y=12，entity_type=SPAWN_POINT",
+  "LEVEL_TRANSITION": "右端 x=width-2,y=12，entity_type=LEVEL_TRANSITION，portalID=convoySeg{N+1}",
+  "CHEST": "可走带内散布，entity_type=CHEST，数量按 meta.chests",
+  "ENEMY_SPAWN": "danger 段可走带内 1~2 点，entity_type/meta.enemies 对应 ARCH",
+  "NPC": "encounter=npc/shop 时 1 点，entity_type 按 meta"
+ },
+ "rules": [
+  "行 0-3 天空带留空（不铺图块）",
+  "行 4 地平线对齐行：铺 grassEdge 或地形基色，形成与背景图的接缝",
+  "行 5-6 与 15-18 为树墙（tree 7356 密排），密封不可穿越",
+  "行 19 底边界 wall 7858 密排",
+  "行 7-14 可走带：按本地形 walkband 描述铺路面与地表，敌人/宝箱/NPC 只放这里",
+  "所有输出 gid 必须来自本文件 palette，禁止编造 gid"
+ ],
+ "promptHints": "荒草甸：通用兜底。任何 meta 都可用本文件兜底；铺装自然、无人工结构。",
+ "landmarks": [
+  "bigTree",
+  "bush",
+  "rock",
+  "boulder"
+ ],
+ "tiles": {
+  "grass": [
+   7865,
+   7630,
+   8349
   ],
-  "promptHints": "荒草甸：通用兜底。任何 meta 都可用本文件兜底；铺装自然、无人工结构。"
+  "grassAlt": [
+   7985,
+   8350
+  ],
+  "edge": [
+   7866
+  ],
+  "roadMain": [
+   8817,
+   8818,
+   8819,
+   8820,
+   8822
+  ],
+  "roadWorn": [
+   8937,
+   8938,
+   8939,
+   8940
+  ],
+  "crack": [
+   8821
+  ],
+  "band": [
+   7353,
+   7354,
+   7355,
+   7357,
+   7358
+  ],
+  "scatter": [
+   1482,
+   1483,
+   1484,
+   1486,
+   1487,
+   1243
+  ],
+  "landmark": {
+   "bigTree": [
+    7353,
+    7354,
+    7355,
+    7357,
+    7358
+   ],
+   "bush": [
+    1723,
+    1724,
+    1727
+   ],
+   "rock": [
+    7398,
+    7399
+   ],
+   "boulder": [
+    7400,
+    7401
+   ]
+  }
+ },
+ "materialB": {
+  "atlas": "../images/terrain-materials/grassland.png",
+  "columns": 98,
+  "rowsTotal": 15,
+  "rows": {
+   "road": [
+    0,
+    3
+   ],
+   "shN": [
+    4,
+    5
+   ],
+   "shS": [
+    6,
+    7
+   ],
+   "bN": [
+    8,
+    9
+   ],
+   "bS": [
+    10,
+    13
+   ]
+  },
+  "sprites": {
+   "bigTree": [
+    1374
+   ],
+   "bush": [
+    1376
+   ],
+   "rock": [
+    1378
+   ],
+   "boulder": [
+    1380
+   ]
+  },
+  "scatterGids": [
+   1386
+  ],
+  "bandGids": [
+   1391
+  ]
+ }
 }
-
-

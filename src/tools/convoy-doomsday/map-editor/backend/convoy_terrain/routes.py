@@ -82,6 +82,10 @@ class AgentReq(SegmentReq):
     refresh: bool = False              # True = 绕过进程内缓存，重新调一次模型
 
 
+class ComposeReq(SegmentReq):
+    blueprint: Optional[dict] = None   # 缺省 = 该地形默认设计单（与游戏内 L0 同一份）
+
+
 # ─── 内部 ───
 def _terrain_brief(t: Optional[dict]) -> Optional[dict]:
     """给前端的形态：清单项 + 参考地形内容（ref）。"""
@@ -280,7 +284,15 @@ def agent_terrain(req: AgentReq) -> dict:
     except agent.AgentError as e:
         raise HTTPException(502, str(e))
 
-    tiled, replaced = agent.merge_layers(built["tiled"], out["layers"], width, height)
+    # ★ B 包：agent 结果自带专属图集（tileset）→ gid 就是图集编号，白名单过滤不适用
+    ref = r["terrain"]["ref"]
+    tiled, replaced = agent.merge_layers(
+        built["tiled"], out["layers"], width, height,
+        allowed="ALL" if (out.get("tileset") or ref.get("materialB")) else agent.allowed_gids(ref))
+    if out.get("tileset"):
+        tiled["tilesets"] = [out["tileset"]]
+    if out.get("blockedCells"):
+        tiled["blockedCells"] = out["blockedCells"]
     out["fallbackTiled"] = built["tiled"]
     out["tiled"] = tiled
     out["replaced"] = replaced
@@ -291,6 +303,50 @@ def agent_terrain(req: AgentReq) -> dict:
     out["cached"] = False
     _cache_put(cache_key, out)
     return _payload(r, built, out.pop("tiled"), out)
+
+
+@router.post("/compose")
+def compose_route(req: ComposeReq) -> dict:
+    """零模型编译：设计单（默认或编辑过的）→ 游戏内同一份编译器 → 测试图。
+    与 agent 测试图同一条画布流程；用于人工核对/微调设计单（M4）。"""
+    r = _resolve(req)
+    built = _build_fallback(r)
+    width, height = int(built["width"]), int(built["height"])
+    srv = _server()
+    tid = str(r["terrain"]["id"])
+    seed = (int(built["spec"].get("seed") or 0) ^ (len(tid) * 2654435761)) & 0xFFFFFFFF
+    bp = req.blueprint
+    if bp is None:
+        try:
+            bp = assembler.default_blueprint(srv.PLUGIN_ROOT, assembler.default_cache_dir(),
+                                             terrain_id=tid, meta=r["meta"], seed=seed)
+        except assembler.AssemblerError as e:
+            raise HTTPException(503, str(e))
+    try:
+        comp = assembler.compose_blueprint(
+            srv.PLUGIN_ROOT, assembler.default_cache_dir(), blueprint=bp,
+            palette=r["terrain"]["ref"].get("palette") or {}, width=width, height=height,
+            seed=seed, meta=r["meta"], kinds=r["terrain"]["ref"].get("landmarks") or [],
+            tiles=r["terrain"]["ref"].get("tiles") or {},
+            material_b=r["terrain"]["ref"].get("materialB") or None)
+    except assembler.AssemblerError as e:
+        raise HTTPException(503, str(e))
+    if comp.get("bad"):
+        raise HTTPException(422, f"设计单不合规：{'、'.join(map(str, comp['bad'][:4]))}")
+    layers = [{"name": "Ground", "width": width, "height": height, "data": comp["ground"]},
+              {"name": "Props", "width": width, "height": height, "data": comp["props"]}]
+    tiled, replaced = agent.merge_layers(built["tiled"], layers, width, height,
+                                         allowed="ALL")     # B 包自带图集：gid 就是图集编号，白名单不适用
+    tiled["blockedCells"] = comp["blocked"]    # 编译器掩码比按图块回算更准（含实体地标）
+    if comp.get("tileset"):
+        tiled["tilesets"] = [comp["tileset"]]
+    out = {
+        "blueprint": bp, "anchors": comp.get("anchors"), "elapsedMs": 0,
+        "replaced": replaced, "fallbackTiled": built["tiled"], "cached": False,
+        "model": {"model": "compose（程序编译器·零模型）"},
+        "note": bp.get("note") if isinstance(bp.get("note"), str) else "",
+    }
+    return _payload(r, built, tiled, out)
 
 
 # ─── 模型清单（不含 API Key）───

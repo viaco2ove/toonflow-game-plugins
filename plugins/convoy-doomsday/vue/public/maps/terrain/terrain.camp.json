@@ -30,5 +30,132 @@
   "行 7-14 可走带：草基调 + 按 walkband 铺土路与篝火平台，敌人/宝箱/NPC 只放这里",
   "所有输出 gid 必须来自本文件 palette，禁止编造 gid"
  ],
- "promptHints": "营地：栅栏围合但不密封（留缺口通行），篝火/帐区是视觉中心（dirtAlt 平台），草块自然（10%~15%）。宝箱放帐旁或栅栏内。适合安全段、休整与 rendezvous 段。"
+ "promptHints": "营地：栅栏围合但不密封（留缺口通行），篝火/帐区是视觉中心（dirtAlt 平台），草块自然（10%~15%）。宝箱放帐旁或栅栏内。适合安全段、休整与 rendezvous 段。",
+ "landmarks": [
+  "fenceWood",
+  "haystack",
+  "tent",
+  "watchtower",
+  "campfire"
+ ],
+ "tiles": {
+  "grass": [
+   7865,
+   7985
+  ],
+  "grassAlt": [
+   7985,
+   7865
+  ],
+  "edge": [
+   7866
+  ],
+  "roadMain": [
+   8817,
+   8818,
+   8819,
+   8820,
+   8822
+  ],
+  "roadWorn": [
+   9904,
+   9905,
+   9906,
+   9907,
+   9909
+  ],
+  "crack": [
+   8830
+  ],
+  "band": [
+   7405,
+   7406,
+   7407,
+   7408,
+   7409,
+   2737,
+   2738
+  ],
+  "scatter": [
+   1243
+  ],
+  "landmark": {
+   "fenceWood": [
+    2737,
+    2738,
+    2739,
+    2741
+   ],
+   "haystack": [
+    5255,
+    5263
+   ],
+   "tent": [
+    5013,
+    5014,
+    5021,
+    5022,
+    7405
+   ],
+   "watchtower": [
+    7407,
+    7408,
+    7409
+   ],
+   "campfire": [
+    4891,
+    4892
+   ]
+  }
+ },
+ "materialB": {
+  "atlas": "../images/terrain-materials/camp.png",
+  "columns": 43,
+  "rowsTotal": 15,
+  "rows": {
+   "road": [
+    0,
+    3
+   ],
+   "shN": [
+    4,
+    5
+   ],
+   "shS": [
+    6,
+    7
+   ],
+   "bN": [
+    8,
+    9
+   ],
+   "bS": [
+    10,
+    13
+   ]
+  },
+  "sprites": {
+   "fenceWood": [
+    604
+   ],
+   "haystack": [
+    606
+   ],
+   "tent": [
+    608
+   ],
+   "watchtower": [
+    610
+   ],
+   "campfire": [
+    612
+   ]
+  },
+  "scatterGids": [
+   613
+  ],
+  "bandGids": [
+   620
+  ]
+ }
 }

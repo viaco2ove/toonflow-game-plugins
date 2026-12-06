@@ -1,29 +1,185 @@
 {
-  "id": "ruins",
-  "name": "废墟街巷",
-  "desc": "坍塌城镇街道：砖石路面（brick 9305 成片），断墙（wall 7858 段状）分割出街巷拐角，瓦砾（dirtAlt）堆点缀，掩体密集。",
-  "walkband": "街道路面（brick 9305 为主，dirt 9298 补破损）占行 8-13；行 7 与 14 可放段状断墙（wall 7858 每段 3~6 格，段间留 4+ 格缺口保证通行）；瓦砾用 dirtAlt 9305 散点 12%",  "palette": {
-    "grass": 7865, "grassAlt": 7985, "grassEdge": 7866,
-    "dirt": 9298, "dirtAlt": 9305,
-    "wall": 7858, "tree": 7356, "water": 8298,
-    "chest": 58, "portal": 7905
-  },
-  "entityTiles": {
-    "SPAWN_POINT": "左端 x=2,y=12，entity_type=SPAWN_POINT",
-    "LEVEL_TRANSITION": "右端 x=width-2,y=12，entity_type=LEVEL_TRANSITION，portalID=convoySeg{N+1}",
-    "CHEST": "可走带内散布，entity_type=CHEST，数量按 meta.chests",
-    "ENEMY_SPAWN": "danger 段可走带内 1~2 点，entity_type/meta.enemies 对应 ARCH",
-    "NPC": "encounter=npc/shop 时 1 点，entity_type 按 meta"
-  },
-  "rules": [
-    "行 0-3 天空带留空（不铺图块）",
-    "行 4 地平线对齐行：铺 grassEdge 或地形基色，形成与背景图的接缝",
-    "行 5-6 与 15-18 为树墙（tree 7356 密排），密封不可穿越",
-    "行 19 底边界 wall 7858 密排",
-    "行 7-14 可走带：按本地形 walkband 描述铺路面与地表，敌人/宝箱/NPC 只放这里",
-    "所有输出 gid 必须来自本文件 palette，禁止编造 gid"
+ "id": "ruins",
+ "name": "废墟街巷",
+ "desc": "坍塌城镇街道：砖石路面（brick 9305 成片），断墙（wall 7858 段状）分割出街巷拐角，瓦砾（dirtAlt）堆点缀，掩体密集。",
+ "walkband": "街道路面（brick 9305 为主，dirt 9298 补破损）占行 8-13；行 7 与 14 可放段状断墙（wall 7858 每段 3~6 格，段间留 4+ 格缺口保证通行）；瓦砾用 dirtAlt 9305 散点 12%",
+ "palette": {
+  "grass": 7865,
+  "grassAlt": 7985,
+  "grassEdge": 7866,
+  "dirt": 9298,
+  "dirtAlt": 9305,
+  "wall": 7858,
+  "tree": 7356,
+  "water": 8298,
+  "chest": 58,
+  "portal": 7905
+ },
+ "entityTiles": {
+  "SPAWN_POINT": "左端 x=2,y=12，entity_type=SPAWN_POINT",
+  "LEVEL_TRANSITION": "右端 x=width-2,y=12，entity_type=LEVEL_TRANSITION，portalID=convoySeg{N+1}",
+  "CHEST": "可走带内散布，entity_type=CHEST，数量按 meta.chests",
+  "ENEMY_SPAWN": "danger 段可走带内 1~2 点，entity_type/meta.enemies 对应 ARCH",
+  "NPC": "encounter=npc/shop 时 1 点，entity_type 按 meta"
+ },
+ "rules": [
+  "行 0-3 天空带留空（不铺图块）",
+  "行 4 地平线对齐行：铺 grassEdge 或地形基色，形成与背景图的接缝",
+  "行 5-6 与 15-18 为树墙（tree 7356 密排），密封不可穿越",
+  "行 19 底边界 wall 7858 密排",
+  "行 7-14 可走带：按本地形 walkband 描述铺路面与地表，敌人/宝箱/NPC 只放这里",
+  "所有输出 gid 必须来自本文件 palette，禁止编造 gid"
+ ],
+ "promptHints": "废墟：直角化布局（墙体横平竖直），拐角与岔口多；草块仅出现在墙缝（<8%）。宝箱优先放墙后掩体位。敌人适合近距伏击。",
+ "landmarks": [
+  "brokenWall",
+  "wreck",
+  "barricade",
+  "rubblePile",
+  "streetLamp",
+  "collapsedBuilding",
+  "sandbag"
+ ],
+ "tiles": {
+  "grass": [
+   7865,
+   7985
   ],
-  "promptHints": "废墟：直角化布局（墙体横平竖直），拐角与岔口多；草块仅出现在墙缝（<8%）。宝箱优先放墙后掩体位。敌人适合近距伏击。"
+  "grassAlt": [
+   7985,
+   7865
+  ],
+  "edge": [
+   7866
+  ],
+  "roadMain": [
+   8457,
+   8458,
+   8459,
+   8460,
+   8462
+  ],
+  "roadWorn": [
+   8457,
+   8458,
+   8459,
+   8460,
+   8462
+  ],
+  "crack": [
+   10275,
+   8462
+  ],
+  "band": [
+   7398,
+   7399,
+   7400,
+   7401,
+   7402
+  ],
+  "scatter": [
+   1243
+  ],
+  "landmark": {
+   "brokenWall": [
+    7398,
+    7399,
+    7400,
+    7401,
+    7402
+   ],
+   "collapsedBuilding": [
+    10298,
+    10299,
+    10300,
+    10301,
+    10302
+   ],
+   "barricade": [
+    2737,
+    2738,
+    2739,
+    2741
+   ],
+   "rubblePile": [
+    5011,
+    5012,
+    5019,
+    5020,
+    177,
+    178,
+    185,
+    186
+   ],
+   "streetLamp": [
+    4891,
+    4892
+   ],
+   "wreck": [
+    7398,
+    7399,
+    7400
+   ],
+   "sandbag": [
+    5011,
+    5012
+   ]
+  }
+ },
+ "materialB": {
+  "atlas": "../images/terrain-materials/ruins.png",
+  "columns": 58,
+  "rowsTotal": 15,
+  "rows": {
+   "road": [
+    0,
+    3
+   ],
+   "shN": [
+    4,
+    5
+   ],
+   "shS": [
+    6,
+    7
+   ],
+   "bN": [
+    8,
+    9
+   ],
+   "bS": [
+    10,
+    13
+   ]
+  },
+  "sprites": {
+   "brokenWall": [
+    814
+   ],
+   "collapsedBuilding": [
+    816
+   ],
+   "barricade": [
+    818
+   ],
+   "rubblePile": [
+    820
+   ],
+   "streetLamp": [
+    822
+   ],
+   "wreck": [
+    824
+   ],
+   "sandbag": [
+    826
+   ]
+  },
+  "scatterGids": [
+   827
+  ],
+  "bandGids": [
+   832
+  ]
+ }
 }
-
-

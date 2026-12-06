@@ -114,9 +114,13 @@
         title="测试地形说明：调地形 agent 按当前说明生成图块层并合并回拼装结果（与游戏内同一份系统提示词、同一套校验与合并）。约 30~120 秒，结果只上画布不落盘；满意后点「另存为样例图」"
       >🤖 Agent 测试图</button>
       <button
-        class="btn" :disabled="!!busy || !terrainId || !modelId" @click="generateAgent(true)"
+        class="btn" :disabled="!!busy || !terrainId" @click="generateAgent(true)"
         title="重新调一次模型（同样的参数，结果可能不同）"
       >↻</button>
+      <button
+        class="btn" :disabled="!!busy || !terrainId" @click="compileSheet()"
+        title="零模型：直接拿该地形的默认设计单走程序编译器（与游戏内 L0 同一路径，秒出）。用来核对编译器观感、或作为设计单编辑的起点"
+      >📐 默认设计单</button>
     </div>
     <div class="tp-line">
       <span class="tp-k">模型</span>
@@ -142,6 +146,11 @@
         </span>
       </div>
       <div class="tp-dim" v-if="agent.note">{{ agent.note }}</div>
+      <details class="tp-more" v-if="agent.blueprint">
+        <summary>📐 路段设计单（可编辑：改完点「按此设计单重编」，零模型秒出）</summary>
+        <textarea class="tp-raw" style="width:100%;min-height:200px" v-model="sheetText" spellcheck="false"></textarea>
+        <button class="btn" style="margin-top:4px" :disabled="!!busy" @click="compileEditedSheet">🔧 按此设计单重编</button>
+      </details>
       <div class="tp-line" style="margin-top:4px">
         <button
           class="btn btn-save-sample" style="flex:1"
@@ -150,7 +159,7 @@
         >{{ savingSample ? '保存中…' : `💾 另存为样例图（maps/terrain-sample/${terrainId || ''}.json）` }}</button>
       </div>
       <details class="tp-more">
-        <summary>模型原始输出（RLE，{{ agent.raw?.length ?? 0 }} 字符）</summary>
+        <summary>模型原始输出（{{ agent.raw?.length ?? 0 }} 字符）</summary>
         <pre class="tp-raw">{{ agent.raw }}</pre>
       </details>
     </div>
@@ -236,6 +245,7 @@ const form = reactive({
 // ─── 结果 ───
 const fallback = ref(null)      // 最近一次兜底拼装的返回
 const agent = ref(null)         // 最近一次 agent 的返回（含 fallbackTiled）
+const sheetText = ref('')       // ★ M4：设计单编辑文本（agent 返回或默认设计单填入）
 const gamePick = ref(null)      // 游戏对「当前路段号」实际命中的地形（metaSource=game）
 const gamePickHow = ref('')
 const error = ref('')
@@ -360,12 +370,49 @@ async function generateAgent(refresh) {
     const data = await api.terrainAgent(body({ modelId: modelId.value ?? undefined, refresh: !!refresh }))
     if (seq !== runSeq) return
     agent.value = data
+    sheetText.value = JSON.stringify(data.blueprint ?? '', null, 1)
     publish('agent')
   } catch (e) {
     if (seq === runSeq) error.value = e.message   // 画布保持不变（游戏内同样是回落兜底拼装）
   } finally {
     if (seq === runSeq) stopBusy()
   }
+}
+
+/** ★ M4：零模型编译设计单（blueprint 缺省 = 该地形默认设计单，与游戏内 L0 同一路径） */
+async function compileSheet(blueprint) {
+  if (!props.coll || !props.terrainId) return
+  if (!props.confirmLeave()) return
+  const seq = ++runSeq
+  startBusy('agent')
+  error.value = ''
+  try {
+    const data = await api.terrainCompose(body({ blueprint: blueprint ?? undefined }))
+    if (seq !== runSeq) return
+    agent.value = data
+    sheetText.value = JSON.stringify(data.blueprint ?? '', null, 1)
+    publish('agent')
+  } catch (e) {
+    if (seq === runSeq) error.value = e.message
+  } finally {
+    if (seq === runSeq) stopBusy()
+  }
+}
+
+/** 用文本框里改过的设计单重新编译 */
+function compileEditedSheet() {
+  let bp = null
+  try {
+    bp = JSON.parse(sheetText.value || 'null')
+  } catch (e) {
+    error.value = `设计单 JSON 解析失败：${e.message}`
+    return
+  }
+  if (!bp || typeof bp !== 'object' || !bp.road) {
+    error.value = '设计单缺 road 字段，不是合法设计单'
+    return
+  }
+  compileSheet(bp)
 }
 
 /** 把 agent 测试图另存为地形样例地图（maps/terrain-sample/<地形id>.json） */

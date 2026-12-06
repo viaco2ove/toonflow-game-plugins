@@ -23,7 +23,8 @@ import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable,
 import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment,
   isSegmentReady, waitSegmentReady, pregenNextSegment, nextSegmentCandidates, parseSegmentLevel, segmentLevelName, nextSegmentLevel,
   segmentImageInfo, segmentBackgroundUrl, regenerateSegmentBackground, getSegMeta,
-  getRoadsectionInfo } from "./convoy/convoySegment";
+  regenerateSegmentMap, listSavedSegmentMaps, onSegmentAtlasMissing,
+  getRoadsectionInfo, segmentRev } from "./convoy/convoySegment";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
 import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
@@ -77,7 +78,10 @@ function ensureSampleTileset(tiledRaw: any): void {
     sampleTilesetRev.value++;
     invalidateBake();          // 专属图集就绪前烘焙用的是公共图集（gid 错图）→ 失效重烘
   };
-  img.onerror = () => { sampleTilesetCache.delete(rel); };
+  img.onerror = () => {
+    sampleTilesetCache.delete(rel);
+    onSegmentAtlasMissing();   // 专属图集拿不到 → 段地图退回 A 包（公共图集）重上色，不黑屏不花屏
+  };
   void (async () => {
     try {
       let blob: Blob | null = null;
@@ -174,7 +178,7 @@ import {
   DEFAULT_AI_SETTINGS,
 } from "./ai/aiConfig";
 import type { AISettings } from "./ai/aiConfig";
-import { bakeTiledMap, eraseBakedObstacle, invalidateBake } from "./mapBake";
+import { bakeTiledMap, eraseBakedObstacle, invalidateBake, peekBaked } from "./mapBake";
 import type { MapConfig } from "./mapConfig";
 // ★ 采集任务寻路：物品 → 采集区 zone 名静态映射（含跨图 mapKey）
 import { gatherZonesFromEvents } from "./questGatherMap";
@@ -5005,6 +5009,22 @@ async function rebuildWalkGrid(levelLabel = ""): Promise<void> {
   }
 }
 
+// ★ M0（2026-12-06）：样例/agent 覆盖注册后，渲染与碰撞读的仍是旧 getTiledRaw() / 烘焙缓存 /
+//   碰撞网格（registerStoryMapFile 只换地图包对象）→ 覆盖到达时重建三件套，否则要重进段才生效。
+// ★ M2：重建前把旧烘焙图留 300ms 做交叉淡化，避免画面「突变」。
+let segFadePrev: any = null;
+let segFadeT0 = 0;
+watch(segmentRev, async () => {
+  const lv = currentLevelName.value;
+  if (!isSegmentLevel(lv)) return;
+  segFadePrev = peekBaked();
+  segFadeT0 = performance.now();
+  const cfg = await loadMapConfig(lv);
+  mapCfg.value = cfg;
+  await rebuildWalkGrid(lv);
+  invalidateBake();
+});
+
 /**
  * 决定关卡落点 —— 薄封装：真正的策略在 collision.pickSpawn（唯一真相源，
  * 可被离线仿真直接调用，避免测试与线上两套代码漂移）。这里只负责：
@@ -6951,6 +6971,33 @@ function render() {
   // ★ 车队路段：先画上半屏背景图（地平线以上），下半屏由下方烘焙图块路径接管
   if (segMode) drawSegmentSky(ctx, W, H, SPLIT_Y, pp?.x ?? 0, sx);
 
+  // ★ M2（2026-12-06）：覆盖切换交叉淡化——淡化窗口内旧烘焙图满 alpha 垫底、新烘焙图按进度叠上
+  const drawSegBaked = (bk: any, alpha: number) => {
+    const bs = sx / bk.meterToBakePx;
+    const bw = bk.canvas.width * bs;
+    const srcY = ((segCamTop + 10) / bk.rows) * bk.canvas.height;
+    const srcH = (segViewRows / bk.rows) * bk.canvas.height;
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = alpha;
+    const period = Math.max(1, bw);
+    let x0 = wx2px(-bk.cols / 2);
+    while (x0 > 0) x0 -= period;   // 向左补到覆盖画布左缘
+    let ti = 0;
+    while (x0 < W) {
+      if (ti % 2 === 0) {
+        ctx.drawImage(bk.canvas, 0, srcY, bk.canvas.width, srcH, x0, SPLIT_Y, bw, H - SPLIT_Y);
+      } else {
+        ctx.save();
+        ctx.translate(x0 + bw, SPLIT_Y);
+        ctx.scale(-1, 1);
+        ctx.drawImage(bk.canvas, 0, srcY, bk.canvas.width, srcH, 0, 0, bw, H - SPLIT_Y);
+        ctx.restore();
+      }
+      x0 += bw; ti++;
+    }
+    ctx.globalAlpha = 1;
+  };
+
   if (baked) {
     // A) 烘焙图贴屏：世界米 → 烘焙像素（地图中心 = 烘焙图中心）
     const bakeScale = sx / baked.meterToBakePx;            // 屏幕px / 烘焙px
@@ -6960,25 +7007,10 @@ function render() {
     if (segMode) {
       // ★ 路段：地图可视行窗口裁出贴进下半屏（纵向滚动相机：源窗口 [camTop+10, +viewRows) 行，
       //   行 4 = 世界 z=-6 ↔ 烘焙行号 = z+10；行 0~3 天空带不画），横向镜像平铺补满画布宽。
-      const srcY = ((segCamTop + 10) / baked.rows) * baked.canvas.height;
-      const srcH = (segViewRows / baked.rows) * baked.canvas.height;
-      ctx.imageSmoothingEnabled = false;
-      const period = Math.max(1, bakeW);
-      let x0 = mapOriginPx;
-      while (x0 > 0) x0 -= period; // 向左补到覆盖画布左缘
-      let i = 0;
-      while (x0 < W) {
-        if (i % 2 === 0) {
-          ctx.drawImage(baked.canvas, 0, srcY, baked.canvas.width, srcH, x0, SPLIT_Y, bakeW, H - SPLIT_Y);
-        } else {
-          ctx.save();
-          ctx.translate(x0 + bakeW, SPLIT_Y);
-          ctx.scale(-1, 1);
-          ctx.drawImage(baked.canvas, 0, srcY, baked.canvas.width, srcH, 0, 0, bakeW, H - SPLIT_Y);
-          ctx.restore();
-        }
-        x0 += bakeW; i++;
-      }
+      const ft = segFadePrev?.canvas ? Math.min(1, (performance.now() - segFadeT0) / 300) : 1;
+      if (segFadePrev?.canvas && ft < 1) drawSegBaked(segFadePrev, 1);
+      drawSegBaked(baked, ft);
+      if (ft >= 1) segFadePrev = null;
     } else {
       const mapOriginPy = wz2py(-baked.rows / 2);
       ctx.imageSmoothingEnabled = false;                      // 像素风禁插值

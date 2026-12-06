@@ -53,13 +53,15 @@ def _run(cmd, **kwargs) -> subprocess.CompletedProcess:
 
 
 def ensure_bundle(plugin_root: Path, cache_dir: Path) -> Path:
-    """保证编译产物是最新的；返回 bundle 路径。源文件（segmentMap.ts / CLI）更新后自动重编。"""
-    src = plugin_root / "vue" / "src" / "convoy" / "segmentMap.ts"
+    """保证编译产物是最新的；返回 bundle 路径。源文件（segmentMap / terrainCompose / terrainMaterials / CLI）更新后自动重编。"""
+    convoy_dir = plugin_root / "vue" / "src" / "convoy"
+    srcs = [convoy_dir / "segmentMap.ts", convoy_dir / "terrainCompose.ts", convoy_dir / "terrainMaterials.ts"]
     cli = Path(__file__).with_name("segment_cli.mjs")
     bundle = cache_dir / "segment_cli.bundle.mjs"
-    if not src.exists():
-        raise AssemblerError(f"游戏内拼装器不存在：{src}")
-    newest = max(src.stat().st_mtime, cli.stat().st_mtime)
+    missing = [str(p) for p in srcs if not p.exists()]
+    if missing:
+        raise AssemblerError(f"游戏内编译器源缺失：{missing}")
+    newest = max([p.stat().st_mtime for p in srcs] + [cli.stat().st_mtime])
     if bundle.exists() and bundle.stat().st_mtime >= newest:
         return bundle
 
@@ -83,7 +85,10 @@ def ensure_bundle(plugin_root: Path, cache_dir: Path) -> Path:
     try:
         proc = _run(
             [*cmd, str(cli), "--bundle", "--format=esm", "--platform=node",
-             f"--alias:{ALIAS}={src}", f"--outfile={tmp}"],
+             f"--alias:{ALIAS}={srcs[0]}",
+             f"--alias:@convoy-terrain-compose={srcs[1]}",
+             f"--alias:@convoy-terrain-materials={srcs[2]}",
+             f"--outfile={tmp}"],
             timeout=ESBUILD_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
@@ -94,6 +99,54 @@ def ensure_bundle(plugin_root: Path, cache_dir: Path) -> Path:
     os.replace(tmp, bundle)
     logger.info(f"[convoy-terrain] 已重新编译路段拼装器 → {bundle}")
     return bundle
+
+
+def default_blueprint(plugin_root: Path, cache_dir: Optional[Path], *, terrain_id: str,
+                      meta: Optional[dict] = None, seed: int = 1) -> dict:
+    """默认设计单（游戏内 L0 同一份 defaultBlueprint，经桥执行保证零漂移）。"""
+    bundle = ensure_bundle(plugin_root, cache_dir or default_cache_dir())
+    node = shutil.which("node")
+    if not node:
+        raise AssemblerError("找不到 node（需要 Node 18+，并确保在 PATH 里）")
+    payload = {"op": "default", "terrainId": terrain_id, "meta": meta or {}, "seed": seed}
+    try:
+        proc = _run([node, str(bundle)], input=json.dumps(payload, ensure_ascii=False), timeout=NODE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise AssemblerError("默认设计单生成超时（node segment_cli）")
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "无输出").strip()[:400]
+        raise AssemblerError(f"默认设计单生成失败：{detail}")
+    try:
+        return json.loads(proc.stdout or "{}")
+    except ValueError as e:
+        raise AssemblerError(f"默认设计单输出不是 JSON：{e}")
+
+
+def compose_blueprint(plugin_root: Path, cache_dir: Optional[Path], *, blueprint: dict, palette: dict,
+                      width: int, height: int, seed: int, meta: Optional[dict] = None,
+                      kinds: Optional[list] = None, tiles: Optional[dict] = None,
+                      material_b: Optional[dict] = None) -> dict:
+    """设计单 → 图块层（走游戏内同一份 terrainCompose.ts / terrainMaterials.ts）。
+    material_b 非空时走 B 包（样例插画纹理池，返回附带 tileset）。
+    返回 { bad, ground, props, blocked, anchors, landmarks, tileset }；bad 非空 = 设计单不合规。"""
+    bundle = ensure_bundle(plugin_root, cache_dir or default_cache_dir())
+    node = shutil.which("node")
+    if not node:
+        raise AssemblerError("找不到 node（需要 Node 18+，并确保在 PATH 里）")
+    payload = {"op": "compose", "blueprint": blueprint, "palette": palette, "width": width,
+               "height": height, "seed": seed, "meta": meta or {}, "kinds": kinds or [],
+               "tiles": tiles or None, "materialB": material_b or None}
+    try:
+        proc = _run([node, str(bundle)], input=json.dumps(payload, ensure_ascii=False), timeout=NODE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise AssemblerError("设计单编译超时（node segment_cli）")
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "无输出").strip()[:400]
+        raise AssemblerError(f"设计单编译失败：{detail}")
+    try:
+        return json.loads(proc.stdout or "{}")
+    except ValueError as e:
+        raise AssemblerError(f"设计单编译输出不是 JSON：{e}")
 
 
 def build_fallback(plugin_root: Path, cache_dir: Optional[Path], spec: dict) -> dict:

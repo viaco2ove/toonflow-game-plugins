@@ -24,6 +24,7 @@ from typing import List, Optional, Tuple
 import requests
 
 import ai_clients
+from . import assembler
 from .jscompat import (
     js_falsy, js_is_integer, js_json_stringify, js_number, js_string, to_int32,
 )
@@ -108,11 +109,16 @@ def _dumps(obj) -> str:
 
 
 def user_prompt(terrain_ref: dict, meta: dict, width: int, height: int = SEG_HEIGHT) -> str:
-    """= generateSegmentTerrainAI 的 userPrompt（游戏内调用时 height 固定传 20）。"""
+    """= generateSegmentTerrainAI 的 userPrompt（游戏内调用时 height 固定传 20）。
+    ★ M2：追加「可用地标」行（terrain_ref.landmarks 词汇；缺省用通用六词），与 entry.ts 逐字同口径。"""
+    kinds = terrain_ref.get("landmarks") if isinstance(terrain_ref, dict) else None
+    vocab = "、".join(str(k) for k in kinds) if isinstance(kinds, list) and kinds \
+        else "wall、fence、water、rubble、treeCluster、rock"
     return "\n\n".join([
         f"【参考地形 terrainRef】\n{_dumps(terrain_ref)}",
         f"【路段 meta】\n{_dumps(meta)}",
-        f"width={width}，height={height}。请直接输出 JSON。",
+        f"【可用地标】\n{vocab}",
+        f"width={width}，height={height}。请直接输出设计单 JSON。",
     ])
 
 
@@ -226,11 +232,11 @@ def _reject_constant(name: str) -> None:
 
 
 def generate(*, plugin_root: Path, config: dict, terrain_ref: dict, meta: dict, width: int,
-             height: int = SEG_HEIGHT) -> dict:
+             height: int = SEG_HEIGHT, cache_dir: Optional[Path] = None) -> dict:
     """
-    调地形 agent 出图块层并校验。成功返回：
-      { layers, note, elapsedMs, raw, systemPromptChars, userPromptChars }
-    失败抛 AgentError（message 说明是模型侧还是校验侧）。
+    调地形 agent。★ M2 设计单流：LLM 出设计单 → 校验 → 走游戏内编译器（bridge）编译成图块层；
+    返回 { layers, blockedCells, anchors, blueprint, note, elapsedMs, raw, systemPromptChars, userPromptChars }。
+    退路：返回体是旧 RLE 契约时走 validate_layers。失败抛 AgentError。
     """
     system = system_prompt(plugin_root)
     user = user_prompt(terrain_ref, meta, width, height)
@@ -242,14 +248,43 @@ def generate(*, plugin_root: Path, config: dict, terrain_ref: dict, meta: dict, 
     if not text:
         raise AgentError("LLM 返回空")
     try:
-        tiled = json.loads(text, parse_constant=_reject_constant)
+        doc = json.loads(text, parse_constant=_reject_constant)
     except ValueError as e:
         raise AgentError(f"LLM 返回不是合法 JSON（{e}）；原文开头：{text[:200]}")
-    layers, error = validate_layers(tiled, width, height)
+
+    if isinstance(doc, dict) and isinstance(doc.get("road"), dict):
+        seed = (int(js_number(meta.get("seed")) or 0)) ^ 0x5EED
+        comp = assembler.compose_blueprint(
+            plugin_root, cache_dir, blueprint=doc, palette=terrain_ref.get("palette") or {},
+            width=width, height=height, seed=seed, meta=meta,
+            kinds=terrain_ref.get("landmarks") or [],
+            tiles=terrain_ref.get("tiles") or {},
+            material_b=terrain_ref.get("materialB") or None)
+        if comp.get("bad"):
+            raise AgentError(
+                f"设计单不合规（{'、'.join(map(str, comp['bad'][:3]))}）——游戏内此时同样回落默认设计单；原文开头：{text[:300]}")
+        layers = [
+            {"name": "Ground", "width": width, "height": height, "data": comp["ground"]},
+            {"name": "Props", "width": width, "height": height, "data": comp["props"]},
+        ]
+        return {
+            "layers": layers,
+            "blockedCells": comp.get("blocked"),
+            "anchors": comp.get("anchors"),
+            "tileset": comp.get("tileset"),
+            "blueprint": doc,
+            "note": doc.get("note") if isinstance(doc.get("note"), str) else "",
+            "elapsedMs": elapsed_ms,
+            "raw": text[:RAW_MAX_CHARS],
+            "systemPromptChars": len(system),
+            "userPromptChars": len(user),
+        }
+
+    layers, error = validate_layers(doc, width, height)
     if error:
         # 与游戏内同一句话：校验不过 → 保持兜底拼装。附上原文方便排查提示词 / 模板。
         raise AgentError(f"地形层校验未通过（{error}）——游戏内此时同样回落兜底拼装；原文开头：{text[:300]}")
-    note = tiled.get("note") if isinstance(tiled, dict) and isinstance(tiled.get("note"), str) else ""
+    note = doc.get("note") if isinstance(doc, dict) and isinstance(doc.get("note"), str) else ""
     return {
         "layers": layers,
         "note": note,
@@ -341,22 +376,91 @@ def validate_layers(tiled, width: int, height: int = SEG_HEIGHT) -> Tuple[Option
     return out, None
 
 
+# ───────────────────────── 碰撞掩码（= segmentMap.ts segmentBlockedCells）─────────────────────────
+# 与插件 vue/src/convoy/segmentMap.ts 两侧同口径：可走带行 7~14，其外不可通行；
+# 公共图集里只有 tree 7356 / water 8298 阻挡（wall 7858 实为石地板 blocked=false），
+# 树墙带的密封由行带掩码保证，图集标志一律作废（ignoreTileFlags）。
+SEG_WALK_TOP = 7
+SEG_WALK_BOT = 14
+BLOCKING_GIDS = frozenset({7356, 8298})
+
+
+def segment_band_mask(width: int, height: int = 20) -> List[int]:
+    """行带掩码：可走带置 0，其外的行置 1。row-major，长度 width*height。"""
+    mask = [0] * (width * height)
+    for r in range(height):
+        if SEG_WALK_TOP <= r <= SEG_WALK_BOT:
+            continue
+        for c in range(width):
+            mask[r * width + c] = 1
+    return mask
+
+
+def segment_blocked_cells(tiled: dict, blocking: Optional[frozenset] = None) -> List[int]:
+    """段地图碰撞掩码（唯一真相源）：行带掩码 ∪ 可走带内的阻挡图块（任一图块层命中即阻挡）。
+    blocking=None 用公共图集口径；空集 = 样例专属图集（无语义标志，只留行带掩码）。"""
+    if blocking is None:
+        blocking = BLOCKING_GIDS
+    width = int(js_number(tiled.get("width")) or 0)
+    height = int(js_number(tiled.get("height")) or 0)
+    mask = segment_band_mask(width, height)
+    if not blocking:
+        return mask
+    walk_bot = min(SEG_WALK_BOT, height - 1)
+    for layer in tiled.get("layers") or []:
+        if not isinstance(layer, dict) or layer.get("type") != "tilelayer":
+            continue
+        data = layer.get("data")
+        if not isinstance(data, list):
+            continue
+        for r in range(SEG_WALK_TOP, walk_bot + 1):
+            base = r * width
+            for c in range(width):
+                if base + c < len(data) and js_number(data[base + c]) in blocking:
+                    mask[base + c] = 1
+    return mask
+
+
+def allowed_gids(ref: dict) -> set:
+    """= terrainMaterials.ts allowedGids：palette 全部值 ∪ tiles 表全部 gid（白名单单源）。"""
+    out = {0}
+    for v in (ref or {}).get("palette") or {}:
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out.add(int(v))
+    tiles = (ref or {}).get("tiles") or {}
+    for key, val in tiles.items():
+        if key == "landmark":
+            for arr in (val or {}).values():
+                if isinstance(arr, list):
+                    out.update(int(x) for x in arr if isinstance(x, (int, float)))
+        elif isinstance(val, list):
+            out.update(int(x) for x in val if isinstance(x, (int, float)))
+    return out
+
+
 # ───────────────────────── 合并（= mergeAgentTerrain）─────────────────────────
-def merge_layers(fallback_tiled: dict, layers: List[dict], width: int, height: int) -> Tuple[dict, List[str]]:
+def merge_layers(fallback_tiled: dict, layers: List[dict], width: int, height: int,
+                 allowed: Optional[set] = None) -> Tuple[dict, List[str]]:
     """
-    = convoySegment.ts mergeAgentTerrain：agent 只出图块层（ground → Ground / decor → 其余 tilelayer），
+    = convoySegment.ts mergeAgentTerrain：agent 只出图块层（ground → Ground / decor|props → 其余 tilelayer），
     尺寸对得上才覆盖；对象层（出生点 / 出口 / 宝箱 / 敌人 / NPC）原样保留。
+    allowed = gid 白名单（palette ∪ tiles 单源）；缺省回退旧静态集合；
+    "ALL" = 跳过过滤（B 包自带图集，gid 就是图集编号）。
     返回 (合并后的新 tiled, 被替换的图层名列表)；不改入参。
     """
+    allow_all = allowed == "ALL"
+    allow = allowed if isinstance(allowed, (set, frozenset)) else ALLOWED_GIDS
     tiled = copy.deepcopy(fallback_tiled)
     replaced: List[str] = []
     tile_layers = tiled.get("layers") if isinstance(tiled.get("layers"), list) else []
     for layer in tile_layers:
         if not isinstance(layer, dict) or layer.get("type") != "tilelayer":
             continue
-        want = "ground" if js_string(layer.get("name")).lower() == "ground" else "decor"
+        nm = js_string(layer.get("name")).lower()
+        want_set = ["ground"] if nm == "ground" else (["props", "decor"] if nm == "props" else ["decor"])
         agent_layer = next(
-            (x for x in layers if js_string(x.get("name") if isinstance(x, dict) else None).lower() == want),
+            (x for x in layers
+             if js_string(x.get("name") if isinstance(x, dict) else None).lower() in want_set),
             None,
         )
         if agent_layer is None:
@@ -365,6 +469,10 @@ def merge_layers(fallback_tiled: dict, layers: List[dict], width: int, height: i
         if (js_number(agent_layer.get("width")) != width or not isinstance(data, list)
                 or len(data) != width * height):
             continue
-        layer["data"] = [gid if (gid := to_int32(js_number(g))) in ALLOWED_GIDS else 0 for g in data]
+        layer["data"] = ([to_int32(js_number(g)) for g in data] if allow_all
+                         else [gid if (gid := to_int32(js_number(g))) in allow else 0 for g in data])
         replaced.append(js_string(layer.get("name")))
+    # ★ 碰撞以地图级掩码为唯一真相源（与插件两条覆盖路径同口径）：图集 blocked 标志作废
+    tiled["ignoreTileFlags"] = True
+    tiled["blockedCells"] = segment_blocked_cells(tiled)
     return tiled, replaced

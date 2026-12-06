@@ -11,7 +11,9 @@
  */
 import { sendTick } from "../bridge";
 import { registerStoryMapFile } from "../storyMap";
-import { buildSegmentTiled, isSegmentLevel, parseSegmentLevel, segmentLevelName, type BuiltSegment, type SegmentSpec } from "./segmentMap";
+import { buildSegmentTiled, isSegmentLevel, parseSegmentLevel, segmentBlockedCells, segmentLevelName, type BuiltSegment, type SegmentSpec } from "./segmentMap";
+import { compose, ComposeError, defaultBlueprint } from "./terrainCompose";
+import { allowedGids, applyMaterialA, composeLayers, type Palette } from "./terrainMaterials";
 export { isSegmentLevel, segmentLevelName, segmentIndexOf, parseSegmentLevel, nextSegmentLevel } from "./segmentMap";
 import { segmentIndexOf } from "./segmentMap";
 import { segImageState } from "./segImage.mjs";
@@ -132,8 +134,9 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
       if (meta) break;
     }
   }
+  // seed 带手动重生成 bump（regenerateSegmentMap）：同一段点「重新生成」要出不同的图
   const spec: SegmentSpec = meta
-    ? { ...meta, seed: Number(meta.seed || 0) + variant * 1019 }
+    ? { ...meta, seed: Number(meta.seed || 0) + variant * 1019 + (segSeedBump.get(levelName) || 0) * 104729 }
     : fallbackSpec(seg);
   if (!built.has(levelName)) {
     const b = buildSegmentTiled(spec);
@@ -256,7 +259,7 @@ async function ensureSegmentMeta(levelName: string, getS: () => any, background 
   if (!getSegMeta(getS(), ref.seg, ref.variant)) return null;
   if (!built.has(levelName)) {
     const meta = getSegMeta(getS(), ref.seg, ref.variant)!;
-    const spec: SegmentSpec = { ...meta, seed: Number(meta.seed || 0) + ref.variant * 1019 };
+    const spec: SegmentSpec = { ...meta, seed: Number(meta.seed || 0) + ref.variant * 1019 + (segSeedBump.get(levelName) || 0) * 104729 };
     built.set(levelName, buildSegmentTiled(spec));
   }
   const b = built.get(levelName)!;
@@ -372,6 +375,40 @@ export async function loadTerrainRef(spec: SegmentSpec): Promise<TerrainRef | nu
   return terrainCache.refs[id] || null;
 }
 
+/** ★ M1（2026-12-06）L0：默认设计单（零 LLM）编译成图块层并覆盖注册。
+ *  每个地形有自己的预设布局（路面材质/密带/地标），立刻替掉「裸拼装器六地形一个样」；
+ *  agent（M2 起为设计单）结果到达后仍按原契约覆盖。编译断言失败 → 静默保持原图。 */
+function applyComposedDefault(levelName: string, b: BuiltSegment, key: string, terrainRef: TerrainRef): boolean {
+  const pal = (terrainRef.palette || {}) as Palette;
+  if (!pal.grass || !pal.dirt || !pal.tree) return false;
+  const seed = (Number(b.spec?.seed) || 0) ^ (String(terrainRef.id || "").length * 2654435761);
+  try {
+    const bp = defaultBlueprint(String(terrainRef.id || ""), b.spec as any, seed);
+    const res = compose(bp, { width: b.width, height: b.height || 20, seed });
+    const mats = composeLayers(res, terrainRef as any, bp.road.surface, seed);
+    const tiled: any = JSON.parse(JSON.stringify(b.tiled));
+    if ((mats as any).tilesetB) tiled.tilesets = [(mats as any).tilesetB];   // ★ B 包：自带专属图集
+    for (const l of Array.isArray(tiled.layers) ? tiled.layers : []) {
+      if (l?.type !== "tilelayer") continue;
+      const nm = String(l.name || "").toLowerCase();
+      if (nm === "ground") l.data = mats.ground;
+      else if (nm === "props" || nm === "decor") l.data = mats.props;
+    }
+    tiled.ignoreTileFlags = true;
+    tiled.blockedCells = res.blocked;
+    applyAnchors(tiled, res.anchors);
+    b.tiled = tiled;
+    registerStoryMapFile(levelName, tiled);
+    segmentRev.value++;
+    console.info(`[convoy] 段 ${key} 使用 L0 默认设计单（terrain=${terrainRef.id}），agent 结果到达后再覆盖`);
+    return true;
+  } catch (e) {
+    if (e instanceof ComposeError) console.warn(`[convoy] 段 ${key} L0 编译断言失败 → 保持拼装器原图：`, e.message);
+    else console.warn(`[convoy] 段 ${key} L0 编译异常 → 保持拼装器原图：`, e);
+    return false;
+  }
+}
+
 /** 触发地形 agent：拿到参考地形后发 ai_generate_segment_terrain（带 spec 摘要与目标宽度）。
  *  ★ 2026-12-05 样例图概率：按「样例图概率」设置掷骰，命中且该地形有样例地图
  *  （maps/terrain-sample/<id>.json，插画切片）时直接用样例图块层（裁中间 20 行 + 横向循环
@@ -380,28 +417,58 @@ export async function requestSegmentTerrain(levelName: string): Promise<void> {
   const b = getBuiltSegment(levelName);
   const key = imgKey(levelName);
   if (!b || !key) return;
-  const ref = loadTerrainRef(b.spec);
-  let terrainRef: TerrainRef | null = null;
-  try { terrainRef = await ref; } catch { terrainRef = null; }
-  if (!terrainRef) return;
   if (terrainRequested.has(key)) return;
-  // ── 样例图概率掷骰（在 agent 之前；__forceSample 调试探针：true 强制样例 / false 强制 agent）──
-  const force = (window as any).__forceSample;
-  const rate = await loadSampleRate();
-  const hit = force === true || (force !== false && Math.random() < rate);
-  if (hit && await applySampleTerrain(levelName, b, key, String(terrainRef.id || ""))) {
+  // ★ 数据库存档优先：该段已生成过成图 → 直接载入（刷新/重进不重新生成，观感一致零等待）
+  if (await loadSavedSegmentMap(levelName, key)) { terrainRequested.add(key); return; }
+  // 并发去重：prepareConvoySegment / ensureSegmentMeta（pregen）可能同段同发，只跑一次生成流
+  const inflight = segGenInflight.get(key);
+  if (inflight) return inflight;
+  const run = (async () => {
+    const ref = loadTerrainRef(b.spec);
+    let terrainRef: TerrainRef | null = null;
+    try { terrainRef = await ref; } catch { terrainRef = null; }
+    if (!terrainRef) return;
     terrainRequested.add(key);
-    return;                                     // 样例已覆盖注册，不调 agent
-  }
-  terrainRequested.add(key);
-  sendTick("ai_generate_segment_terrain", {
-    seg: key,
-    width: b.width,
-    spec: { ...b.spec },
-    terrainRef,
-  });
+    terrainRefByKey.set(key, terrainRef);
+    // ── 样例图概率掷骰（在 agent 之前；__forceSample 调试探针：true 强制样例 / false 强制 agent）──
+    const force = (window as any).__forceSample;
+    const rate = await loadSampleRate();
+    const hit = force === true || (force !== false && Math.random() < rate);
+    if (hit && await applySampleTerrain(levelName, b, key, String(terrainRef.id || ""))) {
+      persistSegmentMap(levelName, "sample");
+      return;                                     // 样例已覆盖注册，不调 agent
+    }
+    // ★ M3：白名单单源 = palette ∪ tiles（合并过滤用，避免新 gid 被清 0 出洞）
+    terrainAllowed.set(key, allowedGids(terrainRef as any));
+    // ★ M1：L0 默认设计单先覆盖（零 LLM、按地形分化）；agent 结果到达后按原契约再覆盖
+    if (applyComposedDefault(levelName, b, key, terrainRef)) {
+      persistSegmentMap(levelName, (b.tiled as any)?.tilesets?.[0]?.image ? "default+B" : "default");
+    }
+    sendTick("ai_generate_segment_terrain", {
+      seg: key,
+      width: b.width,
+      spec: { ...b.spec },
+      terrainRef,
+    });
+  })().catch(() => { /* 生成流失败保持拼装器原图 */ }).finally(() => { segGenInflight.delete(key); });
+  segGenInflight.set(key, run);
+  return run;
 }
 const terrainRequested = new Set<string>();
+const segGenInflight = new Map<string, Promise<void>>();
+/** segKey → 命中的参考地形（agent 合并 / 图集降级时要按地形重上色） */
+const terrainRefByKey = new Map<string, TerrainRef>();
+
+/** ★ M3：segKey → gid 白名单（palette ∪ tiles 单源）；合并过滤用，缺失回退旧静态集合 */
+const terrainAllowed = new Map<string, Set<number>>();
+
+/** ★ 覆盖注册修订号（2026-12-06 M0）：任一路段的图块层被覆盖（样例/agent）即 +1。
+ *  App.vue watch 它重建当前关卡的渲染与碰撞——registerStoryMapFile 只换地图包对象，
+ *  getTiledRaw() / 烘焙缓存 / 碰撞网格还是旧数据，覆盖在进段后到达时新图永不生效（实测）。 */
+export const segmentRev = ref(0);
+
+/** 样例专属图集没有语义碰撞标志（切片 gid 会撞上公共图集 blocked id = 隐形墙）→ 只留行带掩码 */
+const NO_BLOCKING = new Set<number>();
 
 // ---------- 样例图概率（maps/terrain-sample/<地形id>.json 替代现场生成）----------
 
@@ -473,36 +540,277 @@ async function applySampleTerrain(levelName: string, b: { width: number; height:
     const hit = fitted.find((x) => x.name === String(l.name));
     if (hit) l.data = hit.data;
   }
+  // ★ 错乱修复（2026-12-06）：样例 gid 指向样例专属图集（tilesets[0].image，插画切片），
+  //   必须把样例的 tilesets 一起带过来 —— 之前只拷图层，样例编号被公共图集解释，
+  //   正好画到道具/武器图标行（实测：样例命中段错乱成「物品栏拼图」）。
+  if (Array.isArray(sample.tilesets) && sample.tilesets.length && (sample.tilesets[0] as any)?.image) {
+    tiled.tilesets = JSON.parse(JSON.stringify(sample.tilesets));
+  }
+  // ★ 碰撞以地图级掩码为唯一真相源：样例专属图集不带语义标志，只留行带掩码
+  tiled.ignoreTileFlags = true;
+  tiled.blockedCells = segmentBlockedCells(tiled, NO_BLOCKING);
   b.tiled = tiled;
   registerStoryMapFile(levelName, tiled);
+  segmentRev.value++;
   console.info(`[convoy] 段 ${key} 使用样例图（terrain-sample/${terrainId}），跳过地形 agent`);
+  persistSegmentMap(levelName, "sample");
   return true;
 }
 
 
 const ALLOWED_GIDS = new Set<number>([0, 7865, 7985, 7866, 9298, 9305, 7858, 7356, 8298]);
 
-/** agent 地形层合并回确定性拼装结果：agent 只出图块层（ground→Ground / decor→Props），
- *  对象层（SPAWN/PORTAL/宝箱/敌人/NPC）原样保留 → 重新注册进地图包。 */
-async function mergeAgentTerrain(segKey: string, layers: any[]): Promise<void> {
+/** ★ M2（2026-12-06）：beats 锚点驱动对象站位（敌人 / NPC）。
+ *  宝箱不动：宿主账本（state.chests）在进段时已送，事后改位会与渲染脱节。 */
+function applyAnchors(tiled: any, anchors: any[] | undefined): void {
+  if (!Array.isArray(anchors) || !anchors.length) return;
+  const actors = (tiled.layers || []).find((l: any) => l.type === "objectgroup");
+  if (!actors || !Array.isArray(actors.objects)) return;
+  const ent = (o: any) => Object.fromEntries(((o?.properties || []) as any[]).map((p) => [p.name, p.value]));
+  const ENEMY = new Set(["ZOMBIE", "ORC", "GOBLIN", "BAT"]);
+  const enemies = actors.objects.filter((o: any) => ENEMY.has(String(ent(o).entity_type || "")));
+  const npcs = actors.objects.filter((o: any) => ent(o).entity_type === "NPC");
+  let ei = 0, ni = 0;
+  for (const a of anchors) {
+    const col = Math.round(Number(a?.col)), row = Math.round(Number(a?.row));
+    if (!Number.isFinite(col) || !Number.isFinite(row)) continue;
+    if (a.who === "enemy" || a.who === "ambush" || a.who === "trap") {
+      if (ei < enemies.length) { enemies[ei].x = col * 32; enemies[ei].y = (row + 1) * 32; ei++; }
+    } else if (a.who === "npc") {
+      if (ni < npcs.length) { npcs[ni].x = col * 32; npcs[ni].y = (row + 1) * 32; ni++; }
+    }
+  }
+}
+
+/** agent 地形层合并回确定性拼装结果：agent 只出图块层（ground→Ground / decor|props→Props），
+ *  对象层保留拼装产物（站位按 beats 锚点重摆）→ 重新注册进地图包。 */
+async function mergeAgentTerrain(segKey: string, layers: any[], extra?: { blockedCells?: number[]; anchors?: any[]; tilesetB?: any }): Promise<void> {
   let levelName = "";
   for (const [lv, b] of built.entries()) {
     if (imgKey(lv) === segKey) { levelName = lv; break; }
   }
   if (!levelName) return;
   const b = built.get(levelName)!;
+  // ★ 黑图守卫（2026-12-06）：地图当前挂着专属图集（L0 的 B 包已生效），而本次 agent 结果
+  //   不带 tilesetB（部署机桥旧代码 / RLE 退路）——palette 大 gid（7000+）在 B 图集（~1470 格）
+  //   上全部越界 → drawImage 画不出来 → 整片透明 = 黑图。先把地图退回 A 包（公共图集）重上色。
+  if (!extra?.tilesetB && !!((b.tiled as any)?.tilesets?.[0] as any)?.image) {
+    const tr = terrainRefByKey.get(segKey);
+    if (tr && degradeToMaterialA(levelName, b, tr)) {
+      console.info(`[convoy] 段 ${segKey} agent 结果无 B 图集 → 退回 A 包（公共图集）重上色`);
+    }
+  }
   const tiled: any = JSON.parse(JSON.stringify(b.tiled));
+  // ★ B 包：编译器下发的专属图集（tilesets[0].image）→ gid 就是图集编号，白名单过滤不适用
+  if (extra?.tilesetB) tiled.tilesets = [extra.tilesetB];
+  const ownAtlas = !!((tiled.tilesets || [])[0] as any)?.image;
   const tileLayers = Array.isArray(tiled.layers) ? tiled.layers : [];
   for (const l of tileLayers) {
     if (l?.type !== "tilelayer") continue;
-    const agent = layers.find((x: any) => String(x.name).toLowerCase() === (String(l.name).toLowerCase() === "ground" ? "ground" : "decor"));
+    const nm = String(l.name).toLowerCase();
+    const wantSet = nm === "ground" ? ["ground"] : nm === "props" ? ["props", "decor"] : ["decor"];
+    const agent = layers.find((x: any) => wantSet.includes(String(x.name).toLowerCase()));
     if (!agent) continue;
     if (Number(agent.width) !== b.width || !Array.isArray(agent.data) || agent.data.length !== b.width * b.height) continue;
-    const data = agent.data.map((g: any) => { const n = Number(g) | 0; return ALLOWED_GIDS.has(n) ? n : 0; });
-    l.data = data;
+    if (ownAtlas) {
+      l.data = agent.data.map((g: any) => Number(g) | 0);
+    } else {
+      const allow = terrainAllowed.get(segKey) || ALLOWED_GIDS;
+      l.data = agent.data.map((g: any) => { const n = Number(g) | 0; return allow.has(n) ? n : 0; });
+    }
   }
+  // ★ 碰撞以地图级掩码为唯一真相源：编译器下发的掩码优先（含实体地标阻挡），缺失才按图块重算
+  tiled.ignoreTileFlags = true;
+  tiled.blockedCells = Array.isArray(extra?.blockedCells) && extra!.blockedCells.length === b.width * b.height
+    ? extra!.blockedCells
+    : segmentBlockedCells(tiled);
+  applyAnchors(tiled, extra?.anchors);
   b.tiled = tiled;
   registerStoryMapFile(b.levelName, tiled);
+  segmentRev.value++;
+  persistSegmentMap(b.levelName, ownAtlas ? "ai+B" : "ai");
+}
+
+// ══════════ 路段地图存档（pluginData，2026-12-06）══════════
+// 生成成功的段成图落库（t_plugin_session_data，会话维度）：上限 10 段，FIFO 淘汰最老一段。
+// 进段时优先读存档 —— 刷新页面 / 重进段不再重新生成（观感一致、零等待、不重复花 LLM 钱）。
+
+const SEG_SAVE_KEY_PREFIX = "convoy_segmap:";
+const SEG_INDEX_KEY = "convoy_segmap_index";
+const SEG_SAVE_MAX = 10;
+
+/** 存档索引条目（「路段列表」UI 直接读它，一条一行） */
+export interface SegSaveEntry {
+  key: string;        // 图库 key："3" / "3#2"
+  seg: number;
+  variant: number;
+  source: string;     // sample | default | default+B | ai | ai+B
+  type: string;
+  weather: string;
+  time: string;
+  risk: string;
+  savedAt: number;
+}
+
+function segSaveKey(key: string): string { return SEG_SAVE_KEY_PREFIX + key; }
+
+async function segIndex(): Promise<SegSaveEntry[]> {
+  try {
+    const pd = toonflowJsApi?.pluginData;
+    if (!pd?.get) return [];
+    const v = await pd.get(SEG_INDEX_KEY);
+    return Array.isArray(v) ? v.filter((x: any) => x && typeof x.key === "string") : [];
+  } catch { return []; }
+}
+
+/** 生成/合并成功后落档（800ms debounce 合并连续覆盖：L0 → agent 回包只写最后一版） */
+function persistSegmentMap(levelName: string, source: string): void {
+  const b = built.get(levelName);
+  const key = imgKey(levelName);
+  if (!b || !key) return;
+  const t = segSaveWriteTimers.get(key);
+  if (t) window.clearTimeout(t);
+  segSaveWriteTimers.set(key, window.setTimeout(() => {
+    segSaveWriteTimers.delete(key);
+    void (async () => {
+      try {
+        const pd = toonflowJsApi?.pluginData;
+        if (!pd?.set || !pd?.remove || !pd?.get) return;
+        const tiled = b.tiled as any;
+        const layers = Array.isArray(tiled?.layers) ? tiled.layers : [];
+        const ok = Number(tiled?.width) > 0 && Number(tiled?.height) > 0
+          && layers.some((l: any) => l?.type === "tilelayer" && Array.isArray(l.data));
+        if (!ok) return;                       // 结构不完整不落档（坏档会顶掉好档）
+        await pd.set(segSaveKey(key), { ver: 2, key, source, savedAt: Date.now(), tiled: JSON.parse(JSON.stringify(tiled)) });
+        const ref = parseSegmentLevel(levelName)!;
+        const spec: any = b.spec || {};
+        let list = await segIndex();
+        list = list.filter((x) => x.key !== key);
+        list.push({ key, seg: ref.seg, variant: ref.variant, source,
+          type: String(spec.type || ""), weather: String(spec.weather || ""), time: String(spec.time || ""),
+          risk: String(spec.risk || ""), savedAt: Date.now() });
+        while (list.length > SEG_SAVE_MAX) {
+          const old = list.shift()!;
+          try { await pd.remove(segSaveKey(old.key)); } catch { /* 单条失败不阻塞 */ }
+        }
+        await pd.set(SEG_INDEX_KEY, list);
+      } catch { /* 存档失败不影响游戏 */ }
+    })();
+  }, 800));
+}
+const segSaveWriteTimers = new Map<string, number>();
+
+/** 读某段存档并直接生效（成功返回 true）；宽度不匹配（重开局 seed 变）视为坏档丢弃 */
+async function loadSavedSegmentMap(levelName: string, key: string): Promise<boolean> {
+  try {
+    const b = built.get(levelName);
+    const pd = toonflowJsApi?.pluginData;
+    if (!b || !pd?.get) return false;
+    const v = await Promise.race([
+      pd.get(segSaveKey(key)),
+      new Promise((r) => setTimeout(() => r(null), 2500)),   // 存档读取不挡进段
+    ]);
+    const tiled = v?.tiled;
+    if (!tiled || Number(v?.ver) !== 2 || v?.key !== key) return false;
+    if (Number(tiled.width) !== b.width || Number(tiled.height) !== b.height) return false;
+    const layers = Array.isArray(tiled.layers) ? tiled.layers : [];
+    if (!layers.some((l: any) => l?.type === "tilelayer" && Array.isArray(l.data))) return false;
+    const clone: any = JSON.parse(JSON.stringify(tiled));
+    clone.ignoreTileFlags = true;
+    if (!Array.isArray(clone.blockedCells) || clone.blockedCells.length !== b.width * b.height) {
+      clone.blockedCells = segmentBlockedCells(clone);
+    }
+    b.tiled = clone;
+    registerStoryMapFile(levelName, clone);
+    segmentRev.value++;
+    console.info(`[convoy] 段 ${key} 载入数据库存档（${String(v.source || "?")}），跳过重新生成`);
+    return true;
+  } catch { return false; }
+}
+
+/** 删除一段存档（数据 + 索引剔除）；重新生成路段地图前调用 */
+export async function deleteSavedSegmentMap(key: string): Promise<void> {
+  const pd = toonflowJsApi?.pluginData;
+  if (!pd) return;
+  try { await pd.remove?.(segSaveKey(key)); } catch { /* 单条失败不阻塞 */ }
+  try {
+    const list = (await segIndex()).filter((x) => x.key !== key);
+    await pd.set?.(SEG_INDEX_KEY, list);
+  } catch { /* 索引失败不影响 */ }
+}
+
+/** 路段列表 UI 数据源（索引，含来源/场景/时间摘要） */
+export async function listSavedSegmentMaps(): Promise<SegSaveEntry[]> {
+  return segIndex();
+}
+
+// ── 专属图集加载失败 → A 包降级（部署机包里没有 terrain-materials/terrain-sample png 的兜底）──
+
+/** 把 B 包（ownAtlas）地图退回 A 包（公共图集）重上色；原地写 b.tiled 并注册，成功返回 true */
+function degradeToMaterialA(levelName: string, b: BuiltSegment, terrainRef: TerrainRef): boolean {
+  const seed = (Number(b.spec?.seed) || 0) ^ (String(terrainRef.id || "").length * 2654435761);
+  try {
+    const bp = defaultBlueprint(String(terrainRef.id || ""), b.spec as any, seed);
+    const res = compose(bp, { width: b.width, height: b.height || 20, seed });
+    const mats = applyMaterialA(res, (terrainRef.palette || {}) as Palette, bp.road.surface, seed, (terrainRef as any).tiles);
+    const tiled: any = JSON.parse(JSON.stringify(b.tiled));
+    tiled.tilesets = [{ firstgid: 1, source: "../compiled_dawnlike.json" }];
+    for (const l of Array.isArray(tiled.layers) ? tiled.layers : []) {
+      if (l?.type !== "tilelayer") continue;
+      const nm = String(l.name || "").toLowerCase();
+      if (nm === "ground") l.data = mats.ground;
+      else if (nm === "props" || nm === "decor") l.data = mats.props;
+    }
+    tiled.ignoreTileFlags = true;
+    tiled.blockedCells = res.blocked;
+    applyAnchors(tiled, res.anchors);
+    b.tiled = tiled;
+    registerStoryMapFile(levelName, tiled);
+    segmentRev.value++;
+    return true;
+  } catch { return false; }
+}
+
+const atlasDegraded = new Set<string>();   // 已降级过的段（防 onerror 反复触发重上色）
+
+/** 专属图集（B 包/样例插画）加载失败：把所有挂专属图集的段退回 A 包（像素砖），保证有图可玩。
+ *  App.vue 的 ensureSampleTileset onerror 调用；降级后 tilesets 无 image，顺带停掉图集重试请求风暴。 */
+export function onSegmentAtlasMissing(): void {
+  for (const [lv, b] of built.entries()) {
+    const key = imgKey(lv);
+    if (!key || atlasDegraded.has(key)) continue;
+    if (!((b.tiled as any)?.tilesets?.[0] as any)?.image) continue;
+    const tr = terrainRefByKey.get(key);
+    if (!tr) continue;
+    if (degradeToMaterialA(lv, b, tr)) {
+      atlasDegraded.add(key);
+      console.warn(`[convoy] 段 ${key} 专属图集加载失败 → 已降级 A 包（公共图集）重上色`);
+    }
+  }
+}
+
+// ── 重新生成路段地图（系统面板-路段页按钮）──
+
+/** levelName → 手动重生成次数（每次 +1，seed 乘 104729 进布局 → 出不同的图） */
+const segSeedBump = new Map<string, number>();
+
+/** 重新生成当前路段地图：换 seed 重建布局 + 清存档/设计单缓存 + 重新走生成流（样例掷骰/L0/agent） */
+export function regenerateSegmentMap(levelName: string, getS: () => any): boolean {
+  const key = imgKey(levelName);
+  if (!key || !built.has(levelName)) return false;
+  segSeedBump.set(levelName, (segSeedBump.get(levelName) || 0) + 1);
+  built.delete(levelName);
+  terrainRequested.delete(key);
+  terrainMerged.delete(key);
+  segGenInflight.delete(key);
+  atlasDegraded.delete(key);
+  void (async () => {
+    await deleteSavedSegmentMap(key);            // 先删旧档，避免生成流读到刚删前的存档
+    try { await toonflowJsApi?.pluginData?.remove?.(`convoy_design:${key}`); } catch { /* 让 agent 重新出设计单 */ }
+    const b = await prepareConvoySegment(levelName, getS);
+    if (b) requestSegmentBackground(levelName);
+  })().catch(() => { /* 重生成失败保持现状 */ });
+  return true;
 }
 
 /** 宿主回包监听：convoyTerrain done → 拉 pluginData 里的图层 → 合并覆盖 */
@@ -513,7 +821,8 @@ onHostState(({ state }) => {
     if (!terrainMerged.has(segKey)) {
       terrainMerged.add(segKey);
       const layers = Array.isArray(info.layers) ? info.layers : null;
-      const apply = (ls: any[]) => { void mergeAgentTerrain(segKey, ls); };
+      const extra = { blockedCells: info.blockedCells, anchors: info.anchors, tilesetB: info.tilesetB };
+      const apply = (ls: any[]) => { void mergeAgentTerrain(segKey, ls, extra); };
       if (layers) { apply(layers); }
       else {
         const ref = String(info.ref || "");

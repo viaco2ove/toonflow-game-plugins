@@ -77,6 +77,11 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(spec),
   }),
+  // 零模型编译：设计单（缺省=该地形默认设计单）→ 游戏内同一份编译器 → 测试图
+  terrainCompose: (spec) => req('/convoy-terrain/compose', {
+    method: 'POST',
+    body: JSON.stringify(spec),
+  }),
   // 把 agent 生成的测试图另存为样例地图（maps/terrain-sample/<地形id>.json，旧版进 bak）
   saveSample: (coll, terrainId, tiled, note = '') => req('/convoy-terrain/save-sample', {
     method: 'POST',

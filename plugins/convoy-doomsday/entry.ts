@@ -46,6 +46,9 @@ import { pluginAgentRun } from "./src/agents/pluginAgentClient";
 //   此前 --conn 真宿主侧没有 convoy_* 处理器，前端发的 convoy_init/assemble/drive 全部
 //   落 default 被丢弃 → 车队永不编队（MemberPanel「尚未编队」）、路段恒 #0「尚未出发」。
 import { handleConvoyMock } from "./vue/src/convoy/convoyMock";
+// ★ M2（2026-12-06）：设计单编译器单源（与游戏前端 / 编辑器桥执行同一文件）
+import { alignBeats, compose, validateBlueprint } from "./vue/src/convoy/terrainCompose";
+import { allowedGids, composeLayers, type Palette } from "./vue/src/convoy/terrainMaterials";
 
 interface PluginGameContext {
   pluginId: string;
@@ -696,11 +699,12 @@ const ROADSECTION_INFO_TIMEOUT_MS = 45000;
 
 /** 校验 agent 返回的地形图块层：层数/尺寸/gid 全部合格才收。
  *  ★ 输入是 RLE 行（rows: ["gid xN", ...]，N 之和=width），在此解码为 width*20 一维 data；
- *    兼容旧的全量 data 数组格式（不解码直接校验）。 */
-function validateTerrainLayers(tiled: any, width: number, height: number): { ok: boolean; layers?: any[]; error?: string } {
+ *    兼容旧的全量 data 数组格式（不解码直接校验）。
+ *  ★ M1（2026-12-06）：gid 白名单单源 = terrainRef.palette（不传时回退旧硬编码集合）。 */
+function validateTerrainLayers(tiled: any, width: number, height: number, allowed?: Set<number>): { ok: boolean; layers?: any[]; error?: string } {
   const layers = Array.isArray(tiled?.layers) ? tiled.layers : null;
   if (!layers || !layers.length) return { ok: false, error: "无 layers" };
-  const allowed = new Set<number>([0, 7865, 7985, 7866, 9298, 9305, 7858, 7356, 8298]);
+  const allowedSet = allowed && allowed.size ? allowed : new Set<number>([0, 7865, 7985, 7866, 9298, 9305, 7858, 7356, 8298]);
   const out: any[] = [];
   for (const l of layers) {
     if (!l || typeof l !== "object") return { ok: false, error: "layer 非对象" };
@@ -717,7 +721,7 @@ function validateTerrainLayers(tiled: any, width: number, height: number): { ok:
           if (!m) return { ok: false, error: `${l.name} r${r} 非法 run "${String(run).slice(0, 20)}"` };
           const g = Number(m[1]);
           const n = Number(m[2]);
-          if (!allowed.has(g)) return { ok: false, error: `非法 gid ${g}` };
+          if (!allowedSet.has(g)) return { ok: false, error: `非法 gid ${g}` };
           for (let k = 0; k < n; k++) row.push(g);
         }
         // ★ LLM 行长难免漂移：超宽截断、不足用行末 gid 补齐（保底不空洞），不硬失败
@@ -733,7 +737,7 @@ function validateTerrainLayers(tiled: any, width: number, height: number): { ok:
     if (data.length !== width * height) return { ok: false, error: `${l.name} data 长度不符 (${data.length})` };
     for (let i = 0; i < data.length; i++) {
       const g = Number(data[i] || 0);
-      if (!Number.isInteger(g) || !allowed.has(g)) return { ok: false, error: `非法 gid ${data[i]} @${i}` };
+      if (!Number.isInteger(g) || !allowedSet.has(g)) return { ok: false, error: `非法 gid ${data[i]} @${i}` };
     }
     out.push({ name: String(l.name || `layer${out.length}`), width, height, data });
   }
@@ -741,26 +745,72 @@ function validateTerrainLayers(tiled: any, width: number, height: number): { ok:
 }
 
 /** 调地形生成 agent。入参：路段 meta 摘要 + 参考地形 JSON + 目标尺寸。 */
+/** ★ M2（2026-12-06）设计单流：重放（pluginData 存过的设计单，零 LLM）→ LLM 出设计单 →
+ *  schema 校验 → beats 名额对齐 → compose → 材质 A。返回编译后的图块层 + 碰撞掩码 + 对象锚点。
+ *  退路：返回体是旧 RLE 契约（缓存的旧结果）时走 validateTerrainLayers。 */
 async function generateSegmentTerrainAI(
   context: PluginGameContext | undefined,
   meta: Record<string, unknown>,
   terrainRef: Record<string, unknown>,
   width: number,
   height = 20,
-): Promise<{ ok: boolean; layers?: any[]; error?: string; note?: string }> {
+  segKey = "",
+): Promise<{ ok: boolean; layers?: any[]; blocked?: number[]; anchors?: any[]; error?: string; note?: string }> {
+  const pal = (terrainRef as any)?.palette as Palette | undefined;
+  // ★ M3：白名单单源 = palette ∪ tiles（terrain.<id>.json）；缺失时门闸回退旧集合
+  const allowedFromRef = allowedGids(terrainRef as any);
+  const allowed = allowedFromRef.size > 1 ? allowedFromRef : undefined;
+  const kinds = new Set<string>(Array.isArray((terrainRef as any)?.landmarks)
+    ? (terrainRef as any).landmarks.map((x: unknown) => String(x)) : []);
+  const seed = (Number(meta.seed) || 0) ^ 0x5eed;
+  const compileBp = (bp: any) => {
+    try {
+      const fixed = { ...bp, beats: alignBeats(Array.isArray(bp.beats) ? bp.beats : [], meta as any, seed) };
+      const res = compose(fixed, { width, height, seed });
+      const mats = composeLayers(res, terrainRef as any, String(fixed.road?.surface || "dirt"), seed);
+      return {
+        ok: true as const,
+        layers: [
+          { name: "Ground", width, height, data: mats.ground },
+          { name: "Props", width, height, data: mats.props },
+        ],
+        blocked: res.blocked,
+        anchors: res.anchors,
+        tilesetB: (mats as any).tilesetB,
+      };
+    } catch (e: any) {
+      return { ok: false as const, error: String(e?.message || e) };
+    }
+  };
+  // 1) 重放：同一段进过就不再过 LLM（设计单落盘可重放 = 刷新不变样）
+  if (segKey) {
+    try {
+      const pd = context?.tsApi?.pluginData;
+      const saved: any = pd?.get ? await pd.get(`convoy_design:${segKey}`) : null;
+      if (saved && saved.blueprint && validateBlueprint(saved.blueprint, kinds).length === 0) {
+        const c = compileBp(saved.blueprint);
+        if (c.ok) return { ...c, note: "replay" };
+      }
+    } catch { /* 重放读失败 → 走 LLM */ }
+  }
   if (!context?.tsApi?.agent && !(context as any)?.tsApi) {
     return { ok: false, error: "agent 通道不可用" };
   }
   const userPrompt = [
     `【参考地形 terrainRef】\n${JSON.stringify(terrainRef)}`,
     `【路段 meta】\n${JSON.stringify(meta)}`,
-    `width=${width}，height=${height}。请直接输出 JSON。`,
+    `【可用地标】\n${(Array.isArray((terrainRef as any)?.landmarks)
+      ? (terrainRef as any).landmarks.map(String).join("、") : "") || "wall、fence、water、rubble、treeCluster、rock"}`,
+    `width=${width}，height=${height}。请直接输出设计单 JSON。`,
   ].join("\n\n");
   try {
     const run = context?.tsApi?.agent?.run;
     if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
     const r = await withTimeout(
-      run(TERRAIN_AGENT, { systemPrompt: PROMPT_CONVOY_TERRAIN, userPrompt, channel: "text", timeoutMs: TERRAIN_AGENT_TIMEOUT_MS }),
+      run(TERRAIN_AGENT, {
+        systemPrompt: PROMPT_CONVOY_TERRAIN, userPrompt, channel: "text",
+        timeoutMs: TERRAIN_AGENT_TIMEOUT_MS, reasoningEffort: "none",
+      } as any),
       TERRAIN_AGENT_TIMEOUT_MS,
       `地形生成超时（>${Math.round(TERRAIN_AGENT_TIMEOUT_MS / 1000)}s）`,
     );
@@ -772,11 +822,31 @@ async function generateSegmentTerrainAI(
     raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
       .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
     if (!raw) return { ok: false, error: str(r?.error, "LLM 返回空") };
-    let tiled: any;
-    try { tiled = JSON.parse(raw); } catch { return { ok: false, error: "返回不是合法 JSON" }; }
-    const v = validateTerrainLayers(tiled, width, height);
+    let doc: any;
+    try { doc = JSON.parse(raw); } catch { return { ok: false, error: "返回不是合法 JSON" }; }
+    // 2) 设计单契约
+    if (doc && typeof doc === "object" && doc.road) {
+      const bad = validateBlueprint(doc, kinds);
+      if (bad.length) return { ok: false, error: `设计单不合规：${bad.slice(0, 3).join("、")}` };
+      const c = compileBp(doc);
+      if (!c.ok) return c;
+      if (segKey) {
+        try { await context?.tsApi?.pluginData?.set?.(`convoy_design:${segKey}`, { blueprint: doc, at: Date.now() }); } catch { /* 落盘失败不影响本段 */ }
+      }
+      return { ...c, note: str(doc.note, "") || undefined };
+    }
+    // 3) 旧 RLE 退路（缓存的 v1 结果 / 旧宿主）
+    const v = validateTerrainLayers(doc, width, height, allowed);
     if (!v.ok) return { ok: false, error: v.error };
-    return { ok: true, layers: v.layers, note: str(out.note, "") || undefined };
+    for (const l of v.layers!) {
+      if (String(l.name).toLowerCase() !== "ground") continue;
+      for (let row = 4; row < Math.min(height, 20); row++) {
+        for (let c = 0; c < width; c++) {
+          if (!l.data[row * width + c]) return { ok: false, error: `ground 行 ${row} 列 ${c} 有洞（黑块风险）` };
+        }
+      }
+    }
+    return { ok: true, layers: v.layers, note: str(doc.note, "") || undefined };
   } catch (e: any) {
     return { ok: false, error: String(e?.message || e) };
   }
@@ -7351,7 +7421,7 @@ export async function handle_action(
         chests: Array.isArray((spec as any).chests) ? (spec as any).chests : [],
         seed: Number((spec as any).seed || 0),
       };
-      const r = await generateSegmentTerrainAI(context, meta, terrainRef, width, 20);
+      const r = await generateSegmentTerrainAI(context, meta, terrainRef, width, 20, segKey);
       if (!r.ok) {
         (s as any).convoyTerrain = { seg: segKey, status: "failed", error: r.error, at: Date.now() };
         return { code: 0, message: "ok", state: s, response: `路段地形生成失败（用确定性拼装兜底）：${r.error}` };
@@ -7360,9 +7430,15 @@ export async function handle_action(
         const api = context?.tsApi?.pluginData;
         if (api?.set) {
           await api.set(`convoy_terrain:${segKey}`, { layers: r.layers, width, height: 20, at: Date.now() });
-          (s as any).convoyTerrain = { seg: segKey, status: "done", ref: `convoy_terrain:${segKey}`, at: Date.now() };
+          (s as any).convoyTerrain = {
+            seg: segKey, status: "done", ref: `convoy_terrain:${segKey}`,
+            blockedCells: r.blocked, anchors: r.anchors, tilesetB: (r as any).tilesetB, note: r.note, at: Date.now(),
+          };
         } else {
-          (s as any).convoyTerrain = { seg: segKey, status: "done", layers: r.layers, at: Date.now() };
+          (s as any).convoyTerrain = {
+            seg: segKey, status: "done", layers: r.layers,
+            blockedCells: r.blocked, anchors: r.anchors, tilesetB: (r as any).tilesetB, note: r.note, at: Date.now(),
+          };
         }
       } catch (e: any) {
         (s as any).convoyTerrain = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };

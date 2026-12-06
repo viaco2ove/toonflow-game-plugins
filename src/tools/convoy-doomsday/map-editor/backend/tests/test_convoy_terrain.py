@@ -410,6 +410,241 @@ class TestMergeLayersEquivalence(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_ORACLE, "需要 Node + 插件 vue/node_modules/esbuild")
+class TestSegmentSeal(unittest.TestCase):
+    """★ M0 密封不变量（2026-12-06）：真实 buildSegmentTiled 的 blockedCells 上洪泛——
+    可走带（行 7~14）不得连通天空带（行 0~3）与底边界（行 19）；出生点/出口必须可走。
+    背景：图集里 wall 7858 实为石地板（blocked=false），旧实现靠图集标志判碰撞，
+    实测 40 段全部能从路面走出可走带。"""
+
+    def specs(self):
+        specs = []
+        for seg in range(1, 9):
+            specs.append(meta_mod.spec_of(meta_mod.game_meta(PLUGIN_ROOT, COLL_DIR, STORY, "default", seg)))
+        rng = random.Random(5)
+        for _ in range(8):
+            specs.append({
+                "seg": rng.randint(1, 60), "templateId": "x",
+                "type": rng.choice(["废墟街巷", "开阔田埂", "林间小径", "高速公路"]),
+                "weather": rng.choice(["阴", "晴", "小雨"]), "time": rng.choice(["昏", "昼", "夜"]),
+                "risk": rng.choice(["safe", "danger"]), "narration": "",
+                "enemies": [], "chests": [], "seed": rng.randint(1, 10 ** 9),
+            })
+        return specs
+
+    def test_walkband_never_leaks(self):
+        specs = self.specs()
+        results = oracle("seal", cases=[{"spec": s} for s in specs])["results"]
+        for s, r in zip(specs, results):
+            tag = f"seg {s.get('seg')} ({s.get('risk')})"
+            self.assertTrue(r["ignore"], f"{tag} 缺 ignoreTileFlags")
+            self.assertEqual(r["w"] * r["h"], r["maskLen"], f"{tag} 掩码长度不符")
+            self.assertEqual(0, r["sky"], f"{tag} 可走带能走到天空带（{r['sky']} 列漏口）")
+            self.assertEqual(0, r["bottom"], f"{tag} 可走带能走到底边界（{r['bottom']} 列漏口）")
+            self.assertGreaterEqual(r["openRows"], 6, f"{tag} 可走带开放行数不足")
+            self.assertTrue(r["spawnFree"], f"{tag} 出生点落在阻挡格")
+            self.assertTrue(r["exitFree"], f"{tag} 出口落在阻挡格")
+
+
+@unittest.skipUnless(HAS_ORACLE, "需要 Node + 插件 vue/node_modules/esbuild")
+class TestSampleMask(unittest.TestCase):
+    """★ M0 样例覆盖路径无隐形墙（2026-12-06）：样例专属图集没有语义碰撞标志，
+    切片 gid 会撞上公共图集 blocked id（废墟样例一段可走带内 80 格隐形墙）。
+    覆盖注册后必须只留行带掩码：可走带全 0、其外全 1。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sample_dir = COLL_DIR / "maps" / "terrain-sample"
+        if not cls.sample_dir.exists():
+            cls.sample_dir = COLL_DIR / "terrain-sample"
+        cls.docs = {}
+        for p in sorted(cls.sample_dir.glob("*.json")):
+            cls.docs[f"terrain-sample/{p.name}"] = json.loads(p.read_text(encoding="utf-8-sig"))
+        if not cls.docs:
+            raise unittest.SkipTest("地图集里没有 terrain-sample 样例")
+
+    def test_registered_sample_has_band_mask_only(self):
+        cases = []
+        for i, tid in enumerate(sorted(k.rsplit("/", 1)[-1][:-5] for k in self.docs)):
+            spec = meta_mod.spec_of(meta_mod.game_meta(PLUGIN_ROOT, COLL_DIR, STORY, "default", 10 + i))
+            cases.append({"levelName": f"convoySeg{10 + i}", "key": str(10 + i), "terrainId": tid, "spec": spec})
+        results = oracle("sample", cases=cases, docs=self.docs)["results"]
+        for c, r in zip(cases, results):
+            self.assertTrue(r["ok"], f"{c['terrainId']} 样例覆盖失败")
+            tiled = r["tiled"]
+            self.assertIsNotNone(tiled, f"{c['terrainId']} 未注册")
+            self.assertTrue(tiled.get("ignoreTileFlags"), f"{c['terrainId']} 缺 ignoreTileFlags")
+            w, h = tiled["width"], tiled["height"]
+            mask = tiled.get("blockedCells")
+            self.assertIsInstance(mask, list, f"{c['terrainId']} 缺 blockedCells")
+            self.assertEqual(w * h, len(mask))
+            for row in range(h):
+                expect = 0 if 7 <= row <= 14 else 1
+                got = set(mask[row * w:(row + 1) * w])
+                self.assertEqual({expect}, got, f"{c['terrainId']} 行 {row} 掩码不符（隐形墙/漏封）")
+
+
+@unittest.skipUnless(HAS_ORACLE, "需要 Node + 插件 vue/node_modules/esbuild")
+class TestCompose(unittest.TestCase):
+    """★ M1 布局编译器（2026-12-06）：默认设计单 × 六地形 × 极端设计单——
+    不变量（ground 满铺 / 行带掩码 / gid ∈ palette / 连通）、确定性、schema 校验。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.palettes = {}
+        cls.tiles = {}
+        for t in terrain_ref.list_terrains(COLL_DIR):
+            cls.palettes[t["id"]] = t["ref"].get("palette") or {}
+            cls.tiles[t["id"]] = t["ref"].get("tiles") or {}
+        if not cls.palettes:
+            raise unittest.SkipTest("地图集里没有地形说明")
+
+    def case(self, terrain_id, seed, width=148, blueprint=None, meta=None):
+        return {"terrainId": terrain_id, "seed": seed, "width": width,
+                "palette": self.palettes.get(terrain_id, {}), "tiles": self.tiles.get(terrain_id, {}),
+                "blueprint": blueprint, "meta": meta}
+
+    @staticmethod
+    def _allowed(pal, tiles):
+        out = set(pal.values()) | {0}
+        for key, val in (tiles or {}).items():
+            if key == "landmark":
+                for arr in (val or {}).values():
+                    out.update(arr)
+            else:
+                out.update(val)
+        return out
+
+    def check_invariants(self, c, r, tag):
+        self.assertEqual([], r["bad"], f"{tag} 默认设计单 schema 不合格：{r['bad']}")
+        self.assertIsNone(r["err"], f"{tag} 编译失败：{r['err']}")
+        w, h = c["width"], 20
+        ground, props, blocked = r["ground"], r["props"], r["blocked"]
+        pal = self._allowed(c["palette"], c["tiles"])
+        for row in range(4, h):
+            self.assertNotIn(0, ground[row * w:(row + 1) * w], f"{tag} ground 行 {row} 有洞（黑块风险）")
+        self.assertEqual([0] * (4 * w), ground[:4 * w], f"{tag} 天空带应留空")
+        self.assertEqual(set(ground) | set(props), (set(ground) | set(props)) & pal, f"{tag} 出现 palette 外 gid")
+        for row in list(range(0, 7)) + list(range(15, h)):
+            self.assertEqual({1}, set(blocked[row * w:(row + 1) * w]), f"{tag} 行 {row} 掩码应全阻挡")
+        for row in range(7, 15):
+            for col in range(w):
+                i = row * w + col
+                if blocked[i]:
+                    self.assertTrue(props[i] or ground[i] == c["palette"].get("water"),
+                                    f"{tag} 可走带阻挡格 {row},{col} 既非实体地标也非水")
+        rm = (c["tiles"] or {}).get("roadMain") or []
+        if rm:
+            self.assertTrue(set(ground) & set(rm), f"{tag} tiles.roadMain 一个都没用上（多候选未生效）")
+
+    def test_default_blueprints_all_terrains(self):
+        for tid in self.palettes:
+            for seed in (11, 777):
+                c = self.case(tid, seed)
+                r = oracle("compose", cases=[c])["results"][0]
+                self.check_invariants(c, r, f"{tid}#{seed}")
+
+    def test_deterministic_and_seed_sensitive(self):
+        c = self.case("ruins", 4242)
+        a, b = oracle("compose", cases=[c, {**c}])["results"]
+        self.assertEqual(a["sem"], b["sem"], "同输入必须同输出")
+        self.assertEqual(a["ground"], b["ground"])
+        d = oracle("compose", cases=[{**c, "seed": 4243}])["results"][0]
+        self.assertNotEqual(a["sem"], d["sem"], "不同种子应有不同布局")
+
+    def test_extreme_blueprints(self):
+        extremes = [
+            {"width": 110}, {"width": 149},
+            {"blueprint": {"version": 2, "road": {"path": "narrow", "shape": "dip", "surface": "gravel", "condition": "broken"},
+                           "zones": [{"span": [0, 0.5], "north": "dense", "south": "dense", "scatter": "sparse"},
+                                     {"span": [0.5, 1], "north": "dense", "south": "dense", "scatter": "sparse"}],
+                           "landmarks": [], "beats": []}},
+            {"blueprint": {"version": 2, "road": {"path": "wide", "shape": "straight", "surface": "brick", "condition": "intact"},
+                           "zones": [{"span": [0, 0.25], "north": "open", "south": "open", "scatter": "lush"},
+                                     {"span": [0.25, 0.5], "north": "gapped", "south": "dense", "scatter": "normal"},
+                                     {"span": [0.5, 0.75], "north": "dense", "south": "gapped", "scatter": "sparse"},
+                                     {"span": [0.75, 1], "north": "thick", "south": "thick", "scatter": "lush"}],
+                           "landmarks": [], "beats": []}},
+        ]
+        for i, ex in enumerate(extremes):
+            c = {**self.case("wasteland", 900 + i), **ex}
+            r = oracle("compose", cases=[c])["results"][0]
+            self.check_invariants(c, r, f"极端#{i}")
+
+    def test_schema_rejects_bad_blueprints(self):
+        kinds = ["brokenWall", "wreck"]
+        bads = [
+            {"version": 2, "road": {"path": "fly", "shape": "straight", "surface": "dirt", "condition": "intact"},
+             "zones": [{"span": [0, 1], "north": "dense", "south": "dense", "scatter": "normal"}],
+             "landmarks": [], "beats": []},
+            {"version": 2, "road": {"path": "normal", "shape": "straight", "surface": "dirt", "condition": "intact"},
+             "zones": [{"span": [0, 0.4], "north": "dense", "south": "dense", "scatter": "normal"},
+                       {"span": [0.5, 1], "north": "dense", "south": "dense", "scatter": "normal"}],
+             "landmarks": [], "beats": []},
+            {"version": 2, "road": {"path": "normal", "shape": "straight", "surface": "dirt", "condition": "intact"},
+             "zones": [{"span": [0, 1], "north": "dense", "south": "dense", "scatter": "normal"}],
+             "landmarks": [{"at": 0.5, "kind": "dragon", "side": "north", "size": "large"}], "beats": []},
+            {"version": 2, "road": {"path": "normal", "shape": "straight", "surface": "dirt", "condition": "intact"},
+             "zones": [{"span": [0, 1], "north": "dense", "south": "dense", "scatter": "normal"}],
+             "landmarks": [], "beats": [{"at": 0.5, "who": "dragon", "where": "roadside", "near": None}]},
+            {"version": 2, "road": {"path": "normal", "shape": "straight", "surface": "dirt", "condition": "intact"},
+             "zones": [{"span": [0, 1], "north": "dense", "south": "dense", "scatter": "normal"}],
+             "landmarks": [], "beats": []},
+        ]
+        results = oracle("compose", cases=[{**self.case("ruins", 5, blueprint=b), "kinds": kinds} for b in bads])["results"]
+        for b, r in zip(bads, results):
+            self.assertTrue(r["bad"], f"应判不合格的设计单过了校验：{b}")
+
+
+    def test_material_b_uses_sample_atlas(self):
+        """★ M4 B 包：materialB 声明存在时，地面用样例插画纹理池（专属图集 gid），附带 tilesets[0]。"""
+        for tid in self.palettes:
+            ref = terrain_ref.load_terrain_ref(COLL_DIR, f"terrain.{tid}.json")
+            mb = (ref or {}).get("materialB")
+            if not mb:
+                continue
+            c = {**self.case(tid, 31), "materialB": mb}
+            r = oracle("compose", cases=[c])["results"][0]
+            tag = f"B:{tid}"
+            self.assertIsNone(r["err"], f"{tag} 编译失败：{r['err']}")
+            self.assertIsNotNone(r["tileset"], f"{tag} 缺 tilesets[0]")
+            self.assertTrue(r["tileset"]["image"].endswith(f"terrain-materials/{tid}.png"), f"{tag} 图集路径不符")
+            cols, total = r["tileset"]["columns"], r["tileset"]["imageheight"] // 32
+            w, h = c["width"], 20
+            for row in range(4, h):
+                self.assertNotIn(0, r["ground"][row * w:(row + 1) * w], f"{tag} ground 行 {row} 有洞")
+            self.assertTrue(all(0 < g <= cols * total for g in r["ground"] if g), f"{tag} gid 超出图集范围")
+            self.assertEqual(set(r["props"]), {0}, f"{tag} B 包不应叠像素地标精灵（风格混搭）")
+            return
+        raise unittest.SkipTest("地形说明里没有 materialB 声明")
+
+
+@unittest.skipUnless(HAS_ORACLE, "需要 Node + 插件 vue/node_modules/esbuild")
+class TestWalkRuntime(unittest.TestCase):
+    """★ M0 运行时级验证（2026-12-06）：用游戏自己的 collision.ts（buildWalkGrid + resolveMove）
+    对比新旧口径——旧口径（无掩码、信图集标志）可走带连通天空带且玩家能爬出去；
+    新口径（ignoreTileFlags + blockedCells）密封且向上走被墙停住。"""
+
+    def test_old_leaks_new_seals(self):
+        specs = [meta_mod.spec_of(meta_mod.game_meta(PLUGIN_ROOT, COLL_DIR, STORY, "default", s))
+                 for s in (1, 2, 3, 5, 8)]
+        results = oracle("walk", cases=[{"spec": s} for s in specs])["results"]
+        for s, r in zip(specs, results):
+            tag = f"seg {s.get('seg')}"
+            # 旧口径复现缺陷：可走带能连通天空带（数据级证据，非断言必需）
+            self.assertGreater(r["oldLeak"]["sky"], 0, f"{tag} 旧口径应复现漏口（否则对照无意义）")
+            self.assertGreaterEqual(r["leakCol"], 0, f"{tag} 旧口径找不到竖直漏口列")
+            self.assertEqual(0, r["newLeak"]["sky"], f"{tag} 新口径仍漏天空带")
+            self.assertEqual(0, r["newLeak"]["bottom"], f"{tag} 新口径仍漏底边界")
+            # 向上爬 20 米：新口径停在可走带内（行 7~14 → z ∈ [-3,4]，含碰撞半径余量）
+            self.assertGreaterEqual(r["newClimbZ"], -4.0,
+                                    f"{tag} 新口径玩家爬出了可走带（z={r['newClimbZ']}）")
+            self.assertGreaterEqual(r["newLeakClimbZ"], -4.0,
+                                    f"{tag} 新口径在旧漏口列仍能爬出（z={r['newLeakClimbZ']}）")
+            self.assertLess(r["oldLeakClimbZ"], -6.0,
+                            f"{tag} 旧口径在漏口列应能爬进天空带（z={r['oldLeakClimbZ']}，对照）")
+
+
+@unittest.skipUnless(HAS_ORACLE, "需要 Node + 插件 vue/node_modules/esbuild")
 class TestPromptEquivalence(unittest.TestCase):
     """提示词：system / agent meta / userPrompt 与游戏内逐字一致"""
 
@@ -439,8 +674,9 @@ class TestPromptEquivalence(unittest.TestCase):
 
     def test_prompt_is_the_one_game_uses(self):
         prompt = agent.system_prompt(PLUGIN_ROOT)
-        self.assertIn("末日车队路段地形生成 agent", prompt)
-        self.assertIn("gid xN", prompt)     # RLE 契约变了，这条会先红
+        self.assertIn("末日车队路段设计师 agent", prompt)
+        self.assertIn("设计单", prompt)
+        self.assertNotIn("gid xN", prompt, "v1 的 RLE 契约不应再出现在提示词里")
 
 
 class TestJsSemantics(unittest.TestCase):
@@ -644,7 +880,7 @@ class TestAssemblerBridge(unittest.TestCase):
     def test_missing_plugin_gives_readable_error(self):
         with self.assertRaises(assembler.AssemblerError) as ctx:
             assembler.build_fallback(self.cache_dir / "no-such-plugin", self.cache_dir, {"seg": 1})
-        self.assertIn("拼装器不存在", str(ctx.exception))
+        self.assertIn("编译器源缺失", str(ctx.exception))
 
 
 @unittest.skipUnless(HAS_ORACLE and COLL_DIR.exists(), "需要 Node + 插件 vue/node_modules/esbuild")
@@ -692,16 +928,29 @@ class TestAgentEndToEndWithFakeLlm(unittest.TestCase):
         self.assertNotIn("\\u", body["input"], "中文应原样发送")
 
         width, height = self.fallback["width"], self.fallback["height"]
-        self.assertEqual(["ground", "decor"], [layer["name"] for layer in out["layers"]])
+        # ★ M2 设计单流：层名是编译产物 Ground/Props，附带掩码与锚点
+        self.assertEqual(["Ground", "Props"], [layer["name"] for layer in out["layers"]])
         self.assertEqual([0] * (4 * width), out["layers"][0]["data"][:4 * width], "天空带整行留空")
-        self.assertEqual(width * height, len(out["layers"][1]["data"]), "行长漂移被补齐 / 截断")
-        self.assertEqual("fake llm", out["note"])
+        self.assertEqual(width * height, len(out["layers"][1]["data"]))
+        self.assertEqual("fake llm 设计单", out["note"])
+        self.assertIsInstance(out["blueprint"], dict)
+        self.assertIn("road", out["blueprint"])
+        self.assertEqual(width * height, len(out["blockedCells"]))
+        self.assertIsInstance(out["anchors"], list)
 
-        merged, replaced = agent.merge_layers(self.fallback["tiled"], out["layers"], width, height)
+        merged, replaced = agent.merge_layers(
+            self.fallback["tiled"], out["layers"], width, height,
+            allowed="ALL" if out.get("tileset") else agent.allowed_gids(self.ref))   # 与 routes 同口径
+        if out.get("tileset"):
+            merged["tilesets"] = [out["tileset"]]
         self.assertEqual(["Ground", "Props"], replaced)
         self.assertEqual(out["layers"][0]["data"], merged["layers"][0]["data"])
         self.assertNotEqual(self.fallback["tiled"]["layers"][0]["data"], merged["layers"][0]["data"])
         self.assertEqual(self.fallback["tiled"]["layers"][2], merged["layers"][2], "对象层原样保留")
+        self.assertTrue(merged.get("ignoreTileFlags"), "合并产物必须带掩码开关")
+        self.assertEqual(width * height, len(merged["blockedCells"]))
+        self.assertTrue(merged["tilesets"][0]["image"].endswith(f"terrain-materials/{self.ref['id']}.png"),
+                        "B 包结果必须自带专属图集")
         self.assertEqual(agent.system_prompt(PLUGIN_ROOT), body["instructions"])
 
     def test_openai_chat_protocol_strips_fence(self):
@@ -714,8 +963,9 @@ class TestAgentEndToEndWithFakeLlm(unittest.TestCase):
         self.assertEqual(agent.system_prompt(PLUGIN_ROOT), messages[0]["content"])
         self.assertEqual("user", messages[1]["role"])
         self.assertTrue(out["raw"].startswith("{"), "markdown 围栏应被剥掉")
-        self.assertEqual("fake llm", out["note"])
+        self.assertEqual("fake llm 设计单", out["note"])
         self.assertEqual(self.fallback["width"], fake_llm.width_of(messages[1]["content"]))
+        self.assertIn("【可用地标】", messages[1]["content"], "M2 提示词必须注入地标词汇")
 
     def test_minimax_alternate_output_shape(self):
         # 假服务轮流返回两种形态：顶层 output_text / output[].content[].text（混着 reasoning 段）

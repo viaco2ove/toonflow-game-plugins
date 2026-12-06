@@ -755,6 +755,23 @@ async function onTerrainResult(p) {
     }
     camY.value = (tiled.height || 20) / 2
   }
+  // ★ B 包 / 样例：tilesets[0].image 指向专属图集（maps/images/terrain-materials/<id>.png 等）→ 加载它渲染
+  mapTileset.value = { img: null, loaded: false }
+  const ts0 = (tiled.tilesets || [])[0]
+  if (ts0 && ts0.image && currentColl.value) {
+    try {
+      const img = new Image()
+      img.crossOrigin = 'anonymous'
+      await new Promise((res, rej) => {
+        img.onload = res
+        img.onerror = () => rej(new Error('专属图集加载失败'))
+        img.src = api.mapImageUrl(currentColl.value.name, ts0.image)
+      })
+      mapTileset.value = { img, loaded: true }
+    } catch (e) {
+      console.warn('terrain result tileset load failed:', e)
+    }
+  }
   await nextTick()
   render()
 }
@@ -890,9 +907,10 @@ function renderGameView(ctx, W, H) {
   const sampleMode = isSampleActive.value
   ctx.fillStyle = '#080808'
   ctx.fillRect(0, 0, W, H)
-  // 样例游戏视角：图块来自地图自带图集（插画切片）；地形查看器：全局图集
-  const groundReady = sampleMode
-    ? (mapTileset.value.loaded && mapTileset.value.img.naturalWidth > 0)
+  // 样例游戏视角 / B 包结果：图块来自地图自带图集（tilesets[0].image）；普通地形查看器：全局图集
+  const ownAtlas = sampleMode || !!((currentMap.value?.tilesets || [])[0]?.image)
+  const groundReady = ownAtlas
+    ? (mapTileset.value.loaded && mapTileset.value.img && mapTileset.value.img.naturalWidth > 0)
     : (tileset.value.loaded && tileset.value.img.naturalWidth > 0)
   const spec = (terrainView.terrainId === (sampleMode ? sampleInfo.value?.terrainId : terrainView.terrainId))
     ? (terrainResult.value?.spec || {})
@@ -903,7 +921,7 @@ function renderGameView(ctx, W, H) {
   const camXm = clampGameCamX(camX.value) - tiled.width / 2
   const frame = renderSegmentFrame({
     tiled,
-    tilesetImg: groundReady ? (sampleMode ? mapTileset.value.img : tileset.value.img) : null,
+    tilesetImg: groundReady ? (ownAtlas ? mapTileset.value.img : tileset.value.img) : null,
     objectTilesetImg: tileset.value.loaded ? tileset.value.img : null,   // 对象 sprite 恒用全局图集
     firstGid: firstGid.value,
     camXm,

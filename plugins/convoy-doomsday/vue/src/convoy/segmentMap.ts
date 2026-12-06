@@ -95,6 +95,48 @@ const ROAD_TOP = 9;    // 路面行 [9,12]
 const ROAD_BOT = 12;
 const SPAWN_COL = 3;
 
+/** 可走带（行 7~14）：碰撞掩码的行带骨架，其外的行一律不可通行 */
+export const SEG_WALK_TOP = 7;
+export const SEG_WALK_BOT = 14;
+
+/** 图集里真正 blocked 的调色板图块（compiled_dawnlike：tree 7356 / water 8298）。
+ *  wall 7858 与 brick 9305 在图集里是石地板 / 木地板，blocked=false —— 旧实现靠图集标志判碰撞，
+ *  树墙带里掺的石砖不阻挡（实测 40 段全部能从路面走出可走带）；样例专属图集更是没有标志，
+ *  切片编号还会撞上公共图集的 blocked id，在路面上留下看不见的墙。 */
+const BLOCKING_GIDS = new Set<number>([G.tree, G.water]);
+
+/** 行带掩码：可走带置 0，其外的行置 1。row-major，长度 w*h。 */
+export function segmentBandMask(w: number, h: number = H): number[] {
+  const mask = new Array<number>(w * h).fill(0);
+  for (let r = 0; r < h; r++) {
+    if (r >= SEG_WALK_TOP && r <= SEG_WALK_BOT) continue;
+    mask.fill(1, r * w, r * w + w);
+  }
+  return mask;
+}
+
+/** 段地图的碰撞掩码（碰撞的唯一真相源）：行带掩码 ∪ 可走带内的阻挡图块（任一图块层命中即阻挡）。
+ *  @param blocking 可走带内算作障碍的图块；样例专属图集没有语义，传空集只留行带掩码 */
+export function segmentBlockedCells(
+  tiled: { width?: unknown; height?: unknown; layers?: any[] },
+  blocking: ReadonlySet<number> = BLOCKING_GIDS,
+): number[] {
+  const w = Number(tiled.width) | 0;
+  const h = Number(tiled.height) | 0;
+  const mask = segmentBandMask(w, h);
+  if (!blocking.size) return mask;
+  const walkBot = Math.min(SEG_WALK_BOT, h - 1);
+  for (const l of tiled.layers ?? []) {
+    if (l?.type !== "tilelayer" || !Array.isArray(l.data)) continue;
+    for (let r = SEG_WALK_TOP; r <= walkBot; r++) {
+      for (let c = 0; c < w; c++) {
+        if (blocking.has(Number(l.data[r * w + c]))) mask[r * w + c] = 1;
+      }
+    }
+  }
+  return mask;
+}
+
 /**
  * 由路段 meta 生成横向卷轴 Tiled 地图。
  * @param spec   state.convoy.segment（或 window[seg]）
@@ -249,18 +291,21 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     obj(col, roadRow(), { name: item, gid: G.chest, properties: { entity_type: "PICKUP", pickup_item: item, full_name: item } });
   }
 
-  const tiled = {
+  const tiled: any = {
     type: "map", version: 1, tiledversion: "1.10.2", orientation: "orthogonal", renderorder: "right-down",
     width: W, height: H, tilewidth: 32, tileheight: 32, infinite: false, compressionlevel: -1, nextobjectid: oid,
     name: `${spec.type || "路段"}·${spec.time || ""}`,
     theme: spec.type, narration: spec.narration,
     tilesets: [{ firstgid: 1, source: "../compiled_dawnlike.json" }],
+    // ★ 碰撞以地图级掩码为准，图集自带的 blocked 标志作废（见 segmentBlockedCells）
+    ignoreTileFlags: true,
     layers: [
       { id: 1, name: "Ground", type: "tilelayer", x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, data: ground },
       { id: 2, name: "Props", type: "tilelayer", x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, data: props },
       { id: 3, name: "Actors", type: "objectgroup", x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, draworder: "topdown", objects },
     ],
   };
+  tiled.blockedCells = segmentBlockedCells(tiled);
   return { levelName: segmentLevelName(seg), tiled, width: W, height: H, chests: chestDefs, spec };
 }
 
