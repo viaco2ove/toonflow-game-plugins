@@ -44,6 +44,13 @@ const FALLBACK_SKIES: Record<string, HTMLImageElement> = {};
 import { startProactivePoller, stopProactivePoller } from "./sms/proactivePoller";
 import { toonflowJsApi } from "./toonflowJsApi";
 import { getStoryMapEntry } from "./storyMap";
+// ★ 载具功能（2026-12-07，设计：载具功能设计.md）：车库/图纸/队伍/乘坐态数据层
+import {
+  garage, vehicleRev, rideState, ensureVehicleStore, seedGarageIfEmpty, watchFleetImport, watchVehicleAI,
+  getVehicle, updateVehicle, addVehicle, removeVehicle, makeCard, VEHICLE_PRESETS, VEHICLE_COST,
+  vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake,
+  enterRide, exitRide, setSquadLeader, recruitUid, kickUid, addBlueprint, getBlueprint,
+} from "./convoy/vehicleStore";
 
 // ── 地图自带图集（插画切片样例：maps/terrain-sample/<id>.json 的 tilesets[0].image）──
 // 样例路段的 Ground/Props gid 指向专属图集（maps/images/terrain-sample/<id>.png），
@@ -882,6 +889,396 @@ async function onSysSegLoadList(): Promise<void> {
   catch { sysSegList.value = []; }
   finally { sysSegListLoading.value = false; }
 }
+
+// ════════════════════════════════════════════════════════════════
+// ★ 载具功能（2026-12-07，设计：md/curr_design/convoy-doomsday/载具功能设计/载具功能设计.md）
+//   车库/图纸/队伍权威在前端 pluginData（vehicleStore）；实体与战斗在宿主
+//   （convoy_vehicle_summon/desummon/board + entry.ts step/damage 改判）；
+//   金币扣款宿主权威（sys_vehicle_pay），等回执后才改车库。
+// ════════════════════════════════════════════════════════════════
+void ensureVehicleStore();
+watchFleetImport();
+watchVehicleAI();
+
+const sysVehicles = computed(() => { void vehicleRev.value; return garage.vehicles; });
+const sysBlueprints = computed(() => { void vehicleRev.value; return garage.blueprints; });
+const sysSquad = computed(() => { void vehicleRev.value; return { leader: garage.squad.leader, recruited: garage.squad.recruited }; });
+const sysRide = computed(() => { void vehicleRev.value; return { vehicleId: rideState.vehicleId, mode: rideState.mode }; });
+const sysUserLevel = computed(() => Math.max(1, Math.round(Number(sysCard.value?.level ?? 1) || 1)));
+const sysUserItemsSimple = computed(() =>
+  sysBagItems.value.map((it: any) => ({ key: String(it?.name || ""), name: String(it?.name || ""), icon: it?.icon, count: Number(it?.count || 1) })),
+);
+
+/** 队伍角色列表（user 行 + 招募名单；正在乘坐/身份从载具临时编制反查） */
+const sysSquadMembers = computed(() => {
+  void vehicleRev.value;
+  const npcs: any[] = Array.isArray((state.value as any)?.npcs) ? (state.value as any).npcs : [];
+  const byUid = new Map(npcs.map((n: any) => [String(n?.uid || n?.id || ""), n]));
+  const roleOf = (uid: string): { ridingName: string; role: string } => {
+    for (const c of garage.vehicles) {
+      if (c.driverTemp === uid) return { ridingName: c.name, role: "驾驶员" };
+      if (c.passengersTemp.includes(uid)) return { ridingName: c.name, role: "乘客" };
+    }
+    return { ridingName: "", role: "徒步" };
+  };
+  const rows: Array<{ uid: string; name: string; isUser: boolean; ridingName: string; role: string }> = [
+    { uid: "user", name: String(sysCard.value?.name || "你"), isUser: true, ...roleOf("user") },
+  ];
+  for (const uid of garage.squad.recruited) {
+    rows.push({ uid, name: String(byUid.get(uid)?.name || uid), isUser: false, ...roleOf(uid) });
+  }
+  return rows;
+});
+
+/** 金币支付门（宿主权威扣 playerCard.money；等回执再改车库） */
+async function payGold(cost: number): Promise<boolean> {
+  if (sysGold.value < cost) { showToast(`金币不足，需要 ${cost} 金`); return false; }
+  const resp = await sendSysCmdAwait("sys_vehicle_pay", { op: "pay", cost });
+  if (!resp || /不足|失败/.test(resp)) { showToast(resp || "支付失败（宿主无回执）"); return false; }
+  return true;
+}
+/** 金币入账（卖车：target 空=给用户，非空=给角色） */
+async function gainGold(amount: number, target: string | null): Promise<boolean> {
+  const resp = await sendSysCmdAwait("sys_vehicle_pay", { op: "gain", amount, target });
+  return !!resp && !/失败/.test(resp);
+}
+
+/** 载具卖价（设计未定价：品级/等级折算） */
+function vehicleSellPrice(c: { quality: number; level: number }): number {
+  return 30 + c.quality * 10 + c.level * 5;
+}
+
+// ---------- 个人载具四按钮 ----------
+function onSysVehSummon(id: string): void {
+  const c = getVehicle(id);
+  if (!c) return;
+  if (vehicleStateOf(c) === "broken") { showToast("载具瘫痪（油尽或耐久归零），无法召唤"); return; }
+  if (c.summoned) { showToast("已在场上"); return; }
+  sendTick("convoy_vehicle_summon", {
+    vehicleId: id, name: c.name, image: c.image,
+    hp: c.hp, hpMax: c.hpMax, mp: c.mp, mpMax: c.mpMax, atk: c.atk, def: c.def, level: c.level,
+  });
+  updateVehicle(id, { summoned: true });
+  showToast(`已召唤「${c.name}」`);
+}
+function onSysVehDesummon(id: string): void {
+  const c = getVehicle(id);
+  if (!c) return;
+  if (rideState.vehicleId === id) { showToast("先下车再收回"); return; }
+  sendTick("convoy_vehicle_desummon", { vehicleId: id });
+  updateVehicle(id, { summoned: false, driverTemp: null, passengersTemp: [] });
+  showToast(`「${c.name}」已收回车库`);
+}
+async function onSysVehSell(id: string): Promise<void> {
+  const c = getVehicle(id);
+  if (!c) return;
+  const price = vehicleSellPrice(c);
+  const ok = await evConfirmOpen(`卖出「${c.name}」？`, `售价 ${price} 金${rideState.vehicleId === id ? "（乘坐中，卖出会下车）" : ""}`);
+  if (!ok) return;
+  if (!(await gainGold(price, null))) return;
+  if (rideState.vehicleId === id) { sendTick("convoy_vehicle_board", { op: "off" }); exitRide(); }
+  sendTick("convoy_vehicle_desummon", { vehicleId: id });
+  removeVehicle(id);
+  showToast(`卖出「${c.name}」，+${price} 金`);
+}
+async function onSysVehGift(id: string): Promise<void> {
+  const c = getVehicle(id);
+  if (!c) return;
+  const targets = sysSquadMembers.value.filter((m) => !m.isUser);
+  if (!targets.length) { showToast("队伍里还没有其他角色可赠送"); return; }
+  const pick = await evSelectOpen({
+    title: `赠送「${c.name}」`,
+    detail: "赠送后载具归该角色所有（自己的财产，无需对方答应）",
+    options: targets.map((m) => ({ label: m.name, value: m.uid })),
+  });
+  if (!pick) return;
+  updateVehicle(id, { ownerId: pick, summoned: false, driverTemp: null, passengersTemp: [] });
+  sendTick("convoy_vehicle_desummon", { vehicleId: id });
+  showToast(`「${c.name}」已赠送给 ${targets.find((m) => m.uid === pick)?.name || ""}`);
+}
+async function onSysVehUpgrade(id: string): Promise<void> {
+  const c = getVehicle(id);
+  if (!c) return;
+  if (!(await payGold(VEHICLE_COST.upgrade))) return;
+  const r = upgradeQuality(c, sysUserLevel.value);
+  showToast(r.ok ? `「${c.name}」升品成功：品级 ${c.quality} · Lv.${c.level}` : `升品失败：${r.reason || ""}`);
+}
+async function onSysVehReroll(id: string): Promise<void> {
+  const c = getVehicle(id);
+  if (!c) return;
+  if (!(await payGold(VEHICLE_COST.skill))) return;
+  const sk = rerollSkill(c);
+  showToast(`「${c.name}」领悟技能：${sk.name}`);
+}
+async function onSysVehReforge(id: string, prompt: string): Promise<void> {
+  const c = getVehicle(id);
+  if (!c) return;
+  if (!(await payGold(VEHICLE_COST.reforge))) return;
+  const refImg = String(sysCard.value?.customSprite?.image || sysCard.value?.avatarPath || "");
+  const resolved = refImg ? String(resolveAssetPath(refImg)) : "";
+  const refImages = /^data:|^https?:/.test(resolved) ? [resolved] : [];
+  sendTick("ai_vehicle_image", { target: id, prompt: prompt || c.desc || c.name, refImages });
+  updateVehicle(id, { imagePrompt: prompt });
+  showToast("已发起重铸生图，完成后自动换形象…");
+}
+async function onSysVehStoreItem(id: string, key: string): Promise<void> {
+  const c = getVehicle(id);
+  if (!c || !key) return;
+  const it = sysUserItemsSimple.value.find((x) => x.key === key);
+  if (!it) return;
+  const resp = await sendSysCmdAwait("sys_vehicle_cargo", { op: "store", name: key, count: 1 });
+  if (!resp || /失败|没有/.test(resp)) { showToast(resp || "存入失败"); return; }
+  const r = cargoStore(c, { key, name: it.name, icon: it.icon, count: 1 });
+  showToast(r.ok ? `${it.name} 已存入「${c.name}」` : `存入失败：${r.reason || ""}`);
+}
+async function onSysVehTakeItem(id: string, key: string): Promise<void> {
+  const c = getVehicle(id);
+  if (!c) return;
+  const r = cargoTake(c, key, 1);
+  if (!r.ok || !r.item) return;
+  const resp = await sendSysCmdAwait("sys_vehicle_cargo", { op: "take", name: r.item.name, count: 1 });
+  if (!resp || /失败/.test(resp)) { cargoStore(c, r.item); showToast(resp || "取出失败（已放回载具）"); return; }
+  showToast(`${r.item.name} 已取回背包`);
+}
+function onSysVehSetDriver(id: string, uid: string | null): void {
+  updateVehicle(id, { driverPerm: uid || null });
+}
+function onSysVehSetPassengers(id: string, uids: string[]): void {
+  updateVehicle(id, { passengersPerm: uids || [] });
+}
+
+// ---------- 商店 ----------
+async function onSysVehCraft(presetId: string): Promise<void> {
+  const p = VEHICLE_PRESETS.find((x) => x.id === presetId);
+  if (!p) return;
+  if (!(await payGold(VEHICLE_COST.craft))) return;
+  addVehicle(makeCard({ ...p }));
+  showToast(`打造完成：「${p.name}」已入个人车库`);
+}
+async function onSysVehBuyBlueprint(name: string, desc: string): Promise<void> {
+  if (!name) return;
+  if (!(await payGold(VEHICLE_COST.blueprint))) return;
+  const reqId = `bp_${Date.now()}`;
+  sendTick("ai_vehicle_blueprint", { reqId, name, desc });
+  showToast("图纸生成中（AI 出参数与形象图），完成后入图纸库…");
+}
+async function onSysVehCraftBlueprint(bpId: string): Promise<void> {
+  const bp = getBlueprint(bpId);
+  if (!bp) return;
+  if (!(await payGold(VEHICLE_COST.craft))) return;
+  const params = (bp.params || {}) as Record<string, any>;
+  addVehicle(makeCard({
+    id: `v_${bpId}`, name: bp.name, desc: bp.desc, kind: String(params.kind || bp.name),
+    fuel: params.fuel, durability: params.durability, cargoCap: params.cargoCap,
+    image: bp.image, blueprintId: bp.id,
+  }));
+  showToast(`打造完成：「${bp.name}」已入个人车库`);
+}
+
+// ---------- 队伍 / 领队 / 答应流 ----------
+function onSysVehSetLeader(uid: string | null): void {
+  setSquadLeader(uid || null);
+  showToast(uid ? `领队设为 ${sysSquadMembers.value.find((m) => m.uid === uid)?.name || uid}` : "已取消领队");
+}
+/** 角色答应流（agent 角色扮演判定，不设概率） */
+const consentWaiters = new Map<string, (r: { agree: boolean; reply: string }) => void>();
+let hostRideSeen = false;   // 宿主乘坐态回包seen标记（宿主清态=打坏/收回 → 本地同步下车）
+let rideNoDriverToasted = false;
+let driverMoveToPending: { x: number; y: number } | null = null;
+const nearVehicle = ref<{ id: string; name: string } | null>(null);
+onHostState(({ state: st }) => {
+  // ★ 乘坐态镜像（宿主权威：convoy_vehicle_board / 打坏清态）
+  const vr = (st as any)?.vehicleRide;
+  if (vr && vr.vehicleId) {
+    hostRideSeen = true;
+    const mode: "drive" | "ride" = vr.mode === "ride" ? "ride" : "drive";
+    if (rideState.vehicleId !== String(vr.vehicleId) || rideState.mode !== mode) {
+      enterRide(String(vr.vehicleId), mode, "user");
+    }
+  } else if (hostRideSeen) {
+    hostRideSeen = false;
+    if (rideState.vehicleId) exitRide();
+  }
+  const c = (st as any)?.convoyVehicleConsent;
+  if (!c || typeof c !== "object" || c.status !== "done" || !c.reqId) return;
+  const w = consentWaiters.get(String(c.reqId));
+  if (!w) return;
+  consentWaiters.delete(String(c.reqId));
+  void (async () => {
+    let payload: any = null;
+    try { payload = await toonflowJsApi?.pluginData?.get?.(String(c.ref || "")); } catch { /* 无回执按拒绝 */ }
+    w({ agree: !!payload?.agree, reply: String(payload?.reply || "") });
+  })();
+  // 载具被打坏：宿主清场回包 → 回库 + 强制下车
+  const down = (st as any)?.convoyVehicleDown;
+  if (down && typeof down === "object" && down.vehicleId) {
+    const card = getVehicle(String(down.vehicleId));
+    if (card) {
+      updateVehicle(card.id, { summoned: false, hp: card.hpMax, driverTemp: null, passengersTemp: [] });
+      if (rideState.vehicleId === card.id) exitRide();
+      showToast(`⚠ 「${card.name}」被打坏，已拖回车库修整`);
+    }
+  }
+});
+function requestConsent(roleUid: string, roleName: string, op: string, vehicleName: string): Promise<{ agree: boolean; reply: string }> {
+  return new Promise((resolve) => {
+    const reqId = `cq_${Date.now()}_${Math.floor(Math.random() * 1e4)}`;
+    consentWaiters.set(reqId, resolve);
+    const npcs: any[] = Array.isArray((state.value as any)?.npcs) ? (state.value as any).npcs : [];
+    const n = npcs.find((x: any) => String(x?.uid || x?.id || "") === roleUid);
+    sendTick("ai_vehicle_consent", {
+      reqId, roleUid, roleName,
+      traits: String(n?.traits || n?.desc || ""),
+      op, vehicleName,
+    });
+    window.setTimeout(() => {
+      if (consentWaiters.has(reqId)) {
+        consentWaiters.delete(reqId);
+        resolve({ agree: false, reply: "（对方没有回应…也许没听清）" });
+      }
+    }, 35000);
+  });
+}
+const CONSENT_OP_TEXT: Record<string, string> = { summon: "召唤你的载具", sell: "卖掉你的载具", upgrade: "升级你的载具", request: "把你的载具要过来", kick: "踢出队伍" };
+async function onSysVehKick(uid: string): Promise<void> {
+  const member = sysSquadMembers.value.find((m) => m.uid === uid);
+  if (!member || member.isUser) return;
+  const leader = garage.squad.leader;
+  // 有领队且领队不是用户 → 需领队同意；否则直接踢
+  if (leader && leader !== "user") {
+    const leaderName = sysSquadMembers.value.find((m) => m.uid === leader)?.name || leader;
+    showToast(`请求领队 ${leaderName} 同意踢出 ${member.name}…`);
+    const r = await requestConsent(leader, leaderName, "kick", member.name);
+    if (!r.agree) { await evNoticeOpen(`领队不同意`, r.reply || "领队拒绝了这次踢出。"); return; }
+  }
+  kickUid(uid);
+  sendTick("convoy_kick", { uid });
+  showToast(`${member.name} 已离开队伍`);
+}
+async function onSysVehMemberOp(uid: string, op: string, vehicleId: string): Promise<void> {
+  const member = sysSquadMembers.value.find((m) => m.uid === uid);
+  const card = getVehicle(vehicleId);
+  if (!member || !card) return;
+  showToast(`请求 ${member.name}：${CONSENT_OP_TEXT[op] || op}…`);
+  const r = await requestConsent(uid, member.name, op, card.name);
+  if (!r.agree) { await evNoticeOpen(`${member.name} 不答应`, r.reply || "对方拒绝了。"); return; }
+  if (r.reply) showToast(`${member.name}：${r.reply}`);
+  if (op === "summon") {
+    sendTick("convoy_vehicle_summon", {
+      vehicleId: card.id, name: card.name, image: card.image,
+      hp: card.hp, hpMax: card.hpMax, mp: card.mp, mpMax: card.mpMax, atk: card.atk, def: card.def, level: card.level,
+    });
+    updateVehicle(card.id, { summoned: true });
+  } else if (op === "sell") {
+    const price = vehicleSellPrice(card);
+    await gainGold(price, uid);   // 卖出的钱给角色
+    sendTick("convoy_vehicle_desummon", { vehicleId: card.id });
+    removeVehicle(card.id);
+    showToast(`「${card.name}」已卖出，${price} 金归 ${member.name}`);
+  } else if (op === "upgrade") {
+    if (!(await payGold(VEHICLE_COST.upgrade))) return;
+    const ur = upgradeQuality(card, sysUserLevel.value);
+    showToast(ur.ok ? `「${card.name}」升品成功` : `升品失败：${ur.reason || ""}`);
+  } else if (op === "request") {
+    updateVehicle(card.id, { ownerId: "user" });
+    showToast(`${member.name} 把「${card.name}」给了你`);
+  }
+}
+
+// ---------- 乘坐/驾驶玩法（M2） ----------
+/** 乘坐态玩家移动源：驾驶员 NPC 跟随 > 自动驾驶巡航 > 停驻（设计：由驾驶员控制） */
+function applyRidePassengerMove(s: any, me: any): void {
+  const card = getVehicle(rideState.vehicleId || "");
+  // 点击空地 = 指挥驾驶员领路（随 tick 上报 driverMoveTo，宿主 step 导航该 NPC）
+  if (input.value.moveTo) {
+    driverMoveToPending = { x: input.value.moveTo.x, y: input.value.moveTo.y };
+    clearMoveTo();
+  }
+  if (!card) return;
+  const driverUid = card.driverPerm;
+  const driverEnt = driverUid
+    ? (s.entities || []).find((e: any) => e.side === "ally" && e.alive !== false
+        && (String(e.uid || "") === driverUid || String(e.id) === driverUid))
+    : null;
+  if (driverEnt) {
+    const ddx = driverEnt.x - me.x;
+    const ddy = driverEnt.y - me.y;
+    const d = Math.hypot(ddx, ddy);
+    if (d > 1.4) {
+      const step = Math.min(d - 1.0, 3.2 * TICK_DT);
+      me.x += (ddx / d) * step;
+      me.y += (ddy / d) * step;
+      me.facing = snapFacing8((Math.atan2(ddy, ddx) * 180) / Math.PI);
+    }
+    rideNoDriverToasted = false;
+  } else if (card.skills.some((sk) => sk.kind === "autopilot")) {
+    me.x += 2.2 * TICK_DT;   // 自动巡航：沿路向东（段端出口闸门照旧切段）
+    me.facing = 0;
+    rideNoDriverToasted = false;
+  } else if (!rideNoDriverToasted) {
+    rideNoDriverToasted = true;
+    showToast("无驾驶员：载具停驻。切驾驶、或给载具设常态驾驶员/自动驾驶技能");
+  }
+}
+function memberOnField(uid: string): boolean {
+  return ((state.value?.entities || []) as any[]).some(
+    (e) => e.side === "ally" && e.alive !== false && (String(e.uid || "") === uid || String(e.id) === uid),
+  );
+}
+/** 近距扫描：2m 内有载具实体 → 出「驾驶/乘坐」按钮（照 updateNearPickup 范式） */
+function updateNearVehicle(): void {
+  const s = state.value;
+  if (!s || s.phase !== "playing" || rideState.vehicleId) { nearVehicle.value = null; return; }
+  const me = (s.entities || []).find((e: any) => e.side === "player");
+  if (!me) { nearVehicle.value = null; return; }
+  let best: { d: number; e: any } | null = null;
+  for (const e of (s.entities || []) as any[]) {
+    if (e.side !== "vehicle" || e.alive === false) continue;
+    const d = Math.hypot(e.x - me.x, e.y - me.y);
+    if (d <= 2 && (!best || d < best.d)) best = { d, e };
+  }
+  nearVehicle.value = best ? { id: String(best.e.id).replace(/^veh_/, ""), name: String(best.e.name || "载具") } : null;
+}
+function onNearVehicleBoard(mode: "drive" | "ride"): void {
+  const nv = nearVehicle.value;
+  if (!nv) return;
+  const card = getVehicle(nv.id);
+  if (!card) return;
+  if (vehicleStateOf(card) === "broken") { showToast("载具瘫痪（油尽或耐久归零），不能上车"); return; }
+  let driverNpc: string | null = null;
+  if (mode === "ride") {
+    const hasAuto = card.skills.some((sk) => sk.kind === "autopilot");
+    driverNpc = card.driverPerm && memberOnField(card.driverPerm) ? card.driverPerm : null;
+    if (!driverNpc && !hasAuto) showToast("提示：无在场常态驾驶员且无自动驾驶技能，乘坐后载具停驻");
+  }
+  sendTick("convoy_vehicle_board", { op: "on", mode, vehicleId: nv.id, driverNpc });
+  enterRide(nv.id, mode, "user");
+  rideNoDriverToasted = false;
+  nearVehicle.value = null;
+  showToast(mode === "drive" ? `驾驶「${card.name}」` : `乘坐「${card.name}」`);
+}
+function onNearVehicleExit(): void {
+  if (!rideState.vehicleId) return;
+  sendTick("convoy_vehicle_board", { op: "off" });
+  exitRide();
+  showToast("已下车");
+}
+/** 驾驶中进段油耗（口径同 convoy_vehicle.py：每段 6 × 天气倍率） */
+watch(currentLevelName, (lv) => {
+  if (!rideState.vehicleId || rideState.mode !== "drive") return;
+  window.setTimeout(() => {
+    const card = getVehicle(rideState.vehicleId || "");
+    if (!card || rideState.mode !== "drive") return;
+    const ref = parseSegmentLevel(lv);
+    const meta = ref ? getSegMeta(state.value, ref.seg, ref.variant) : null;
+    const broke = consumeFuelForSegment(card, String(meta?.weather || "晴"));
+    if (broke) {
+      sendTick("convoy_vehicle_board", { op: "off" });
+      exitRide();
+      showToast("⚠ 油料耗尽，载具瘫痪");
+    }
+  }, 400);
+});
 
 function guessKindLocal(name: string): string {
   const n = String(name || "");
@@ -5187,8 +5584,10 @@ function localTick(): void {
     // ★ 记录本 tick 起始位置：位移算完后再交给网格碰撞求解（分轴拒绝 / 沿墙滑行）
     const beforeX = me.x;
     const beforeZ = me.y;
-    const dx = input.value.dx;
-    const dy = input.value.dy;
+    // ★ 载具（2026-12-07）：乘坐态阻断玩家输入积分，移动源改乘客三源（驾驶员跟随/自动巡航/停驻）
+    if (rideState.mode === "ride" && rideState.vehicleId) applyRidePassengerMove(s, me);
+    const dx = rideState.mode === "ride" ? 0 : input.value.dx;
+    const dy = rideState.mode === "ride" ? 0 : input.value.dy;
     if (dx !== 0 || dy !== 0) {
       // 斜向归一化：任意方向速度一致
       const len = Math.hypot(dx, dy) || 1;
@@ -5225,7 +5624,7 @@ function localTick(): void {
     }
 
     // ★ 方案一：自动逼近（点击怪物后，localTick 持续驱动玩家走向目标，进入射程后自动发 skill）
-    const aa = autoApproachTarget.value;
+    const aa = rideState.mode === "ride" ? null : autoApproachTarget.value;
     if (aa) {
       // 找到当前帧怪物位置（可能已移动）
       const target = s.entities.find((e) => e.id === aa.id && e.alive !== false);
@@ -8710,6 +9109,21 @@ const chatPending = ref(false);          // 等 agent 响应（角色发言中�
 const chatPhase = ref<"idle" | "options" | "pending">("idle"); // 对话阶段
 const chatNpcId = ref("");
 const chatNpcName = ref("");
+// ★ 车队招募（2026-12-07 载具功能设计）：中立/友方对话对象可招募入队（队伍载具页签管理）
+const chatCanRecruit = computed(() => {
+  if (!chatActive.value || !chatNpcId.value) return false;
+  if (garage.squad.recruited.includes(chatNpcId.value)) return false;
+  const e = ((state.value?.entities || []) as any[]).find((x) => x.id === chatNpcId.value);
+  const side = String(e?.side || "");
+  return side === "neutral" || side === "ally" || side === "spectator";
+});
+function onSysRecruitChatNpc(): void {
+  const uid = chatNpcId.value;
+  if (!uid) return;
+  recruitUid(uid);
+  sendTick("convoy_recruit", { uid, name: chatNpcName.value });
+  showToast(`${chatNpcName.value || uid} 已加入队伍（队伍载具页签可管理）`);
+}
 // ★ 2026-12-02 NPC 交易面板（B 步）：聊天面板 header「🤝 交易」打开
 const tradeOpen = ref(false);
 // ★ 聊天面板自身全屏（同系统面板 ⛶ 语义：浮窗 ↔ 铺满游戏视口，纯布局切换）
@@ -9242,6 +9656,8 @@ function loop(ts: number) {
     updateNearBoard();
     // ★ 可拾取物：10Hz 刷新附近可拾取物（走近 → 出「是否拾取」提示）
     updateNearPickup();
+    // ★ 载具（2026-12-07）：10Hz 刷新附近载具实体（走近 → 出「驾驶/乘坐」按钮）
+    updateNearVehicle();
     // ★ 靠近弹交互按钮：10Hz 刷新（走近锻造大师/炼丹炉/假人 → 出「锻造」「炼丹」「对打」按钮）
     updateNearInteraction();
     // ★ 任务目的地：10Hz 刷新「到达」浮动按钮的显隐
@@ -9282,7 +9698,10 @@ function loop(ts: number) {
         //   此前 dev-host 读不到 iframe 里的 window.__currentLevelName（跨 frame），
         //   永远 fallback 到 RUINS → 城镇安全区也刷怪围杀玩家。
         levelName: currentLevelName.value,
+        // ★ 载具（2026-12-07）：乘坐态点击空地的指挥点（宿主 step 导航驾驶员 NPC 领路）
+        driverMoveTo: driverMoveToPending || undefined,
       });
+      driverMoveToPending = null;
     }
   }
 }
@@ -9290,9 +9709,31 @@ function loop(ts: number) {
 /* ---------------- 技能 / 物品 ---------------- */
 /** ★ 快捷栏一页 4 格（与 entry.ts 的 QUICKBAR_PAGE_SIZE 必须一致） */
 const QUICKBAR_PAGE_SIZE = 4;
-const skillPage = computed(() => state.value?.skills.slice((state.value.skillPage || 0) * QUICKBAR_PAGE_SIZE, (state.value.skillPage || 0) * QUICKBAR_PAGE_SIZE + QUICKBAR_PAGE_SIZE) || []);
-const itemPage = computed(() => state.value?.items.slice((state.value.itemPage || 0) * QUICKBAR_PAGE_SIZE, (state.value.itemPage || 0) * QUICKBAR_PAGE_SIZE + QUICKBAR_PAGE_SIZE) || []);
-const skillPages = computed(() => Math.max(1, Math.ceil((state.value?.skills.length || 0) / QUICKBAR_PAGE_SIZE)));
+// ★ 载具（2026-12-07）：驾驶/乘坐中技能与物品切换为载具套（设计原文）——
+//   技能格=载具技能（按下=载具普攻带技能名飘字），物品格=载具货舱（使用提示取出）
+const skillPage = computed(() => {
+  if (rideState.mode && rideState.vehicleId) {
+    const c = getVehicle(rideState.vehicleId);
+    const slots: any[] = (c?.skills || []).slice(0, QUICKBAR_PAGE_SIZE).map((sk: any, i: number) => ({
+      name: sk.name, desc: sk.desc, cdLeft: 0, empty: false, _veh: true, _vehIdx: i,
+    }));
+    while (slots.length < QUICKBAR_PAGE_SIZE) slots.push({ empty: true, name: "" });
+    return slots;
+  }
+  return state.value?.skills.slice((state.value.skillPage || 0) * QUICKBAR_PAGE_SIZE, (state.value.skillPage || 0) * QUICKBAR_PAGE_SIZE + QUICKBAR_PAGE_SIZE) || [];
+});
+const itemPage = computed(() => {
+  if (rideState.mode && rideState.vehicleId) {
+    const c = getVehicle(rideState.vehicleId);
+    const slots: any[] = (c?.cargo || []).slice(0, QUICKBAR_PAGE_SIZE).map((it: any) => ({
+      name: it.name, count: it.count, empty: false, _cargo: it.key, icon: it.icon,
+    }));
+    while (slots.length < QUICKBAR_PAGE_SIZE) slots.push({ empty: true, name: "", count: 0 });
+    return slots;
+  }
+  return state.value?.items.slice((state.value.itemPage || 0) * QUICKBAR_PAGE_SIZE, (state.value.itemPage || 0) * QUICKBAR_PAGE_SIZE + QUICKBAR_PAGE_SIZE) || [];
+});
+const skillPages = computed(() => (rideState.mode ? 1 : Math.max(1, Math.ceil((state.value?.skills.length || 0) / QUICKBAR_PAGE_SIZE))));
 /** ★ 技能/物品按钮背景图标：effects_type → spells 像素图标 URL（无特效类型则空串）
  *   走 spellIconSrc（内部 resolveAssetPath）→ 宿主安装态自动拼 getAsset + token。 */
 function slotEffectIcon(s: any): string {
@@ -9313,7 +9754,7 @@ function itemSlotEffectIcon(it: any): string {
   if (!t) return "";
   return spellIconSrc(EFFECT_ICON[t] || "");
 }
-const itemPages = computed(() => Math.max(1, Math.ceil((state.value?.items.length || 0) / QUICKBAR_PAGE_SIZE)));
+const itemPages = computed(() => (rideState.mode ? 1 : Math.max(1, Math.ceil((state.value?.items.length || 0) / QUICKBAR_PAGE_SIZE))));
 
 /* ★ 技能乐观释放（2026-11-15，技能特效设计V2_2.md）：
  *   「点击前备好数据、点击立刻释放、释放完再判断和处理」——施法表现（技能名飘字 /
@@ -9393,6 +9834,12 @@ function castSkill(i: number) {
   // ★ 空格子（补齐用的占位）点了不施放
   const slot: any = skillPage.value[i];
   if (!slot || slot.empty || !slot.name) return;
+  // ★ 载具（2026-12-07）：驾驶/乘坐中技能格=载具技能——按下=载具普攻（宿主 attack 用载具 atk）+技能名飘字
+  if (rideState.mode && slot._veh) {
+    sfx.skill();
+    sendTick("attack", { skillName: String(slot.name || "载具攻击"), player: lastLocalPose ? { ...lastLocalPose } : undefined });
+    return;
+  }
   // ★ 乐观释放 ①本地 CD 门槛：冷却中点击不发包（与服务端判定一致，杜绝「冷却中」回执）
   if ((slot.cdLeft || 0) > 0) return;
   // ★ 乐观释放 ②点击帧立即表现：预测数据（技能表/位姿/最近敌）点击前已就绪，这里只做组装
@@ -9424,11 +9871,16 @@ function useItem(i: number) {
   // ★ 空格子 / 数量为 0 的物品点了不发送
   const it: any = itemPage.value[i];
   if (!it || it.empty || !it.name || (it.count ?? 0) <= 0) return;
+  // ★ 载具（2026-12-07）：物品格=载具货舱——战斗中不可直接用，提示去载具页取出
+  if (rideState.mode && it._cargo) {
+    showToast(`货舱物品「${it.name}」需在系统面板-载具页取出后使用`);
+    return;
+  }
   sfx.itemUse();
   sendTick("item", { index: i });
 }
-function pageSkill(d: number) { sendTick("page", { kind: "skill", delta: d }); }
-function pageItem(d: number) { sendTick("page", { kind: "item", delta: d }); }
+function pageSkill(d: number) { if (rideState.mode) return; sendTick("page", { kind: "skill", delta: d }); }
+function pageItem(d: number) { if (rideState.mode) return; sendTick("page", { kind: "item", delta: d }); }
 function exitGame() {
   console.log("btn--exit->exitGame");
   try {
@@ -10864,10 +11316,28 @@ watch(() => state.value?.phase, (p) => {
         </div>
       </div>
 
+      <!-- ★ 载具（2026-12-07）：走进载具 2m → 驾驶/乘坐选择；乘坐中常驻下车按钮 -->
+      <div v-if="nearVehicle && !rideState.vehicleId" class="ev-confirm-overlay" @click.self="nearVehicle = null">
+        <div class="ev-confirm">
+          <div class="ev-confirm__title">🚗 {{ nearVehicle.name }}</div>
+          <div class="ev-confirm__detail">驾驶=切换载具技能/物品并由你控制；乘坐=由驾驶员/自动驾驶控制。</div>
+          <div class="ev-confirm__btns">
+            <button class="ev-confirm__cancel" @click="nearVehicle = null">取消</button>
+            <button class="ev-confirm__ok" @click="onNearVehicleBoard('ride')">🪑 乘坐</button>
+            <button class="ev-confirm__ok" @click="onNearVehicleBoard('drive')">🚗 驾驶</button>
+          </div>
+        </div>
+      </div>
+      <div v-else-if="rideState.vehicleId" class="veh-ridebar">
+        <span class="veh-ridebar__t">{{ rideState.mode === "drive" ? "🚗 驾驶中" : "🪑 乘坐中" }}</span>
+        <button class="ev-confirm__ok" @click="onNearVehicleExit">⬇ 下车</button>
+      </div>
+
       <!-- ★ game.md 对话功能：聊天面板 -->
       <div v-if="chatActive" class="chat-panel" :class="{ 'chat-panel--fullscreen': chatFullscreen }">
         <div class="chat-panel__header">
           <span class="chat-panel__title">💬 与 {{ chatNpcName }} 对话</span>
+          <button v-if="chatCanRecruit" class="chat-panel__trade" title="招募入队（车队）" @click="onSysRecruitChatNpc">🚩</button>
           <button class="chat-panel__trade" title="交易（买/卖/赠送）" @click="tradeOpen = !tradeOpen">🤝</button>
           <button class="chat-panel__fs" :title="chatFullscreen ? '退出全屏' : '全屏'" @click="chatFullscreen = !chatFullscreen">{{ chatFullscreen ? '⤡' : '⛶' }}</button>
           <button class="chat-panel__close" @click="onChatLeave">✕</button>
@@ -11187,8 +11657,14 @@ watch(() => state.value?.phase, (p) => {
         :seg-list="sysSegList"
         :seg-list-loading="sysSegListLoading"
         :cache-max="sysSegCacheMax"
-        :fleet="sysFleet"
-        :active-vehicle-id="sysActiveVehicleId"
+        :veh-vehicles="sysVehicles"
+        :veh-blueprints="sysBlueprints"
+        :veh-squad="sysSquad"
+        :veh-members="sysSquadMembers"
+        :veh-user-items="sysUserItemsSimple"
+        :veh-gold="sysGold"
+        :veh-user-level="sysUserLevel"
+        :veh-ride="sysRide"
         @drag-start="onSysPanelDragStart"
         @sell="onSysSellItem"
         @use-item="onSysUseItem"
@@ -11235,6 +11711,23 @@ watch(() => state.value?.phase, (p) => {
         @seg-load-list="onSysSegLoadList"
         @seg-regen-fork="onSysForkRegen"
         @seg-cache-max="onSysSegCacheMax"
+        @veh-summon="onSysVehSummon"
+        @veh-desummon="onSysVehDesummon"
+        @veh-sell="onSysVehSell"
+        @veh-gift="onSysVehGift"
+        @veh-upgrade="onSysVehUpgrade"
+        @veh-reroll="onSysVehReroll"
+        @veh-reforge="onSysVehReforge"
+        @veh-store-item="onSysVehStoreItem"
+        @veh-take-item="onSysVehTakeItem"
+        @veh-set-driver="onSysVehSetDriver"
+        @veh-set-passengers="onSysVehSetPassengers"
+        @veh-craft="onSysVehCraft"
+        @veh-buy-blueprint="onSysVehBuyBlueprint"
+        @veh-craft-blueprint="onSysVehCraftBlueprint"
+        @veh-set-leader="onSysVehSetLeader"
+        @veh-kick="onSysVehKick"
+        @veh-member-op="onSysVehMemberOp"
         @close="() => { sysFullscreen = false; showSystemPanel = false; }"
       />
 
@@ -12122,6 +12615,22 @@ body {
   color: #ffe79e;
   margin-bottom: 6px;
 }
+/* ★ 载具（2026-12-07）：乘坐/驾驶常驻条（右下小条，不挡操作） */
+.veh-ridebar {
+  position: absolute;
+  right: 12px;
+  bottom: 86px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(20, 16, 10, 0.82);
+  border: 1px solid #d4a13e;
+  border-radius: 8px;
+  pointer-events: auto;
+}
+.veh-ridebar__t { color: #ffe79e; font-size: 12px; }
 .ev-confirm__detail {
   font-size: 12px;
   color: #c8b888;

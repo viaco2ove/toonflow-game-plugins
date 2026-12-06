@@ -83,9 +83,15 @@ const props = defineProps<{
   segList?: any[];
   segListLoading?: boolean;
   cacheMax?: number;
-  /** ★ 载具页：编队 + 当前主车 id */
-  fleet?: any[];
-  activeVehicleId?: string;
+  /** ★ 载具页（设计：载具功能设计.md）：车库/图纸/队伍/角色列表/背包物品/金币/用户等级/乘坐态 */
+  vehVehicles?: any[];
+  vehBlueprints?: any[];
+  vehSquad?: any;
+  vehMembers?: Array<{ uid: string; name: string; isUser: boolean; ridingName: string; role: string }>;
+  vehUserItems?: Array<{ key: string; name: string; icon?: string; count: number }>;
+  vehGold?: number;
+  vehUserLevel?: number;
+  vehRide?: { vehicleId: string | null; mode: "drive" | "ride" | null };
 }>();
 
 const emit = defineEmits<{ (e: string, ...args: any[]): void }>();
@@ -297,8 +303,31 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
       />
       <VehiclePanel
         v-else-if="activeTab === 'vehicle'"
-        :fleet="fleet || []"
-        :active-id="activeVehicleId || ''"
+        :vehicles="vehVehicles || []"
+        :blueprints="vehBlueprints || []"
+        :squad="vehSquad || null"
+        :members="vehMembers || []"
+        :user-items="vehUserItems || []"
+        :gold="vehGold ?? 0"
+        :user-level="vehUserLevel ?? 1"
+        :ride="vehRide || null"
+        @summon="(id: string) => emit('veh-summon', id)"
+        @desummon="(id: string) => emit('veh-desummon', id)"
+        @sell="(id: string) => emit('veh-sell', id)"
+        @gift="(id: string) => emit('veh-gift', id)"
+        @do-upgrade="(id: string) => emit('veh-upgrade', id)"
+        @reroll="(id: string) => emit('veh-reroll', id)"
+        @reforge="(id: string, p: string) => emit('veh-reforge', id, p)"
+        @store-item="(id: string, k: string) => emit('veh-store-item', id, k)"
+        @take-item="(id: string, k: string) => emit('veh-take-item', id, k)"
+        @set-driver="(id: string, u: string | null) => emit('veh-set-driver', id, u)"
+        @set-passengers="(id: string, u: string[]) => emit('veh-set-passengers', id, u)"
+        @craft="(pid: string) => emit('veh-craft', pid)"
+        @buy-blueprint="(n: string, d: string) => emit('veh-buy-blueprint', n, d)"
+        @craft-blueprint="(bid: string) => emit('veh-craft-blueprint', bid)"
+        @set-leader="(u: string | null) => emit('veh-set-leader', u)"
+        @kick="(u: string) => emit('veh-kick', u)"
+        @member-op="(u: string, op: string, vid: string) => emit('veh-member-op', u, op, vid)"
       />
       <!-- ★ 设置页内部分两区：AI 托管 / 音效（音效默认关闭，需用户手动打开） -->
       <div v-else-if="activeTab === 'config'" class="sp-config">

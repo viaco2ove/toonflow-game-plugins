@@ -285,6 +285,74 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
       else if (params.op === "refuel" && Number(params.cans || 1) > 0) v.fuel = Math.min(100, v.fuel + Number(params.units || 30));
       break;
     }
+    // ★ 载具功能（2026-12-07）：载具实体宿主侧_spawn/收回/乘坐态（战斗改判在 entry.ts step/damage）
+    case "convoy_vehicle_summon": {
+      const vid = String(params.vehicleId || "");
+      state.entities = Array.isArray(state.entities) ? state.entities : [];
+      if (!vid || state.entities.some((e: any) => e.id === `veh_${vid}`)) break;
+      const me0 = state.entities.find((e: any) => e.side === "player");
+      state.entities.push({
+        id: `veh_${vid}`, side: "vehicle", name: String(params.name || "载具"),
+        x: Number(me0?.x || 0) + 1.6, y: Number(me0?.y || 0) + 1.2,
+        hp: Number(params.hp || 100), maxHp: Number(params.hpMax || params.hp || 100),
+        mp: Number(params.mp || 0), maxMp: Number(params.mpMax || params.mp || 0),
+        atk: Number(params.atk || 15), def: Number(params.def || 10), level: Number(params.level || 1),
+        alive: true, facing: 90,
+        customSprite: { image: String(params.image || ""), source: "vehicle", createdAt: Date.now() },
+      } as any);
+      break;
+    }
+    case "convoy_vehicle_desummon": {
+      const vid = String(params.vehicleId || "");
+      state.entities = (state.entities || []).filter((e: any) => e.id !== `veh_${vid}`);
+      if (state.vehicleRide?.vehicleId === vid) { state.vehicleRide = null; state.driverMoveTo = null; }
+      break;
+    }
+    case "convoy_vehicle_board": {
+      if (params.op === "off") { state.vehicleRide = null; state.driverMoveTo = null; break; }
+      const vid = String(params.vehicleId || "");
+      if (!vid) break;
+      state.vehicleRide = {
+        vehicleId: vid,
+        mode: String(params.mode || "drive"),
+        driverNpc: params.driverNpc ? String(params.driverNpc) : null,
+      };
+      state.driverMoveTo = null;
+      break;
+    }
+    // ★ 车队招募（2026-12-07）：名单 + 跟随实体化 + 入队（step() 编队跟随自动生效）
+    case "convoy_recruit": {
+      const uid = String(params.uid || "");
+      if (!uid) break;
+      cv.recruited = Array.isArray(cv.recruited) ? cv.recruited : [];
+      if (!cv.recruited.includes(uid)) cv.recruited.push(uid);
+      state.entities = Array.isArray(state.entities) ? state.entities : [];
+      if (!state.entities.some((e: any) => String(e?.uid || e?.id || "") === uid)) {
+        const card = (state.npcs || []).find((n: any) => String(n?.uid || n?.id || "") === uid);
+        const me1 = state.entities.find((e: any) => e.side === "player");
+        state.entities.push({
+          id: uid, uid, side: "ally", name: String(card?.name || params.name || uid),
+          x: Number(me1?.x || 0) + 2, y: Number(me1?.y || 0) + 1.5,
+          hp: Number(card?.hpCur || card?.hp || 60), maxHp: Number(card?.hpMax || 60),
+          mp: Number(card?.mpCur || card?.mp || 20), maxMp: Number(card?.mpMax || 20),
+          atk: Number(card?.atk || 10), def: Number(card?.def || 8), level: Number(card?.level || 1),
+          alive: true, facing: 270,
+        } as any);
+      }
+      state.partyIds = Array.isArray(state.partyIds) ? state.partyIds : [];
+      if (!state.partyIds.includes(uid)) state.partyIds.push(uid);
+      break;
+    }
+    case "convoy_kick": {
+      const uid = String(params.uid || "");
+      cv.recruited = (cv.recruited || []).filter((x: string) => x !== uid);
+      state.partyIds = (state.partyIds || []).filter((x: any) => String(x) !== uid);
+      state.entities = (state.entities || []).filter(
+        (e: any) => !(String(e?.uid || "") === uid && e.side === "ally"),
+      );
+      if (state.vehicleRide?.driverNpc === uid) state.vehicleRide = { ...state.vehicleRide, driverNpc: null };
+      break;
+    }
     case "convoy_shop":
       if (params.op === "open") {
         const r = rng(Number(params.seed || 0));
@@ -389,4 +457,6 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
   state.money = db.money;
   state.battle = db.battle;
   state.rewards = db.rewards;
+  // ★ 载具功能（2026-12-07）：招募名单镜像（前端队伍页/领队读取）
+  state.recruited = JSON.parse(JSON.stringify(cv.recruited || []));
 }

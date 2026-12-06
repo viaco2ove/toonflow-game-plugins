@@ -37,6 +37,9 @@ import {
   PROMPT_CONVOY_SEG_IMG,
   PROMPT_CONVOY_TERRAIN,
   PROMPT_CONVOY_ROADSECTION_INFO,
+  PROMPT_CONVOY_VEHICLE_BLUEPRINT,
+  PROMPT_CONVOY_VEHICLE_CONSENT,
+  PROMPT_CONVOY_VEHICLE_IMAGE,
   getAgentSystemPrompt,
 } from "./src/agents/plugins.prompts";
 /** ★ 2026-11-22：群聊编排器（插件业务：提示词/编排规则/输出校验都在插件仓） */
@@ -697,6 +700,15 @@ const TERRAIN_AGENT_TIMEOUT_MS = 120000;
 const ROADSECTION_INFO_AGENT = "convoy-doomsday-roadsection-info";
 const ROADSECTION_INFO_TIMEOUT_MS = 45000;
 
+/** ★ 载具功能（2026-12-07）：图纸参数 agent（图纸购买=AI 出参数+形象图） */
+const VEHICLE_BLUEPRINT_AGENT = "convoy-doomsday-vehicle-blueprint";
+const VEHICLE_BLUEPRINT_TIMEOUT_MS = 45000;
+/** ★ 载具功能（2026-12-07）：角色答应判定 agent（角色扮演，不设概率） */
+const VEHICLE_CONSENT_AGENT = "convoy-doomsday-vehicle-consent";
+const VEHICLE_CONSENT_TIMEOUT_MS = 30000;
+/** ★ 载具功能（2026-12-07）：载具形象生图（图纸图/重铸共用，品红底后期抠透明由预设管线同源） */
+const VEHICLE_IMAGE_TIMEOUT_MS = 150000;
+
 /** 校验 agent 返回的地形图块层：层数/尺寸/gid 全部合格才收。
  *  ★ 输入是 RLE 行（rows: ["gid xN", ...]，N 之和=width），在此解码为 width*20 一维 data；
  *    兼容旧的全量 data 数组格式（不解码直接校验）。
@@ -948,6 +960,132 @@ async function generateSegmentImageAI(
     if (!img) return { ok: false, error: "生图 agent 未返回图片" };
     const image = /^(data:|https?:|\/)/i.test(img) ? img : `data:image/png;base64,${img}`;
     return { ok: true, image, note: str(out.note, "") || undefined };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
+// ── 载具功能 AI（2026-12-07）：图纸参数 / 角色答应 / 载具形象图 ──────────────
+/** 载具图纸参数（blueprint 购买链）：校验数值范围，越界钳制而不是拒绝（玩法零阻断） */
+async function generateVehicleBlueprintAI(
+  context: PluginGameContext | undefined,
+  name: string,
+  desc: string,
+): Promise<{ ok: boolean; params?: Record<string, any>; error?: string }> {
+  const run = context?.tsApi?.agent?.run;
+  if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
+  const userPrompt = `【载具名称】${name}\n【玩家描述】${desc || "（无）"}\n请按系统提示词输出 JSON。`;
+  try {
+    const r = await withTimeout(
+      run(VEHICLE_BLUEPRINT_AGENT, {
+        systemPrompt: PROMPT_CONVOY_VEHICLE_BLUEPRINT, userPrompt,
+        channel: "text", timeoutMs: VEHICLE_BLUEPRINT_TIMEOUT_MS,
+      }),
+      VEHICLE_BLUEPRINT_TIMEOUT_MS,
+      `载具图纸生成超时（>${Math.round(VEHICLE_BLUEPRINT_TIMEOUT_MS / 1000)}s）`,
+    );
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "图纸生成失败") };
+    const out: any = r?.output ?? {};
+    let raw = "";
+    if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+    else if (typeof out === "string") raw = out;
+    raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+      .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    if (!raw) return { ok: false, error: "LLM 返回空" };
+    let doc: any;
+    try { doc = JSON.parse(raw); } catch { return { ok: false, error: "返回不是合法 JSON" }; }
+    const clampN = (v: any, lo: number, hi: number, dft: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : dft;
+    };
+    const params = {
+      kind: str(doc?.kind, "皮卡"),
+      desc: str(doc?.desc, desc).slice(0, 80),
+      fuel: clampN(doc?.fuel, 40, 130, 100),
+      durability: clampN(doc?.durability, 40, 130, 100),
+      cargoCap: clampN(doc?.cargoCap, 2, 12, 6),
+      atk: clampN(doc?.atk, 8, 30, 16),
+      def: clampN(doc?.def, 4, 26, 12),
+      hp: clampN(doc?.hp, 60, 240, 120),
+      skillHint: str(doc?.skillHint, "").slice(0, 12),
+    };
+    return { ok: true, params };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
+/** 角色答应判定（角色扮演）：失败/超时按「不答应+兜底理由」返回，流程不卡死 */
+async function generateVehicleConsentAI(
+  context: PluginGameContext | undefined,
+  p: { roleName?: string; traits?: string; op?: string; vehicleName?: string },
+): Promise<{ agree: boolean; reply: string }> {
+  const run = context?.tsApi?.agent?.run;
+  const fallback = { agree: false, reply: "（对方没回应…也许没听清）" };
+  if (!run) return fallback;
+  const userPrompt = [
+    `【角色名】${str(p.roleName, "对方")}`,
+    `【角色特质】${str(p.traits, "（无）")}`,
+    `【请求类型】${str(p.op, "")}`,
+    `【涉及载具】${str(p.vehicleName, "")}`,
+    "请以该角色身份决定是否答应，并按系统提示词输出 JSON。",
+  ].join("\n");
+  try {
+    const r = await withTimeout(
+      run(VEHICLE_CONSENT_AGENT, {
+        systemPrompt: PROMPT_CONVOY_VEHICLE_CONSENT, userPrompt,
+        channel: "text", timeoutMs: VEHICLE_CONSENT_TIMEOUT_MS,
+      }),
+      VEHICLE_CONSENT_TIMEOUT_MS,
+      `答应判定超时（>${Math.round(VEHICLE_CONSENT_TIMEOUT_MS / 1000)}s）`,
+    );
+    if (!r || r.ok === false) return fallback;
+    const out: any = r?.output ?? {};
+    let raw = "";
+    if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+    else if (typeof out === "string") raw = out;
+    raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+      .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    const doc: any = JSON.parse(raw || "{}");
+    return { agree: !!doc?.agree, reply: str(doc?.reply, "").slice(0, 60) || fallback.reply };
+  } catch {
+    return fallback;
+  }
+}
+
+/** 载具形象图（图纸图/重铸共用）：image 通道 + 品红底提示词；refImages ≤2（重铸参考旧形象/角色形象） */
+async function generateVehicleImageAI(
+  context: PluginGameContext | undefined,
+  prompt: string,
+  refImages: string[],
+): Promise<{ ok: boolean; image?: string; error?: string }> {
+  const run = context?.tsApi?.agent?.run;
+  if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
+  const refs = (Array.isArray(refImages) ? refImages : [])
+    .map((x) => String(x || "").trim())
+    .filter((x) => x.startsWith("data:") || /^https?:/i.test(x))
+    .slice(0, 2);
+  const input = {
+    prompt: prompt.slice(0, 800),
+    channel: "image",
+    refImages: refs,
+    style: "2.5d-topdown-pixel",
+    size: "1K",
+    aspectRatio: "1:1",
+    systemPrompt: PROMPT_CONVOY_VEHICLE_IMAGE,
+  };
+  try {
+    const r = await withTimeout(
+      run(VEHICLE_BLUEPRINT_AGENT + "-img", input),
+      VEHICLE_IMAGE_TIMEOUT_MS,
+      `载具生图超时（>${Math.round(VEHICLE_IMAGE_TIMEOUT_MS / 1000)}s）`,
+    );
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "生图失败") };
+    const out: any = r.output || {};
+    const img = str(out.url || out.image || out.dataUrl || out.base64 || out.path, "");
+    if (!img) return { ok: false, error: "生图 agent 未返回图片" };
+    const image = /^(data:|https?:|\/)/i.test(img) ? img : `data:image/png;base64,${img}`;
+    return { ok: true, image };
   } catch (e: any) {
     return { ok: false, error: String(e?.message || e) };
   }
@@ -2286,6 +2424,15 @@ function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?
         //   文案要区分，否则玩家会以为站桩假人被永久打死了。
         pushEvent(s, `${target.name} 重新立了起来`);
       }
+    } else if (target.side === "vehicle") {
+      // ★ 载具（2026-12-07）被打坏：不给经验/金钱/掉落；回包前端回库+强制下车+清乘坐态；
+      //   实体当帧移除（不做尸体淡出——载具是「拖回车库」不是倒地）
+      const vid = String(target.id).replace(/^veh_/, "");
+      (s as any).convoyVehicleDown = { vehicleId: vid, at: Date.now() };
+      (s as any).vehicleRide = null;
+      (s as any).driverMoveTo = null;
+      s.entities = s.entities.filter((e) => e.id !== target.id);
+      pushEvent(s, `${target.name} 被打坏，拖回车库修整`);
     } else if (target.side === "ally") {
       /* ★ 2026-11-14 死亡自动脱队：组队/托管的 ally 阵亡 → 自动移出队伍 + 清 AI 托管标记。
        *   「死了的话就自动脱离队伍吧」——否则 partyIds 挂着死实体 id，跟随循环找不到人
@@ -3054,6 +3201,13 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
   }
 
   const enemies = s.entities.filter((e) => e.side === "enemy" && e.alive);
+  // ★ 载具（2026-12-07 载具功能）：乘坐/驾驶态——载具实体贴身吸附玩家位姿
+  //   （玩家位姿客户端权威、tick 上报；载具只做视觉跟随，战斗改判见猎物名单与 damage 分支）
+  const ride = (s as any).vehicleRide as { vehicleId?: string; mode?: string; driverNpc?: string | null } | null;
+  if (ride && ride.vehicleId) {
+    const veh = s.entities.find((e) => e.id === `veh_${ride.vehicleId}` && e.alive !== false);
+    if (veh) { veh.x = player.x; veh.y = player.y + 0.7; veh.facing = player.facing; }
+  }
   // ★ v5：只有「组队跟随」勾选中的角色才跟随用户参战；未组队的原地待命
   const partyIds = Array.isArray(s.partyIds) ? s.partyIds : [];
   // ★ AI 托管：把 _aiManaged 标记的角色也加入驱动列表（即使不在 partyIds）
@@ -3066,8 +3220,26 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
   const neutrals = s.entities.filter(
     (e) => e.side === "neutral" && e.alive && !((e as any).trainingDummy === true),
   );
+  // ★ 载具（2026-12-07）：乘坐/驾驶中受击改判载具（设计：角色和用户不扣血，载具扣血）——
+  //   载具贴身玩家（吸附偏移 0.7m），猎物名单置顶后「最近目标」恒为载具。
+  const rideVeh = (ride && ride.vehicleId)
+    ? s.entities.find((e) => e.id === `veh_${ride.vehicleId}` && e.alive !== false) || null
+    : null;
 
   allies.forEach((a, i) => {
+    // ★ 载具（2026-12-07）：常态驾驶员 NPC 在「乘坐」态下领路——不走编队跟随，
+    //   朝客户端上报的 driverMoveTo（点击空地指挥）导航；无指令时停车待命。
+    if (ride && ride.mode === "ride" && ride.driverNpc
+      && (String(a.id) === String(ride.driverNpc) || String((a as any).uid || "") === String(ride.driverNpc))) {
+      const dm = (s as any).driverMoveTo;
+      if (dm && Number.isFinite(num(dm.x, NaN)) && dist(a, dm) > 0.8) {
+        const cc = clampToBound(s, num(dm.x, a.x), num(dm.y, a.y));
+        moveTowards(a, cc.x, cc.y, speed);
+      } else {
+        a.vx = 0; a.vy = 0;
+      }
+      return;
+    }
     // ★ AI 托管：检查是否设了 AI 目标（_aiMoveTo / _aiAttackTarget）；否则用默认行为
     const aiTarget = (a as any)._aiAttackTarget ? s.entities.find((e: any) => e.id === (a as any)._aiAttackTarget && e.alive) : null;
     const aiMove = (a as any)._aiMoveTo;
@@ -3246,7 +3418,7 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
         delete ex._aiOwner;
         delete ex._mobIntent;
       } else {
-        const preyList2 = [player, ...allies, ...neutrals].filter((t) => t.alive);
+        const preyList2 = [rideVeh, player, ...allies, ...neutrals].filter((t) => t && t.alive) as Entity[];
         const tgt2 = it!.targetId ? preyList2.find((t) => t.id === it!.targetId) : undefined;
         const speedMul = it!.intent === "retreat" ? 0.85 : it!.intent === "flank" ? 0.6 : 0.72;
         let mvx: number | null = null;
@@ -3291,10 +3463,10 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     // ★ 2026-12-02 敌对互斗：猎物名单扩展中立 NPC（villager 等 side=spectator/neutral）
     //   —— 敌怪 4m 内照样打中立；中立死亡走 damage() 的 else 分支（无奖励无掉落）。
     //   站桩假人不进猎物名单（stand 假人不该被野怪围殴，duel 假人本来就是 enemy side）。
-    const prey = [player, ...allies, ...neutrals].filter((t) =>
-      t.alive && !((t as any).trainingDummy === true && String((t as any).dummyMode || "") === "stand"),
-    )
-      .reduce<Entity | null>((best, t) => (!best || dist(e, t) < dist(e, best) ? t : best), null);
+    const preyPool = [rideVeh, player, ...allies, ...neutrals].filter((t) =>
+      t && t.alive && !((t as any).trainingDummy === true && String((t as any).dummyMode || "") === "stand"),
+    ) as Entity[];
+    const prey = preyPool.reduce<Entity | null>((best, t) => (!best || dist(e, t) < dist(e, best) ? t : best), null);
     const home = { x: num(ex.homeX, e.x), y: num(ex.homeY, e.y) };   // 巢点（无则取当前位）
     const preyIn = prey ? dist(e, prey) : Infinity;
     // ① 追击态：超出脱战半径 → 停止追击（转归位）；否则贴身攻击/继续接近
@@ -7783,6 +7955,13 @@ export async function handle_action(
       syncPlayerCardStats(s); // ★ game.md 等级系统：等级/经验/HP/MP → 动态角色卡（变化才回写）
       ensureNpcCards(s, s.levelName || "");
       if (s.tick % SYS_PERSIST_EVERY_TICKS === 0) void persistSys(context, s);
+      // ★ 载具（2026-12-07）：乘坐态点击空地 = 指挥驾驶员 NPC 领路（客户端随 tick 上报）
+      if ((s as any).vehicleRide && (params as any)?.driverMoveTo) {
+        const dm = (params as any).driverMoveTo;
+        if (Number.isFinite(num(dm?.x, NaN)) && Number.isFinite(num(dm?.y, NaN))) {
+          (s as any).driverMoveTo = { x: num(dm.x, 0), y: num(dm.y, 0) };
+        }
+      }
       step(s, params?.input || params, params?.player);   // ★ fix③：把客户端上报的权威位姿透传给 step
       // ★ 角色驻留地图：检测到玩家换图后，非组队角色留在原图（停车），组队角色跟来
       if (s.levelName && s.levelName !== (s as any)._levelAt) {
@@ -7949,9 +8128,15 @@ export async function handle_action(
         }
         target = wanted;
       }
-      const dmg = Math.max(1, Math.round(player.atk * 0.6));
+      // ★ 载具（2026-12-07）：驾驶/乘坐中攻击走载具攻击力（技能/物品切换为载具套的设计口径）
+      const rideV = (s as any).vehicleRide;
+      const vehAtkEnt = rideV?.vehicleId
+        ? s.entities.find((e) => e.id === `veh_${rideV.vehicleId}` && e.alive !== false) || null
+        : null;
+      const atkBase = vehAtkEnt ? num(vehAtkEnt.atk, player.atk) : player.atk;
+      const dmg = Math.max(1, Math.round(atkBase * 0.6));
       (player as any).actionBobMs = 200;
-      floater(s, "普攻", player.x, player.y - 1.7);
+      floater(s, vehAtkEnt ? str(params?.skillName || "载具攻击") : "普攻", player.x, player.y - 1.7);
       // ★ V2：普攻也出攻击范围指示区（circle=圆形 / cone=扇形），与判定区完全一致
       pushRangeIndicator(s, {
         shape: atkShape, x: atkRef.x, y: atkRef.y, radius: atkRange,
@@ -9230,6 +9415,132 @@ export async function handle_action(
       if (me) floater(s, `-${cost} 金`, me.x, me.y - 1.5);
       await persistSys(context, s);
       return okResp(`购买 ${good.name}×${ask}`);
+    }
+
+    // ★ 载具功能（2026-12-07）：金币权威收付（设计：图纸/打造/升品/重铸/技能各 20 金；卖车钱给角色）
+    case "sys_vehicle_pay": {
+      const op = str(params?.op || "pay");
+      const card = (s.playerCard || {}) as Record<string, any>;
+      const money = Math.round(num(card.money, 0));
+      const meV = playerEntity(s);
+      if (op === "gain") {
+        const amount = Math.max(0, Math.round(num(params?.amount, 0)));
+        const targetUid = str(params?.target || "");
+        if (targetUid) {
+          // 卖出的钱给角色：记角色钱包（state.vehicleWallet，前端队伍页可读）
+          const wallet = ((s as any).vehicleWallet || {}) as Record<string, number>;
+          wallet[targetUid] = Math.round(num(wallet[targetUid], 0)) + amount;
+          (s as any).vehicleWallet = wallet;
+          pushEvent(s, `角色获得 ${amount} 金（载具卖出）`);
+        } else {
+          patchCard(s, { money: money + amount });
+          if (meV) floater(s, `+${amount} 金`, meV.x, meV.y - 1.5);
+        }
+        await persistSys(context, s);
+        return okResp(`入账 ${amount} 金`);
+      }
+      const cost = Math.max(0, Math.round(num(params?.cost, 0)));
+      if (money < cost) return okResp(`金币不足：需要 ${cost}，现有 ${money}`);
+      patchCard(s, { money: money - cost });
+      if (meV) floater(s, `-${cost} 金`, meV.x, meV.y - 1.5);
+      pushEvent(s, `载具操作花费 ${cost} 金`);
+      await persistSys(context, s);
+      return okResp(`支付 ${cost} 金`);
+    }
+
+    // ★ 载具功能（2026-12-07）：背包↔载具货舱搬运（背包权威在宿主参数卡；货舱快照在前端车库）
+    case "sys_vehicle_cargo": {
+      const op = str(params?.op || "store");
+      const nm = str(params?.name || "");
+      const cnt = Math.max(1, Math.round(num(params?.count, 1)));
+      if (!nm) return okResp("失败：无物品名");
+      const card = (s.playerCard || {}) as Record<string, any>;
+      const bag = mergeBag(itemsFromCard(card), s.bagMeta, s.bagOrder, s.itemMeta);
+      if (op === "store") {
+        const hit = bag.find((x) => x.name === nm);
+        if (!hit || (hit.count || 0) < cnt) return okResp(`失败：背包「${nm}」不足`);
+        hit.count = (hit.count || 0) - cnt;
+        patchCard(s, { items: serializeBag(bag, card.items) });
+        await persistSys(context, s);
+        return okResp(`存入 ${nm}×${cnt}`);
+      }
+      const exist = bag.find((x) => x.name === nm);
+      if (exist) exist.count = (exist.count || 0) + cnt;
+      else bag.push({ name: nm, count: cnt });
+      s.bagMeta = { ...(s.bagMeta || {}), [nm]: { name: nm, count: 0 } };
+      patchCard(s, { items: serializeBag(bag, card.items) });
+      await persistSys(context, s);
+      return okResp(`取出 ${nm}×${cnt}`);
+    }
+
+    // ★ 载具功能（2026-12-07）：图纸购买（AI 参数+AI 形象图，落 pluginData，state 只写轻量镜像）
+    case "ai_vehicle_blueprint": {
+      const name = str(params?.name);
+      if (!name) return okResp("图纸购买失败：缺名称");
+      const reqId = str(params?.reqId || `bp_${Date.now()}`);
+      const id = `bp_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e4).toString(36)}`;
+      (s as any).convoyVehicleBlueprint = { id, reqId, status: "pending", at: Date.now() };
+      void (async () => {
+        try {
+          const doc = await generateVehicleBlueprintAI(context, name, str(params?.desc));
+          if (!doc.ok || !doc.params) throw new Error(doc.error || "图纸参数失败");
+          // 图纸形象图：按参数拼提示词再走生图（失败则图纸无图，打造时用预设兜底图）
+          let image = "";
+          const img = await generateVehicleImageAI(context,
+            `末世废土载具：${name}（${doc.params.kind}）。${doc.params.desc}`, []);
+          if (img.ok && img.image) {
+            const aid = `sp_veh_${Date.now().toString(36)}`;
+            if (await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() })) {
+              image = `asset:${aid}`;
+            }
+          }
+          const ref = `convoy_vblueprint:${id}`;
+          await context?.tsApi?.pluginData?.set?.(ref, { id, name, desc: str(params?.desc), params: doc.params, image, createdAt: Date.now() });
+          (s as any).convoyVehicleBlueprint = { id, reqId, status: "done", ref, at: Date.now() };
+        } catch {
+          (s as any).convoyVehicleBlueprint = { id, reqId, status: "failed", at: Date.now() };
+        }
+      })();
+      return okResp("图纸生成中…");
+    }
+
+    // ★ 载具功能（2026-12-07）：载具形象图（重铸 i2i / 图纸补图共用）
+    case "ai_vehicle_image": {
+      const target = str(params?.target || "");
+      const prompt = str(params?.prompt || "");
+      if (!target || !prompt) return okResp("重铸失败：缺参数");
+      (s as any).convoyVehicleImg = { target, status: "pending", at: Date.now() };
+      void (async () => {
+        try {
+          const refs = Array.isArray(params?.refImages) ? params.refImages.slice(0, 2) : [];
+          const img = await generateVehicleImageAI(context, prompt, refs);
+          if (!img.ok || !img.image) throw new Error(img.error || "生图失败");
+          const aid = `sp_veh_${Date.now().toString(36)}`;
+          if (!(await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() }))) {
+            throw new Error("sprite 资产落库失败");
+          }
+          (s as any).convoyVehicleImg = { target, status: "done", ref: `asset:${aid}`, at: Date.now() };
+        } catch {
+          (s as any).convoyVehicleImg = { target, status: "failed", at: Date.now() };
+        }
+      })();
+      return okResp("载具生图已发起…");
+    }
+
+    // ★ 载具功能（2026-12-07）：角色答应判定（agent 角色扮演；超时/失败=不答应+兜底理由，流程不卡死）
+    case "ai_vehicle_consent": {
+      const reqId = str(params?.reqId || `cq_${Date.now()}`);
+      (s as any).convoyVehicleConsent = { reqId, status: "pending", at: Date.now() };
+      void (async () => {
+        const doc = await generateVehicleConsentAI(context, {
+          roleName: str(params?.roleName), traits: str(params?.traits),
+          op: str(params?.op), vehicleName: str(params?.vehicleName),
+        });
+        const ref = `convoy_vconsent:${reqId}`;
+        try { await context?.tsApi?.pluginData?.set?.(ref, doc); } catch { /* 读不到按拒绝 */ }
+        (s as any).convoyVehicleConsent = { reqId, status: "done", ref, at: Date.now() };
+      })();
+      return okResp(`请求 ${str(params?.roleName, "对方")}…`);
     }
 
     case "sys_item_add": {

@@ -1,0 +1,449 @@
+// vehicleStore.ts - 末日车队 · 载具车库 / 图纸 / 队伍（设计：md/curr_design/convoy-doomsday/载具功能设计/载具功能设计.md）
+//
+// 数据权威在前端 pluginData（会话维度）：convoy_vehicles / convoy_blueprints / convoy_squad。
+// 现有 convoyMock db.fleet 只是数值账本残留——首启从 state.fleet 镜像导入车库，
+// 之后车库为唯一权威（NPC rescue 赠「随行」车由 watchFleetImport 监听导入）。
+// 金币扣款不在本模块：宿主 sys_vehicle_pay 权威扣 playerCard.money，App 层等回执后才调本模块改卡。
+import { reactive, ref } from "vue";
+import { onHostState } from "../bridge";
+import { toonflowJsApi } from "../toonflowJsApi";
+
+// ---------- 数据模型 ----------
+
+export interface VehicleSkill {
+  id: string;
+  name: string;
+  desc: string;
+  /** 技能附加攻击（普攻/技能结算叠加） */
+  atk?: number;
+  /** 特殊标记：autopilot=自动驾驶（乘坐时自动巡航） */
+  kind?: string;
+}
+
+export interface VehicleCard {
+  id: string;
+  name: string;
+  desc: string;
+  kind: string;
+  /** 品级（升品 +1）与等级（钳 ≤ 用户卡等级） */
+  quality: number;
+  level: number;
+  hp: number;
+  hpMax: number;
+  mp: number;
+  mpMax: number;
+  atk: number;
+  def: number;
+  /** 状态机三件套（口径同 convoy_vehicle.py） */
+  fuel: number;
+  durability: number;
+  cargoCap: number;
+  /** 载具物品（宿主 bag 移入的快照：key/name/icon/count） */
+  cargo: Array<{ key: string; name: string; icon?: string; count: number }>;
+  skills: VehicleSkill[];
+  /** "./images/vehicle_sprites/<id>.png"（预设）或 "asset:<id>"（AI 生成，sprite_asset 外置） */
+  image: string;
+  imagePrompt?: string;
+  /** "user" | npc uid */
+  ownerId: string;
+  summoned: boolean;
+  /** 常态编制 */
+  driverPerm: string | null;
+  passengersPerm: string[];
+  /** 临时（召唤后实际乘坐） */
+  driverTemp: string | null;
+  passengersTemp: string[];
+  blueprintId?: string;
+}
+
+export interface VehicleBlueprint {
+  id: string;
+  name: string;
+  desc: string;
+  /** AI 图纸参数（kind/属性倾向/技能倾向） */
+  params: Record<string, any>;
+  /** "asset:<id>"（AI 生图外置引用） */
+  image: string;
+  createdAt: number;
+}
+
+export interface SquadState {
+  /** "user" | npc uid | null（默认无领队） */
+  leader: string | null;
+  recruited: string[];
+}
+
+// ---------- 常量 ----------
+
+/** 设计定稿价目（金币，宿主 sys_vehicle_pay 权威扣款） */
+export const VEHICLE_COST = { blueprint: 20, craft: 20, upgrade: 20, reforge: 20, skill: 20 } as const;
+
+/** 油耗口径复刻 convoy_vehicle.py（天气倍率 + 每段基础油耗） */
+export const WEATHER_FUEL_MULT: Record<string, number> = {
+  晴: 1.0, 昏: 1.0, 晨: 1.0, 阴: 1.0, 雾: 1.1, 夜: 1.2, 沙暴: 1.4, 雨夜: 1.3, 任意: 1.0,
+};
+export const FUEL_PER_SEG = 6;
+const DURABILITY_DAMAGED = 30;
+
+/** 商店预设四车型（pack.json 同口径；图入仓 vue/public + ui 双目录） */
+export const VEHICLE_PRESETS: Array<Record<string, any>> = [
+  { id: "pickup", name: "皮卡", kind: "皮卡", fuel: 100, durability: 100, cargoCap: 6, desc: "废土最常见的运货皮卡，皮实耐造，载重均衡。" },
+  { id: "jeep", name: "吉普", kind: "吉普", fuel: 90, durability: 110, cargoCap: 5, desc: "军用吉普改装甲，耐久出众，越野通过性佳。" },
+  { id: "bus", name: "改装巴士", kind: "巴士", fuel: 120, durability: 90, cargoCap: 10, desc: "巴士改的移动堡垒，载重最大，转向笨重。" },
+  { id: "motorbike", name: "摩托", kind: "摩托", fuel: 60, durability: 50, cargoCap: 2, desc: "轻量摩托，油耗低跑得快，但一碰就坏。" },
+];
+
+/** 车型基础战斗属性（打造/播种时的初始值） */
+const KIND_BASE_STATS: Record<string, { hp: number; mp: number; atk: number; def: number }> = {
+  皮卡: { hp: 120, mp: 40, atk: 18, def: 12 },
+  吉普: { hp: 150, mp: 40, atk: 16, def: 16 },
+  巴士: { hp: 210, mp: 50, atk: 12, def: 22 },
+  摩托: { hp: 70, mp: 30, atk: 24, def: 6 },
+};
+
+/** 随机技能池（20 金重掷来源；含自动驾驶） */
+export const VEHICLE_SKILL_POOL: VehicleSkill[] = [
+  { id: "autopilot", name: "自动驾驶", desc: "乘坐无人驾驶时载具自动沿路巡航。", kind: "autopilot" },
+  { id: "ram", name: "加固撞角", desc: "撞击类攻击附加伤害。", atk: 8 },
+  { id: "horn", name: "威慑汽笛", desc: "鸣笛震慑，攻击附加伤害。", atk: 5 },
+  { id: "smoke", name: "烟雾排放", desc: "被围攻时排烟掩护，攻击附加伤害。", atk: 4 },
+  { id: "turbo", name: "涡轮增压", desc: "爆发输出，攻击附加伤害。", atk: 10 },
+  { id: "plating", name: "附加装甲", desc: "夹层钢板，防御更厚（体现为 def 成长加成）。" },
+  { id: "tank", name: "扩容油箱", desc: "油耗更耐（体现为 fuel 上限加成）。" },
+  { id: "repairbot", name: "车载维修臂", desc: "行驶中缓慢自修耐久（体现为耐久下限保护）。" },
+];
+
+const KEY_GARAGE = "convoy_vehicles";
+const KEY_BLUEPRINTS = "convoy_blueprints";
+const KEY_SQUAD = "convoy_squad";
+
+// ---------- 响应式仓库 ----------
+
+export const vehicleRev = ref(0);
+
+export const garage = reactive({
+  vehicles: [] as VehicleCard[],
+  blueprints: [] as VehicleBlueprint[],
+  squad: { leader: null, recruited: [] } as SquadState,
+  loaded: false,
+});
+
+/** 乘坐/驾驶态（App 战斗/移动改判读它） */
+export const rideState = reactive({
+  vehicleId: null as string | null,
+  mode: null as "drive" | "ride" | null,
+});
+
+let loading: Promise<void> | null = null;
+
+async function pdGet<T = any>(key: string): Promise<T | null> {
+  try {
+    const v = await toonflowJsApi?.pluginData?.get?.(key);
+    return (v ?? null) as T | null;
+  } catch { return null; }
+}
+async function pdSet(key: string, value: any): Promise<void> {
+  try { await toonflowJsApi?.pluginData?.set?.(key, value); } catch { /* 存库失败静默：玩法不阻断 */ }
+}
+
+function bump(): void { vehicleRev.value++; }
+
+/** 落库（fire-and-forget；三个 key 各存各的） */
+export function saveGarage(): void { void pdSet(KEY_GARAGE, JSON.parse(JSON.stringify(garage.vehicles))); }
+export function saveBlueprints(): void { void pdSet(KEY_BLUEPRINTS, JSON.parse(JSON.stringify(garage.blueprints))); }
+export function saveSquad(): void { void pdSet(KEY_SQUAD, JSON.parse(JSON.stringify(garage.squad))); }
+
+/** 加载车库/图纸/队伍（幂等；进游戏与面板展开都会调） */
+export function ensureVehicleStore(): Promise<void> {
+  if (garage.loaded) return Promise.resolve();
+  if (loading) return loading;
+  loading = (async () => {
+    const [vs, bps, sq] = await Promise.all([
+      pdGet<VehicleCard[]>(KEY_GARAGE),
+      pdGet<VehicleBlueprint[]>(KEY_BLUEPRINTS),
+      pdGet<SquadState>(KEY_SQUAD),
+    ]);
+    if (Array.isArray(vs)) garage.vehicles = vs.filter((v) => v && v.id);
+    if (Array.isArray(bps)) garage.blueprints = bps.filter((b) => b && b.id);
+    if (sq && typeof sq === "object") {
+      garage.squad = { leader: sq.leader ?? null, recruited: Array.isArray(sq.recruited) ? sq.recruited : [] };
+    }
+    garage.loaded = true;
+    bump();
+  })();
+  return loading;
+}
+
+// ---------- 播种与导入 ----------
+
+function presetImageOf(idOrKind: string): string {
+  const hit = VEHICLE_PRESETS.find((p) => p.id === idOrKind || p.kind === idOrKind || p.name === idOrKind);
+  return `./images/vehicle_sprites/${hit?.id || "pickup"}.png`;
+}
+
+/** 由预设/图纸参数造卡（打造、播种共用） */
+export function makeCard(src: Record<string, any>, ownerId = "user"): VehicleCard {
+  const kind = String(src.kind || src.name || "皮卡");
+  const base = KIND_BASE_STATS[kind] || KIND_BASE_STATS["皮卡"];
+  const id = String(src.id || `v_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e4).toString(36)}`);
+  return {
+    id,
+    name: String(src.name || kind),
+    desc: String(src.desc || ""),
+    kind,
+    quality: Number(src.quality || 1),
+    level: Number(src.level || 1),
+    hp: base.hp, hpMax: base.hp,
+    mp: base.mp, mpMax: base.mp,
+    atk: base.atk, def: base.def,
+    fuel: Math.max(0, Math.min(100, Number(src.fuel ?? 100))),
+    durability: Math.max(0, Math.min(100, Number(src.durability ?? 100))),
+    cargoCap: Number(src.cargoCap ?? 6),
+    cargo: [],
+    skills: [],
+    image: String(src.image || presetImageOf(id)),
+    imagePrompt: src.imagePrompt ? String(src.imagePrompt) : undefined,
+    ownerId,
+    summoned: false,
+    driverPerm: null,
+    passengersPerm: [],
+    driverTemp: null,
+    passengersTemp: [],
+    blueprintId: src.blueprintId ? String(src.blueprintId) : undefined,
+  };
+}
+
+/** 首启播种：车库空时从宿主 fleet 镜像导入（含 pack 覆盖与 NPC 赠车）；仍空用内置预设前两款 */
+export function seedGarageIfEmpty(fleet: any[]): void {
+  if (garage.vehicles.length) return;
+  const src = Array.isArray(fleet) && fleet.length ? fleet : VEHICLE_PRESETS.slice(0, 2);
+  garage.vehicles = src.map((v: any, i: number) => makeCard({
+    id: String(v?.id || `v${i + 1}`),
+    name: String(v?.name || `载具${i + 1}`),
+    kind: String(v?.kind || v?.name || "皮卡"),
+    fuel: v?.fuel, durability: v?.durability, cargoCap: v?.cargoCap,
+  }));
+  saveGarage();
+  bump();
+}
+
+let fleetWatchOn = false;
+/** 监听宿主 fleet 新增（NPC rescue 赠「随行」车）导入车库 */
+export function watchFleetImport(): void {
+  if (fleetWatchOn) return;
+  fleetWatchOn = true;
+  onHostState(({ state }) => {
+    const fleet = state?.fleet;
+    if (!garage.loaded || !Array.isArray(fleet)) return;
+    const known = new Set(garage.vehicles.map((v) => v.id));
+    const fresh = fleet.filter((f: any) => f?.id && !known.has(String(f.id)) && !known.has(`fleet_${f.id}`));
+    if (!fresh.length) return;
+    for (const f of fresh) {
+      garage.vehicles.push(makeCard({
+        id: `fleet_${f.id}`, name: String(f.name || "随行载具"), kind: String(f.kind || "随行"),
+        fuel: f.fuel, durability: f.durability, cargoCap: f.cargoCap,
+        desc: "路上伙伴赠予的随行载具。",
+      }));
+    }
+    saveGarage();
+    bump();
+  });
+}
+
+// ---------- 车库 CRUD ----------
+
+export function getVehicle(id: string): VehicleCard | null {
+  return garage.vehicles.find((v) => v.id === id) || null;
+}
+export function updateVehicle(id: string, patch: Partial<VehicleCard>): VehicleCard | null {
+  const c = getVehicle(id);
+  if (!c) return null;
+  Object.assign(c, patch);
+  saveGarage();
+  bump();
+  return c;
+}
+export function addVehicle(card: VehicleCard): void {
+  garage.vehicles.push(card);
+  saveGarage();
+  bump();
+}
+export function removeVehicle(id: string): boolean {
+  const i = garage.vehicles.findIndex((v) => v.id === id);
+  if (i < 0) return false;
+  garage.vehicles.splice(i, 1);
+  saveGarage();
+  bump();
+  return true;
+}
+
+// ---------- 状态机（口径同 convoy_vehicle.py） ----------
+
+export function vehicleStateOf(c: VehicleCard): "broken" | "damaged" | "running" {
+  if (c.durability <= 0 || c.fuel <= 0) return "broken";
+  if (c.durability < DURABILITY_DAMAGED) return "damaged";
+  return "running";
+}
+
+/** 驾驶中进段油耗；返回是否抛锚 */
+export function consumeFuelForSegment(c: VehicleCard, weather: string): boolean {
+  const mult = WEATHER_FUEL_MULT[String(weather || "")] ?? 1.0;
+  c.fuel = Math.max(0, Math.round((c.fuel - FUEL_PER_SEG * mult) * 10) / 10);
+  saveGarage();
+  bump();
+  return c.fuel <= 0;
+}
+
+// ---------- 升级四件套（纯函数部分；扣款在 App 层） ----------
+
+/** 升品：quality+1 / level+1 / 属性成长；level 钳 ≤ 用户卡等级 */
+export function upgradeQuality(c: VehicleCard, userLevel: number): { ok: boolean; reason?: string } {
+  if (c.level >= Math.max(1, userLevel)) return { ok: false, reason: "载具等级不能大于用户等级" };
+  c.quality += 1;
+  c.level = Math.min(c.level + 1, Math.max(1, userLevel));
+  c.hpMax = Math.round(c.hpMax * 1.12);
+  c.mpMax = Math.round(c.mpMax * 1.08);
+  c.atk = Math.round(c.atk * 1.1);
+  c.def = Math.round(c.def * (c.skills.some((s) => s.id === "plating") ? 1.15 : 1.1));
+  c.hp = c.hpMax;
+  c.mp = c.mpMax;
+  saveGarage();
+  bump();
+  return { ok: true };
+}
+
+/** 技能随机（不重复已有） */
+export function rerollSkill(c: VehicleCard): VehicleSkill {
+  const owned = new Set(c.skills.map((s) => s.id));
+  const pool = VEHICLE_SKILL_POOL.filter((s) => !owned.has(s.id));
+  const pick = (pool.length ? pool : VEHICLE_SKILL_POOL)[Math.floor(Math.random() * (pool.length ? pool.length : VEHICLE_SKILL_POOL.length))];
+  c.skills = [...c.skills, { ...pick }];
+  saveGarage();
+  bump();
+  return pick;
+}
+
+/** 物品存入/取出载具（宿主 bag 权威，App 层发 sys_vehicle_cargo 后调本函数改 cargo 快照） */
+export function cargoStore(c: VehicleCard, item: { key: string; name: string; icon?: string; count: number }): { ok: boolean; reason?: string } {
+  const used = c.cargo.reduce((n, it) => n + it.count, 0);
+  if (used + item.count > c.cargoCap) return { ok: false, reason: "载具载重不足" };
+  const hit = c.cargo.find((it) => it.key === item.key);
+  if (hit) hit.count += item.count;
+  else c.cargo.push({ ...item });
+  saveGarage();
+  bump();
+  return { ok: true };
+}
+export function cargoTake(c: VehicleCard, key: string, count = 1): { ok: boolean; item?: { key: string; name: string; icon?: string; count: number } } {
+  const hit = c.cargo.find((it) => it.key === key);
+  if (!hit) return { ok: false };
+  const take = Math.min(count, hit.count);
+  hit.count -= take;
+  if (hit.count <= 0) c.cargo = c.cargo.filter((it) => it.key !== key);
+  saveGarage();
+  bump();
+  return { ok: true, item: { key: hit.key, name: hit.name, icon: hit.icon, count: take } };
+}
+
+// ---------- 队伍 ----------
+
+export function setSquadLeader(uid: string | null): void {
+  garage.squad.leader = uid;
+  saveSquad();
+  bump();
+}
+export function recruitUid(uid: string): void {
+  if (!garage.squad.recruited.includes(uid)) garage.squad.recruited.push(uid);
+  saveSquad();
+  bump();
+}
+export function kickUid(uid: string): void {
+  garage.squad.recruited = garage.squad.recruited.filter((x) => x !== uid);
+  if (garage.squad.leader === uid) garage.squad.leader = null;
+  // 被踢者的常态编制一并清掉
+  for (const c of garage.vehicles) {
+    if (c.driverPerm === uid) c.driverPerm = null;
+    c.passengersPerm = c.passengersPerm.filter((p) => p !== uid);
+  }
+  saveSquad();
+  saveGarage();
+  bump();
+}
+
+// ---------- 图纸 ----------
+
+export function addBlueprint(bp: VehicleBlueprint): void {
+  garage.blueprints.push(bp);
+  saveBlueprints();
+  bump();
+}
+export function getBlueprint(id: string): VehicleBlueprint | null {
+  return garage.blueprints.find((b) => b.id === id) || null;
+}
+
+// ---------- 乘坐/驾驶 ----------
+
+export function enterRide(vehicleId: string, mode: "drive" | "ride", who: string): void {
+  const c = getVehicle(vehicleId);
+  if (!c) return;
+  rideState.vehicleId = vehicleId;
+  rideState.mode = mode;
+  if (mode === "drive") c.driverTemp = who;
+  else if (!c.passengersTemp.includes(who)) c.passengersTemp = [...c.passengersTemp, who];
+  c.summoned = true;
+  saveGarage();
+  bump();
+}
+export function exitRide(): void {
+  const c = rideState.vehicleId ? getVehicle(rideState.vehicleId) : null;
+  if (c) {
+    c.driverTemp = null;
+    c.passengersTemp = [];
+    saveGarage();
+  }
+  rideState.vehicleId = null;
+  rideState.mode = null;
+  bump();
+}
+
+/** 载具实体 id 与解析（客户端权威前缀 veh_，见 App.vue 回包保留集） */
+export function vehEntityId(cardId: string): string { return `veh_${cardId}`; }
+export function parseVehEntity(entityId: string): string | null {
+  const m = /^veh_(.+)$/.exec(String(entityId || ""));
+  return m ? m[1] : null;
+}
+
+// ---------- AI 回包消费（图纸 / 形象图；consent 由 App 层消费） ----------
+
+let aiWatchOn = false;
+export function watchVehicleAI(): void {
+  if (aiWatchOn) return;
+  aiWatchOn = true;
+  onHostState(({ state }) => {
+    // 形象图（图纸图/重铸共用）：ref = "asset:<id>"（宿主 putSpriteAsset 外置）
+    const img = state?.convoyVehicleImg;
+    if (img && typeof img === "object" && img.status === "done" && img.ref) {
+      const refStr = String(img.ref);
+      const targetId = String(img.target || "");
+      const bp = garage.blueprints.find((b) => b.id === targetId);
+      if (bp) { bp.image = refStr; saveBlueprints(); bump(); }
+      const card = getVehicle(targetId);
+      if (card) { card.image = refStr; saveGarage(); bump(); }
+    }
+    // 图纸购买回包：ref = pluginData key（convoy_vblueprint:<id>），拉全量图纸入图纸库
+    const bpr = state?.convoyVehicleBlueprint;
+    if (bpr && typeof bpr === "object" && bpr.status === "done" && bpr.ref) {
+      const known = garage.blueprints.some((b) => b.id === String(bpr.id || ""));
+      if (!known) {
+        void (async () => {
+          try {
+            const doc = await pdGet<VehicleBlueprint>(String(bpr.ref));
+            if (doc && doc.id && !garage.blueprints.some((b) => b.id === doc.id)) {
+              addBlueprint(doc);
+            }
+          } catch { /* 拉取失败：图纸库缺这条，商店可重买 */ }
+        })();
+      }
+    }
+  });
+}
