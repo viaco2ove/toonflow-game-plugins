@@ -95,7 +95,7 @@
 
 （另有 9 个 gid 指向图集空白格，属正常占位）
 
-## 产物（D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\cognition\延城一中）
+## 产物（{toonflow-game-plugins}/.workbuddy-ai/cognition\延城一中）
 - `mulberryTown.png` 整图渲染（红框=事件区，蓝框=对象）
 - `layer-L1.png` 单层渲染
 - `layer-L2.png` 单层渲染

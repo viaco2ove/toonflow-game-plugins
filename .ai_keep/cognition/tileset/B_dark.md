@@ -55,4 +55,4 @@
 | 11457 | special_structure | #36315e | 53 | 0.48 | purple | 0.54 | Y |
 | 937 | terrain_edge | #4d2e3a | 53 | 0.40 | mixed | 0.67 | - |
 
-目视确认拼图：`D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\cognition\tileset\B_dark.png`
+目视确认拼图：`{toonflow-game-plugins}/.workbuddy-ai/cognition\tileset\B_dark.png`

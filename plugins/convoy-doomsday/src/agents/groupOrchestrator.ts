@@ -50,6 +50,10 @@ export interface GroupStoryContext {
   worldBookDigest?: string;
   /** 故事动态数据摘要（角色列表 + 用户参数卡） */
   storyDigest?: string;
+  /** ★ 剧情·路段·发言（2026-12-07）：当前路段信息（类型/天气/时段/叙述/提示），弹幕与剧情链传入 */
+  segmentInfo?: string;
+  /** ★ 剧情·路段·发言（2026-12-07）：当前剧情线（剧情旁白描述），剧情链传入 */
+  plotLine?: string;
 }
 
 /** ★ 编排器入参（前端/entry 传） */
@@ -148,6 +152,12 @@ ${params.playerText}
 
 ## 最近的群聊历史
 ${String(params.history || "").slice(0, 3000) || "（无）"}
+
+## 当前路段信息
+${String(story.segmentInfo || "").slice(0, 1200) || "（无）"}
+
+## 当前剧情
+${String(story.plotLine || "").slice(0, 1200) || "（无）"}
 
 ## 故事全局背景
 ${String(story.globalBackground || "").slice(0, 2000) || "（无）"}
@@ -310,6 +320,12 @@ ${params.playerText}
 ## 群里最近的聊天（含其他人刚说的话 —— 接住它们，别重复）
 ${String(params.history || "").slice(0, 2500) || "（无）"}
 
+## 当前路段信息
+${String(story.segmentInfo || "").slice(0, 1200) || "（无）"}
+
+## 当前剧情
+${String(story.plotLine || "").slice(0, 1200) || "（无）"}
+
 ## 故事全局背景
 ${String(story.globalBackground || "").slice(0, 2000) || "（无）"}
 
@@ -342,5 +358,77 @@ ${String(story.worldBookDigest || "").slice(0, 2000) || "（无）"}
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, error: msg };
+  }
+}
+
+/* ============================================================
+   ★ 剧情旁白（2026-12-07 剧情.路段.发言.md）
+   ------------------------------------------------------------
+   进入新路段命中剧情概率时先出一次旁白：根据路段信息+世界动态
+   生成一段剧情描述，引导角色随后发言。走通用 plugin-llm 通道 +
+   故事编排模型（与编排器/发言器同口径）。
+   ============================================================ */
+
+const PROMPT_PLOT_NARRATION = `你是「末日车队剧情旁白 agent」。车队刚驶入一个新的路段。
+请你以第三人称冷峻末世笔法写一段**剧情旁白**（60~140 字，2~3 句），描述此刻正在发生或即将发生的剧情事件，
+用于引导在场角色随后发言。
+
+## 依据
+- 当前路段信息（类型/天气/时段/叙述/威胁/物资）
+- 当前剧情线（若有，必须延续它，不要另起炉灶）
+- 最近剧情发言历史（若有，接住未收束的线索）
+- 在场角色与敌意存在（野怪/boss/中立 NPC 可作为剧情主体）
+
+## 一定要避免
+- 输出旁白以外的任何字符、markdown 围栏、解释
+- 与路段信息矛盾（阴天写烈日）
+- 写成角色台词或第一人称`;
+
+export interface PlotNarrationParams {
+  segmentInfo: string;
+  plotHistory?: string;
+  castSummary?: string;
+  plotLine?: string;
+}
+
+/** 剧情旁白：返回旁白文本；失败 ok:false（调用方静默跳过剧情链） */
+export async function narratePlotLine(
+  llm: GroupLlmRunner | undefined,
+  params: PlotNarrationParams,
+  story: GroupStoryContext = {},
+): Promise<{ ok: boolean; text?: string; error?: string }> {
+  if (!llm?.run) return { ok: false, error: "宿主 agent 通道不可用" };
+  const userPrompt = `## 当前路段信息
+${String(params.segmentInfo || "").slice(0, 1200) || "（无）"}
+
+## 当前剧情线
+${String(params.plotLine || story.plotLine || "").slice(0, 1200) || "（无，请新起一段贴合路段的剧情）"}
+
+## 最近剧情发言历史
+${String(params.plotHistory || "").slice(0, 2000) || "（无）"}
+
+## 在场角色与存在
+${String(params.castSummary || "").slice(0, 800) || "（无）"}
+
+请输出旁白。`;
+  try {
+    const r = await withLlmTimeout(
+      llm.run(
+        PLUGIN_LLM_AGENT_NAME,
+        { userPrompt, systemPrompt: PROMPT_PLOT_NARRATION },
+        GROUP_ORCHESTRATOR_MODEL_KEY,
+      ),
+      GROUP_LLM_TIMEOUT_MS,
+      "剧情旁白超时",
+    );
+    if (!r?.ok) return { ok: false, error: String(r?.error || "剧情旁白调用失败") };
+    const out = (r?.output || {}) as Record<string, any>;
+    let text = "";
+    if (typeof out.text === "string" && out.text.trim()) text = out.text.trim();
+    else if (typeof out.content === "string" && out.content.trim()) text = out.content.trim();
+    if (!text) return { ok: false, error: "旁白输出无法解析" };
+    return { ok: true, text: text.slice(0, 400) };
+  } catch (e: unknown) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
 }

@@ -36,4 +36,4 @@
 | 8951 | building_wall | #dfefd7 | 234 | 0.10 | yellow_green | 1.00 | Y |
 | 9311 | building_wall | #dfefd7 | 234 | 0.10 | yellow_green | 1.00 | Y |
 
-目视确认拼图：`D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\cognition\tileset\candidates.png`
+目视确认拼图：`{toonflow-game-plugins}/.workbuddy-ai/cognition\tileset\candidates.png`

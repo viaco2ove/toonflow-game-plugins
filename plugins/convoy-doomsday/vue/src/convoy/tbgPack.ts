@@ -58,6 +58,8 @@ export function packToBackendParams(pack: ConvoyPack | null): Record<string, any
   return {
     templates: pack.maps?.templates || [],
     archetypes: pack.entities?.enemy_archetypes || [],
+    // ★ npc_ex（2026-12-07）：路边 NPC 图鉴也透传（mock 的 NPC 遭遇/路段 NPC 对象吃它，含 sprite 形象）
+    npcArchetypes: pack.entities?.npc_archetypes || [],
     stylePrefix: pack.style?.prefix || undefined,
     vehicles: pack.vehicles || undefined,
   };

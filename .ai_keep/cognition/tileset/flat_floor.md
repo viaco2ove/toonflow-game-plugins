@@ -25,4 +25,4 @@
 | 10031 | special_structure | #8696a2 | 147 | 0.17 | purple | 1.00 | Y |
 | 12087 | special_structure | #8696a2 | 147 | 0.17 | purple | 1.00 | Y |
 
-目视确认拼图：`D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\cognition\tileset\flat_floor.png`
+目视确认拼图：`{toonflow-game-plugins}/.workbuddy-ai/cognition\tileset\flat_floor.png`

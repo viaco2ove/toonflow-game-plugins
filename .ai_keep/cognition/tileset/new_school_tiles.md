@@ -21,4 +21,4 @@
 | 12912 | (未收录) | - | 0 | 0.00 | - | 0.00 | - |
 | 12913 | (未收录) | - | 0 | 0.00 | - | 0.00 | - |
 
-目视确认拼图：`D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\cognition\tileset\new_school_tiles.png`
+目视确认拼图：`{toonflow-game-plugins}/.workbuddy-ai/cognition\tileset\new_school_tiles.png`

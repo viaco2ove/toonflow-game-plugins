@@ -67,4 +67,4 @@
 | 8020 | structure_edge | #6e625e | 100 | 0.15 | mid_gray | Y |
 | 9105 | structure_edge | #6c6264 | 100 | 0.09 | mid_gray | Y |
 
-目视确认拼图：`D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\cognition\tileset\grey_cand.png`
+目视确认拼图：`{toonflow-game-plugins}/.workbuddy-ai/cognition\tileset\grey_cand.png`

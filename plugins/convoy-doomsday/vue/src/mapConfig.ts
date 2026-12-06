@@ -586,6 +586,9 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
             description: props.description != null ? String(props.description) : undefined,
             nameProp: props.name != null ? String(props.name) : undefined,
             fullName: props.full_name != null ? String(props.full_name) : undefined,
+            // ★ npc_ex（2026-12-07）：故事专属 NPC 形象透传（无 gid 时按 png 画）
+            sprite_img: props.sprite_img != null ? String(props.sprite_img) : undefined,
+            arch_id: props.arch_id != null ? String(props.arch_id) : undefined,
           });
         } else if ((normalizeCamp(props.camp) !== "neutral"
                    && (isKnownMobType(String(props.entity_type)) || normalizeCamp(props.camp) === "hostile"))
@@ -637,6 +640,13 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
                   .filter((d: any) => d && d.name != null)
                   .map((d: any) => ({ name: String(d.name), w: num(d.w, 1) }))
               : undefined,
+            // ★ npc_ex（2026-12-07）：故事专属实体形象与自带数值透传（对象层属性 → 场上实体）
+            sprite_img: props.sprite_img != null ? String(props.sprite_img) : undefined,
+            arch_id: props.arch_id != null ? String(props.arch_id) : undefined,
+            is_boss: props.is_boss === true || props.is_boss === "true",
+            hpProp: Number.isFinite(props.hp) ? Number(props.hp) : undefined,
+            atkProp: Number.isFinite(props.atk) ? Number(props.atk) : undefined,
+            defProp: Number.isFinite(props.def) ? Number(props.def) : undefined,
           });
         } else if (props.entity_type === "FURNITURE") {
           // ★ 家具（编辑器放置类型）：纯装饰物（床/桌/椅…），画 obj.gid 指向的图集贴图。

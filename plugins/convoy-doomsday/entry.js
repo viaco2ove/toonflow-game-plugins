@@ -1084,6 +1084,7 @@ function assemble(db, seg, neighbor) {
       desc: "\u8DEF\u51B5\u4E0D\u660E\uFF0C\u8C28\u614E\u524D\u884C\u3002"
     };
   });
+  const npcPool = db.npcArchetypes.length ? [db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)], db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)]] : [];
   return {
     seg,
     seed: seedOf(db, seg),
@@ -1097,6 +1098,7 @@ function assemble(db, seg, neighbor) {
     enemies,
     chests,
     forks,
+    npcPool,
     prompt: `${tpl.type}\uFF5C${weather}\uFF5C${time}\u3002${tpl.narration}`,
     refImages: neighbor?.imageUrl ? [neighbor.imageUrl] : [],
     imageUrl: null
@@ -1155,10 +1157,12 @@ function handleConvoyMock(action, params, state) {
     rewards: null,
     templates: [],
     archetypes: [],
+    npcArchetypes: [],
     stylePrefix: ""
   });
   if (!Array.isArray(db.templates)) db.templates = [];
   if (!Array.isArray(db.archetypes)) db.archetypes = [];
+  if (!Array.isArray(db.npcArchetypes)) db.npcArchetypes = [];
   if (typeof db.stylePrefix !== "string") db.stylePrefix = "";
   if (!Array.isArray(db.convoy.party)) db.convoy.party = [];
   const cv = db.convoy;
@@ -1171,6 +1175,7 @@ function handleConvoyMock(action, params, state) {
       }
       if (Array.isArray(params.templates)) db.templates = params.templates.filter(Boolean);
       if (Array.isArray(params.archetypes)) db.archetypes = params.archetypes.filter(Boolean);
+      if (Array.isArray(params.npcArchetypes)) db.npcArchetypes = params.npcArchetypes.filter(Boolean);
       if (typeof params.stylePrefix === "string" && params.stylePrefix) db.stylePrefix = params.stylePrefix;
       if (Array.isArray(params.vehicles) && params.vehicles.length) {
         db.fleet = params.vehicles.map((v, i) => ({
@@ -1355,8 +1360,13 @@ function handleConvoyMock(action, params, state) {
     case "convoy_npc":
       if (params.op === "meet") {
         const r = rng(Number(params.seed || 0));
-        const a = NPC_ARCH[Math.floor(r() * NPC_ARCH.length)];
-        db.npc = { ...a, name: NPC_NAMES[Math.floor(r() * NPC_NAMES.length)] };
+        const pool = db.npcArchetypes.length ? db.npcArchetypes : NPC_ARCH;
+        const a = pool[Math.floor(r() * pool.length)];
+        db.npc = {
+          ...a,
+          name: String(a.name || NPC_NAMES[Math.floor(r() * NPC_NAMES.length)]),
+          attitude: String(a.attitude || "neutral")
+        };
       } else {
         const att = db.npc?.attitude;
         if (att === "rescue") {

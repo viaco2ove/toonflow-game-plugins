@@ -57,6 +57,10 @@ export const api = {
   // 地图自带图集（插画切片样例）：地图 JSON tilesets[0].image 形如 "../images/terrain-sample/<id>.png"
   mapImageUrl: (coll, imagePath) =>
     `${BASE}/collections/${encodeURIComponent(coll)}/map-image/${imagePath.replace(/^(\.\.\/)+images\//, '')}`,
+  // ★ npc_ex（2026-12-07）：故事专属实体清单与形象 png（集合根 npc_ex/ 目录）
+  npcExList: (coll) => req(`/collections/${encodeURIComponent(coll)}/npc-ex`),
+  npcExUrl: (coll, relPath) =>
+    `${BASE}/collections/${encodeURIComponent(coll)}/npc-ex/${String(relPath || '').replace(/^npc_ex\//, '')}?_=${Date.now()}`,
   // ★ 人物/怪物动画帧清单（换实体形象用；/dawnlike 不含无 description 的人物帧）
   sprites: (coll) => req(`/collections/${encodeURIComponent(coll)}/sprites?_=${Date.now()}`),
   dataSheets: (coll) => req(`/collections/${encodeURIComponent(coll)}/data-sheets?_=${Date.now()}`),

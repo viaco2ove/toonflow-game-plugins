@@ -71,4 +71,4 @@
 | 3227 | prop_large | #473d48 | 64 | 0.15 | mid_gray | - |
 | 11781 | special_structure | #473e3f | 64 | 0.13 | mid_gray | Y |
 
-目视确认拼图：`D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\cognition\tileset\grey_floor.png`
+目视确认拼图：`{toonflow-game-plugins}/.workbuddy-ai/cognition\tileset\grey_floor.png`

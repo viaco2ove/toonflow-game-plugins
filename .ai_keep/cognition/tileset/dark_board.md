@@ -47,4 +47,4 @@
 | 1222 | decoration | #140c1c | 15 | 0.57 | dark_gray | - |
 | 1223 | prop_small | #140c1c | 15 | 0.57 | dark_gray | - |
 
-目视确认拼图：`D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\cognition\tileset\dark_board.png`
+目视确认拼图：`{toonflow-game-plugins}/.workbuddy-ai/cognition\tileset\dark_board.png`

@@ -87,7 +87,7 @@ ORC 的 textures 是 7 格：**5292-5297, 5299**（跳过 5298）。加上代码
  换掉workshops/toonflow-field-survival/map_design/赦夜人冥夜走廊-第二季
 半兽人的皮肤，改成暗黑 疾风狼(图片格式要求用于RPG游戏实体也就是精灵方块游戏贴图)
 
-增加技能 tile-style-change 到 D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\skills
+增加技能 tile-style-change 到 {toonflow-game-plugins}/.workbuddy-ai/skills
 以对象或者系列 为单位 换皮相
 用法 /tile-style-change 半兽人 有哪些格子（workshops/toonflow-field-survival/map_design/赦夜人冥夜走廊-第二季）
  /tile-style-change 半兽人  皮相换成 暗黑疾风狼

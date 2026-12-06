@@ -47,4 +47,4 @@
 | 7048 | building_wall | #30346d | 55 | 0.56 | purple | 1.00 | Y |
 | 12800 | special_structure | #30346d | 55 | 0.56 | purple | 1.00 | Y |
 
-目视确认拼图：`D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\cognition\tileset\dark_flat.png`
+目视确认拼图：`{toonflow-game-plugins}/.workbuddy-ai/cognition\tileset\dark_flat.png`

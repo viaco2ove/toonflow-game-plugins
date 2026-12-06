@@ -21,6 +21,8 @@ interface ConvoyDb {
   /** ★ convoy_init 注入的 tbg 设定包（故事专属模板/图鉴/风格前缀，空数组回落内置） */
   templates: Seg[];
   archetypes: Seg[];
+  /** ★ npc_ex（2026-12-07）：故事专属路边 NPC 图鉴（含 sprite 形象），空回落内置 NPC_ARCH */
+  npcArchetypes: Seg[];
   stylePrefix: string;
 }
 
@@ -119,10 +121,15 @@ function assemble(db: ConvoyDb, seg: number, neighbor?: Seg): Seg {
       desc: "路况不明，谨慎前行。",
     };
   });
+  // ★ npc_ex（2026-12-07）：路段路边 NPC 候选池——故事图鉴优先（带 sprite 形象），
+  //   确定性抽 2 条进 meta，拼装器对象层按它摆 NPC（无图鉴回落 segmentMap 内置 NPC_POOL）
+  const npcPool = db.npcArchetypes.length
+    ? [db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)], db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)]]
+    : [];
   return {
     seg, seed: seedOf(db, seg), templateId: tpl.id, type: tpl.type,
     weather, time, risk, encounter, narration: tpl.narration,
-    enemies, chests, forks,
+    enemies, chests, forks, npcPool,
     prompt: `${tpl.type}｜${weather}｜${time}。${tpl.narration}`,
     refImages: neighbor?.imageUrl ? [neighbor.imageUrl] : [], imageUrl: null,
   };
@@ -181,11 +188,12 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
       { id: "v2", name: "队友车", kind: "吉普", fuel: 100, durability: 100, cargoCap: 6 },
     ],
     shop: [], npc: null, fork: [], money: 128, battle: null, rewards: null,
-    templates: [], archetypes: [], stylePrefix: "",
+    templates: [], archetypes: [], npcArchetypes: [], stylePrefix: "",
   });
   // 旧存档兼容：持久化 db 缺 tbg 注入字段时补默认值
   if (!Array.isArray(db.templates)) db.templates = [];
   if (!Array.isArray(db.archetypes)) db.archetypes = [];
+  if (!Array.isArray(db.npcArchetypes)) db.npcArchetypes = [];
   if (typeof db.stylePrefix !== "string") db.stylePrefix = "";
   if (!Array.isArray(db.convoy.party)) db.convoy.party = [];
   const cv = db.convoy;
@@ -203,6 +211,7 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
       //   与 entry.py handle_convoy_init 同口径——vehicles 覆盖初始编队。
       if (Array.isArray(params.templates)) db.templates = params.templates.filter(Boolean);
       if (Array.isArray(params.archetypes)) db.archetypes = params.archetypes.filter(Boolean);
+      if (Array.isArray(params.npcArchetypes)) db.npcArchetypes = params.npcArchetypes.filter(Boolean);
       if (typeof params.stylePrefix === "string" && params.stylePrefix) db.stylePrefix = params.stylePrefix;
       if (Array.isArray(params.vehicles) && params.vehicles.length) {
         db.fleet = params.vehicles.map((v: Seg, i: number) => ({
@@ -366,8 +375,14 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
     case "convoy_npc":
       if (params.op === "meet") {
         const r = rng(Number(params.seed || 0));
-        const a = NPC_ARCH[Math.floor(r() * NPC_ARCH.length)];
-        db.npc = { ...a, name: NPC_NAMES[Math.floor(r() * NPC_NAMES.length)] };
+        // ★ npc_ex（2026-12-07）：故事专属 NPC 图鉴优先（带 name/desc/sprite），回落内置 NPC_ARCH
+        const pool = db.npcArchetypes.length ? db.npcArchetypes : NPC_ARCH;
+        const a = pool[Math.floor(r() * pool.length)];
+        db.npc = {
+          ...a,
+          name: String(a.name || NPC_NAMES[Math.floor(r() * NPC_NAMES.length)]),
+          attitude: String(a.attitude || "neutral"),
+        };
       } else {
         const att = db.npc?.attitude;
         if (att === "rescue") {

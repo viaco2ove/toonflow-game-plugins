@@ -4536,13 +4536,19 @@ function injectMapMobsToState(s: GameState | null | undefined, cfg: MapConfig | 
       effLv = playerLv + 5;
     }
     const effScale = 1 + (effLv - 1) * 0.3; // 每级 +30%
-    const hpScaled = Math.floor(arch.hp * effScale);
+    // ★ npc_ex（2026-12-07）：对象自带数值（sprite_img 同包的 hp/atk/def）优先于地图集档案
+    const baseHp = Number.isFinite((mob as any).hpProp) ? Number((mob as any).hpProp) : arch.hp;
+    const baseAtk = Number.isFinite((mob as any).atkProp) ? Number((mob as any).atkProp) : arch.atk;
+    const baseDef = Number.isFinite((mob as any).defProp) ? Number((mob as any).defProp) : Math.round(arch.atk * 0.3);
+    const hpScaled = Math.floor(baseHp * effScale);
     // ★ 阵营：camp 属性 > entity_type 推断（mapConfig 已归一）
     const camp = mob.camp || "hostile";
     const mobSide = camp === "friendly" ? "ally" : camp === "neutral" ? "neutral" : "enemy";
     // 头顶显示：类型中文名 + 可选姓名——「哥布林」/「哥布林(低阶湮物)」
     const zhName = entityTypeZh(mob.entity_type) || arch.name;
-    const mobLabel = mob.full_name ? `${zhName}(${mob.full_name})` : zhName;
+    // ★ npc_ex（2026-12-07）：专属实体头顶用自带名（arch_name/对象名），boss 加 ☠ 前缀
+    const exName = (mob as any).sprite_img ? String(mob.name || zhName) : zhName;
+    const mobLabel = `${(mob as any).is_boss ? "☠ " : ""}${mob.full_name ? `${exName}(${mob.full_name})` : exName}`;
     // ★ 修复③（坐标系统一）：Tiled 对象坐标按"瓦片数"直接当作米使用，
     //   必须夹进当前地图范围（如森林 60×40 → ±29 m），否则实体落在图外。
     const mobPos = freeEnemySpot(mob.x, mob.y);
@@ -4562,11 +4568,14 @@ function injectMapMobsToState(s: GameState | null | undefined, cfg: MapConfig | 
       mp: 0, maxMp: 0,
       exp: Math.floor(hpScaled * 0.5), expToNext: 0,
       level: effLv,
-      atk: Math.floor(arch.atk * effScale),
-      def: Math.floor((arch.atk * 0.3) * effScale),
+      atk: Math.floor(baseAtk * effScale),
+      def: Math.floor(baseDef * effScale),
       facing: 180, cooldown: 0, alive: !revived,
       homeX: mobPos.x,
       homeY: mobPos.y,
+      // ★ npc_ex（2026-12-07）：故事专属 png 形象（drawMonster 优先画它）+ boss 放大
+      ...((mob as any).sprite_img ? { exSprite: String((mob as any).sprite_img), customSprite: { image: String((mob as any).sprite_img), source: "npc_ex" } } : {}),
+      ...((mob as any).is_boss ? { bossScale: 1.4 } : {}),
       // ★ 击杀奖励数据透传（Tiled 对象属性 bounty / dropTable(JSON)）
       bounty: mob.bounty,
       dropTable: mob.dropTable,
@@ -4631,6 +4640,8 @@ function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | 
       unnamed: npc.unnamed === true,
       // ★ 可拾取物（地图对象带 pickup_item）：靠近触发「是否拾取」提示，确认后发物品并消失
       pickupItem: npc.pickupItem || undefined,
+      // ★ npc_ex（2026-12-07）：故事专属 NPC png 形象（无 gid 时 drawEntity 的 customSprite 通道画它）
+      ...((npc as any).sprite_img ? { customSprite: { image: String((npc as any).sprite_img), source: "npc_ex" }, exSprite: String((npc as any).sprite_img) } : {}),
     } as any);
   }
   // （装饰层无需再清理：normalizeTiledMap 已在解析时把「无名占位 NPC」提前跳过，
@@ -6435,6 +6446,21 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
 //   bear content 24×30 → 0.8 → dh=40 → dw=32
 //   beast content 32×30 → 1.067 → dh=40 → dw=42
 // ----------------------------------------------------------
+// ★ npc_ex（2026-12-07）：故事专属实体 png 形象缓存（resolveAssetPath 按环境解析；
+//   加载完成前返回未就绪 Image，绘制侧跳过走原图集链路，下一帧自动换上）
+const exSpriteCache = new Map<string, HTMLImageElement>();
+function exSpriteOf(path: string): HTMLImageElement | null {
+  const key = String(path || "");
+  if (!key) return null;
+  let im = exSpriteCache.get(key);
+  if (!im) {
+    im = new Image();
+    im.src = resolveAssetPath(key.startsWith("./") ? key : `./${key}`);
+    exSpriteCache.set(key, im);
+  }
+  return im;
+}
+
 function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?: number, ppm?: number) {
   // ★ v3：sx/sy 是屏幕像素位置
   const px = (sx ?? (e.x + W_DEFAULT / 2));
@@ -6485,7 +6511,18 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
   }
 
   const flashAM = hitFlashAlpha(e);        // ★ 受击闪烁（透明度高频闪）
-  if (SHEET_TILESET.ready) {
+  // ★ npc_ex（2026-12-07）：故事专属 png 形象优先于图集 tile（boss 按 bossScale 放大）
+  const exImg = (e as any).exSprite ? exSpriteOf(String((e as any).exSprite)) : null;
+  const exScale = Math.max(1, Number((e as any).bossScale || 1));
+  if (exImg && exImg.complete && exImg.naturalWidth > 0) {
+    const ew = dw * exScale;
+    const eh = dh * exScale;
+    const exx = px - ew / 2 + hsM.ox;
+    const exy = py - eh + 4 + bobOffset + hsM.oy;
+    if (flashAM < 1) { ctx.save(); ctx.globalAlpha *= flashAM; }
+    ctx.drawImage(exImg, exx, exy, ew, eh);
+    if (flashAM < 1) ctx.restore();
+  } else if (SHEET_TILESET.ready) {
     if (flashAM < 1) { ctx.save(); ctx.globalAlpha *= flashAM; }
     drawTile(ctx, tileId, dx, dy, dw, dh);
     if (flashAM < 1) ctx.restore();

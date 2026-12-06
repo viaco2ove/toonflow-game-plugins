@@ -546,6 +546,33 @@ def get_map_image(name: str, file_path: str):
     return resp
 
 
+@app.get("/api/collections/{name}/npc-ex")
+def get_npc_ex_manifest(name: str):
+    """★ npc_ex（2026-12-07）：故事专属实体清单（entities.json）。无文件 → 空清单（裸故事可用）。"""
+    p = ensure_collection(name)
+    target = p / "npc_ex" / "entities.json"
+    if not target.exists() or not target.is_file():
+        return {"version": 1, "entities": []}
+    try:
+        return json.loads(target.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"entities.json 解析失败: {e}")
+
+
+@app.get("/api/collections/{name}/npc-ex/{file_path:path}")
+def get_npc_ex_file(name: str, file_path: str):
+    """★ npc_ex（2026-12-07）：serve 集合根 npc_ex/ 下的实体形象 png（只读、防逃逸）。"""
+    p = ensure_collection(name)
+    if not file_path or file_path.startswith("/") or ".." in file_path:
+        raise HTTPException(400, "invalid npc_ex path")
+    target = safe_path(p / "npc_ex", file_path)
+    if not target.exists() or not target.is_file():
+        raise HTTPException(404, f"npc_ex file not found: {file_path}")
+    resp = FileResponse(target, media_type="image/png" if target.suffix.lower() == ".png" else "image/jpeg")
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
+
+
 @app.get("/api/collections/{name}/sprites")
 def get_sprites(name: str):
     """返回图集里的**人物/怪物动画帧 + 武器/防具/物品/告示牌**清单（用于「换实体形象」下拉框）。

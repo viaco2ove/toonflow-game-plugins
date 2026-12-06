@@ -179,11 +179,15 @@ function labelFor(obj, props) {
   const type = props.entity_type
   if (type === 'SPAWN_POINT') return '出生点'
   if (type === 'LEVEL_TRANSITION') return '→ 下一段'
+  // ★ npc_ex（2026-12-07）：故事专属实体标中文名（boss 加 ☠）
+  if (props.arch_name || props.sprite_img) {
+    return `${props.is_boss === true || props.is_boss === 'true' ? '☠ ' : ''}${String(props.arch_name || props.name || obj.name || '')}`
+  }
   if (type === 'NPC' && !props.pickup_item) return String(props.full_name || props.name || obj.name || '')
   return ''
 }
 
-function drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, spriteFor, objectTilesetImg = null) {
+function drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, spriteFor, objectTilesetImg = null, imgFor = null) {
   const objLayer = (tiled.layers || []).find((l) => l?.type === 'objectgroup')
   if (!objLayer || !Array.isArray(objLayer.objects)) return
   const rows = tiled.height || 20
@@ -205,7 +209,14 @@ function drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, sprite
     ctx.beginPath()
     ctx.ellipse(px, py - 1, size * 0.3, size * 0.1, 0, 0, Math.PI * 2)
     ctx.fill()
-    if (spriteImg && spriteId > 0) {
+    // ★ npc_ex（2026-12-07）：故事专属 png 形象优先（boss 放大 1.4 倍）
+    const exImg = imgFor ? imgFor(obj, props) : null
+    if (exImg && exImg.complete && exImg.naturalWidth > 0) {
+      const bk = (props.is_boss === true || props.is_boss === 'true') ? 1.4 : 1
+      const ew = size * bk
+      const eh = size * bk
+      ctx.drawImage(exImg, px - ew / 2, py - eh, ew, eh)
+    } else if (spriteImg && spriteId > 0) {
       ctx.drawImage(
         spriteImg,
         (spriteId % tsCols) * TILE, Math.floor(spriteId / tsCols) * TILE, TILE, TILE,
@@ -289,7 +300,7 @@ export function drawBandGuides(ctx, bands, tiled, vp, zoom, canvasW) {
 export function renderSegmentFrame(deps) {
   const {
     tiled, tilesetImg = null, objectTilesetImg = null, firstGid = 1, camXm = 0,
-    skyImg = null, skyKey = 'day', spriteFor = null,
+    skyImg = null, skyKey = 'day', spriteFor = null, imgFor = null,
     showBackground = true, sampleImg = null, sampleRows = 0,
   } = deps
   const W = GAME_W
@@ -337,7 +348,7 @@ export function renderSegmentFrame(deps) {
     ctx.fillRect(0, SPLIT_Y, W, H - SPLIT_Y)
   }
   if (tilesetImg && tilesetImg.naturalWidth > 0) {
-    drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, spriteFor, objectTilesetImg)
+    drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, spriteFor, objectTilesetImg, imgFor)
   }
   return buf
 }

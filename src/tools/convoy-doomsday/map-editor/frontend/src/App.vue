@@ -61,6 +61,42 @@ const OBJ_META = {
   GROUND_TEXT:      { label: '地表文字（贴地）',   color: '#a5d6a7', icon: '🔤', sprite: 0 },
 }
 
+// ── npc_ex（2026-12-07）：故事专属实体（集合根 npc_ex/entities.json）动态并入调色板 ──
+// kind：common=🧍 中立 NPC / monster=👹 野怪 / boss=💀 首领；形象=独立 png（npcExImg 缓存）
+const npcExEntities = ref([])
+const npcExImgs = new Map()
+function npcExImg(coll, relPath) {
+  const key = `${coll}|${relPath}`
+  let im = npcExImgs.get(key)
+  if (!im) {
+    im = new Image()
+    im.src = api.npcExUrl(coll, relPath)
+    im.onload = () => render()
+    npcExImgs.set(key, im)
+  }
+  return im
+}
+function mergeNpcExIntoObjMeta(list) {
+  for (const e of list || []) {
+    if (!e?.id || OBJ_META[e.id]) continue
+    const kind = e.kind === 'boss' ? 'boss' : e.kind === 'common' ? 'common' : 'monster'
+    OBJ_META[e.id] = {
+      label: `${kind === 'boss' ? '💀 ' : kind === 'common' ? '🧍 ' : '👹 '}${e.name}`,
+      color: kind === 'common' ? '#4fc3f7' : kind === 'boss' ? '#ab47bc' : '#ef5350',
+      icon: kind === 'boss' ? '💀' : kind === 'common' ? '🧍' : '👹',
+      sprite: 0,
+      npcEx: e,
+    }
+  }
+}
+async function loadNpcEx(name) {
+  try {
+    const man = await api.npcExList(name)
+    npcExEntities.value = man?.entities || []
+    mergeNpcExIntoObjMeta(npcExEntities.value)
+  } catch { npcExEntities.value = [] }
+}
+
 const PALETTE_CATS = [
   { key: 'all', label: '全部' },
   { key: 'ground', label: '地面' },
@@ -477,8 +513,8 @@ async function selectCollection(name) {
     terrainView.active = false
     terrainRequest.value = null      // 上个地图集遗留的「打开某地形」请求不再有效
     selectedObj.value = null
-    // 加载资源 + 地形清单
-    await Promise.all([loadResources(name), loadTerrains(name)])
+    // 加载资源 + 地形清单 + 故事专属实体（npc_ex）
+    await Promise.all([loadResources(name), loadTerrains(name), loadNpcEx(name)])
     // 选中第一张地图；只有地形文件、没有真地图的车队地图集 → 直接打开第一个地形
     const firstMap = detail.maps.find((m) => m.kind === 'map')
     if (firstMap) {
@@ -928,6 +964,11 @@ function renderGameView(ctx, W, H) {
     skyImg: groundReady ? ensureSky(skyKey) : null,
     skyKey,
     spriteFor: terrainSpriteFor,
+    // ★ npc_ex（2026-12-07）：故事专属实体 png 形象（对象带 sprite_img 或类型命中 npc_ex 图鉴）
+    imgFor: (obj, props) => {
+      const rel = props.sprite_img || OBJ_META[props.entity_type]?.npcEx?.sprite
+      return rel && currentColl.value ? npcExImg(currentColl.value.name, rel) : null
+    },
     showBackground: showBg,
     sampleImg: showBg ? null : (sampleMode
       ? (mapTileset.value.loaded ? mapTileset.value.img : null)
@@ -1659,6 +1700,25 @@ function render() {
       }
       // ★ sprite 优先：obj.gid（Tiled 对象指向图集）> OBJ_META.sprite（按类型映射）
       const spriteId = obj.gid ? (obj.gid - (map.tilesets?.[0]?.firstgid ?? 1)) : (meta.sprite || 0)
+      // ★ npc_ex（2026-12-07）：故事专属 png 形象优先于图集 tile（boss 放大 1.4 倍+名字标签）
+      const exRel = props.sprite_img || meta.npcEx?.sprite
+      if (exRel && currentColl.value) {
+        const im = npcExImg(currentColl.value.name, exRel)
+        if (im.complete && im.naturalWidth > 0) {
+          const bk = (props.is_boss === true || props.is_boss === 'true') ? 1.4 : 1
+          const w = sz * bk, h = sz * bk
+          ctx.drawImage(im, sx + sz / 2 - w / 2, sy + sz - h, w, h)
+          const lb = String(props.arch_name || props.name || meta.label || '')
+          if (lb) {
+            const lw = ctx.measureText(lb).width
+            ctx.fillStyle = 'rgba(0,0,0,.6)'
+            ctx.fillRect(sx + sz / 2 - lw / 2 - 2, sy - 12, lw + 4, 12)
+            ctx.fillStyle = '#ffe9a8'
+            ctx.fillText(lb, sx + sz / 2 - lw / 2, sy - 3)
+          }
+          continue
+        }
+      }
       // ★ 任务板：不画 gid 贴图（gid 58 指向的图块其实是宝箱），画公告板样式（游戏端 drawQuestBoard 同风格）
       if (props.dialog === 'BOARD' || props.entity_type === 'QUEST_BOARD') {
         const k = Math.max(0.6, Math.min(2.4, zoom.value))
@@ -2054,6 +2114,29 @@ function handleClick(tx, ty) {
             entity_type: placingType.value,
             full_name: placingText.value.trim() || '文字',
           }
+        : OBJ_META[placingType.value]?.npcEx
+        ? // ★ npc_ex（2026-12-07）：故事专属实体——默认参数写进 properties（游戏侧按这些字段消费：
+          //   common→entity_type=NPC 进 npcs[]；monster/boss→camp=hostile 进 mobs[]，sprite_img 画 png）
+          (() => {
+            const e = OBJ_META[placingType.value].npcEx
+            if (e.kind === 'common') {
+              return {
+                entity_type: 'NPC', sprite_img: e.sprite, arch_id: e.id, arch_name: e.name,
+                name: e.name, full_name: e.name, description: String(e.desc || ''), wanders: false,
+              }
+            }
+            const p = {
+              entity_type: e.id, sprite_img: e.sprite, arch_id: e.id, arch_name: e.name,
+              name: e.name, camp: 'hostile', level: Number(e.lv || 1),
+              hp: Number(e.hp || 30), atk: Number(e.atk || 6), def: Number(e.def || 2),
+              bounty: JSON.stringify(e.bounty || { exp: 10, money: 8 }),
+            }
+            if (e.is_boss) p.is_boss = true
+            if (Array.isArray(e.dropTable) && e.dropTable.length) {
+              p.dropTable = JSON.stringify(e.dropTable.map((n) => ({ name: n, w: 1 })))
+            }
+            return p
+          })()
         : { entity_type: placingType.value, camp: placingCamp.value, level: placingLevel.value }
       const newObj = {
         id: newObjId(), name: '', type: '',

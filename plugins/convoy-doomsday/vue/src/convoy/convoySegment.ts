@@ -647,6 +647,36 @@ async function applySampleTerrain(levelName: string, b: { width: number; height:
   if (Array.isArray(sample.tilesets) && sample.tilesets.length && (sample.tilesets[0] as any)?.image) {
     tiled.tilesets = JSON.parse(JSON.stringify(sample.tilesets));
   }
+  // ★ npc_ex（2026-12-07）：合并样例对象层实体进段——编辑器摆进地形样例图的
+  //   怪/NPC/boss 由此真进场（此前 applySampleTerrain 只取图块层，对象层被丢弃）。
+  //   只合并实体类对象（SPAWN/portal/CHEST 由拼装器同义提供，跳过防重复）；
+  //   坐标映射与图块层同口径：行裁中间 segH 行、列居中偏移单实例。
+  const sampleObjLayer = (sample.layers || []).find((l: any) => l?.type === "objectgroup");
+  const asObjLayer = (tiled.layers || []).find((l: any) => l?.type === "objectgroup");
+  if (sampleObjLayer && Array.isArray(sampleObjLayer.objects) && asObjLayer && Array.isArray(asObjLayer.objects)) {
+    const sw = Number(sample.width) || 58;
+    const sh = Number(sample.height) || 24;
+    const top = Math.max(0, Math.min(sh - segH, Math.floor((sh - segH) / 2)));
+    const colOff = Math.max(0, Math.floor((b.width - sw) / 2));
+    const SKIP_TYPES = new Set(["SPAWN_POINT", "LEVEL_TRANSITION", "CHEST"]);
+    let maxId = asObjLayer.objects.reduce((m: number, o: any) => Math.max(m, Number(o?.id || 0)), 0);
+    for (const o of sampleObjLayer.objects as any[]) {
+      const props = Object.fromEntries((o?.properties || []).map((p: any) => [p.name, p.value]));
+      const et = String(props.entity_type || "");
+      if (!et || SKIP_TYPES.has(et)) continue;
+      const row = Math.floor(Number(o.y || 0) / 32) - 1;
+      const col = Math.floor(Number(o.x || 0) / 32);
+      const newRow = row - top;
+      if (newRow < 0 || newRow >= segH) continue;
+      maxId += 1;
+      asObjLayer.objects.push({
+        ...JSON.parse(JSON.stringify(o)),
+        id: maxId,
+        x: (col + colOff) * 32,
+        y: (newRow + 1) * 32,
+      });
+    }
+  }
   // ★ 碰撞以地图级掩码为唯一真相源：样例专属图集不带语义标志，只留行带掩码
   tiled.ignoreTileFlags = true;
   tiled.blockedCells = segmentBlockedCells(tiled, NO_BLOCKING);

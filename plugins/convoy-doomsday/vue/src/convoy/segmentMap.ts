@@ -271,7 +271,12 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
           properties: {
             entity_type: ARCH_TYPE[String(g.id || "")] || "GOBLIN", camp: "hostile",
             level: Number(g.lv || 1),
-            bounty: JSON.stringify({ exp: Math.round(10 + 6 * Number(g.lv || 1)), money: Math.round(8 + 5 * Number(g.lv || 1)) }),
+            bounty: JSON.stringify(g.bounty || { exp: Math.round(10 + 6 * Number(g.lv || 1)), money: Math.round(8 + 5 * Number(g.lv || 1)) }),
+            // ★ npc_ex（2026-12-07）：故事专属形象（独立 png）与数值透传——
+            //   entity_type 用 arch id（camp=hostile 兜底进 mobs[]），游戏/编辑器按 sprite_img 画 png
+            ...(g.sprite ? { sprite_img: String(g.sprite), arch_id: String(g.id || ""), arch_name: name } : {}),
+            ...(g.is_boss ? { is_boss: true } : {}),
+            ...(Number(g.hp) > 0 ? { hp: Number(g.hp), atk: Number(g.atk || 6), def: Number(g.def || 2) } : {}),
           },
         });
       }
@@ -305,13 +310,20 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   }
 
   // 路边 NPC：安全段 1~2 位，危险段 0~1 位
+  // ★ npc_ex（2026-12-07）：宿主 meta.npcPool（故事图鉴，带 sprite）优先；无则内置 NPC_POOL（图集 gid 形象）
+  const npcPoolSrc: Array<Record<string, any>> = Array.isArray((spec as any).npcPool) && (spec as any).npcPool.length
+    ? (spec as any).npcPool
+    : NPC_POOL;
   const npcN = danger ? (r() < 0.4 ? 1 : 0) : 1 + Math.floor(r() * 2);
   for (let i = 0; i < npcN; i++) {
-    const p = NPC_POOL[Math.floor(r() * NPC_POOL.length)];
+    const p = npcPoolSrc[Math.floor(r() * npcPoolSrc.length)];
     const col = pickCol(6, W - 6);
     obj(col, r() < 0.5 ? ROAD_TOP - 1 : ROAD_BOT + 1, {
-      name: p.name, gid: p.gid,
-      properties: { entity_type: "NPC", name: p.name, full_name: p.name, description: p.desc, wanders: false },
+      name: p.name, ...(p.gid ? { gid: p.gid } : {}),
+      properties: {
+        entity_type: "NPC", name: p.name, full_name: p.name, description: p.desc, wanders: false,
+        ...(p.sprite ? { sprite_img: String(p.sprite), arch_id: String(p.id || "") } : {}),
+      },
     });
   }
 

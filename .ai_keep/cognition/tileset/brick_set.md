@@ -29,4 +29,4 @@
 | 5575 | prop_large | #c2cebb | 202 | 0.09 | light_gray | - |
 | 5576 | building_part | #7e786e | 121 | 0.13 | light_gray | Y |
 
-目视确认拼图：`D:\Users\viaco\tools\Toonflow-game\toonflow-game-plugins\.workbuddy-ai\cognition\tileset\brick_set.png`
+目视确认拼图：`{toonflow-game-plugins}/.workbuddy-ai/cognition\tileset\brick_set.png`
