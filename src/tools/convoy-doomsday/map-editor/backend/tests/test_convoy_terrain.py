@@ -528,8 +528,10 @@ class TestClassifyAndCatalog(unittest.TestCase):
         doc = terrain_ref.load_terrain_list(COLL_DIR)
         self.assertIsNotNone(doc)
         terrains = terrain_ref.list_terrains(COLL_DIR)
-        self.assertEqual({"farmland", "forest", "wasteland", "ruins", "grassland"},
-                         {t["id"] for t in terrains})
+        # 内置五个地形必须都在；camp（营地）等后续新增地形不强制（地图集可继续扩）
+        self.assertTrue({"farmland", "forest", "wasteland", "ruins", "grassland"} <= {t["id"] for t in terrains})
+        if "camp" in {t["id"] for t in terrains}:
+            self.assertIn("营地", {t["name"] for t in terrains})
         for t in terrains:
             self.assertIsInstance(t["ref"].get("palette"), dict, f"{t['id']} 缺 palette")
             self.assertIsInstance(t["ref"].get("rules"), list, f"{t['id']} 缺 rules")

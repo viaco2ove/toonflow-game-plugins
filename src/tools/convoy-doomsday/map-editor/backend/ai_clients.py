@@ -15,6 +15,7 @@ AI 模型接口适配层 —— 复刻 toonflow-game-app 的 src/utils/ai/{text,
 返回：统一 base64 data URI（URL 自动下载转 base64，与 app u.ai.image 一致）。
 """
 import base64
+import json
 
 import requests
 
@@ -231,6 +232,68 @@ def _call_siliconflow(config, prompt, ref_images, size):
 
 
 # ─── 文本大模型（复刻 u.ai.text，以 OpenAI 兼容为主）───
+def _responses_url(base: str) -> str:
+    """responses 协议 URL（对齐宿主 createResponsesProtocolFetch 的改写规则）：
+    base 以 /responses 结尾原样；以 /v1 结尾 + /responses；否则 + /v1/responses。"""
+    b = str(base or "").rstrip("/")
+    if b.endswith("/responses"):
+        return b
+    if b.endswith("/v1"):
+        return b + "/responses"
+    return b + "/v1/responses"
+
+
+def _uses_responses_protocol(config: dict, base: str) -> bool:
+    """是否走 /v1/responses：minimax 厂商（对齐宿主 modelList.ts minimax 工厂，与 effort 无关
+    一律改写）；openai 透传厂商 baseURL 以 /responses 结尾时同样复用
+    （对齐宿主 index.ts isOpenaiResponsesProtocol）。"""
+    mfr = (config.get("manufacturer") or "").strip().lower()
+    return mfr == "minimax" or str(base or "").rstrip("/").endswith("/responses")
+
+
+def call_responses_protocol(
+    config: dict,
+    system: str,
+    user: str,
+    reasoning_effort: str = None,
+    temperature=None,
+    top_p=None,
+    timeout: int = 180,
+    label: str = "text_responses",
+) -> str:
+    """chat → responses 协议改写调用（instructions + input + reasoning.effort）。
+    MiniMax-M 系思考深度只认 reasoning.effort；chat 端点会把推理内联进正文。
+    effort 缺省 "low"（宿主同口径：config.reasoningEffort || "low"）。"""
+    api_key = config.get("apiKey", "")
+    base = config.get("baseURL") or config.get("baseUrl") or ""
+    url = _responses_url(base or "https://api.openai.com/v1")
+    effort = str(reasoning_effort or config.get("reasoningEffort") or "").strip() or "low"
+    body = {
+        "model": config.get("model") or "",
+        "instructions": system or "",
+        "input": user or "",
+        "reasoning": {"effort": effort},
+        "temperature": temperature if temperature is not None else 0.3,
+        "top_p": top_p if top_p is not None else 0.5,
+    }
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    resp = _post_json(label, url, headers, body, timeout=timeout)
+    data = resp.json()
+    text = data.get("output_text") if isinstance(data, dict) and isinstance(data.get("output_text"), str) else ""
+    if not text and isinstance(data, dict) and isinstance(data.get("output"), list):
+        # 标准位置是顶层 output_text；部分实现放 output[].content[].text（reasoning 段跳过）
+        parts = []
+        for item in data["output"]:
+            if not isinstance(item, dict) or not isinstance(item.get("content"), list):
+                continue
+            parts.extend(p.get("text") for p in item["content"]
+                         if isinstance(p, dict) and p.get("type") == "output_text" and isinstance(p.get("text"), str))
+        text = "".join(parts)
+    if not isinstance(text, str) or not text:
+        raise ValueError(f"responses 返回缺少 output_text：{str(data)[:300]}")
+    return text
+
+
 def call_text(
     config: dict,
     messages: list,
@@ -241,12 +304,25 @@ def call_text(
 ) -> str:
     """
     文本补全。大多数厂商走 OpenAI 兼容 chat/completions（镜像 app instanceMap）。
-    reasoning_effort 仅对 openai/other/volcengine/doubao 透传。
+    ★ minimax（及 baseURL 以 /responses 结尾的 openai 透传）统一改写为 /v1/responses
+    —— 协议由厂商决定，与 effort 无关（对齐宿主 modelList.ts / index.ts 的改写语义）。
+    reasoning_effort 仅对 openai/other/volcengine/doubao 透传（chat 协议下的 reasoning_effort）。
     """
     mfr = (config.get("manufacturer") or "openai").lower()
     api_key = config.get("apiKey", "")
-    base = (config.get("baseURL") or "https://api.openai.com/v1").rstrip("/")
+    base = (config.get("baseURL") or config.get("baseUrl") or "https://api.openai.com/v1").rstrip("/")
     model = config.get("model") or "gpt-4o-mini"
+
+    if _uses_responses_protocol(config, base):
+        user_text = "\n".join(
+            str(m.get("content") if isinstance(m.get("content"), str) else json.dumps(m.get("content"), ensure_ascii=False))
+            for m in messages if (m.get("role") or "") != "system"
+        )
+        return call_responses_protocol(
+            config, system or "", user_text,
+            reasoning_effort=reasoning_effort, temperature=temperature, top_p=top_p,
+        )
+
     url = f"{base}/chat/completions"
 
     msgs = []

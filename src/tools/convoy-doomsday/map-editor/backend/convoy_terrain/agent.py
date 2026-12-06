@@ -175,46 +175,22 @@ def _request_error(e: Exception, timeout_s: float) -> str:
 def _call_minimax_responses(config: dict, system: str, user: str, timeout_s: float) -> str:
     """
     MiniMax 走 /v1/responses 协议（instructions + input + reasoning.effort）。
-    镜像游戏宿主 src/utils/ai/text/modelList.ts 的 createResponsesProtocolFetch：
-    MiniMax-M 系是推理模型，思考深度只认 reasoning.effort，chat/completions 给不了同款行为。
+    实现下沉在 ai_clients.call_responses_protocol（与「测试连通」等所有文本调用共用同一套
+    改写语义，对齐宿主 createResponsesProtocolFetch）；协议由厂商决定，与 effort 无关。
     """
-    base = _base_url(config)
-    if base.endswith("/responses"):
-        url = base
-    elif base.endswith("/v1"):
-        url = base + "/responses"
-    else:
-        url = base + "/v1/responses"
-    effort = str(config.get("reasoningEffort") or "").strip() or "low"   # 宿主：空值用 low 兜底
-    body = {
-        "model": config.get("model") or "",
-        "instructions": system,
-        "input": user,
-        "reasoning": {"effort": effort},
-        "temperature": _temperature(config),
-        "top_p": _top_p(config),
-    }
-    headers = {"Authorization": f"Bearer {config.get('apiKey') or ''}", "Content-Type": "application/json"}
     try:
-        # 复用共享的 JSON POST：AI_TEXT_DEBUG_HTTP_REQ=1 时同样落盘请求体（Authorization 会脱敏）
-        resp = ai_clients._post_json("convoy_terrain_responses", url, headers, body, timeout=int(timeout_s))
-        data = resp.json()
+        return ai_clients.call_responses_protocol(
+            config, system, user,
+            reasoning_effort=config.get("reasoningEffort"),
+            temperature=_temperature(config),
+            top_p=_top_p(config),
+            timeout=int(timeout_s),
+            label="convoy_terrain_responses",
+        )
     except requests.RequestException as e:
         raise AgentError(f"模型调用失败：{_request_error(e, timeout_s)}")
     except ValueError as e:
         raise AgentError(f"模型返回不是 JSON：{e}")
-
-    text = data.get("output_text") if isinstance(data, dict) and isinstance(data.get("output_text"), str) else ""
-    if not text and isinstance(data, dict) and isinstance(data.get("output"), list):
-        # 标准位置是顶层 output_text；部分实现放在 output[].content[].text（reasoning 段要跳过）
-        parts = []
-        for item in data["output"]:
-            if not isinstance(item, dict) or not isinstance(item.get("content"), list):
-                continue
-            parts.extend(p.get("text") for p in item["content"]
-                         if isinstance(p, dict) and p.get("type") == "output_text" and isinstance(p.get("text"), str))
-        text = "".join(parts)
-    return text
 
 
 def call_text_model(config: dict, system: str, user: str, timeout_s: float = GAME_TIMEOUT_S) -> str:

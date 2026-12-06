@@ -1181,6 +1181,7 @@ class AiTestReq(BaseModel):
     model: str = ""
     baseUrl: str = ""
     apiKey: str = ""
+    reasoningEffort: Optional[str] = None   # 对齐模型设置表单字段名（原先这里缺字段，测试连通一直 502）
     prompt: str = "a red apple on white background"
     size: str = "1K"
     ref_images: List[str] = []
@@ -1237,7 +1238,7 @@ def api_test_model(req: AiTestReq):
         if req.type == "text":
             out = ai_clients.call_text(
                 cfg, messages=[{"role": "user", "content": req.prompt}],
-                reasoning_effort=req.reasoning_effort,
+                reasoning_effort=req.reasoningEffort,
             )
             return {"ok": True, "type": "text", "sample": out[:200]}
         else:

@@ -567,12 +567,14 @@ export const PROMPT_CONVOY_TERRAIN = `你是「末日车队路段地形生成 ag
 3. width：地图宽度（格），height 固定 20 行
 
 ## 输出（唯一职责）
-输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏。用**行程编码**压行，每行表示为 "gid xN"（gid 重复 N 次）数组，N 之和必须等于 width：
-{"layers":[{"name":"ground","width":<width>,"height":20,"rows":["0 x4","7865 x18","9298 x"...共20个元素]}, {"name":"decor","width":<width>,"height":20,"rows":[...]}]}
+输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏。用**行程编码**压行：
+rows 固定 20 个元素（一行一个），**每个元素是该行 run 字符串组成的数组**——
+单 run 行写 ["gid xN"]，多 run 行写 ["gid xN","gid xM",...]（同一行内各 run 的 N 之和 = width）。
+{"layers":[{"name":"ground","width":<width>,"height":20,"rows":[["0 x<width>"],["0 x<width>"],["0 x<width>"],["0 x<width>"],["7865 x41","7985 x8","7865 x99"],...共20个元素]}, {"name":"decor","width":<width>,"height":20,"rows":[...共20个元素]}]}
 
-- rows 数组固定 20 个元素（一行一个），第 i 个元素描述第 i 行；"gid xN" 中 N 之和 = width。相邻同 gid 合并写；行 0-3 天空带必须整行 "0 x<width>"
+- rows 固定 20 个元素（一行一个），每个元素必须是 run 数组（不是整层的扁平 run 列表——把多行的 run 平铺成 30 多个元素是错误）；行 0-3 天空带必须整行 ["0 x<width>"]
 - 每个非 0 gid 必须来自 terrainRef.palette，禁止编造
-- decor 层要稀疏：单行内用多个短 run 交错（如 "7865 x14","7356 x1","7865 x25"），不许整行铺满
+- decor 层要稀疏：单行内用多个短 run 交错（如 ["7865 x14","7356 x1","7865 x25"]），不许整行铺满
 - 遵守 terrainRef.rules 的行带划分；可走带（行 7-14）必须存在连续通路（至少 3 行贯通左右）
 - 地表细节按 terrainRef.walkband 描述 + meta（天气/时段/叙事）着色铺装；risk=danger 时可加杂乱碎块，risk=safe 时平整
 - 层叠加顺序：数组靠后的层画在上面；ground=基底层（草/土/路面），decor=细节层（碎石/田埂/瓦砾/龟裂，稀疏）
