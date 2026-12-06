@@ -71,8 +71,18 @@ const props = defineProps<{
   /** 背景图预览 dataURL（转发给 SegmentPanel 缩略图） */
   bgPreview?: string | null;
   segmentMeta?: any;
+  /** ★ 修正2：路段信息 agent 结果（详细叙述/氛围/天气/时间/重要提示/岔路文案） */
+  roadInfo?: any;
   forkOptions?: any[];
+  /** ★ 岔路预生成状态（与 forkOptions 索引对齐：pending/ready/failed） */
+  forkStatuses?: string[];
+  /** ★ 上一个路段摘要（无则 null） */
+  prevSeg?: any;
   segmentLevel?: string;
+  /** ★ 路段页：数据库存档列表（上限 N 段）+ 加载态 + 缓存路段量 */
+  segList?: any[];
+  segListLoading?: boolean;
+  cacheMax?: number;
   /** ★ 载具页：编队 + 当前主车 id */
   fleet?: any[];
   activeVehicleId?: string;
@@ -271,9 +281,19 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :info="segmentInfo || null"
         :bg-preview="bgPreview || null"
         :meta="segmentMeta || null"
+        :road-info="roadInfo || null"
         :fork-options="forkOptions || []"
+        :fork-statuses="forkStatuses || []"
+        :prev-seg="prevSeg || null"
         :level-name="segmentLevel || ''"
+        :seg-list="segList || []"
+        :seg-list-loading="segListLoading || false"
+        :cache-max="cacheMax ?? 10"
         @regen="() => emit('seg-regen')"
+        @regen-map="() => emit('seg-regen-map')"
+        @load-list="() => emit('seg-load-list')"
+        @regen-fork="(i: number) => emit('seg-regen-fork', i)"
+        @set-cache-max="(n: number) => emit('seg-cache-max', n)"
       />
       <VehiclePanel
         v-else-if="activeTab === 'vehicle'"

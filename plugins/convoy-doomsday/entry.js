@@ -426,12 +426,21 @@ var PROMPT_CONVOY_ROADSECTION_INFO = `你是「末日车队路段信息生成 ag
 
 ## 输出（唯一职责）
 输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏：
-{"narration":"本段路的沉浸式叙述（40~90 字，第二人称或环境视角，含天气/时段/地形特征与危险暗示）","forks":[{"branch":"<原 branch>","name":"岔路名（≤10 字，如『北行 · 废墟城区』）","desc":"该岔路的去向描述（≤30 字，给玩家做选择依据，暗示风险或资源）"}]}
+{"narration":"详细路段叙述","mood":"氛围","weather":"天气","time":"时间","hints":"重要提示","forks":[{"branch":"<原 branch>","name":"岔路名","desc":"岔路去向描述"}]}
+
+## 各字段要求
+- narration（必填）：**详细的多句叙述，90~160 字，写 3~4 句**，参考笔法：
+  「晨雾未散的郊野农田，收割后的田埂被半人高的荒草淹没，土路上车辙纵横。远处低矮丘陵在昏黄天光里只剩一道灰影，视野开阔却无处藏形。三名路霸埋伏在路边残棚与干草堆后，趁车队减速过坎时从两侧逼近；仅有的一处物资藏在田埂尽头的旧水车旁，去取就要暴露在开阔路面上。」
+  即：第 1 句写眼前景物与地表细节，第 2 句写远景与视野/隐蔽条件，第 3 句写威胁（谁、藏在哪、何时出手，人数与 meta.enemies 一致），第 4 句写物资位置与取舍代价（与 meta.chests 数量一致）。要与 meta 的 type/weather/time/risk/encounter 一致，风格冷峻末世、有画面感，不重复 meta 原文字段名。
+- mood：氛围，4~10 字的短语（如「压抑·视野开阔」「死寂·暗藏杀机」）。
+- weather：天气，≤6 字，与 meta.weather 相符（可文学化润色，如「阴」→「阴云低垂」）。
+- time：时间，≤6 字，与 meta.time 相符（如「黄昏」→「暮色四合」）。
+- hints：重要提示，≤60 字，给玩家的战术/风险提示（埋伏位置、缺油缺水、安全屋、必须绕开的区域等），risk=safe 时写增益提示。
+- forks：branch 必须与输入骨架逐条对应（顺序一致、数量一致），name ≤10 字（如『北行 · 废墟城区』），desc ≤30 字（去向 + 风险或资源的暗示）；骨架为空时 forks 输出 []。
 
 ## 规则
-- narration 要与 meta 的 type/weather/time/risk/encounter 一致，风格冷峻末世、有画面感，不重复 meta 原文字段名
-- encounter=shop 时叙述要带交易点气息；npc 带人影/呼救气息；fork 带「路在前方分岔」的收束感
-- forks 的 branch 必须与输入骨架逐条对应（顺序一致、数量一致），name/desc 重写为更有代入感的文案；骨架为空时 forks 输出 []
+- encounter=shop 时叙述带交易点气息；npc 带人影/呼救气息；fork 带「路在前方分岔」的收束感
+- weather/time 只做符合 meta 的文学化润色，不得改变其含义（阴不能写成晴）
 - 文案全中文，不用书名号包裹整句
 
 ## 一定要避免
@@ -1021,6 +1030,20 @@ function assemble(db, seg, neighbor) {
   }
   const roll = r();
   const encounter = roll < 0.12 ? "fork" : roll < 0.28 ? "shop" : roll < 0.45 ? "npc" : "normal";
+  const FORK_DIRS = ["北行", "南行", "东行", "西行", "高架", "河底隧道", "旧国道", "林间小道", "河滩便道", "废弃匝道"];
+  const FORK_DESTS = ["废墟城区", "塌方隧道", "河边渡口", "加油站废墟", "工业区", "农田保护区", "山口哨站", "水库大坝", "旧商场", "高架桥下"];
+  const forkN = 1 + Math.floor(r() * 3);
+  const usedDir = /* @__PURE__ */ new Set();
+  const forks = Array.from({ length: forkN }, (_, i) => {
+    let di = Math.floor(r() * FORK_DIRS.length);
+    while (usedDir.has(di)) di = (di + 1) % FORK_DIRS.length;
+    usedDir.add(di);
+    return {
+      branch: `f${i + 1}`,
+      label: `${FORK_DIRS[di]} · ${FORK_DESTS[Math.floor(r() * FORK_DESTS.length)]}`,
+      desc: "路况不明，谨慎前行。"
+    };
+  });
   return {
     seg,
     seed: seedOf(db, seg),
@@ -1033,6 +1056,7 @@ function assemble(db, seg, neighbor) {
     narration: tpl.narration,
     enemies,
     chests,
+    forks,
     prompt: `${tpl.type}｜${weather}｜${time}。${tpl.narration}`,
     refImages: neighbor?.imageUrl ? [neighbor.imageUrl] : [],
     imageUrl: null
@@ -1152,7 +1176,13 @@ function handleConvoyMock(action, params, state) {
         keys.splice(keys.indexOf(drop), 1);
       }
       cv.visited[String(target)] = { ...cv.visited[String(target)] || {}, seg: target, seed: seedOf(db, target) };
-      if (!pregen) cv.segment = cv.window[String(target)] || cv.visited[String(target)] || null;
+      if (!pregen) {
+        cv.segment = cv.window[String(target)] || cv.visited[String(target)] || null;
+        const curMeta = cv.window[String(target)];
+        if (curMeta && Array.isArray(curMeta.forks) && curMeta.forks.length) {
+          db.fork = JSON.parse(JSON.stringify(curMeta.forks));
+        }
+      }
       break;
     }
     case "convoy_register_segment": {
@@ -1210,8 +1240,13 @@ function handleConvoyMock(action, params, state) {
       }
       break;
     case "convoy_fork": {
-      const r = rng(Number(params.seed || 0));
-      db.fork = [...FORKS].sort(() => r() - 0.5);
+      const curSeg = cv.window[String(cv.current)];
+      if (curSeg && Array.isArray(curSeg.forks) && curSeg.forks.length) {
+        db.fork = JSON.parse(JSON.stringify(curSeg.forks));
+      } else {
+        const r = rng(Number(params.seed || 0));
+        db.fork = [...FORKS].sort(() => r() - 0.5);
+      }
       break;
     }
     case "convoy_battle":
@@ -2228,7 +2263,15 @@ ${JSON.stringify(forks)}`,
       if (!name) return { ok: false, error: `forks[${i}] 缺 name` };
       built.push({ branch: want, name: name.slice(0, 12), desc: desc.slice(0, 40) });
     }
-    return { ok: true, narration: narration.slice(0, 200), forks: built };
+    return {
+      ok: true,
+      narration: narration.slice(0, 400),
+      mood: str(doc?.mood, "").slice(0, 20),
+      weather: str(doc?.weather, "").slice(0, 12),
+      time: str(doc?.time, "").slice(0, 12),
+      hints: str(doc?.hints, "").slice(0, 120),
+      forks: built
+    };
   } catch (e) {
     return { ok: false, error: String(e?.message || e) };
   }
@@ -7146,10 +7189,10 @@ async function handle_action(action, params, state, context) {
       try {
         const api = context?.tsApi?.pluginData;
         if (api?.set) {
-          await api.set(`convoy_info:${segKey}`, { narration: r.narration, forks: r.forks, at: Date.now() });
+          await api.set(`convoy_info:${segKey}`, { narration: r.narration, mood: r.mood, weather: r.weather, time: r.time, hints: r.hints, forks: r.forks, at: Date.now() });
           s.convoyInfo = { seg: segKey, status: "done", ref: `convoy_info:${segKey}`, at: Date.now() };
         } else {
-          s.convoyInfo = { seg: segKey, status: "done", narration: r.narration, forks: r.forks, at: Date.now() };
+          s.convoyInfo = { seg: segKey, status: "done", narration: r.narration, mood: r.mood, weather: r.weather, time: r.time, hints: r.hints, forks: r.forks, at: Date.now() };
         }
       } catch (e) {
         s.convoyInfo = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };

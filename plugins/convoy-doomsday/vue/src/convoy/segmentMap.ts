@@ -93,7 +93,11 @@ export interface BuiltSegment {
 const H = 20;          // 纵向 20 格：3 行天空 + 边界 + 草地纵深 + 4 行路面
 const ROAD_TOP = 9;    // 路面行 [9,12]
 const ROAD_BOT = 12;
-const SPAWN_COL = 3;
+/** 玩家出生列：原 3，左端加了「返回上一段」传送门（col 1）后挪到 5 —— 落点净距约束
+ *  PORTAL_CLEARANCE_M=3（App.vue），col5 与 col1 差 4 格 ≥3，出生不触发回传送门 */
+const SPAWN_COL = 5;
+/** 左端「返回上一段路」传送门列（seg ≥ 1 才有；convoySeg0 是起点，不再往前） */
+const BACK_PORTAL_COL = 1;
 
 /** 可走带（行 7~14）：碰撞掩码的行带骨架，其外的行一律不可通行 */
 export const SEG_WALK_TOP = 7;
@@ -220,10 +224,33 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
 
   // 玩家出生点（路段左端）
   obj(SPAWN_COL, ROAD_TOP + 1, { name: "SPAWN_POINT", point: true, properties: { entity_type: "SPAWN_POINT" } });
-  // 通往下一段的出口（路段右端）
-  obj(W - 3, ROAD_TOP + 1, {
-    name: "Level Transition", gid: G.portal,
-    properties: { entity_type: "LEVEL_TRANSITION", portalID: segmentLevelName(seg + 1), full_name: "→ 前往下一段路" },
+  // ★ 向后走（修正2）：seg ≥ 1 的左端放「返回上一段路」传送门——第一路段也能掉头；
+  //   有缓存/存档的上一段直接载入，没有就由 prepareConvoySegment → convoy_drive 现场拼装生成。
+  //   convoySeg0（段号下限）不放：parseSegmentLevel 只认非负段号。
+  if (seg >= 1) {
+    obj(BACK_PORTAL_COL, ROAD_TOP + 1, {
+      name: "Level Transition", gid: G.portal,
+      properties: { entity_type: "LEVEL_TRANSITION", portalID: segmentLevelName(seg - 1), full_name: "← 返回上一段路" },
+    });
+  }
+  // ★ 修正2（2026-12-06 用户定稿）：右端不弹窗选择——岔路骨架 1~3 条并排摆成多个传送门
+  //   （路面行内上下错开，full_name=岔路名），玩家走过去即进入对应路段。
+  //   行布局：3 条 [9,11,13] / 2 条 [10,12] / 1 条或无骨架 [10]（默认单出口，兼容旧结构）。
+  //   出口判定取「最近的传送门」（感应圈 2.5m > 行距 2m，用最近而非首个命中防串道）。
+  const forkDefs: Array<Record<string, any>> = (Array.isArray((spec as any).forks) && (spec as any).forks.length)
+    ? (spec as any).forks.slice(0, 3)
+    : [{ branch: "f1", label: "→ 前往下一段路" }];
+  const exitRows = forkDefs.length >= 3 ? [9, 11, 13] : forkDefs.length === 2 ? [10, 12] : [ROAD_TOP + 1];
+  forkDefs.forEach((f, i) => {
+    const variant = i === 0 ? 0 : i;
+    obj(W - 3, exitRows[i], {
+      name: "Level Transition", gid: G.portal,
+      properties: {
+        entity_type: "LEVEL_TRANSITION",
+        portalID: segmentLevelName(seg + 1, variant),
+        full_name: String(f?.label || f?.name || f?.title || `岔路 ${i + 1}`),
+      },
+    });
   });
 
   // 危险段：进段即有野怪（spread 在路段中后段）
@@ -250,7 +277,7 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   const chestDefs: BuiltSegment["chests"] = [];
   const ambushGroup = enemyGroups.find((g) => g.placement === "loot-ambush") || null;
   const chestN = Math.max(0, Math.min(3, Array.isArray(spec.chests) ? spec.chests.length : (danger ? 0 : 1)));
-  const usedCols = new Set<number>([SPAWN_COL, W - 3]);
+  const usedCols = new Set<number>(seg >= 1 ? [SPAWN_COL, W - 3, BACK_PORTAL_COL] : [SPAWN_COL, W - 3]);
   const pickCol = (from: number, to: number) => {
     for (let k = 0; k < 20; k++) {
       const c = from + Math.floor(r() * Math.max(1, to - from));

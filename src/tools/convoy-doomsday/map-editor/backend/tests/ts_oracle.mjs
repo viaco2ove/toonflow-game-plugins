@@ -79,7 +79,8 @@ return loadTerrainRef;`)(cache, readTerrainFile);
     // convoySegment.ts mergeAgentTerrain（built / imgKey / registerStoryMapFile / ALLOWED_GIDS 注入桩；
     //   碰撞掩码走 segmentMap.ts 真实实现，segmentRev 注入计数桩）
     const segMod = await segmentMapMod();
-    const fn = new Function("built", "imgKey", "registerStoryMapFile", "ALLOWED_GIDS", "segmentBlockedCells", "segmentRev", "terrainAllowed", `${ts2js(
+    const fn = new Function("built", "imgKey", "registerStoryMapFile", "ALLOWED_GIDS", "segmentBlockedCells", "segmentRev", "terrainAllowed",
+      "persistSegmentMap", "terrainRefByKey", "degradeToMaterialA", `${ts2js(
       extractFn(segmentTs, /^function applyAnchors\(/m),
     )}
 ${ts2js(extractFn(segmentTs, /^async function mergeAgentTerrain\(/m))}
@@ -91,7 +92,8 @@ return mergeAgentTerrain;`);
         [c.segKey, { width: c.width, height: c.height, tiled: structuredClone(c.tiled) }],
       ]);
       const merge = fn(built, (lv) => lv, () => {}, new Set([0, 7865, 7985, 7866, 9298, 9305, 7858, 7356, 8298]),
-        segMod.segmentBlockedCells, { value: 0 }, new Map());
+        segMod.segmentBlockedCells, { value: 0 }, new Map(),
+        () => {}, new Map(), () => false);   // 存档/黑图守卫降级：合并等价性测试范围外，注入桩
       await merge(c.segKey, structuredClone(c.layers));
       results.push({ tiled: built.get(c.segKey).tiled, distractor: built.get("distractor").tiled });
     }
@@ -284,12 +286,13 @@ return mergeAgentTerrain;`);
     const readTerrainFile = async (file) => (file in docs ? structuredClone(docs[file]) : null);
     const register = {};
     const registerStoryMapFile = (file, json) => { register[file] = json; };
-    const fn = new Function("readTerrainFile", "registerStoryMapFile", "segmentBlockedCells", "NO_BLOCKING", "segmentRev", "console", `${ts2js(
+    const fn = new Function("readTerrainFile", "registerStoryMapFile", "segmentBlockedCells", "NO_BLOCKING", "segmentRev", "console", "persistSegmentMap", `${ts2js(
       extractFn(segmentTs, /^function fitSampleLayer\(/m),
     )}
 ${ts2js(extractFn(segmentTs, /^async function applySampleTerrain\(/m))}
 return applySampleTerrain;`)(readTerrainFile, registerStoryMapFile, segMod.segmentBlockedCells, new Set(), { value: 0 },
-      { info() {}, warn() {}, log() {} });   // 静默：console 会污染单行 JSON 协议
+      { info() {}, warn() {}, log() {} },   // 静默：console 会污染单行 JSON 协议
+      () => {});                            // 存档落库桩：样例掩码测试范围外
     const results = [];
     for (const c of req.cases) {
       const b = segMod.buildSegmentTiled(c.spec);

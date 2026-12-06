@@ -143,11 +143,14 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
     built.set(levelName, b);
   }
   const b = built.get(levelName)!;
-  registerStoryMapFile(b.levelName, b.tiled);
+  registerStoryMapFile(levelName, b.tiled);
   // ★ 地形 agent：确定性拼装先行，agent 出图后异步合并覆盖（前景路径同样触发）
   void requestSegmentTerrain(levelName);
   // ★ 路段信息 agent：叙述 + 分叉文案（失败静默回落确定性文案）
   requestRoadsectionInfo(levelName, getS);
+  // ★ 修正2：进段即后台预生成上一段（向后走对称 pregenNextSegment）——
+  //   玩家在本段走路的时间足够备好，到左端「← 返回上一段路」门口即就绪
+  pregenPrevSegment(levelName, getS);
   // 宝箱（含安全段伏击标记）落宿主账本：开箱由宿主结算 / 刷怪
   sendTick("convoy_seg_enter", { seg, chests: b.chests });
   return b;
@@ -197,19 +200,35 @@ export function requestSegmentBackground(levelName: string): void {
 
 // ---------- 预生成：进段后台生成下一段（分叉最多 3 变体） ----------
 
-/** 读当前段下一段的候选关卡名列表：普通段 1 个；分叉段最多 3 个（fork 选项） */
+/**
+ * ★ 修正2（2026-12-06）后台预生成上一段（进段时调用，向后走对称 pregenNextSegment）：
+ *   convoy_drive pregen 拉上一段 meta → 拼装注册 → 地形层/背景图后台备好。
+ *   玩家走到左端「← 返回上一段路」时上一段已就绪（switchLevel 闸门兜底）。
+ */
+export function pregenPrevSegment(currentLevelName: string, getS: () => any): void {
+  const ref = parseSegmentLevel(currentLevelName);
+  if (!ref || ref.seg < 1) return;          // convoySeg0 是段号下限，没有上一段
+  const lv = segmentLevelName(ref.seg - 1);
+  if (built.has(lv)) return;                // 已备好（走过 / 预生成过 / 存档读回）
+  void ensureSegmentMeta(lv, getS, true).then((b) => {
+    if (b) requestSegmentBackground(lv);
+  }).catch(() => { /* 预生成失败静默：左端触发时 switchLevel 兜底现场准备 */ });
+}
+
+/** 读当前段下一段的候选关卡名列表：岔路骨架 ≥2 条 → 主段+变体多候选；否则单候选直走 */
 export function nextSegmentCandidates(levelName: string, getS: () => any): string[] {
   const ref = parseSegmentLevel(levelName);
   if (!ref) return [];
   const s = getS();
   const cur = getSegMeta(s, ref.seg, ref.variant);
   const n = ref.seg + 1;
-  if (cur && cur.encounter === "fork") {
-    // 分叉段：读宿主 fork 选项（convoy_fork 已拼 db.fork → 镜像 state.fork），最多 3
-    const forks = Array.isArray(s?.fork) ? s.fork : [];
-    const labels = forks.slice(0, 3).map((f: any) => String(f?.name || f?.title || "岔路"));
-    if (labels.length > 1) return labels.map((_: string, i: number) => segmentLevelName(n, i === 0 ? 0 : i));
-  }
+  // ★ 修正2：宿主每段带 forks 骨架（1~3 条，meta.forks）→ 岔路信息恒有；
+  //   数量 1 时单候选（右端直走不弹窗）；旧宿主无 meta.forks 回退 encounter==="fork" + state.fork
+  const fr = Array.isArray(cur?.forks) && cur.forks.length
+    ? cur.forks
+    : (cur && cur.encounter === "fork" && Array.isArray(s?.fork) ? s.fork : []);
+  const labels = fr.slice(0, 3).map((f: any) => String(f?.name || f?.label || f?.title || "岔路"));
+  if (labels.length > 1) return labels.map((_: string, i: number) => segmentLevelName(n, i === 0 ? 0 : i));
   return [segmentLevelName(n)];
 }
 
@@ -218,21 +237,16 @@ export function nextSegmentCandidates(levelName: string, getS: () => any): strin
  *   - 普通段：convoy_drive target N+1 → meta + 生图；
  *   - 分叉段：convoy_fork 拿选项 → convoy_drive（带 variant）逐个拼装 → 各自生图（≤3 张）。
  */
-export function pregenNextSegment(currentLevelName: string, getS: () => any): void {
-  const ref = parseSegmentLevel(currentLevelName);
+export function pregenNextSegment(currentLevelName: string, getS: () => any): void {  const ref = parseSegmentLevel(currentLevelName);
   if (!ref) return;
   const s = getS();
   const cur = getSegMeta(s, ref.seg, ref.variant);
   const n = ref.seg + 1;
   const isFork = !!cur && cur.encounter === "fork";
   const kick = () => {
+    // ★ 修正2：登记预生成状态（岔路 UI 显示 生成中/就绪/失败，失败可单条重新生成）
     for (const lv of nextSegmentCandidates(currentLevelName, getS)) {
-      void ensureSegmentMeta(lv, getS, true).then((b) => {
-        if (b) {
-          requestSegmentBackground(lv);
-          requestRoadsectionInfo(lv, getS);
-        }
-      });
+      trackForkPregen(lv, getS);
     }
   };
   if (isFork) {
@@ -501,6 +515,89 @@ export function getSampleRate(): number {
   return sampleRateCache != null ? sampleRateCache : 0.5;
 }
 
+// ---------- 缓存路段量（修正2：路段页签数字控制，存 convoy_settings.segCacheMax）----------
+
+let segCacheMaxCache: number | null = null;
+
+/** 读「缓存路段量」（1~30，默认 10）；module 级缓存 */
+export async function loadSegCacheMax(): Promise<number> {
+  if (segCacheMaxCache != null) return segCacheMaxCache;
+  try {
+    const pd = toonflowJsApi?.pluginData;
+    const v = await pd?.get?.(SAMPLE_RATE_KEY);
+    const n = Number(v?.segCacheMax);
+    if (Number.isFinite(n) && n >= 1 && n <= 30) segCacheMaxCache = Math.round(n);
+  } catch { /* 静默用默认 */ }
+  return segCacheMaxCache != null ? segCacheMaxCache : SEG_SAVE_MAX_DEFAULT;
+}
+
+/** 保存缓存路段量（1~30 立即生效于后续淘汰）；保留同 key 里的 sampleRate */
+export function setSegCacheMax(n: number): void {
+  const v = Math.max(1, Math.min(30, Math.round(Number(n) || SEG_SAVE_MAX_DEFAULT)));
+  segCacheMaxCache = v;
+  try {
+    toonflowJsApi?.pluginData?.set?.(SAMPLE_RATE_KEY, { sampleRate: getSampleRate(), segCacheMax: v });
+  } catch { /* 静默 */ }
+}
+
+/** 读当前缓存路段量（UI 回显用） */
+export function getSegCacheMax(): number {
+  return segCacheMaxCache != null ? segCacheMaxCache : SEG_SAVE_MAX_DEFAULT;
+}
+
+// ---------- 岔路（分叉变体）预生成状态（修正2：生成中/就绪/失败 + 单条重新生成）----------
+
+export type ForkPregenStatus = "pending" | "ready" | "failed";
+/** key = 变体关卡名（"convoySeg5#2"）→ 预生成状态 */
+const forkPregen = new Map<string, ForkPregenStatus>();
+/** 状态变化计数（Vue 响应式）：岔路 UI 读它刷新 */
+export const forkPregenRev = ref(0);
+
+/** 读某变体的预生成状态（未登记 → "pending"，说明还没被 pregen 触发过） */
+export function getForkPregenStatus(levelName: string): ForkPregenStatus {
+  return forkPregen.get(String(levelName || "")) || "pending";
+}
+
+/** 登记某变体的预生成：状态 pending → ready/failed（ensureSegmentMeta 完成/超时即更新） */
+function trackForkPregen(levelName: string, getS: () => any): void {
+  forkPregen.set(levelName, "pending");
+  forkPregenRev.value++;
+  void ensureSegmentMeta(levelName, getS, true).then((b) => {
+    forkPregen.set(levelName, b ? "ready" : "failed");
+    forkPregenRev.value++;
+    if (b) {
+      requestSegmentBackground(levelName);
+      requestRoadsectionInfo(levelName, getS);
+    }
+  }).catch(() => {
+    forkPregen.set(levelName, "failed");
+    forkPregenRev.value++;
+  });
+}
+
+/** 重新生成某条岔路（含变体地图与路段信息；失败重试按钮调用） */
+export function regenerateFork(currentLevelName: string, forkIndex: number, getS: () => any): boolean {
+  const ref = parseSegmentLevel(currentLevelName);
+  if (!ref) return false;
+  const n = ref.seg + 1;
+  const variant = forkIndex <= 0 ? 0 : forkIndex;
+  const lv = segmentLevelName(n, variant);
+  const key = imgKey(lv);
+  if (!key) return false;
+  built.delete(lv);
+  terrainRequested.delete(key);
+  terrainMerged.delete(key);
+  atlasDegraded.delete(key);
+  void deleteSavedSegmentMap(key);
+  void (async () => {
+    try { await toonflowJsApi?.pluginData?.remove?.(`convoy_design:${key}`); } catch { /* 设计单重新出 */ }
+    const bgKey = key;
+    try { delete (segImageState.cache as any)[bgKey]; delete (segImageState.status as any)[bgKey]; } catch { /* 背景图缓存重建 */ }
+    trackForkPregen(lv, getS);
+  })();
+  return true;
+}
+
 /** 样例图块层适配段宽：取样例中间 rows 行、横向循环平铺到 segW 列 */
 function fitSampleLayer(src: any, segW: number, rows: number): number[] | null {
   const data = Array.isArray(src?.data) ? src.data : null;
@@ -637,7 +734,8 @@ async function mergeAgentTerrain(segKey: string, layers: any[], extra?: { blocke
 
 const SEG_SAVE_KEY_PREFIX = "convoy_segmap:";
 const SEG_INDEX_KEY = "convoy_segmap_index";
-const SEG_SAVE_MAX = 10;
+/** 缓存路段量默认值；实际值用户可在路段页签调（1~30），存 convoy_settings.segCacheMax */
+const SEG_SAVE_MAX_DEFAULT = 10;
 
 /** 存档索引条目（「路段列表」UI 直接读它，一条一行） */
 export interface SegSaveEntry {
@@ -689,7 +787,8 @@ function persistSegmentMap(levelName: string, source: string): void {
         list.push({ key, seg: ref.seg, variant: ref.variant, source,
           type: String(spec.type || ""), weather: String(spec.weather || ""), time: String(spec.time || ""),
           risk: String(spec.risk || ""), savedAt: Date.now() });
-        while (list.length > SEG_SAVE_MAX) {
+        const max = await loadSegCacheMax();
+        while (list.length > max) {
           const old = list.shift()!;
           try { await pd.remove(segSaveKey(old.key)); } catch { /* 单条失败不阻塞 */ }
         }
@@ -848,7 +947,14 @@ onHostState(({ state }) => {
       roadInfoMerged.add(segKey);
       const applyInfo = (doc: any) => {
         if (!doc || typeof doc !== "object") return;
-        roadInfoCache.set(segKey, { narration: String(doc.narration || ""), forks: Array.isArray(doc.forks) ? doc.forks : [] });
+        roadInfoCache.set(segKey, {
+          narration: String(doc.narration || ""),
+          mood: doc.mood ? String(doc.mood) : undefined,
+          weather: doc.weather ? String(doc.weather) : undefined,
+          time: doc.time ? String(doc.time) : undefined,
+          hints: doc.hints ? String(doc.hints) : undefined,
+          forks: Array.isArray(doc.forks) ? doc.forks : [],
+        });
         roadInfoRev.value++;
       };
       if (ri.narration || Array.isArray(ri.forks)) applyInfo(ri);
@@ -870,13 +976,22 @@ onHostState(({ state }) => {
 const terrainMerged = new Set<string>();
 
 // ---------- 路段信息 agent（convoy-doomsday-roadsection-info）----------
-const roadInfoCache = new Map<string, { narration: string; forks: Array<{ branch: string; name: string; desc: string }> }>();
+/** 修正2（2026-12-06）：叙述升级为多句详细版；新增 氛围/天气/时间/重要提示（可选，缺则前端回落 meta） */
+export interface RoadInfo {
+  narration: string;
+  mood?: string;
+  weather?: string;
+  time?: string;
+  hints?: string;
+  forks: Array<{ branch: string; name: string; desc: string }>;
+}
+const roadInfoCache = new Map<string, RoadInfo>();
 const roadInfoMerged = new Set<string>();
 /** 回包计数（Vue 响应式）：UI computed 读它即可在 agent 文案到达时刷新 */
 export const roadInfoRev = ref(0);
 
 /** 取某段（key "N" / "N#k"）的 agent 路段信息；无则 null（UI 回落确定性文案） */
-export function getRoadsectionInfo(segKey: string): { narration: string; forks: Array<{ branch: string; name: string; desc: string }> } | null {
+export function getRoadsectionInfo(segKey: string): RoadInfo | null {
   void roadInfoRev.value;   // 注册响应式依赖
   return roadInfoCache.get(String(segKey || "")) || null;
 }
@@ -888,7 +1003,12 @@ export function requestRoadsectionInfo(levelName: string, getS: () => any): void
   if (!b || !key || roadInfoMerged.has(key) || roadInfoCache.has(key)) return;
   roadInfoMerged.add(key);
   const s = getS();
-  const forks = Array.isArray(s?.fork) ? s.fork.slice(0, 3) : [];
+  const ref2 = parseSegmentLevel(levelName);
+  const curMeta = ref2 ? getSegMeta(s, ref2.seg, ref2.variant) : null;
+  // ★ 修正2：岔路骨架优先取当前段 meta.forks（每段恒有）；旧宿主回退 state.fork
+  const forks = Array.isArray(curMeta?.forks) && curMeta.forks.length
+    ? curMeta.forks.slice(0, 3)
+    : (Array.isArray(s?.fork) ? s.fork.slice(0, 3) : []);
   const spec: any = b.spec || {};
   sendTick("ai_generate_roadsection_info", {
     seg: key,

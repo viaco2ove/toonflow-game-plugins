@@ -481,6 +481,15 @@ class TestSampleMask(unittest.TestCase):
                 expect = 0 if 7 <= row <= 14 else 1
                 got = set(mask[row * w:(row + 1) * w])
                 self.assertEqual({expect}, got, f"{c['terrainId']} 行 {row} 掩码不符（隐形墙/漏封）")
+            # ★ 错乱修复回归锁（2026-12-06）：样例 gid 指向专属图集，注册地图必须把样例
+            #   tilesets（tilesets[0].image）一起带过来 —— 否则编号被公共图集解释 = 物品栏拼图
+            src_ts = self.docs[f"terrain-sample/{c['terrainId']}.json"].get("tilesets") or []
+            if src_ts and src_ts[0].get("image"):
+                reg_ts = tiled.get("tilesets") or []
+                self.assertTrue(reg_ts and reg_ts[0].get("image") == src_ts[0]["image"],
+                                f"{c['terrainId']} 注册地图未携带样例专属图集（gid 错图根源）")
+                self.assertEqual(int(reg_ts[0].get("columns") or 0), int(src_ts[0].get("columns") or 0),
+                                 f"{c['terrainId']} 专属图集列数与样例不符（错位根源）")
 
 
 @unittest.skipUnless(HAS_ORACLE, "需要 Node + 插件 vue/node_modules/esbuild")
@@ -846,11 +855,15 @@ class TestAssemblerBridge(unittest.TestCase):
         self.assertEqual(out["width"] * 20, len(tiled["layers"][0]["data"]))
         actors = tiled["layers"][2]["objects"]
         self.assertEqual("SPAWN_POINT", actors[0]["name"])
-        self.assertEqual("convoySeg6", [p for p in actors[1]["properties"] if p["name"] == "portalID"][0]["value"])
+        # ★ 修正2（2026-12-06）：seg ≥ 1 左端新增「返回上一段路」传送门（向后走），
+        #   对象序：SPAWN → 左 portal(上一段) → 右 portal(下一段)
+        self.assertEqual("convoySeg4", [p for p in actors[1]["properties"] if p["name"] == "portalID"][0]["value"])
+        self.assertEqual("convoySeg6", [p for p in actors[2]["properties"] if p["name"] == "portalID"][0]["value"])
         # 中文原样（没有被转义成 \uXXXX，也没有乱码）
         self.assertEqual(f"{spec['type']}·{spec['time']}", tiled["name"])
         self.assertEqual(spec["narration"], tiled["narration"])
-        self.assertIn("前往下一段路", actors[1]["properties"][2]["value"])
+        self.assertIn("前往下一段路", actors[2]["properties"][2]["value"])
+        self.assertIn("返回上一段路", actors[1]["properties"][2]["value"])
 
     def test_deterministic_and_cache_isolated(self):
         spec = meta_mod.spec_of(self.meta)

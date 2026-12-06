@@ -101,10 +101,29 @@ function assemble(db: ConvoyDb, seg: number, neighbor?: Seg): Seg {
   }
   const roll = r();
   const encounter = roll < 0.12 ? "fork" : roll < 0.28 ? "shop" : roll < 0.45 ? "npc" : "normal";
+  // ★ 修正2（2026-12-06）：每段都带 1~3 条「前方岔路」骨架（seed 确定性）——
+  //   之前只有 encounter=fork（12%）才有岔路信息，路段页签几乎见不到分叉路卡。
+  //   数量 1 时前端单候选直走不弹窗；2~3 条走到右端弹岔路选择（forkPick 现有机制）。
+  //   名字/描述由路段信息 agent 润色（convoy-doomsday-roadsection-info 的 forks 输出）。
+  const FORK_DIRS = ["北行", "南行", "东行", "西行", "高架", "河底隧道", "旧国道", "林间小道", "河滩便道", "废弃匝道"];
+  const FORK_DESTS = ["废墟城区", "塌方隧道", "河边渡口", "加油站废墟", "工业区", "农田保护区", "山口哨站", "水库大坝", "旧商场", "高架桥下"];
+  const forkN = 1 + Math.floor(r() * 3);
+  const usedDir = new Set<number>();
+  const forks = Array.from({ length: forkN }, (_, i) => {
+    let di = Math.floor(r() * FORK_DIRS.length);
+    while (usedDir.has(di)) di = (di + 1) % FORK_DIRS.length;   // 同段方向不重复
+    usedDir.add(di);
+    return {
+      branch: `f${i + 1}`,
+      label: `${FORK_DIRS[di]} · ${FORK_DESTS[Math.floor(r() * FORK_DESTS.length)]}`,
+      desc: "路况不明，谨慎前行。",
+    };
+  });
   return {
     seg, seed: seedOf(db, seg), templateId: tpl.id, type: tpl.type,
     weather, time, risk, encounter, narration: tpl.narration,
-    enemies, chests, prompt: `${tpl.type}｜${weather}｜${time}。${tpl.narration}`,
+    enemies, chests, forks,
+    prompt: `${tpl.type}｜${weather}｜${time}。${tpl.narration}`,
     refImages: neighbor?.imageUrl ? [neighbor.imageUrl] : [], imageUrl: null,
   };
 }
@@ -233,7 +252,15 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
       }
       cv.visited[String(target)] = { ...(cv.visited[String(target)] || {}), seg: target, seed: seedOf(db, target) };
       // ★ 当前段 meta 上浮到 convoy.segment（ConvHud 的 segLabel / MemberPanel 路段遭遇数据源）
-      if (!pregen) cv.segment = cv.window[String(target)] || cv.visited[String(target)] || null;
+      if (!pregen) {
+        cv.segment = cv.window[String(target)] || cv.visited[String(target)] || null;
+        // ★ 修正2：岔路骨架跟「当前段」走——meta.forks 恒有（每段 1~3 条），
+        //   镜像 db.fork → state.fork，前端岔路卡/候选直接可用（不再依赖 convoy_fork 先发）
+        const curMeta = cv.window[String(target)];
+        if (curMeta && Array.isArray(curMeta.forks) && curMeta.forks.length) {
+          db.fork = JSON.parse(JSON.stringify(curMeta.forks));
+        }
+      }
       break;
     }
     case "convoy_register_segment": {
@@ -288,8 +315,14 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
       }
       break;
     case "convoy_fork": {
-      const r = rng(Number(params.seed || 0));
-      db.fork = [...FORKS].sort(() => r() - 0.5);
+      // ★ 修正2：优先镜像当前段的 meta.forks（每段恒有）；旧兜底 FORKS 洗牌保留
+      const curSeg = cv.window[String(cv.current)];
+      if (curSeg && Array.isArray(curSeg.forks) && curSeg.forks.length) {
+        db.fork = JSON.parse(JSON.stringify(curSeg.forks));
+      } else {
+        const r = rng(Number(params.seed || 0));
+        db.fork = [...FORKS].sort(() => r() - 0.5);
+      }
       break;
     }
     case "convoy_battle":

@@ -24,6 +24,8 @@ import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, reques
   isSegmentReady, waitSegmentReady, pregenNextSegment, nextSegmentCandidates, parseSegmentLevel, segmentLevelName, nextSegmentLevel,
   segmentImageInfo, segmentBackgroundUrl, regenerateSegmentBackground, getSegMeta,
   regenerateSegmentMap, listSavedSegmentMaps, onSegmentAtlasMissing,
+  regenerateFork, getForkPregenStatus, forkPregenRev,
+  loadSegCacheMax, setSegCacheMax, getSegCacheMax,
   getRoadsectionInfo, segmentRev } from "./convoy/convoySegment";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
@@ -791,11 +793,13 @@ const sysSegmentMeta = computed(() => {
   const info = getRoadsectionInfo(windowKeyOf(ref));
   return info?.narration && meta ? { ...meta, narration: info.narration } : meta;
 });
-/** 分叉选项：agent 文案（name/desc）优先回填，骨架字段兜底 */
+/** 分叉选项：当前段 meta.forks（修正2：宿主每段恒有骨架）优先，回退 state.fork；agent 文案优先回填 */
 const sysForkOptions = computed(() => {
-  const base = Array.isArray((state.value as any)?.fork) ? (state.value as any).fork : [];
-  const lv = currentLevelName.value;
-  const ref = parseSegmentLevel(lv);
+  const ref = parseSegmentLevel(currentLevelName.value);
+  const cur = ref ? getSegMeta(state.value, ref.seg, ref.variant) : null;
+  const base = (cur && Array.isArray(cur.forks) && cur.forks.length)
+    ? cur.forks
+    : (Array.isArray((state.value as any)?.fork) ? (state.value as any).fork : []);
   const info = ref ? getRoadsectionInfo(windowKeyOf(ref)) : null;
   if (!info?.forks?.length) return base;
   return base.map((f: any, i: number) => {
@@ -815,6 +819,42 @@ function onSysSegRegen(): void {
   if (!isSegmentLevel(lv)) return;
   if (regenerateSegmentBackground(lv)) showToast("已发起路段背景重绘，请稍候…");
   else showToast("路段尚未拼装，无法重绘");
+}
+
+// ★ 修正2（2026-12-06）：路段页签扩展数据源
+const sysRoadInfo = computed(() => {
+  const ref = parseSegmentLevel(currentLevelName.value);
+  return ref ? getRoadsectionInfo(windowKeyOf(ref)) : null;
+});
+/** 上一个路段摘要（window 有 meta 才显示；掉头向后走过的段会一直有） */
+const sysPrevSeg = computed(() => {
+  const ref = parseSegmentLevel(currentLevelName.value);
+  if (!ref || ref.seg < 1) return null;
+  const m = getSegMeta(state.value, ref.seg - 1, 0);
+  if (!m) return null;
+  return { seg: Number(m.seg), type: String(m.type || ""), weather: String(m.weather || ""), time: String(m.time || "") };
+});
+/** 岔路预生成状态（与 sysForkOptions 索引对齐：pending/ready/failed） */
+const sysForkStatuses = computed(() => {
+  void forkPregenRev.value;   // 响应式：trackForkPregen 登记/完成时刷新
+  const lv = currentLevelName.value;
+  if (!isSegmentLevel(lv)) return [];
+  return nextSegmentCandidates(lv, () => state.value).map((c) => getForkPregenStatus(c));
+});
+/** 缓存路段量（库值异步回填；UI 改动即时生效） */
+const sysSegCacheMax = ref(10);
+void loadSegCacheMax().then((v) => { sysSegCacheMax.value = v; });
+
+function onSysForkRegen(i: number): void {
+  const lv = currentLevelName.value;
+  if (!isSegmentLevel(lv)) return;
+  if (regenerateFork(lv, i, () => state.value)) showToast(`岔路 ${i + 1} 已重新发起生成，稍候…`);
+  else showToast("该岔路无法重新生成");
+}
+
+function onSysSegCacheMax(n: number): void {
+  setSegCacheMax(n);
+  sysSegCacheMax.value = getSegCacheMax();
 }
 
 // ★ 路段页：重新生成路段地图（换 seed 重出布局与图块层，存档同步刷新）
@@ -4220,15 +4260,15 @@ async function switchLevel(levelName: string): Promise<boolean> {
     const redirect = convoyRedirectLevel(levelName, state.value);
     if (redirect) levelName = redirect;
     if (isSegmentLevel(levelName)) {
-      // ★ 分叉选择：当前段是 fork 且目标没带变体后缀 → 弹岔路选择，不直接切图
+      // ★ 修正2 用户定稿：岔路不弹窗选择——地图右端并排多个岔路传送门（带名称+感应圈），
+      //   玩家走过去即进入对应路段。forkPick 选择遮罩弃用（UI 代码保留不再触发）。
       const ref = parseSegmentLevel(levelName);
-      const cands = nextSegmentCandidates(levelName, () => state.value);
-      if (ref && ref.variant === 0 && cands.length > 1 && !forkPick.value) {
-        forkPick.value = { seg: ref.seg, options: cands };
-        return false;
-      }
+      const curRef = parseSegmentLevel(currentLevelName.value);
       // ★ 就绪闸门：meta+图没就绪不许进（"路段生成中，请稍后再通过"）
-      if (!isSegmentReady(levelName, () => state.value, true)) {
+      //   修正2：向后走（目标段号 < 当前段号）放宽为不等背景图——拼装图已可玩，
+      //   上半屏程序化天空兜底；pregenPrevSegment 通常已把上一段备好，这里只兜底。
+      const backward = !!(ref && curRef && ref.seg < curRef.seg);
+      if (!isSegmentReady(levelName, () => state.value, !backward)) {
         void prepareConvoySegment(levelName, () => state.value).then(() => requestSegmentBackground(levelName));
         showToast("路段生成中，请稍后再通过");
         return false;
@@ -5340,11 +5380,23 @@ function localTick(): void {
       if (portalLatchPending) {
         if (!meNow || meNow.x < segHalf - 6) portalLatchPending = false;
       } else if (meNow && meNow.x >= segExitX) {
-        // 出口目标沿用 portal 的 name（岔路选项由 switchLevel 内部守卫处理）
-        const exit = portals.slice().sort((a: any, b: any) => b.x - a.x)[0];
+        // ★ 修正2 用户定稿：出口区取「最近的岔路传送门」——多条岔路并排在路面行（感应圈
+        //   2.5m > 行距 2m 必有重叠），按最近判定玩家对准的那条，走过去即进入对应路段。
+        const exit = portals.slice().sort((a: any, b: any) => distTo(a) - distTo(b))[0];
         const target = levelKeyOf(String(exit?.name || "")) || nextSegmentLevel(currentLevelName.value);
         portalLatchPending = true;
         void switchLevel(target).then((ok) => { if (!ok) portalLatchPending = false; });
+      } else if (meNow && meNow.x <= -(segExitX)) {
+        // ★ 修正2（2026-12-06）：左端「← 返回上一段路」——掉头向后走。
+        //   之前只有右端出口判定，左 portal 只有箭头文字、踩上去毫无反应（实测）。
+        //   目标取 x 最小的 portal（decoration.name = portalID）；convoySeg0 没有左 portal
+        //   （portals 全在右半）→ 不触发，段号下限自然封底。
+        const back = portals.filter((p: any) => p.x < 0).sort((a: any, b: any) => a.x - b.x)[0];
+        if (back) {
+          const target = levelKeyOf(String(back?.name || "")) || String(back?.name || "");
+          portalLatchPending = true;
+          void switchLevel(target).then((ok) => { if (!ok) portalLatchPending = false; });
+        }
       }
     } else if (portalLatchPending) {
       // 重新武装条件：已离开所有触发圈
@@ -11119,10 +11171,14 @@ watch(() => state.value?.phase, (p) => {
         :segment-info="sysSegmentInfo"
         :bg-preview="sysSegmentBgPreview"
         :segment-meta="sysSegmentMeta"
+        :road-info="sysRoadInfo"
         :fork-options="sysForkOptions"
+        :fork-statuses="sysForkStatuses"
+        :prev-seg="sysPrevSeg"
         :segment-level="currentLevelName"
         :seg-list="sysSegList"
         :seg-list-loading="sysSegListLoading"
+        :cache-max="sysSegCacheMax"
         :fleet="sysFleet"
         :active-vehicle-id="sysActiveVehicleId"
         @drag-start="onSysPanelDragStart"
@@ -11169,6 +11225,8 @@ watch(() => state.value?.phase, (p) => {
         @seg-regen="onSysSegRegen"
         @seg-regen-map="onSysSegRegenMap"
         @seg-load-list="onSysSegLoadList"
+        @seg-regen-fork="onSysForkRegen"
+        @seg-cache-max="onSysSegCacheMax"
         @close="() => { sysFullscreen = false; showSystemPanel = false; }"
       />
 

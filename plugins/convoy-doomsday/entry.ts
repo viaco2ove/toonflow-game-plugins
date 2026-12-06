@@ -854,12 +854,14 @@ async function generateSegmentTerrainAI(
 
 /** ★ 调路段信息 agent：生成路段叙述 + 分叉路选项文案。
  *  校验：narration 为非空字符串；forks 与骨架 branch 逐条对应（数量/顺序一致）；
- *  任一不过 → ok:false（前端回落确定性文案）。 */
+ *  任一不过 → ok:false（前端回落确定性文案）。
+ *  修正2（2026-12-06）：narration 升级为多句详细叙述；新增 mood 氛围 / weather 天气 /
+ *  time 时间 / hints 重要提示 —— 均为可选字段（缺了不判失败，前端逐字段回落）。 */
 async function generateRoadsectionInfoAI(
   context: PluginGameContext | undefined,
   meta: Record<string, unknown>,
   forks: Array<Record<string, unknown>>,
-): Promise<{ ok: boolean; narration?: string; forks?: Array<{ branch: string; name: string; desc: string }>; error?: string }> {
+): Promise<{ ok: boolean; narration?: string; mood?: string; weather?: string; time?: string; hints?: string; forks?: Array<{ branch: string; name: string; desc: string }>; error?: string }> {
   const run = context?.tsApi?.agent?.run;
   if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
   const userPrompt = [
@@ -900,7 +902,12 @@ async function generateRoadsectionInfoAI(
       if (!name) return { ok: false, error: `forks[${i}] 缺 name` };
       built.push({ branch: want, name: name.slice(0, 12), desc: desc.slice(0, 40) });
     }
-    return { ok: true, narration: narration.slice(0, 200), forks: built };
+    return { ok: true, narration: narration.slice(0, 400),
+      mood: str(doc?.mood, "").slice(0, 20),
+      weather: str(doc?.weather, "").slice(0, 12),
+      time: str(doc?.time, "").slice(0, 12),
+      hints: str(doc?.hints, "").slice(0, 120),
+      forks: built };
   } catch (e: any) {
     return { ok: false, error: String(e?.message || e) };
   }
@@ -7466,10 +7473,10 @@ export async function handle_action(
       try {
         const api = context?.tsApi?.pluginData;
         if (api?.set) {
-          await api.set(`convoy_info:${segKey}`, { narration: r.narration, forks: r.forks, at: Date.now() });
+          await api.set(`convoy_info:${segKey}`, { narration: r.narration, mood: r.mood, weather: r.weather, time: r.time, hints: r.hints, forks: r.forks, at: Date.now() });
           (s as any).convoyInfo = { seg: segKey, status: "done", ref: `convoy_info:${segKey}`, at: Date.now() };
         } else {
-          (s as any).convoyInfo = { seg: segKey, status: "done", narration: r.narration, forks: r.forks, at: Date.now() };
+          (s as any).convoyInfo = { seg: segKey, status: "done", narration: r.narration, mood: r.mood, weather: r.weather, time: r.time, hints: r.hints, forks: r.forks, at: Date.now() };
         }
       } catch (e: any) {
         (s as any).convoyInfo = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
