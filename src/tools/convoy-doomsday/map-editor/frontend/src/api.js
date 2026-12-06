@@ -87,9 +87,9 @@ export const api = {
     body: JSON.stringify(spec),
   }),
   // 把 agent 生成的测试图另存为样例地图（maps/terrain-sample/<地形id>.json，旧版进 bak）
-  saveSample: (coll, terrainId, tiled, note = '') => req('/convoy-terrain/save-sample', {
+  saveSample: (coll, terrainId, tiled, note = '', name = '') => req('/convoy-terrain/save-sample', {
     method: 'POST',
-    body: JSON.stringify({ coll, terrainId, tiled, note }),
+    body: JSON.stringify({ coll, terrainId, tiled, note, name }),
   }),
   // 可选的文本模型（不含 API Key）+ 当前绑定的地形模型
   terrainModels: () => req('/convoy-terrain/models'),

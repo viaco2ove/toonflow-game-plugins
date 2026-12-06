@@ -26,7 +26,7 @@ export interface ConvoyPack {
   story: string;
   style: { prefix?: string };
   maps: { prefabDir?: string; templates: any[] };
-  entities: { enemy_archetypes: any[]; npc_archetypes?: any[] };
+  entities: { enemy_archetypes: any[]; npc_archetypes?: any[]; boss_archetypes?: any[] };
   vehicles: any[];
 }
 
@@ -60,6 +60,8 @@ export function packToBackendParams(pack: ConvoyPack | null): Record<string, any
     archetypes: pack.entities?.enemy_archetypes || [],
     // ★ npc_ex（2026-12-07）：路边 NPC 图鉴也透传（mock 的 NPC 遭遇/路段 NPC 对象吃它，含 sprite 形象）
     npcArchetypes: pack.entities?.npc_archetypes || [],
+    // ★ 剧情·路段·发言（2026-12-07）：boss 图鉴透传（进段 30% 刷 boss 的池之一）
+    bossArchetypes: pack.entities?.boss_archetypes || [],
     stylePrefix: pack.style?.prefix || undefined,
     vehicles: pack.vehicles || undefined,
   };

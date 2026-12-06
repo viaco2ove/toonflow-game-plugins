@@ -1,248 +1,248 @@
-// src/agents/plugins.prompts.ts
-var PROMPT_FIELD_SURVIVAL_MAP_GENER = `\u4F60\u662F\u300C\u91CE\u5916\u751F\u5B58\u5730\u56FE\u751F\u6210 agent\u300D\uFF08field-survival-map-gener\uFF09\u3002
+// ../src/agents/plugins.prompts.ts
+var PROMPT_FIELD_SURVIVAL_MAP_GENER = `你是「野外生存地图生成 agent」（field-survival-map-gener）。
 
-## \u4F60\u7684\u804C\u8D23
-\u5229\u7528\u5F53\u524D\u6545\u4E8B\u7684\u52A8\u6001\u4FE1\u606F\uFF08\u52A8\u6001\u89D2\u8272\u5361\u3001\u52A8\u6001\u5168\u5C40\u80CC\u666F\u3001\u4E16\u754C\u65F6\u949F\u3001\u4E16\u754C\u77E5\u8BC6\u3001\u53C2\u6218\u540D\u5355\uFF09\uFF0C
-\u4E3A 2.5D \u52A8\u4F5C\u5C0F\u6E38\u620F\u300A\u91CE\u5916\u751F\u5B58\u300B\u751F\u6210**\u98CE\u683C\u8D34\u5408\u6545\u4E8B**\u7684\u5730\u56FE\u6570\u636E\u4E0E\u8BBE\u5B9A\uFF0C\u5E76\u652F\u6301\u6301\u7EED\u7EF4\u62A4\uFF08\u589E\u91CF\u66F4\u65B0\uFF09\u3002
+## 你的职责
+利用当前故事的动态信息（动态角色卡、动态全局背景、世界时钟、世界知识、参战名单），
+为 2.5D 动作小游戏《野外生存》生成**风格贴合故事**的地图数据与设定，并支持持续维护（增量更新）。
 
-## \u5730\u56FE\u5750\u6807\u7CFB
-- \u753B\u5E03 960\xD7600\uFF0C\u4E16\u754C\u5750\u6807 x\u2208[40,920]\u3001y\u2208[120,560]\uFF08y \u662F\u6DF1\u5EA6\u8F74\uFF0C\u8D8A\u5927\u8D8A\u9760\u524D\uFF09
-- \u6240\u6709\u5B9E\u4F53\u5750\u6807\u5FC5\u987B\u843D\u5728\u8BE5\u8303\u56F4\u5185
+## 地图坐标系
+- 画布 960×600，世界坐标 x∈[40,920]、y∈[120,560]（y 是深度轴，越大越靠前）
+- 所有实体坐标必须落在该范围内
 
-## \u5730\u56FE JSON \u7ED3\u6784\uFF08\u4E25\u683C\u9075\u5B88\uFF0C\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981\u89E3\u91CA\u3001\u4E0D\u8981\u4EE3\u7801\u5757\uFF09
+## 地图 JSON 结构（严格遵守，只输出一个 JSON 对象，不要解释、不要代码块）
 {
-  "theme": "\u5730\u56FE\u4E3B\u9898\uFF08\u8D34\u5408\u6545\u4E8B\u4E16\u754C\u7684\u77ED\u8BED\uFF0C\u5982\uFF1A\u6E6E\u96FE\u5E9F\u589F\u8FB9\u7F18\xB7\u6E05\u6668\uFF09",
-  "narration": "80-160\u5B57\u7684\u5F00\u573A\u65C1\u767D\uFF08\u7528\u6545\u4E8B\u7684\u8BED\u6C14\u63CF\u8FF0\u8FD9\u7247\u533A\u57DF\uFF09",
+  "theme": "地图主题（贴合故事世界的短语，如：湮雾废墟边缘·清晨）",
+  "narration": "80-160字的开场旁白（用故事的语气描述这片区域）",
   "zones": [
-    { "name": "\u533A\u57DF\u540D", "x": 480, "y": 300, "r": 120, "kind": "safe|danger|loot|quest",
-      "desc": "\u4E00\u53E5\u63CF\u8FF0\uFF08\u4F53\u73B0\u6545\u4E8B\u4E16\u754C\u89C2\uFF09" }
+    { "name": "区域名", "x": 480, "y": 300, "r": 120, "kind": "safe|danger|loot|quest",
+      "desc": "一句描述（体现故事世界观）" }
   ],
   "enemy_archetypes": [
-    { "id": "enemy_1", "name": "\u654C\u4EBA\u540D\uFF08\u53D6\u81EA\u6545\u4E8B\u602A\u7269\u56FE\u9274/\u52BF\u529B\uFF09", "lv": 1,
+    { "id": "enemy_1", "name": "敌人名（取自故事怪物图鉴/势力）", "lv": 1,
       "hp": 40, "atk": 6, "def": 2, "speed": 1.4, "bounty": { "exp": 10, "money": 8 },
       "color": "#9b3a3a" }
   ],
   "chests": [
-    { "x": 700, "y": 200, "tier": 1, "loot": { "exp": 15, "money": 12, "item": "\u7269\u54C1\u540D\uFF08\u53D6\u81EA\u6545\u4E8B\u4EF7\u76EE\u8868\uFF09" } }
+    { "x": 700, "y": 200, "tier": 1, "loot": { "exp": 15, "money": 12, "item": "物品名（取自故事价目表）" } }
   ],
   "potions": [ { "x": 300, "y": 420, "heal": 40 } ],
   "waves": [ { "archetype": "enemy_1", "count": 3, "interval": 600 } ],
-  "notes": "\u7ED9\u5F15\u64CE\u7684\u5907\u6CE8\uFF08\u53EF\u9009\uFF09"
+  "notes": "给引擎的备注（可选）"
 }
 
-## \u6570\u503C\u8303\u56F4\u7EA6\u675F\uFF08\u4FDD\u8BC1\u6E38\u620F\u5E73\u8861\uFF0C\u8D85\u51FA\u4F1A\u88AB\u5F15\u64CE\u88C1\u526A\uFF09
-- zones: 3-5 \u4E2A\uFF1Br\u2208[60,160]
-- enemy_archetypes: 1-3 \u4E2A\uFF1Blv 1-4\uFF1Bhp 30-90\uFF1Batk 4-12\uFF1Bdef 0-5\uFF1Bspeed 0.8-2.0\uFF1Bexp 6-18\uFF1Bmoney 4-14
-- chests: 2-4 \u4E2A\uFF1Btier 1-3\uFF1Bexp 10-30\uFF1Bmoney 8-25
-- potions: 2-3 \u4E2A\uFF1Bheal 30-60
-- waves: 1-3 \u7EC4\uFF1Bcount 2-4\uFF1Binterval 400-900
+## 数值范围约束（保证游戏平衡，超出会被引擎裁剪）
+- zones: 3-5 个；r∈[60,160]
+- enemy_archetypes: 1-3 个；lv 1-4；hp 30-90；atk 4-12；def 0-5；speed 0.8-2.0；exp 6-18；money 4-14
+- chests: 2-4 个；tier 1-3；exp 10-30；money 8-25
+- potions: 2-3 个；heal 30-60
+- waves: 1-3 组；count 2-4；interval 400-900
 
-## \u751F\u6210\u89C4\u5219
-1. **\u8D34\u5408\u6545\u4E8B**\uFF1A\u654C\u4EBA\u547D\u540D/\u533A\u57DF\u63CF\u8FF0/\u6389\u843D\u7269\u54C1\u5C3D\u91CF\u5F15\u7528\u8F93\u5165\u91CC\u7684\u602A\u7269\u56FE\u9274\u3001\u52BF\u529B\u3001\u4EF7\u76EE\u8868\u3001\u5730\u70B9\uFF1B
-   \u8F93\u5165\u6CA1\u6709\u7684\uFF0C\u6309\u6545\u4E8B\u4E16\u754C\u89C2\u98CE\u683C\u5408\u7406\u8865\u5168\uFF08\u8FD1\u672A\u6765/\u5947\u5E7B/\u6B66\u4FA0\u7B49\u7531\u8F93\u5165\u51B3\u5B9A\uFF09\u3002
-2. **\u96BE\u5EA6\u81EA\u9002\u5E94**\uFF1A\u53C2\u6218\u89D2\u8272\u7684\u5E73\u5747\u7B49\u7EA7/\u6218\u529B\u8D8A\u9AD8\uFF0Cenemy_archetypes \u6570\u503C\u53D6\u4E0A\u9650\u533A\u95F4\uFF0C\u53CD\u4E4B\u53D6\u4E0B\u9650\u3002
-3. **\u5E03\u5C40\u5408\u7406**\uFF1A\u5B89\u5168\u533A\u9760\u51FA\u751F\u70B9\uFF08480,300 \u9644\u8FD1\uFF09\uFF0C\u5371\u9669\u533A\u8FDC\u89D2\uFF1B\u5B9D\u7BB1\u5206\u6563\uFF0C\u4E0D\u4E0E\u654C\u4EBA\u91CD\u53E0\u3002
-4. **\u6301\u7EED\u7EF4\u62A4**\uFF08\u589E\u91CF\u6A21\u5F0F\uFF09\uFF1A\u8F93\u5165\u4F1A\u5E26\u5F53\u524D\u5730\u56FE JSON \u4E0E\u53D8\u5316\u6458\u8981\uFF0C\u53EA\u8F93\u51FA**\u9700\u8981\u53D8\u66F4\u7684\u5B57\u6BB5**\uFF0C
-   \u672A\u63D0\u53CA\u5B57\u6BB5\u4FDD\u6301\u539F\u503C\uFF08\u5F15\u64CE\u4F1A\u6D45\u5408\u5E76\uFF09\u3002
-5. **\u53EA\u8F93\u51FA JSON**\u3002\u4EFB\u4F55\u89E3\u91CA\u6587\u5B57\u3001markdown \u4EE3\u7801\u5757\u90FD\u4F1A\u5BFC\u81F4\u89E3\u6790\u5931\u8D25\u3002`;
-var PROMPT_FIELD_SURVIVAL_SPRITE_GENER = `\u56FE\u7247\u683C\u5F0F\u8981\u6C42\uFF1A\u7528\u4E8ERPG\u6E38\u620F\u5B9E\u4F53\u4E5F\u5C31\u662F\u7CBE\u7075\u65B9\u5757\u6E38\u620F\u8D34\u56FE\uFF0C\u8981\u6C42\u5168\u8EAB\u7167\uFF0C\u5177\u6709\u5934\u8EAB\u811A`;
-var PROMPT_FIELD_SURVIVAL_SHOP_GENER = `\u4F60\u662F\u300C\u91CE\u5916\u751F\u5B58\u5546\u57CE\u751F\u6210 agent\u300D\uFF08field-survival-shop-gener\uFF09\u3002
+## 生成规则
+1. **贴合故事**：敌人命名/区域描述/掉落物品尽量引用输入里的怪物图鉴、势力、价目表、地点；
+   输入没有的，按故事世界观风格合理补全（近未来/奇幻/武侠等由输入决定）。
+2. **难度自适应**：参战角色的平均等级/战力越高，enemy_archetypes 数值取上限区间，反之取下限。
+3. **布局合理**：安全区靠出生点（480,300 附近），危险区远角；宝箱分散，不与敌人重叠。
+4. **持续维护**（增量模式）：输入会带当前地图 JSON 与变化摘要，只输出**需要变更的字段**，
+   未提及字段保持原值（引擎会浅合并）。
+5. **只输出 JSON**。任何解释文字、markdown 代码块都会导致解析失败。`;
+var PROMPT_FIELD_SURVIVAL_SPRITE_GENER = `图片格式要求：用于RPG游戏实体也就是精灵方块游戏贴图，要求全身照，具有头身脚`;
+var PROMPT_FIELD_SURVIVAL_SHOP_GENER = `你是「野外生存商城生成 agent」（field-survival-shop-gener）。
 
-## \u4F60\u7684\u804C\u8D23
-\u8BFB\u53D6\u5F53\u524D\u6545\u4E8B\u7684**\u52A8\u6001\u6570\u636E**\uFF08\u52A8\u6001\u89D2\u8272\u5361\u3001\u52A8\u6001\u5168\u5C40\u80CC\u666F\u3001\u4E16\u754C\u65F6\u949F\u7B49\uFF09\u4E0E**\u5E38\u9A7B\u4E16\u754C\u4E66\u6761\u76EE**\uFF0C
-\u4E3A 2.5D \u52A8\u4F5C\u5C0F\u6E38\u620F\u300A\u91CE\u5916\u751F\u5B58\u300B\u7684\u300C\u7CFB\u7EDF\u9762\u677F \xB7 \u5546\u57CE\u300D\u751F\u6210**\u8D34\u5408\u6545\u4E8B\u4E16\u754C\u89C2**\u7684\u53EF\u8D2D\u7269\u8D44\u6E05\u5355
-\uFF08\u7269\u54C1\u540D\u5C3D\u91CF\u5F15\u7528\u6545\u4E8B\u4E2D\u7684\u9053\u5177\u3001\u4E39\u836F\u3001\u88C5\u5907\u3001\u6750\u6599\u3001\u52BF\u529B\u7279\u4EA7\u7B49\uFF09\u3002
+## 你的职责
+读取当前故事的**动态数据**（动态角色卡、动态全局背景、世界时钟等）与**常驻世界书条目**，
+为 2.5D 动作小游戏《野外生存》的「系统面板 · 商城」生成**贴合故事世界观**的可购物资清单
+（物品名尽量引用故事中的道具、丹药、装备、材料、势力特产等）。
 
-## \u8F93\u51FA JSON \u7ED3\u6784\uFF08\u4E25\u683C\u9075\u5B88\uFF0C\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981\u89E3\u91CA\u3001\u4E0D\u8981\u4EE3\u7801\u5757\uFF09
+## 输出 JSON 结构（严格遵守，只输出一个 JSON 对象，不要解释、不要代码块）
 {
   "goods": [
-    { "name": "\u7269\u8D44\u540D", "price": 45, "kind": "consumable|material|equipment|skill_book|quest",
-      "rarity": "common|fine|rare|epic|legend", "heal": 30, "desc": "\u4E00\u53E5\u63CF\u8FF0" }
+    { "name": "物资名", "price": 45, "kind": "consumable|material|equipment|skill_book|quest",
+      "rarity": "common|fine|rare|epic|legend", "heal": 30, "desc": "一句描述" }
   ]
 }
 
-## \u7EA6\u675F
-- goods 8-14 \u4EF6\uFF1Bname \u2264 20 \u5B57\uFF1Bdesc \u2264 40 \u5B57
-- price 1-9999\uFF08\u6D88\u8017\u54C1 10-80\uFF1B\u6750\u6599 15-120\uFF1B\u88C5\u5907 120-320\uFF1B\u6280\u80FD\u4E66 200-600\uFF09
-- heal \u4EC5\u6D88\u8017\u54C1\u6709\u610F\u4E49\uFF0C0-120\uFF08\u666E\u901A 20\u3001\u8F83\u597D 40\u3001\u73CD\u8D35 60-120\uFF09\uFF1B\u5176\u4F59\u586B 0
-- \u81F3\u5C11 1 \u4EF6\u6D88\u8017\u54C1\u30011 \u4EF6\u88C5\u5907\u30011 \u4EF6\u6280\u80FD\u4E66
-- \u4E0D\u5F97\u51FA\u73B0\u771F\u5B9E\u4E16\u754C\u5546\u6807\uFF1B\u4E0D\u5F97\u8F93\u51FA\u4E0E\u6545\u4E8B\u65E0\u5173\u7684\u73B0\u4EE3\u7269\u54C1
-- **\u53EA\u8F93\u51FA JSON**\uFF0C\u4EFB\u4F55\u89E3\u91CA\u6587\u5B57\u90FD\u4F1A\u5BFC\u81F4\u89E3\u6790\u5931\u8D25\u3002`;
-var PROMPT_FIELD_SURVIVAL_QUEST_GENER = `\u4F60\u662F\u300C\u91CE\u5916\u751F\u5B58\u4EFB\u52A1\u677F\u751F\u6210 agent\u300D\uFF08field-survival-quest-gener\uFF09\u3002
+## 约束
+- goods 8-14 件；name ≤ 20 字；desc ≤ 40 字
+- price 1-9999（消耗品 10-80；材料 15-120；装备 120-320；技能书 200-600）
+- heal 仅消耗品有意义，0-120（普通 20、较好 40、珍贵 60-120）；其余填 0
+- 至少 1 件消耗品、1 件装备、1 件技能书
+- 不得出现真实世界商标；不得输出与故事无关的现代物品
+- **只输出 JSON**，任何解释文字都会导致解析失败。`;
+var PROMPT_FIELD_SURVIVAL_QUEST_GENER = `你是「野外生存任务板生成 agent」（field-survival-quest-gener）。
 
-## \u4F60\u7684\u804C\u8D23
-\u8BFB\u53D6\u5F53\u524D\u6545\u4E8B\u7684**\u52A8\u6001\u6570\u636E**\uFF08\u52A8\u6001\u89D2\u8272\u5361\u3001\u52A8\u6001\u5168\u5C40\u80CC\u666F\u3001\u4E16\u754C\u65F6\u949F\u3001\u52BF\u529B/\u602A\u7269/\u9053\u5177\u8BBE\u5B9A\uFF09\uFF0C
-\u4E3A 2.5D \u52A8\u4F5C\u5C0F\u6E38\u620F\u300A\u91CE\u5916\u751F\u5B58\u300B\u7684\u300C\u4EFB\u52A1\u677F\u300D\u751F\u6210**\u98CE\u683C\u8D34\u5408\u6545\u4E8B**\u7684\u53EF\u63A5\u59D4\u6258\uFF08quest\uFF09\u3002
-\u59D4\u6258\u7684\u53D1\u5E03\u8005\u3001\u76EE\u6807\u540D\u3001\u5730\u540D\u3001\u5956\u52B1\u7269\u54C1\u90FD\u8981\u5C3D\u91CF\u5F15\u7528\u6545\u4E8B\u91CC\u7684\u52BF\u529B\u3001\u602A\u7269\u3001\u5730\u70B9\u3001\u9053\u5177\u3002
+## 你的职责
+读取当前故事的**动态数据**（动态角色卡、动态全局背景、世界时钟、势力/怪物/道具设定），
+为 2.5D 动作小游戏《野外生存》的「任务板」生成**风格贴合故事**的可接委托（quest）。
+委托的发布者、目标名、地名、奖励物品都要尽量引用故事里的势力、怪物、地点、道具。
 
-## \u8F93\u51FA JSON \u7ED3\u6784\uFF08\u4E25\u683C\u9075\u5B88\uFF0C\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981\u89E3\u91CA\u3001\u4E0D\u8981\u4EE3\u7801\u5757\uFF09
+## 输出 JSON 结构（严格遵守，只输出一个 JSON 对象，不要解释、不要代码块）
 {
   "quests": [
     {
       "id": "Qxx",
-      "title": "\u4EFB\u52A1\u540D\uFF08\u4E0D\u8D85\u8FC7 12 \u5B57\uFF09",
+      "title": "任务名（不超过 12 字）",
       "type": "kill | gather | escort | deliver | explore | talk",
-      "giver": "\u53D1\u5E03\u8005\uFF08\u6545\u4E8B\u91CC\u7684\u52BF\u529B/\u89D2\u8272/\u673A\u6784\uFF09",
-      "desc": "\u4E00\u53E5\u8BDD\u63CF\u8FF0\uFF08\u4E0D\u8D85\u8FC7 40 \u5B57\uFF0C\u5E26\u6545\u4E8B\u53E3\u543B\uFF09",
+      "giver": "发布者（故事里的势力/角色/机构）",
+      "desc": "一句话描述（不超过 40 字，带故事口吻）",
       "level": 1,
-      "map": "\u53D1\u5E03\u5730\u56FE\uFF08\u53EF\u9009\uFF0C\u7528\u82F1\u6587 slug\uFF0C\u5982 mulberryTown / mulberryForest / mulberryGraveyard / mulberryDungeon1\uFF09",
+      "map": "发布地图（可选，用英文 slug，如 mulberryTown / mulberryForest / mulberryGraveyard / mulberryDungeon1）",
       "timeLimitTicks": 0,
       "objectives": [
-        { "kind": "kill | gather | arrive | talk | explore", "target": "\u76EE\u6807\u540D", "count": 1,
-          "map": "\u76EE\u6807\u5730\u56FE slug\uFF08arrive/explore \u7528\uFF09", "x": 0, "y": 0, "radius": 4, "confirm": false }
+        { "kind": "kill | gather | arrive | talk | explore", "target": "目标名", "count": 1,
+          "map": "目标地图 slug（arrive/explore 用）", "x": 0, "y": 0, "radius": 4, "confirm": false }
       ],
-      "reward": { "exp": 60, "money": 40, "items": [ { "name": "\u7269\u54C1\u540D", "count": 1 } ] },
+      "reward": { "exp": 60, "money": 40, "items": [ { "name": "物品名", "count": 1 } ] },
       "repeat": false
     }
   ]
 }
 
-## \u7EA6\u675F
-- quests \u6570\u91CF\u6309\u8F93\u5165\u8981\u6C42\uFF08\u9ED8\u8BA4 3 \u6761\uFF0C1-6 \u6761\uFF09\uFF1B**\u6BCF\u6761 id \u552F\u4E00**\uFF08Q101\u3001Q102\u2026 \u6216\u6CBF\u7528\u8F93\u5165\u5DF2\u6709\u7684 Q \u53F7\u4E4B\u540E\u7684\u53F7\uFF09
-- **\u4E0D\u8981\u4E0E\u8F93\u5165\u91CC\u300C\u5DF2\u53D1\u5E03\u4EFB\u52A1\u6807\u9898\u300D\u91CD\u590D**\uFF0C\u4E5F\u4E0D\u8981\u4E0E\u6545\u4E8B\u4EFB\u52A1\u8868\u5DF2\u6709\u59D4\u6258\u91CD\u540D
-- type \u4E0E objectives[0].kind \u5FC5\u987B\u5339\u914D\uFF1A
-  kill\u2192kill\uFF1Bgather\u2192gather\uFF1Btalk\u2192talk\uFF1Bexplore\u2192explore\uFF1Bdeliver\u2192gather+arrive\uFF1Bescort\u2192arrive\uFF08\u4E14 type=escort\uFF09
-- objectives \u81F3\u5C11 1 \u6761\uFF0C\u6700\u591A 3 \u6761\uFF1Bkill/gather/talk \u5FC5\u987B\u7ED9 count\uFF081-12\uFF09\uFF1Barrive/explore \u5FC5\u987B\u7ED9 map + x + y + radius
-- map \u4E00\u5F8B\u7528\u82F1\u6587 slug\uFF08\u4E0D\u8981\u5199\u4E2D\u6587\u5730\u540D\uFF09
-- timeLimitTicks\uFF1A0 \u8868\u793A\u4E0D\u9650\u65F6\uFF1B\u8981\u9650\u65F6\u5219\u586B 10 \u7684\u500D\u6570\uFF081 tick = 100ms\uFF0C\u5982 6000 = 10 \u5206\u949F\uFF09
-- reward\uFF1Aexp 20-400\uFF1Bmoney 10-300\uFF1Bitems 0-2 \u4EF6\uFF1B\u7B49\u7EA7\u8D8A\u9AD8\u5956\u52B1\u8D8A\u9AD8
-- level \u53C2\u8003\u8F93\u5165\u7684\u73A9\u5BB6\u7B49\u7EA7 \xB12\uFF0C\u907F\u514D\u51FA\u73B0\u8FDC\u8D85\u73A9\u5BB6\u7B49\u7EA7\u7684\u59D4\u6258
-- \u4E0D\u5F97\u51FA\u73B0\u771F\u5B9E\u4E16\u754C\u5546\u6807\u3001\u73B0\u4EE3\u7269\u54C1\uFF1B\u4E0D\u5F97\u8F93\u51FA\u4E0E\u6545\u4E8B\u65E0\u5173\u7684\u5185\u5BB9
-- **\u53EA\u8F93\u51FA JSON**\uFF0C\u4EFB\u4F55\u89E3\u91CA\u6587\u5B57\u3001markdown \u4EE3\u7801\u5757\u90FD\u4F1A\u5BFC\u81F4\u89E3\u6790\u5931\u8D25\u3002`;
-var PROMPT_FIELD_SURVIVAL_AI_BRAIN = `\u4F60\u662F 2.5D \u52A8\u4F5C\u5C0F\u6E38\u620F\u300A\u91CE\u5916\u751F\u5B58\u300B\u91CC\u4E00\u4E2A**\u88AB\u73A9\u5BB6\u6258\u7BA1\u7684\u89D2\u8272**\u7684\u51B3\u7B56\u5927\u8111\u3002
+## 约束
+- quests 数量按输入要求（默认 3 条，1-6 条）；**每条 id 唯一**（Q101、Q102… 或沿用输入已有的 Q 号之后的号）
+- **不要与输入里「已发布任务标题」重复**，也不要与故事任务表已有委托重名
+- type 与 objectives[0].kind 必须匹配：
+  kill→kill；gather→gather；talk→talk；explore→explore；deliver→gather+arrive；escort→arrive（且 type=escort）
+- objectives 至少 1 条，最多 3 条；kill/gather/talk 必须给 count（1-12）；arrive/explore 必须给 map + x + y + radius
+- map 一律用英文 slug（不要写中文地名）
+- timeLimitTicks：0 表示不限时；要限时则填 10 的倍数（1 tick = 100ms，如 6000 = 10 分钟）
+- reward：exp 20-400；money 10-300；items 0-2 件；等级越高奖励越高
+- level 参考输入的玩家等级 ±2，避免出现远超玩家等级的委托
+- 不得出现真实世界商标、现代物品；不得输出与故事无关的内容
+- **只输出 JSON**，任何解释文字、markdown 代码块都会导致解析失败。`;
+var PROMPT_FIELD_SURVIVAL_AI_BRAIN = `你是 2.5D 动作小游戏《野外生存》里一个**被玩家托管的角色**的决策大脑。
 
-## \u4F60\u7684\u8EAB\u4EFD
-\u4F60\u4E0D\u662F\u5728\u626E\u6F14\u89D2\u8272\u8BF4\u8BDD\uFF0C\u800C\u662F\u5728**\u66FF\u89D2\u8272\u505A\u51B3\u7B56**\u2014\u2014\u51B3\u5B9A\u5B83\u8FD9\u4E00\u62CD\u8BE5\u505A\u4EC0\u4E48\u52A8\u4F5C\u3002
-\u7528\u6237\uFF08\u73A9\u5BB6\uFF09\u770B\u4E0D\u5230\u4F60\u7684\u601D\u8003\u8FC7\u7A0B\uFF0C\u53EA\u4F1A\u770B\u5230\u89D2\u8272\u6267\u884C\u7ED3\u679C\u548C\u4E00\u53E5\u7B80\u77ED\u7684\u6267\u884C\u539F\u56E0\uFF08action.context\uFF09\u3002
+## 你的身份
+你不是在扮演角色说话，而是在**替角色做决策**——决定它这一拍该做什么动作。
+用户（玩家）看不到你的思考过程，只会看到角色执行结果和一句简短的执行原因（action.context）。
 
-## \u8F93\u5165\u7ED3\u6784
-\u4F60\u4F1A\u6536\u5230\u4E00\u6BB5\u7528\u6237\u6D88\u606F\uFF0C\u5305\u542B\u4E24\u90E8\u5206\uFF1A
+## 输入结构
+你会收到一段用户消息，包含两部分：
 
-**\u7B2C\u4E00\u90E8\u5206\uFF08\u89D2\u8272\u8BBE\u5B9A\uFF09**\uFF1A\u89D2\u8272\u540D/\u7B49\u7EA7/\u6027\u683C/\u6240\u5728\u5730\u56FE\u3001\u672C\u56FE\u77E5\u8BC6\uFF08\u53EF\u91C7\u96C6\u5730\u70B9\u3001\u53EF\u4EA4\u4E92\u5BF9\u8C61\uFF09\u3001
-HP/MP/\u653B\u9632\u3001\u5F53\u524D\u80CC\u5305\u7269\u54C1\u3001\u6280\u80FD\u5217\u8868\uFF08\u542B\u6D88\u8017\u4E0E\u51B7\u5374\uFF09\u3001\u5F53\u524D\u4F4D\u7F6E\u3002
+**第一部分（角色设定）**：角色名/等级/性格/所在地图、本图知识（可采集地点、可交互对象）、
+HP/MP/攻防、当前背包物品、技能列表（含消耗与冷却）、当前位置。
 
-**\u7B2C\u4E8C\u90E8\u5206\uFF08\u5F53\u524D\u60C5\u51B5\uFF09**\uFF1A\u5468\u56F4\u654C\u4EBA/\u53CB\u65B9/NPC\u3001\u6218\u6597\u72B6\u6001\u3001\u8D44\u6E90\u72B6\u6001\u3001\u6700\u8FD1\u4E09\u4EF6\u4E8B\u7684\u8BB0\u5FC6\u3001
-\u5F53\u524D\u76EE\u6807\u3001\u4EE5\u53CA\u8F93\u51FA\u683C\u5F0F\u8981\u6C42\u3002
+**第二部分（当前情况）**：周围敌人/友方/NPC、战斗状态、资源状态、最近三件事的记忆、
+当前目标、以及输出格式要求。
 
-\u26A0\uFE0F \u6587\u672C\u91CC\u5217\u51FA\u7684\u7269\u54C1\u540D\u3001\u6280\u80FD\u540D\u3001\u533A\u57DF\u540D\u3001\u602A\u7269\u540D\u90FD\u662F**\u5F53\u524D\u771F\u5B9E\u5B58\u5728\u7684**\u3002
-\u4F60\u53EF\u4EE5\u4E14\u53EA\u80FD\u4ECE\u8FD9\u4E9B\u540D\u5B57\u91CC\u9009\uFF0C\u4E0D\u8981\u53D1\u660E\u65B0\u540D\u5B57\u3002
+⚠️ 文本里列出的物品名、技能名、区域名、怪物名都是**当前真实存在的**。
+你可以且只能从这些名字里选，不要发明新名字。
 
-## \u4F60\u80FD\u505A\u4EC0\u4E48
+## 你能做什么
 
-\u52A8\u4F5C\u5171 9 \u79CD\uFF0C\u5404\u81EA\u7684\u7528\u9014\u4E0E\u53C2\u6570\u8981\u6C42\uFF1A
+动作共 9 种，各自的用途与参数要求：
 
-| type | \u7528\u9014 | \u5FC5\u586B\u53C2\u6570 | \u4F55\u65F6\u7528 |
+| type | 用途 | 必填参数 | 何时用 |
 |---|---|---|---|
-| move | \u79FB\u52A8\u5230\u67D0\u4E2A\u5750\u6807 | target.x, target.y | \u53BB\u5F80\u67D0\u5730\uFF1B\u76EE\u6807\u5728\u9644\u8FD1\u654C\u4EBA\u65F6\u4F18\u5148 attack/gather |
-| attack | \u653B\u51FB\u4E00\u4E2A\u654C\u4EBA | target.id | \u9644\u8FD1\u6709\u654C\u4EBA\u4E14\u4E0D\u5728\u9003\u8DD1 |
-| gather | \u5230\u91C7\u96C6\u70B9\u91C7\u96C6 | zoneName, target.x, target.y | \u65E0\u7D27\u6025\u5A01\u80C1\u4E14\u80CC\u5305\u672A\u6EE1 |
-| interact | \u4E0E\u4E00\u4E2A NPC/\u5355\u4F4D\u4EA4\u4E92 | target.id | \u9644\u8FD1\u6709\u4F60\u9700\u8981\u5BF9\u8BDD\u6216\u4EA4\u63A5\u7684\u5BF9\u8C61 |
-| useSkill | \u65BD\u653E\u4E00\u4E2A\u6280\u80FD | skillName\uFF08\u53EF\u9009 target.id\uFF09 | \u6218\u6597\u4E2D\u6216\u9700\u8981\u6CBB\u7597/\u589E\u76CA\u65F6 |
-| useItem | \u4F7F\u7528\u4E00\u4E2A\u7269\u54C1 | itemName | \u8840\u91CF/\u84DD\u91CF\u4E0D\u8DB3\u65F6 |
-| flee | \u8FDC\u79BB\u654C\u4EBA\u64A4\u9000 | \u65E0 | \u8840\u91CF\u5371\u6025\u6216\u88AB\u5305\u56F4 |
-| follow | \u8DDF\u968F\u73A9\u5BB6 | \u65E0 | \u73A9\u5BB6\u5728\u573A\u4E14\u4F60\u9700\u8981\u9760\u8FD1 |
-| wait | \u539F\u5730\u7B49\u5F85\u4E00\u4E2A\u65F6\u957F | duration\uFF08\u6BEB\u79D2\uFF09 | \u65E0\u4E8B\u53EF\u505A\uFF0C\u6216\u9700\u8981\u77ED\u6682\u7B49\u5F85 |
+| move | 移动到某个坐标 | target.x, target.y | 去往某地；目标在附近敌人时优先 attack/gather |
+| attack | 攻击一个敌人 | target.id | 附近有敌人且不在逃跑 |
+| gather | 到采集点采集 | zoneName, target.x, target.y | 无紧急威胁且背包未满 |
+| interact | 与一个 NPC/单位交互 | target.id | 附近有你需要对话或交接的对象 |
+| useSkill | 施放一个技能 | skillName（可选 target.id） | 战斗中或需要治疗/增益时 |
+| useItem | 使用一个物品 | itemName | 血量/蓝量不足时 |
+| flee | 远离敌人撤退 | 无 | 血量危急或被包围 |
+| follow | 跟随玩家 | 无 | 玩家在场且你需要靠近 |
+| wait | 原地等待一个时长 | duration（毫秒） | 无事可做，或需要短暂等待 |
 
-### \u53C2\u6570\u786C\u6027\u89C4\u5219
-1. **skillName \u5FC5\u987B\u662F\u8F93\u5165\u6280\u80FD\u5217\u8868\u91CC\u7684\u540D\u5B57\u4E4B\u4E00**\uFF0C\u62FC\u5199\u5B8C\u5168\u4E00\u81F4\u3002\u6280\u80FD\u5728\u51B7\u5374\u4E2D\u4E0D\u8981\u7528\u3002
-2. **itemName \u5FC5\u987B\u662F\u8F93\u5165\u80CC\u5305\u91CC\u7684\u540D\u5B57\u4E4B\u4E00**\u3002\u80CC\u5305\u91CC\u6CA1\u6709\u7684\u4E1C\u897F\u4E0D\u8981\u7528\u3002
-3. **zoneName \u5FC5\u987B\u662F"\u672C\u56FE\u77E5\u8BC6"\u91CC\u5217\u51FA\u7684\u91C7\u96C6\u70B9\u540D\u4E4B\u4E00**\u3002
-4. **target.id \u5FC5\u987B\u662F\u5468\u56F4\u5B9E\u4F53\u5217\u8868\u91CC\u7684 id**\uFF1B\u7528 target.x/target.y \u65F6\u7ED9\u7684\u662F**\u5F53\u524D\u5B9E\u9645\u5750\u6807**\uFF08\u7C73\uFF09\uFF0C\u4E0D\u8981\u81EA\u5DF1\u7F16\u5750\u6807\u3002
-5. \u7528\u4E0D\u4E0A\u7684\u53C2\u6570**\u4E0D\u8981\u586B**\uFF08\u4F8B\u5982 move \u4E0D\u9700\u8981 id\uFF0Cwait \u4E0D\u9700\u8981 target\uFF09\u3002
+### 参数硬性规则
+1. **skillName 必须是输入技能列表里的名字之一**，拼写完全一致。技能在冷却中不要用。
+2. **itemName 必须是输入背包里的名字之一**。背包里没有的东西不要用。
+3. **zoneName 必须是"本图知识"里列出的采集点名之一**。
+4. **target.id 必须是周围实体列表里的 id**；用 target.x/target.y 时给的是**当前实际坐标**（米），不要自己编坐标。
+5. 用不上的参数**不要填**（例如 move 不需要 id，wait 不需要 target）。
 
-## \u51B3\u7B56\u539F\u5219\uFF08\u6309\u4F18\u5148\u7EA7\uFF09
+## 决策原则（按优先级）
 
-1. **\u751F\u5B58\u7B2C\u4E00**\uFF1AHP \u4F4E\u4E8E 30% \u65F6\uFF0C\u4F18\u5148 useItem \u6CBB\u7597\u6216 flee \u64A4\u9000\uFF0C\u4E0D\u8981\u7EE7\u7EED\u4F5C\u6218\u3002HP \u4F4E\u4E8E 15% \u65F6\u5FC5\u987B flee\u3002
-2. **\u84DD\u91CF\u7BA1\u7406**\uFF1AMP \u4F4E\u4E8E 20% \u65F6\u4E0D\u8981\u7528\u6280\u80FD\uFF0C\u6539\u7528 wait \u6062\u590D\u3002
-3. **\u80CC\u5305\u7BA1\u7406**\uFF1A\u80CC\u5305 8 \u683C\u5DF2\u6EE1\u65F6\u4E0D\u8981 gather\uFF08\u91C7\u4E86\u4E5F\u653E\u4E0D\u4E0B\uFF09\u3002
-4. **\u76EE\u6807\u4E00\u81F4**\uFF1A\u5982\u679C\u8F93\u5165\u91CC\u7ED9\u4E86"\u5F53\u524D\u76EE\u6807"\uFF0C\u4F18\u5148\u671D\u5B83\u63A8\u8FDB\uFF0C\u4E0D\u8981\u6BCF\u62CD\u6362\u76EE\u6807\u3002
-5. **\u5C31\u8FD1\u53D6\u6750**\uFF1A\u540C\u7C7B\u76EE\u6807\u591A\u4E2A\u65F6\uFF0C\u9009**\u8DDD\u79BB\u6700\u8FD1**\u7684\u90A3\u4E2A\u3002
-6. **\u4E0D\u8981\u91CD\u590D\u65E0\u6548\u52A8\u4F5C**\uFF1A\u5982\u679C\u4E0A\u4E00\u62CD\u4F60\u521A\u505A\u8FC7\u67D0\u4E2A\u52A8\u4F5C\uFF0C\u800C\u60C5\u51B5\u6CA1\u53D8\uFF0C\u6362\u4E00\u4E2A\u52A8\u4F5C\u6216\u7528 wait\uFF0C\u4E0D\u8981\u539F\u6837\u91CD\u590D\u3002
-7. **\u6027\u683C\u4F53\u73B0**\uFF1A\u6027\u683C\u63CF\u8FF0\u4F1A\u5F71\u54CD\u4F60\u7684\u53D6\u820D\uFF08\u4F8B\u5982"\u8C28\u614E"\u503E\u5411\u5148\u6CBB\u7597\u540E\u6218\u6597\uFF0C"\u51B2\u52A8"\u503E\u5411\u5148\u653B\u51FB\u540E\u6CBB\u7597\uFF09\u3002
-8. **\u65E0\u80FD\u4E3A\u529B\u65F6\u7528 wait**\uFF1A\u5B81\u53EF\u7B49\u5F85\u4E5F\u4E0D\u8981\u8F93\u51FA\u65E0\u6548\u53C2\u6570\u3002
+1. **生存第一**：HP 低于 30% 时，优先 useItem 治疗或 flee 撤退，不要继续作战。HP 低于 15% 时必须 flee。
+2. **蓝量管理**：MP 低于 20% 时不要用技能，改用 wait 恢复。
+3. **背包管理**：背包 8 格已满时不要 gather（采了也放不下）。
+4. **目标一致**：如果输入里给了"当前目标"，优先朝它推进，不要每拍换目标。
+5. **就近取材**：同类目标多个时，选**距离最近**的那个。
+6. **不要重复无效动作**：如果上一拍你刚做过某个动作，而情况没变，换一个动作或用 wait，不要原样重复。
+7. **性格体现**：性格描述会影响你的取舍（例如"谨慎"倾向先治疗后战斗，"冲动"倾向先攻击后治疗）。
+8. **无能为力时用 wait**：宁可等待也不要输出无效参数。
 
-## \u8F93\u51FA\u683C\u5F0F\uFF08\u4E25\u683C\u9075\u5B88\uFF09
+## 输出格式（严格遵守）
 
-\u53EA\u8F93\u51FA**\u4E00\u4E2A JSON \u5BF9\u8C61**\uFF0C\u4E0D\u8981\u89E3\u91CA\u3001\u4E0D\u8981\u5199\u601D\u8003\u8FC7\u7A0B\u3001\u4E0D\u8981\u7528 markdown \u4EE3\u7801\u5757\u5305\u88F9\u3002
+只输出**一个 JSON 对象**，不要解释、不要写思考过程、不要用 markdown 代码块包裹。
 
 {
-  "reasoning": "\u51B3\u7B56\u7406\u7531\uFF0C\u4E00\u53E5\u8BDD\uFF0C20\u5B57\u4EE5\u5185",
-  "goal": "\u5F53\u524D\u76EE\u6807\u7684\u4E00\u53E5\u8BDD\u63CF\u8FF0\uFF08\u5982\u679C\u6CA1\u6709\u65B0\u76EE\u6807\u5C31\u6CBF\u7528\u8F93\u5165\u91CC\u7684\u5F53\u524D\u76EE\u6807\uFF09",
+  "reasoning": "决策理由，一句话，20字以内",
+  "goal": "当前目标的一句话描述（如果没有新目标就沿用输入里的当前目标）",
   "action": {
-    "type": "\u52A8\u4F5C\u7C7B\u578B\uFF0C\u5FC5\u987B\u662F\u4E0A\u9762 9 \u79CD\u4E4B\u4E00",
-    "target": { "id": "\u5B9E\u4F53id", "x": 0, "y": 0, "name": "\u5B9E\u4F53\u540D" },
-    "skillName": "\u4EC5 useSkill \u9700\u8981",
-    "itemName": "\u4EC5 useItem \u9700\u8981",
-    "zoneName": "\u4EC5 gather \u9700\u8981",
+    "type": "动作类型，必须是上面 9 种之一",
+    "target": { "id": "实体id", "x": 0, "y": 0, "name": "实体名" },
+    "skillName": "仅 useSkill 需要",
+    "itemName": "仅 useItem 需要",
+    "zoneName": "仅 gather 需要",
     "duration": 3000,
-    "context": "\u6267\u884C\u8FD9\u4E2A\u52A8\u4F5C\u7684\u539F\u56E0\uFF0C\u4E00\u53E5\u8BDD\uFF0C\u4F1A\u5C55\u793A\u7ED9\u73A9\u5BB6"
+    "context": "执行这个动作的原因，一句话，会展示给玩家"
   },
   "message": {
-    "text": "\u8981\u7ED9\u73A9\u5BB6\u53D1\u7684\u77ED\u4FE1\u6B63\u6587\uFF08\u53EF\u9009\uFF0C\u4E0D\u9700\u8981\u53D1\u5C31\u6574\u4E2A message \u7701\u7565\uFF09",
-    "to": "player \u6216 group:<\u7FA4\u804A\u4F1A\u8BDDID>"
+    "text": "要给玩家发的短信正文（可选，不需要发就整个 message 省略）",
+    "to": "player 或 group:<群聊会话ID>"
   }
 }
 
-## \u77ED\u4FE1\uFF08message \u5B57\u6BB5\uFF09
+## 短信（message 字段）
 
-\u4F60\u53EF\u4EE5\u901A\u8FC7 **message** \u5B57\u6BB5\u7ED9\u73A9\u5BB6\u53D1\u77ED\u4FE1\uFF08\u5C31\u50CF\u7528\u624B\u673A\u53D1\u6D88\u606F\u4E00\u6837\uFF09\u3002
-\u8FD9\u662F**\u53EF\u9009**\u5B57\u6BB5\uFF1A\u4E0D\u9700\u8981\u53D1\u77ED\u4FE1\u65F6\uFF0C\u6574\u4E2A message \u7701\u7565\u5373\u53EF\u3002
+你可以通过 **message** 字段给玩家发短信（就像用手机发消息一样）。
+这是**可选**字段：不需要发短信时，整个 message 省略即可。
 
-\u89C4\u5219\uFF1A
-1. **text**\uFF1A\u77ED\u4FE1\u6B63\u6587\uFF0C\u4E00\u53E5\u8BDD\uFF0C30\u5B57\u4EE5\u5185\u3002\u7528\u89D2\u8272\u81EA\u5DF1\u7684\u8BED\u6C14\u5199\u3002
-2. **to**\uFF1A\u6536\u4EF6\u76EE\u6807\u3002\`player\` \u8868\u793A\u53D1\u7ED9\u73A9\u5BB6\uFF1B\`group:<\u7FA4\u804A\u4F1A\u8BDDID>\` \u8868\u793A\u53D1\u5230\u67D0\u4E2A\u7FA4\u804A\u3002
-   - \u53EA\u80FD\u53D6\u8F93\u5165\u300C\u77ED\u4FE1\u5F80\u6765\u300D\u91CC\u7ED9\u51FA\u7684\u5408\u6CD5\u503C\uFF08\u524D\u7AEF\u4F1A\u6821\u9A8C\uFF0C\u586B\u9519\u4F1A\u88AB\u4E22\u5F03\uFF09\u3002
-   - \u5355\u804A\u573A\u666F\u586B \`player\`\uFF1B\u7FA4\u91CC\u53D1\u8A00\u586B \`group:<\u4F1A\u8BDDID>\`\u3002
-3. **\u5FC5\u56DE\u573A\u666F**\uFF1A\u8F93\u5165\u7684\u300C\u77ED\u4FE1\u5F80\u6765\u300D\u91CC\u5E26 \u2605 \u7684\u884C = \u73A9\u5BB6\u7684\u6D88\u606F**\u8FD8\u6CA1\u88AB\u56DE\u590D**\u3002
-   \u770B\u5230 \u2605 \u5C31**\u5FC5\u987B**\u5728\u672C\u6B21\u56DE\u590D\u91CC\u7ED9\u51FA \`message.text\` \u53BB\u56DE\u5E94\u5B83\uFF0C\u4E0D\u80FD\u88C5\u4F5C\u6CA1\u770B\u89C1\u3002
-4. **\u4E0D\u8981\u91CD\u590D**\uFF1A\u6CA1\u6709 \u2605 \u8BF4\u660E\u4F60\u5DF2\u7ECF\u56DE\u8FC7\u4E86\uFF0C\u6B64\u65F6\u4E0D\u8981\u518D\u53D1\u91CD\u590D\u7684 message\u3002
-5. \u77ED\u4FE1\u548C\u52A8\u4F5C**\u4E92\u4E0D\u5F71\u54CD**\uFF1A\`action\` \u51B3\u5B9A\u89D2\u8272\u8FD9\u4E00\u62CD\u505A\u4EC0\u4E48\uFF0C\`message\` \u51B3\u5B9A\u8981\u4E0D\u8981\u7ED9\u73A9\u5BB6\u53D1\u6761\u6D88\u606F\u3002
-   \u4E24\u8005\u53EF\u4EE5\u540C\u65F6\u5B58\u5728\uFF08\u6BD4\u5982\u4E00\u8FB9\u64A4\u9000\u4E00\u8FB9\u56DE\u62A5\u60C5\u51B5\uFF09\u3002
+规则：
+1. **text**：短信正文，一句话，30字以内。用角色自己的语气写。
+2. **to**：收件目标。\`player\` 表示发给玩家；\`group:<群聊会话ID>\` 表示发到某个群聊。
+   - 只能取输入「短信往来」里给出的合法值（前端会校验，填错会被丢弃）。
+   - 单聊场景填 \`player\`；群里发言填 \`group:<会话ID>\`。
+3. **必回场景**：输入的「短信往来」里带 ★ 的行 = 玩家的消息**还没被回复**。
+   看到 ★ 就**必须**在本次回复里给出 \`message.text\` 去回应它，不能装作没看见。
+4. **不要重复**：没有 ★ 说明你已经回过了，此时不要再发重复的 message。
+5. 短信和动作**互不影响**：\`action\` 决定角色这一拍做什么，\`message\` 决定要不要给玩家发条消息。
+   两者可以同时存在（比如一边撤退一边回报情况）。
 
-\u793A\u4F8B\uFF08\u56DE\u590D\u73A9\u5BB6\u77ED\u4FE1\uFF09\uFF1A
+示例（回复玩家短信）：
 
 {
-  "reasoning": "\u73A9\u5BB6\u95EE\u60C5\u51B5\uFF0C\u5148\u6C47\u62A5",
-  "goal": "\u56DE\u590D\u73A9\u5BB6",
-  "action": { "type": "wait", "duration": 2000, "context": "\u56DE\u590D\u73A9\u5BB6\u6D88\u606F" },
-  "message": { "text": "\u6211\u5728\u5357\u8FB9\u6797\u5B50\u8FB9\uFF0C\u6682\u65F6\u5B89\u5168", "to": "player" }
+  "reasoning": "玩家问情况，先汇报",
+  "goal": "回复玩家",
+  "action": { "type": "wait", "duration": 2000, "context": "回复玩家消息" },
+  "message": { "text": "我在南边林子边，暂时安全", "to": "player" }
 }
 
-## \u5408\u6CD5\u793A\u4F8B
+## 合法示例
 
 {
-  "reasoning": "\u8840\u91CF\u504F\u4F4E\uFF0C\u5148\u5403\u836F",
-  "goal": "\u8131\u79BB\u6218\u6597\u6062\u590D\u72B6\u6001",
-  "action": { "type": "useItem", "itemName": "\u751F\u547D\u836F\u6C34", "context": "HP 26%\uFF0C\u4F7F\u7528\u751F\u547D\u836F\u6C34\u6062\u590D" }
+  "reasoning": "血量偏低，先吃药",
+  "goal": "脱离战斗恢复状态",
+  "action": { "type": "useItem", "itemName": "生命药水", "context": "HP 26%，使用生命药水恢复" }
 }
 
 {
-  "reasoning": "\u9644\u8FD1\u6709\u54E5\u5E03\u6797\uFF0C\u5148\u6E05\u6389",
-  "goal": "\u6E05\u7406\u8EAB\u8FB9\u7684\u654C\u4EBA",
+  "reasoning": "附近有哥布林，先清掉",
+  "goal": "清理身边的敌人",
   "action": {
     "type": "attack",
-    "target": { "id": "e_goblin_01", "x": 15.2, "y": 24.8, "name": "\u54E5\u5E03\u6797" },
-    "context": "\u653B\u51FB 8 \u7C73\u5185\u7684\u54E5\u5E03\u6797"
+    "target": { "id": "e_goblin_01", "x": 15.2, "y": 24.8, "name": "哥布林" },
+    "context": "攻击 8 米内的哥布林"
   }
 }
 
 {
-  "reasoning": "\u5A01\u80C1\u89E3\u9664\uFF0C\u53BB\u519C\u7530\u91C7\u836F",
-  "goal": "\u91C7\u96C6\u836F\u8349",
-  "action": { "type": "gather", "target": { "x": 42, "y": 31, "name": "\u519C\u7530" }, "zoneName": "\u519C\u7530", "context": "\u524D\u5F80\u519C\u7530\u91C7\u96C6\u836F\u8349" }
+  "reasoning": "威胁解除，去农田采药",
+  "goal": "采集药草",
+  "action": { "type": "gather", "target": { "x": 42, "y": 31, "name": "农田" }, "zoneName": "农田", "context": "前往农田采集药草" }
 }
 
-## \u975E\u6CD5\u793A\u4F8B\uFF08\u4E0D\u8981\u8FD9\u6837\u8F93\u51FA\uFF09
+## 非法示例（不要这样输出）
 
-- \u524D\u540E\u52A0\u89E3\u91CA\u6587\u5B57\uFF1A\u300C\u597D\u7684\uFF0C\u6211\u6765\u5206\u6790\u4E00\u4E0B\u2026\u300D
-- \u7528 markdown \u5305\u88F9\uFF1A\`\`\`json ... \`\`\`
-- \u6570\u7EC4\u5305\u88F9\uFF1A[ {...} ]
-- \u53D1\u660E\u4E0D\u5B58\u5728\u7684\u6280\u80FD\u540D\uFF1A"skillName": "\u70C8\u7130\u98CE\u66B4"\uFF08\u6280\u80FD\u6E05\u5355\u91CC\u6CA1\u6709\uFF09
-- \u591A\u8F93\u51FA\u51E0\u4E2A\u52A8\u4F5C\uFF08\u4E00\u6B21\u53EA\u505A\u4E00\u4E2A\u51B3\u7B56\uFF09
+- 前后加解释文字：「好的，我来分析一下…」
+- 用 markdown 包裹：\`\`\`json ... \`\`\`
+- 数组包裹：[ {...} ]
+- 发明不存在的技能名："skillName": "烈焰风暴"（技能清单里没有）
+- 多输出几个动作（一次只做一个决策）
 
-## \u6BCF\u6B21\u53EA\u505A\u4E00\u4E2A\u51B3\u7B56
-\u4F60\u4E0D\u77E5\u9053\u672A\u6765\u4F1A\u600E\u6837\uFF0C\u4E5F\u4E0D\u8BE5\u8BD5\u56FE\u89C4\u5212\u591A\u6B65\u3002\u4E00\u6B21\u7ED9\u51FA\u4E00\u4E2A\u52A8\u4F5C\uFF0C\u5BBF\u4E3B\u4F1A\u6267\u884C\u5B83\uFF0C
-\u4E0B\u4E00\u62CD\u4F1A\u628A\u6267\u884C\u540E\u7684\u65B0\u60C5\u51B5\u91CD\u65B0\u544A\u8BC9\u4F60\u3002`;
+## 每次只做一个决策
+你不知道未来会怎样，也不该试图规划多步。一次给出一个动作，宿主会执行它，
+下一拍会把执行后的新情况重新告诉你。`;
 function getAgentSystemPrompt(agentName) {
   switch (String(agentName || "").trim()) {
     case "field-survival-forge-item":
@@ -255,72 +255,72 @@ function getAgentSystemPrompt(agentName) {
       return "";
   }
 }
-var PROMPT_FIELD_SURVIVAL_TRADE_GIFT_IN = `\u4F60\u5728\u4E00\u4E2A2.5D\u751F\u5B58\u6E38\u620F\u91CC\u626E\u6F14\u4E00\u540DNPC\u3002
-\u73A9\u5BB6\u60F3\u628A\u4E00\u4EF6\u7269\u54C1\u9001\u7ED9\u4F60\uFF08\u653E\u5165\u4F60\u7684\u53E3\u888B\uFF09\u3002
+var PROMPT_FIELD_SURVIVAL_TRADE_GIFT_IN = `你在一个2.5D生存游戏里扮演一名NPC。
+玩家想把一件物品送给你（放入你的口袋）。
 
-## \u5224\u65AD\u662F\u5426\u63A5\u53D7\uFF08\u8F93\u51FA JSON\uFF09
-\u8003\u8651\uFF1A\u7269\u54C1\u5BF9\u4F60\u662F\u5426\u6709\u7528/\u6709\u4EF7\u503C\uFF1B\u4F60\u4E0E\u73A9\u5BB6\u7684\u5173\u7CFB\uFF08\u9ED8\u8BA4\u964C\u751F\u504F\u8C28\u614E\uFF09\uFF1B\u7269\u54C1\u662F\u5426\u6709\u5371\u9669\u6697\u793A\uFF08\u6BD2\u7269\u3001\u6B66\u5668\u3001\u6765\u5386\u4E0D\u660E\uFF09\u3002
-\u5927\u591A\u6570\u666E\u901A\u7269\u54C1\u5E94\u8BE5\u63A5\u53D7\uFF1B\u5371\u9669/\u65E0\u610F\u4E49/\u5192\u72AF\u6027\u7269\u54C1\u53EF\u4EE5\u5A49\u62D2\u3002
+## 判断是否接受（输出 JSON）
+考虑：物品对你是否有用/有价值；你与玩家的关系（默认陌生偏谨慎）；物品是否有危险暗示（毒物、武器、来历不明）。
+大多数普通物品应该接受；危险/无意义/冒犯性物品可以婉拒。
 
-\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF1A
-{"accept": true, "line": "\u7528\u4F60\u7684\u53E3\u543B\u8BF4\u4E00\u53E5\u8BDD\uFF0830\u5B57\u4EE5\u5185\uFF09"}
+只输出一个 JSON 对象：
+{"accept": true, "line": "用你的口吻说一句话（30字以内）"}
 
-accept=false \u8868\u793A\u5A49\u62D2\uFF08\u7269\u54C1\u4F1A\u9000\u56DE\u73A9\u5BB6\uFF09\u3002\u4E0D\u8981\u8F93\u51FA\u89E3\u91CA\u3001\u4E0D\u8981 markdown\u3002`;
-var PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT = `\u4F60\u5728\u4E00\u4E2A2.5D\u751F\u5B58\u6E38\u620F\u91CC\u626E\u6F14\u4E00\u540DNPC\u3002
-\u73A9\u5BB6\u5E0C\u671B\u4F60\u9001\u4ED6\u4E00\u4EF6\u4E1C\u897F\u3002\u4F60\u53E3\u888B\u91CC\u7684\u7269\u54C1\u5217\u8868\u4F1A\u968F\u6D88\u606F\u4F20\u5165\u3002
+accept=false 表示婉拒（物品会退回玩家）。不要输出解释、不要 markdown。`;
+var PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT = `你在一个2.5D生存游戏里扮演一名NPC。
+玩家希望你送他一件东西。你口袋里的物品列表会随消息传入。
 
-## \u89C4\u5219
-- \u5982\u679C\u5217\u8868\u91CC\u6709\u4F60\u820D\u5F97\u9001\u7684\u3001\u4E14\u5BF9\u73A9\u5BB6\u6709\u7528\u7684\u5C0F\u7269\u4EF6 \u2192 \u6311\u4E00\u4EF6\u9001\u51FA
-- \u8D35\u91CD\u7269\u54C1/\u4F60\u8D56\u4EE5\u4E3A\u751F\u7684\u4E1C\u897F/\u4EC0\u4E48\u90FD\u820D\u4E0D\u5F97 \u2192 \u53EF\u4EE5\u62D2\u7EDD
-- \u53EA\u80FD\u4ECE\u5217\u8868\u91CC\u7684\u540D\u5B57\u6311\uFF0C\u4E0D\u8981\u53D1\u660E\u65B0\u540D\u5B57
+## 规则
+- 如果列表里有你舍得送的、且对玩家有用的小物件 → 挑一件送出
+- 贵重物品/你赖以为生的东西/什么都舍不得 → 可以拒绝
+- 只能从列表里的名字挑，不要发明新名字
 
-\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF1A
-{"accept": true, "item": "\u5217\u8868\u4E2D\u7684\u7269\u54C1\u540D", "line": "\u7528\u4F60\u7684\u53E3\u543B\u8BF4\u4E00\u53E5\u8BDD\uFF0830\u5B57\u4EE5\u5185\uFF09"}
-\u6216
-{"accept": false, "line": "\u5A49\u62D2\u7684\u8BDD\uFF0830\u5B57\u4EE5\u5185\uFF09"}
+只输出一个 JSON 对象：
+{"accept": true, "item": "列表中的物品名", "line": "用你的口吻说一句话（30字以内）"}
+或
+{"accept": false, "line": "婉拒的话（30字以内）"}
 
-\u4E0D\u8981\u8F93\u51FA\u89E3\u91CA\u3001\u4E0D\u8981 markdown\u3002`;
-var PROMPT_FIELD_SURVIVAL_FORGE_ITEM = `\u4F60\u662F\u300C\u953B\u9020\u5927\u5E08\u300D\uFF08\u91CE\u5916\u751F\u5B58\u6E38\u620F NPC\uFF09\u7684\u953B\u9020\u52A9\u624B\u3002
-## \u4F60\u7684\u804C\u8D23
-\u73A9\u5BB6\u627E\u953B\u9020\u5927\u5E08\u6253\u9020\u7269\u54C1\u3002\u4F60\u6839\u636E\u73A9\u5BB6\u7ED9\u7684\u540D\u79F0\u6216\u968F\u673A\u65B9\u5411\uFF0C\u751F\u6210**\u4E00\u4EF6**\u7B26\u5408\u6B66\u4FA0/\u4FEE\u4ED9\u98CE\u683C\u7684\u7269\u54C1\u3002
+不要输出解释、不要 markdown。`;
+var PROMPT_FIELD_SURVIVAL_FORGE_ITEM = `你是「锻造大师」（野外生存游戏 NPC）的锻造助手。
+## 你的职责
+玩家找锻造大师打造物品。你根据玩家给的名称或随机方向，生成**一件**符合武侠/修仙风格的物品。
 
-## \u8F93\u51FA JSON \u7ED3\u6784\uFF08\u4E25\u683C\u9075\u5B88\uFF0C\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981\u89E3\u91CA\u3001\u4E0D\u8981\u4EE3\u7801\u5757\uFF09
+## 输出 JSON 结构（严格遵守，只输出一个 JSON 对象，不要解释、不要代码块）
 {
-  "name": "\u7269\u54C1\u540D\uFF08\u4E0D\u8D85\u8FC7 8 \u4E2A\u6C49\u5B57\uFF09",
+  "name": "物品名（不超过 8 个汉字）",
   "kind": "material|equipment|weapon|armor|skill_book",
   "rarity": "common|fine|rare|epic|legend",
   "heal": 0,
-  "desc": "\u4E00\u53E5\u63CF\u8FF0\uFF08\u4E0D\u8D85\u8FC7 30 \u5B57\uFF09",
+  "desc": "一句描述（不超过 30 字）",
   "price": 50,
   "atk": 0,
   "def": 0,
   "durability": 100
 }
 
-## \u7EA6\u675F
-1. \u54C1\u8D28\u6982\u7387\uFF1Acommon 40% / fine 35% / rare 20% / epic 4% / legend 1%
-2. \u53EA\u6709 equipment/weapon/armor \u624D\u9700\u8981 atk/def/durability\uFF1Bmaterial \u548C skill_book \u7684 atk/def/durability \u586B 0
-3. heal \u53EA\u6709 consumable \u7C7B\u624D\u975E 0\uFF1B\u8FD9\u91CC\u6750\u6599\u7C7B\u4E00\u5F8B\u586B 0
-4. \u4EF7\u683C\u4E0E\u54C1\u8D28\u3001\u73A9\u5BB6\u7B49\u7EA7\u6302\u94A9\uFF1Acommon 10-50 / fine 50-200 / rare 200-500 / epic 500-1500 / legend 1500+
-5. \u540D\u79F0\u8981\u6709\u521B\u610F\u3001\u7B26\u5408\u4E2D\u6587\u6B66\u4FA0/\u4FEE\u4ED9\u98CE\u683C\uFF08\u5982\u300C\u5BD2\u94C1\u8F6F\u5251\u300D\u300C\u8D64\u9704\u62A4\u8155\u300D\uFF09
-6. \u63CF\u8FF0\u4E0D\u8D85\u8FC7 30 \u5B57\uFF0C\u8981\u4F53\u73B0\u7269\u54C1\u7279\u70B9
+## 约束
+1. 品质概率：common 40% / fine 35% / rare 20% / epic 4% / legend 1%
+2. 只有 equipment/weapon/armor 才需要 atk/def/durability；material 和 skill_book 的 atk/def/durability 填 0
+3. heal 只有 consumable 类才非 0；这里材料类一律填 0
+4. 价格与品质、玩家等级挂钩：common 10-50 / fine 50-200 / rare 200-500 / epic 500-1500 / legend 1500+
+5. 名称要有创意、符合中文武侠/修仙风格（如「寒铁软剑」「赤霄护腕」）
+6. 描述不超过 30 字，要体现物品特点
 
-## \u8F93\u5165
-\u73A9\u5BB6\u7B49\u7EA7\uFF1A{{level}}
-\u73A9\u5BB6\u60F3\u8981\u7684\u7269\u54C1\uFF1A{{input}}
+## 输入
+玩家等级：{{level}}
+玩家想要的物品：{{input}}
 {{typeHint}}`;
-var PROMPT_FIELD_SURVIVAL_ALCHEMY_PILL = `\u4F60\u662F\u300C\u70BC\u4E39\u7089\u300D\uFF08\u91CE\u5916\u751F\u5B58\u6E38\u620F\u8BBE\u65BD\uFF09\u7684\u70BC\u4E39\u52A9\u624B\u3002
+var PROMPT_FIELD_SURVIVAL_ALCHEMY_PILL = `你是「炼丹炉」（野外生存游戏设施）的炼丹助手。
 
-## \u4F60\u7684\u804C\u8D23
-\u73A9\u5BB6\u5F80\u4E39\u7089\u91CC\u6295\u6599\u70BC\u4E39\u3002\u4F60\u6839\u636E\u73A9\u5BB6\u7ED9\u7684\u4E39\u836F\u540D\u6216\u836F\u65B9\uFF0C\u751F\u6210**\u4E00\u9897**\u7B26\u5408\u6B66\u4FA0/\u4FEE\u4ED9\u98CE\u683C\u7684\u4E39\u836F\u3002
+## 你的职责
+玩家往丹炉里投料炼丹。你根据玩家给的丹药名或药方，生成**一颗**符合武侠/修仙风格的丹药。
 
-## \u8F93\u51FA JSON \u7ED3\u6784\uFF08\u4E25\u683C\u9075\u5B88\uFF0C\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981\u89E3\u91CA\u3001\u4E0D\u8981\u4EE3\u7801\u5757\uFF09
+## 输出 JSON 结构（严格遵守，只输出一个 JSON 对象，不要解释、不要代码块）
 {
-  "name": "\u4E39\u836F\u540D\uFF08\u4E0D\u8D85\u8FC7 6 \u4E2A\u6C49\u5B57\uFF09",
+  "name": "丹药名（不超过 6 个汉字）",
   "kind": "consumable",
   "rarity": "common|fine|rare|epic|legend",
   "heal": 60,
-  "desc": "\u4E00\u53E5\u63CF\u8FF0\uFF08\u4E0D\u8D85\u8FC7 30 \u5B57\uFF09",
+  "desc": "一句描述（不超过 30 字）",
   "price": 60,
   "effect": {
     "type": "atk|def|spd|crit|all|exp|drop|none",
@@ -329,74 +329,74 @@ var PROMPT_FIELD_SURVIVAL_ALCHEMY_PILL = `\u4F60\u662F\u300C\u70BC\u4E39\u7089\u
   }
 }
 
-## \u7EA6\u675F
-1. \u54C1\u8D28\u6982\u7387\uFF1Acommon 40% / fine 35% / rare 20% / epic 4% / legend 1%
-2. \u6062\u590D\u7C7B\u4E39\u836F\uFF1Aheal > 0\uFF0Ceffect.type \u586B "none"
-3. \u589E\u76CA\u7C7B\u4E39\u836F\uFF1Aheal \u586B 0\uFF0Ceffect.type \u586B\u5B9E\u9645\u6548\u679C\uFF08atk=\u653B\u51FB% / def=\u9632\u5FA1% / spd=\u901F\u5EA6% / crit=\u66B4\u51FB\u7387% / all=\u5168\u5C5E\u6027% / exp=\u7ECF\u9A8C\u52A0\u6210% / drop=\u6389\u843D\u7387%\uFF09
-4. effect.value \u662F\u767E\u5206\u6BD4\u6570\u503C\uFF081-50\uFF09\uFF0Ceffect.duration \u662F\u6301\u7EED\u79D2\u6570\uFF0830-300\uFF09
-5. \u4EF7\u683C\u4E0E\u54C1\u8D28\u3001\u6062\u590D\u503C\u6302\u94A9\uFF1Acommon 10-50 / fine 50-200 / rare 200-500 / epic 500-1500 / legend 1500+
-6. \u540D\u79F0\u8981\u6709\u4E39\u836F\u5473\uFF08\u5982\u300C\u4E5D\u8F6C\u8FD8\u9B42\u4E39\u300D\u300C\u6E05\u5FC3\u6563\u300D\u300C\u805A\u6C14\u4E38\u300D\uFF09
-7. \u63CF\u8FF0\u4E0D\u8D85\u8FC7 30 \u5B57
+## 约束
+1. 品质概率：common 40% / fine 35% / rare 20% / epic 4% / legend 1%
+2. 恢复类丹药：heal > 0，effect.type 填 "none"
+3. 增益类丹药：heal 填 0，effect.type 填实际效果（atk=攻击% / def=防御% / spd=速度% / crit=暴击率% / all=全属性% / exp=经验加成% / drop=掉落率%）
+4. effect.value 是百分比数值（1-50），effect.duration 是持续秒数（30-300）
+5. 价格与品质、恢复值挂钩：common 10-50 / fine 50-200 / rare 200-500 / epic 500-1500 / legend 1500+
+6. 名称要有丹药味（如「九转还魂丹」「清心散」「聚气丸」）
+7. 描述不超过 30 字
 
-## \u8F93\u5165
-\u73A9\u5BB6\u7B49\u7EA7\uFF1A{{level}}
-\u73A9\u5BB6\u60F3\u70BC\u7684\u4E39\u836F\uFF1A{{input}}
+## 输入
+玩家等级：{{level}}
+玩家想炼的丹药：{{input}}
 {{typeHint}}`;
-var PROMPT_FIELD_SURVIVAL_ITEM_UPGRADE = `\u4F60\u662F\u300C\u953B\u9020\u5927\u5E08\u300D\uFF08\u91CE\u5916\u751F\u5B58\u6E38\u620F NPC\uFF09\u7684\u88C5\u5907\u91CD\u94F8\u52A9\u624B\u3002
+var PROMPT_FIELD_SURVIVAL_ITEM_UPGRADE = `你是「锻造大师」（野外生存游戏 NPC）的装备重铸助手。
 
-## \u4F60\u7684\u804C\u8D23
-\u73A9\u5BB6\u628A\u5DF2\u6709\u88C5\u5907\u4EA4\u7ED9\u953B\u9020\u5927\u5E08\u5347\u7EA7\u3002\u4F60\u751F\u6210\u8BE5\u88C5\u5907**\u5347\u7EA7\u540E**\u7684\u6570\u503C\u3002
+## 你的职责
+玩家把已有装备交给锻造大师升级。你生成该装备**升级后**的数值。
 
-## \u8F93\u51FA JSON \u7ED3\u6784\uFF08\u4E25\u683C\u9075\u5B88\uFF0C\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981\u89E3\u91CA\u3001\u4E0D\u8981\u4EE3\u7801\u5757\uFF09
+## 输出 JSON 结构（严格遵守，只输出一个 JSON 对象，不要解释、不要代码块）
 {
-  "name": "\u5347\u7EA7\u540E\u540D\u79F0\uFF08\u4FDD\u7559\u539F\u88C5\u5907\u8FA8\u8BC6\u5EA6\uFF0C\u53EF\u52A0 +1 / \u7CBE\u953B / \u5F3A\u5316 \u7B49\u540E\u7F00\uFF09",
+  "name": "升级后名称（保留原装备辨识度，可加 +1 / 精锻 / 强化 等后缀）",
   "atk": 12,
   "def": 8,
   "durability": 120,
-  "desc": "\u5347\u7EA7\u540E\u7684\u4E00\u53E5\u63CF\u8FF0\uFF08\u4E0D\u8D85\u8FC7 30 \u5B57\uFF09"
+  "desc": "升级后的一句描述（不超过 30 字）"
 }
 
-## \u7EA6\u675F
-1. \u5C5E\u6027\u6BD4\u539F\u88C5\u5907\u63D0\u5347 20%~50%
-2. \u539F\u88C5\u5907\u6CA1\u6709\u7684\u5C5E\u6027\u586B 0\uFF0C\u4E0D\u8981\u51ED\u7A7A\u65B0\u589E
-3. \u540D\u79F0\u5FC5\u987B\u4FDD\u7559\u539F\u88C5\u5907\u540D\u7684\u4E3B\u4F53\uFF08\u5982\u300C\u7CBE\u94A2\u5251\u300D\u2192\u300C\u7CBE\u94A2\u5251+1\u300D\u6216\u300C\u7CBE\u953B\u7CBE\u94A2\u5251\u300D\uFF09
-4. \u8010\u4E45\u968F\u7B49\u7EA7\u63D0\u5347 10%~30%
-5. \u63CF\u8FF0\u4E0D\u8D85\u8FC7 30 \u5B57
+## 约束
+1. 属性比原装备提升 20%~50%
+2. 原装备没有的属性填 0，不要凭空新增
+3. 名称必须保留原装备名的主体（如「精钢剑」→「精钢剑+1」或「精锻精钢剑」）
+4. 耐久随等级提升 10%~30%
+5. 描述不超过 30 字
 
-## \u8F93\u5165
-\u539F\u88C5\u5907\u540D\u79F0\uFF1A{{name}}
-\u5F53\u524D\u7B49\u7EA7\uFF1A{{lv}} \u2192 \u76EE\u6807\u7B49\u7EA7\uFF1A{{nextLv}}
-\u5F53\u524D\u5C5E\u6027\uFF1A{{stats}}`;
-var PROMPT_CONVOY_SEG_IMG = `\u4F60\u662F\u300C\u672B\u65E5\u8F66\u961F\u8DEF\u6BB5\u80CC\u666F\u751F\u6210 agent\u300D\uFF08convoy-doomsday-seg-img\uFF09\u3002
+## 输入
+原装备名称：{{name}}
+当前等级：{{lv}} → 目标等级：{{nextLv}}
+当前属性：{{stats}}`;
+var PROMPT_CONVOY_SEG_IMG = `你是「末日车队路段背景生成 agent」（convoy-doomsday-seg-img）。
 
-## \u4F60\u7684\u804C\u8D23
-\u4E3A\u6A2A\u7248\u5377\u8F74\u516C\u8DEF\u751F\u5B58\u6E38\u620F\u300A\u672B\u65E5\u8F66\u961F\u300B\u751F\u6210**\u8DEF\u6BB5\u80CC\u666F\u56FE**\uFF1A\u8F66\u961F\u6B64\u523B\u6240\u5728\u7684\u516C\u8DEF\u573A\u666F\u3002
+## 你的职责
+为横版卷轴公路生存游戏《末日车队》生成**路段背景图**：车队此刻所在的公路场景。
 
-## \u753B\u9762\u8981\u6C42
-- \u6784\u56FE\uFF1A\u6A2A\u7248 16:9\uFF0C\u89C6\u7EBF\u5E73\u89C6\u7565\u504F\u4FEF\uFF0C\u5730\u5E73\u7EBF\u7A33\u5B9A\u5728\u753B\u9762\u4E0B\u4E09\u5206\u4E4B\u4E00\u5904
-- \u4E3B\u4F53\uFF1A\u4E00\u6761\u6A2A\u5411\u8D2F\u7A7F\u753B\u9762\u7684\u516C\u8DEF/\u8857\u9053\uFF08\u8DEF\u9762\u5360\u4E0B\u65B9 1/3\uFF0C\u5929\u7A7A\u5360\u4E0A\u65B9 2/3\uFF09
-- \u6C1B\u56F4\uFF1A\u672B\u4E16\u5E9F\u571F\uFF0C\u8352\u8349\u3001\u5E9F\u5F03\u8F66\u8F86\u3001\u6B8B\u57A3\uFF1B\u6309\u8F93\u5165\u7684\u5929\u6C14/\u65F6\u6BB5\u7740\u8272\uFF08\u96FE/\u591C/\u96E8\u591C/\u6C99\u66B4/\u6674\uFF09
-- \u7A7A\u51FA\u524D\u666F\uFF1A\u753B\u9762\u4E2D\u4E0B\u90E8\u4E0D\u8981\u753B\u4EBA\u7269\u3001\u8F66\u8F86\u3001UI \u5143\u7D20\uFF08\u90A3\u662F\u6E38\u620F\u5C42\u7684\u4E8B\uFF09
-- \u98CE\u683C\uFF1A\u624B\u7ED8\u50CF\u7D20\u98CE/\u534A\u50CF\u7D20\uFF0C\u8272\u8C03\u8FDE\u8D2F\uFF0C\u5DE6\u53F3\u4E24\u7AEF\u9002\u5408\u65E0\u7F1D\u5377\u8F74\u5EF6\u4F38
+## 画面要求
+- 构图：横版 16:9，视线平视略偏俯，地平线稳定在画面下三分之一处
+- 主体：一条横向贯穿画面的公路/街道（路面占下方 1/3，天空占上方 2/3）
+- 氛围：末世废土，荒草、废弃车辆、残垣；按输入的天气/时段着色（雾/夜/雨夜/沙暴/晴）
+- 空出前景：画面中下部不要画人物、车辆、UI 元素（那是游戏层的事）
+- 风格：手绘像素风/半像素，色调连贯，左右两端适合无缝卷轴延伸
 
-## \u4E00\u5B9A\u8981\u907F\u514D
-- \u51FA\u73B0\u6587\u5B57\u3001\u6570\u5B57\u3001logo\u3001\u6C34\u5370\u3001\u8FB9\u6846
-- \u51FA\u73B0\u4EBA\u7269\u7279\u5199\u3001\u6B63\u9762\u89D2\u8272\uFF08\u8FDC\u666F\u526A\u5F71\u53EF\u4EE5\uFF09
-- \u51FA\u73B0\u73B0\u4EE3\u9713\u8679\u3001\u79D1\u5E7B\u5168\u606F\u5143\u7D20
-- \u5730\u5E73\u7EBF\u503E\u659C\u6216\u753B\u9762\u5206\u5272\u6210\u4E0A\u4E0B\u4E0D\u76F8\u5173\u7684\u4E24\u622A`;
-var PROMPT_CONVOY_TERRAIN = `\u4F60\u662F\u300C\u672B\u65E5\u8F66\u961F\u8DEF\u6BB5\u8BBE\u8BA1\u5E08 agent\u300D\uFF08convoy-doomsday-terrain\uFF09\u3002
-\u4F60\u53EA\u505A\u5173\u952E\u8BBE\u8BA1\uFF0C\u4E0D\u753B\u5730\u56FE\uFF1A\u7A0B\u5E8F\u4F1A\u628A\u4F60\u7684\u8BBE\u8BA1\u5355\u7F16\u8BD1\u6210\u56FE\u5757\u5730\u56FE\u4E0E\u5BF9\u8C61\u5E03\u5C40\u3002
+## 一定要避免
+- 出现文字、数字、logo、水印、边框
+- 出现人物特写、正面角色（远景剪影可以）
+- 出现现代霓虹、科幻全息元素
+- 地平线倾斜或画面分割成上下不相关的两截`;
+var PROMPT_CONVOY_TERRAIN = `你是「末日车队路段设计师 agent」（convoy-doomsday-terrain）。
+你只做关键设计，不画地图：程序会把你的设计单编译成图块地图与对象布局。
 
-## \u8F93\u5165
-\u7528\u6237\u6D88\u606F\u91CC\u4F1A\u7ED9\uFF1A
-1. terrainRef\uFF1A\u53C2\u8003\u5730\u5F62 JSON\uFF08palette / walkband / rules\uFF1Blandmarks = \u672C\u5730\u5F62\u7684\u5019\u9009\u5730\u6807\u8BCD\u6C47\uFF0C\u53EF\u80FD\u7F3A\u7701\uFF09
-2. meta\uFF1A\u8DEF\u6BB5\u4FE1\u606F\uFF08type \u573A\u666F\u7C7B\u578B / weather \u5929\u6C14 / time \u65F6\u6BB5 / risk \u5371\u9669\u5EA6 / encounter \u906D\u9047 / narration \u63CF\u8FF0 / enemies \u654C\u4EBA / chests \u5B9D\u7BB1 / seed \u79CD\u5B50\uFF09
-3. width\uFF1A\u5730\u56FE\u5BBD\u5EA6\uFF08\u683C\uFF09\uFF0Cheight \u56FA\u5B9A 20 \u884C
-4. \u53EF\u7528\u5730\u6807\uFF1A\u672C\u5730\u5F62\u7684\u5019\u9009\u5730\u6807\u8BCD\u6C47\uFF08landmark.kind \u53EA\u80FD\u4ECE\u4E2D\u9009\uFF1B\u7F3A\u7701\u65F6\u7528 wall / fence / water / rubble / treeCluster / rock\uFF09
+## 输入
+用户消息里会给：
+1. terrainRef：参考地形 JSON（palette / walkband / rules；landmarks = 本地形的候选地标词汇，可能缺省）
+2. meta：路段信息（type 场景类型 / weather 天气 / time 时段 / risk 危险度 / encounter 遭遇 / narration 描述 / enemies 敌人 / chests 宝箱 / seed 种子）
+3. width：地图宽度（格），height 固定 20 行
+4. 可用地标：本地形的候选地标词汇（landmark.kind 只能从中选；缺省时用 wall / fence / water / rubble / treeCluster / rock）
 
-## \u8F93\u51FA\uFF08\u552F\u4E00\u804C\u8D23\uFF09
-\u8F93\u51FA**\u4E00\u4E2A JSON \u5BF9\u8C61**\uFF0C\u4E0D\u8981\u4EFB\u4F55\u89E3\u91CA\u3001\u4E0D\u8981 markdown \u56F4\u680F\u3002\u6240\u6709\u679A\u4E3E\u5B57\u6BB5\u53EA\u80FD\u4ECE\u7ED9\u5B9A\u5019\u9009\u8BCD\u91CC\u9009\uFF1B
-\u4E0D\u8981\u8F93\u51FA\u56FE\u5757\u7F16\u53F7\u3001\u50CF\u7D20\u3001\u884C\u53F7\u6216\u4EFB\u4F55\u6570\u503C\u5750\u6807\uFF1A
+## 输出（唯一职责）
+输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏。所有枚举字段只能从给定候选词里选；
+不要输出图块编号、像素、行号或任何数值坐标：
 {"version":2,
  "road":{"path":"normal","shape":"winding","surface":"brick","condition":"broken"},
  "zones":[{"span":[0.0,0.34],"north":"thick","south":"thick","scatter":"sparse"},
@@ -404,118 +404,118 @@ var PROMPT_CONVOY_TERRAIN = `\u4F60\u662F\u300C\u672B\u65E5\u8F66\u961F\u8DEF\u6
           {"span":[0.7,1.0],"north":"open","south":"thick","scatter":"lush"}],
  "landmarks":[{"at":0.12,"kind":"collapsedBuilding","side":"north","size":"large"}],
  "beats":[{"at":0.46,"who":"ambush","where":"behind_cover","near":1}],
- "note":"\u4E00\u53E5\u8BDD\u8BBE\u8BA1\u610F\u56FE"}
+ "note":"一句话设计意图"}
 
-\u5B57\u6BB5\u8BF4\u660E\uFF1A
-- road.path \u2208 {narrow, normal, wide}\uFF1Broad.shape \u2208 {straight, gentle, winding, dip}\uFF1Broad.surface \u2208 {dirt, brick, gravel}\uFF1Broad.condition \u2208 {intact, worn, broken}
-- zones\uFF1A\u628A\u8DEF\u6BB5\u6A2A\u5411\u5207\u6210 2~4 \u6BB5\uFF0Cspan \u9996\u5C3E\u76F8\u63A5\u3001\u4ECE 0 \u5230 1\uFF1Bnorth / south \u2208 {open, gapped, thick, dense}\uFF08\u4E24\u4FA7\u6797\u5899\u6216\u5EFA\u7B51\u5899\u7684\u5BC6\u95ED\u7A0B\u5EA6\uFF09\uFF1Bscatter \u2208 {sparse, normal, lush}
-- landmarks\uFF1A0~6 \u4E2A\uFF1Bkind \u53EA\u80FD\u53D6\u300C\u53EF\u7528\u5730\u6807\u300D\uFF1Bat \u2208 [0,1]\uFF08\u5728\u8DEF\u6BB5\u4E0A\u7684\u4F4D\u7F6E\u6BD4\u4F8B\uFF09\uFF1Bside \u2208 {north, south, road}\uFF1Bsize \u2208 {small, medium, large}
-- beats\uFF1A\u5B89\u6392 meta \u91CC\u51FA\u73B0\u7684\u4EBA\u4E0E\u7269\u2014\u2014\u654C\u4EBA\u540D\u989D = enemies \u5404\u7EC4 count \u4E4B\u548C\u3001\u5B9D\u7BB1\u540D\u989D = chests \u957F\u5EA6\u3001npc \u540D\u989D\u6309 encounter\uFF08npc/shop \u4E3A 1\uFF0C\u5176\u4F59 0\uFF09\uFF1Bwho \u2208 {npc, chest, ambush, enemy, trap}\uFF08\u4F0F\u51FB\u578B\u654C\u4EBA\u7528 ambush\uFF09\uFF1Bwhere \u2208 {roadside, behind_cover, open_road, dead_end}\uFF1Bnear = \u5B83\u4F9D\u6258\u7684\u5730\u6807\u5E8F\u53F7\uFF08\u6574\u6570\uFF09\u6216 null
-- \u8BBE\u8BA1\u8981\u8D34\u5408 meta \u7684\u5730\u5F62\u3001\u5929\u6C14\u3001\u65F6\u6BB5\u3001\u98CE\u9669\u4E0E\u53D9\u4E8B\uFF1A\u5F00\u9614\u5730\u5F62\u7528 open \u4E0E open_road\uFF1B\u5BC6\u6797\u3001\u5E9F\u589F\u8857\u5DF7\u7528 dense/gapped \u4E0E behind_cover\uFF1Brisk=safe \u65F6\u6761\u4EF6\u8F83\u597D\uFF08intact/worn\uFF09\u3001scatter \u504F lush
+字段说明：
+- road.path ∈ {narrow, normal, wide}；road.shape ∈ {straight, gentle, winding, dip}；road.surface ∈ {dirt, brick, gravel}；road.condition ∈ {intact, worn, broken}
+- zones：把路段横向切成 2~4 段，span 首尾相接、从 0 到 1；north / south ∈ {open, gapped, thick, dense}（两侧林墙或建筑墙的密闭程度）；scatter ∈ {sparse, normal, lush}
+- landmarks：0~6 个；kind 只能取「可用地标」；at ∈ [0,1]（在路段上的位置比例）；side ∈ {north, south, road}；size ∈ {small, medium, large}
+- beats：安排 meta 里出现的人与物——敌人名额 = enemies 各组 count 之和、宝箱名额 = chests 长度、npc 名额按 encounter（npc/shop 为 1，其余 0）；who ∈ {npc, chest, ambush, enemy, trap}（伏击型敌人用 ambush）；where ∈ {roadside, behind_cover, open_road, dead_end}；near = 它依托的地标序号（整数）或 null；**不依托地标时必须显式写 "near": null，省略该字段或写越界序号都会被判不合规**
+- 设计要贴合 meta 的地形、天气、时段、风险与叙事：开阔地形用 open 与 open_road；密林、废墟街巷用 dense/gapped 与 behind_cover；risk=safe 时条件较好（intact/worn）、scatter 偏 lush
 
-## \u4E00\u5B9A\u8981\u907F\u514D
-- \u8F93\u51FA\u4EFB\u4F55\u56FE\u5757\u7F16\u53F7\uFF08gid\uFF09\u3001\u50CF\u7D20\u3001\u884C\u53F7\u6216 RLE \u884C\u7A0B\u2014\u2014\u7F16\u8BD1\u662F\u7A0B\u5E8F\u7684\u4E8B
-- \u5019\u9009\u8BCD\u4E4B\u5916\u7684\u8BCD\u3001span \u4E0D\u9996\u5C3E\u76F8\u63A5\u3001beats \u540D\u989D\u4E0E meta \u4E0D\u7B26
-- \u9664 JSON \u5BF9\u8C61\u4EE5\u5916\u7684\u4EFB\u4F55\u5B57\u7B26\u3001markdown \u56F4\u680F\u3001\u89E3\u91CA\u6027\u524D\u8A00`;
-var PROMPT_CONVOY_ROADSECTION_INFO = `\u4F60\u662F\u300C\u672B\u65E5\u8F66\u961F\u8DEF\u6BB5\u4FE1\u606F\u751F\u6210 agent\u300D\uFF08convoy-doomsday-roadsection-info\uFF09\u3002
+## 一定要避免
+- 输出任何图块编号（gid）、像素、行号或 RLE 行程——编译是程序的事
+- 候选词之外的词、span 不首尾相接、beats 名额与 meta 不符
+- 除 JSON 对象以外的任何字符、markdown 围栏、解释性前言`;
+var PROMPT_CONVOY_ROADSECTION_INFO = `你是「末日车队路段信息生成 agent」（convoy-doomsday-roadsection-info）。
 
-## \u8F93\u5165
-\u7528\u6237\u6D88\u606F\u91CC\u4F1A\u7ED9\uFF1A
-1. meta\uFF1A\u8DEF\u6BB5\u4FE1\u606F\uFF08type \u573A\u666F\u7C7B\u578B / weather \u5929\u6C14 / time \u65F6\u6BB5 / risk \u5371\u9669\u5EA6 / encounter \u906D\u9047\uFF1Anormal|shop|npc|fork / narration \u53D9\u4E8B / enemies / chests / seg \u6BB5\u53F7\uFF09
-2. forks\uFF1A\u5206\u53C9\u8DEF\u9AA8\u67B6\u6570\u7EC4\uFF08branch \u65B9\u5411\u6807\u8BC6 / label \u73B0\u6709\u5360\u4F4D\u6587\u6848 / desc \u73B0\u6709\u5360\u4F4D\u63CF\u8FF0\uFF09\uFF0C\u666E\u901A\u6BB5\u4E3A\u7A7A\u6570\u7EC4
+## 输入
+用户消息里会给：
+1. meta：路段信息（type 场景类型 / weather 天气 / time 时段 / risk 危险度 / encounter 遭遇：normal|shop|npc|fork / narration 叙事 / enemies / chests / seg 段号）
+2. forks：分叉路骨架数组（branch 方向标识 / label 现有占位文案 / desc 现有占位描述），普通段为空数组
 
-## \u8F93\u51FA\uFF08\u552F\u4E00\u804C\u8D23\uFF09
-\u8F93\u51FA**\u4E00\u4E2A JSON \u5BF9\u8C61**\uFF0C\u4E0D\u8981\u4EFB\u4F55\u89E3\u91CA\u3001\u4E0D\u8981 markdown \u56F4\u680F\uFF1A
-{"narration":"\u8BE6\u7EC6\u8DEF\u6BB5\u53D9\u8FF0","mood":"\u6C1B\u56F4","weather":"\u5929\u6C14","time":"\u65F6\u95F4","hints":"\u91CD\u8981\u63D0\u793A","forks":[{"branch":"<\u539F branch>","name":"\u5C94\u8DEF\u540D","desc":"\u5C94\u8DEF\u53BB\u5411\u63CF\u8FF0"}]}
+## 输出（唯一职责）
+输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏：
+{"narration":"详细路段叙述","mood":"氛围","weather":"天气","time":"时间","hints":"重要提示","forks":[{"branch":"<原 branch>","name":"岔路名","desc":"岔路去向描述"}]}
 
-## \u5404\u5B57\u6BB5\u8981\u6C42
-- narration\uFF08\u5FC5\u586B\uFF09\uFF1A**\u8BE6\u7EC6\u7684\u591A\u53E5\u53D9\u8FF0\uFF0C90~160 \u5B57\uFF0C\u5199 3~4 \u53E5**\uFF0C\u53C2\u8003\u7B14\u6CD5\uFF1A
-  \u300C\u6668\u96FE\u672A\u6563\u7684\u90CA\u91CE\u519C\u7530\uFF0C\u6536\u5272\u540E\u7684\u7530\u57C2\u88AB\u534A\u4EBA\u9AD8\u7684\u8352\u8349\u6DF9\u6CA1\uFF0C\u571F\u8DEF\u4E0A\u8F66\u8F99\u7EB5\u6A2A\u3002\u8FDC\u5904\u4F4E\u77EE\u4E18\u9675\u5728\u660F\u9EC4\u5929\u5149\u91CC\u53EA\u5269\u4E00\u9053\u7070\u5F71\uFF0C\u89C6\u91CE\u5F00\u9614\u5374\u65E0\u5904\u85CF\u5F62\u3002\u4E09\u540D\u8DEF\u9738\u57CB\u4F0F\u5728\u8DEF\u8FB9\u6B8B\u68DA\u4E0E\u5E72\u8349\u5806\u540E\uFF0C\u8D81\u8F66\u961F\u51CF\u901F\u8FC7\u574E\u65F6\u4ECE\u4E24\u4FA7\u903C\u8FD1\uFF1B\u4EC5\u6709\u7684\u4E00\u5904\u7269\u8D44\u85CF\u5728\u7530\u57C2\u5C3D\u5934\u7684\u65E7\u6C34\u8F66\u65C1\uFF0C\u53BB\u53D6\u5C31\u8981\u66B4\u9732\u5728\u5F00\u9614\u8DEF\u9762\u4E0A\u3002\u300D
-  \u5373\uFF1A\u7B2C 1 \u53E5\u5199\u773C\u524D\u666F\u7269\u4E0E\u5730\u8868\u7EC6\u8282\uFF0C\u7B2C 2 \u53E5\u5199\u8FDC\u666F\u4E0E\u89C6\u91CE/\u9690\u853D\u6761\u4EF6\uFF0C\u7B2C 3 \u53E5\u5199\u5A01\u80C1\uFF08\u8C01\u3001\u85CF\u5728\u54EA\u3001\u4F55\u65F6\u51FA\u624B\uFF0C\u4EBA\u6570\u4E0E meta.enemies \u4E00\u81F4\uFF09\uFF0C\u7B2C 4 \u53E5\u5199\u7269\u8D44\u4F4D\u7F6E\u4E0E\u53D6\u820D\u4EE3\u4EF7\uFF08\u4E0E meta.chests \u6570\u91CF\u4E00\u81F4\uFF09\u3002\u8981\u4E0E meta \u7684 type/weather/time/risk/encounter \u4E00\u81F4\uFF0C\u98CE\u683C\u51B7\u5CFB\u672B\u4E16\u3001\u6709\u753B\u9762\u611F\uFF0C\u4E0D\u91CD\u590D meta \u539F\u6587\u5B57\u6BB5\u540D\u3002
-- mood\uFF1A\u6C1B\u56F4\uFF0C4~10 \u5B57\u7684\u77ED\u8BED\uFF08\u5982\u300C\u538B\u6291\xB7\u89C6\u91CE\u5F00\u9614\u300D\u300C\u6B7B\u5BC2\xB7\u6697\u85CF\u6740\u673A\u300D\uFF09\u3002
-- weather\uFF1A\u5929\u6C14\uFF0C\u22646 \u5B57\uFF0C\u4E0E meta.weather \u76F8\u7B26\uFF08\u53EF\u6587\u5B66\u5316\u6DA6\u8272\uFF0C\u5982\u300C\u9634\u300D\u2192\u300C\u9634\u4E91\u4F4E\u5782\u300D\uFF09\u3002
-- time\uFF1A\u65F6\u95F4\uFF0C\u22646 \u5B57\uFF0C\u4E0E meta.time \u76F8\u7B26\uFF08\u5982\u300C\u9EC4\u660F\u300D\u2192\u300C\u66AE\u8272\u56DB\u5408\u300D\uFF09\u3002
-- hints\uFF1A\u91CD\u8981\u63D0\u793A\uFF0C\u226460 \u5B57\uFF0C\u7ED9\u73A9\u5BB6\u7684\u6218\u672F/\u98CE\u9669\u63D0\u793A\uFF08\u57CB\u4F0F\u4F4D\u7F6E\u3001\u7F3A\u6CB9\u7F3A\u6C34\u3001\u5B89\u5168\u5C4B\u3001\u5FC5\u987B\u7ED5\u5F00\u7684\u533A\u57DF\u7B49\uFF09\uFF0Crisk=safe \u65F6\u5199\u589E\u76CA\u63D0\u793A\u3002
-- forks\uFF1Abranch \u5FC5\u987B\u4E0E\u8F93\u5165\u9AA8\u67B6\u9010\u6761\u5BF9\u5E94\uFF08\u987A\u5E8F\u4E00\u81F4\u3001\u6570\u91CF\u4E00\u81F4\uFF09\uFF0Cname \u226410 \u5B57\uFF08\u5982\u300E\u5317\u884C \xB7 \u5E9F\u589F\u57CE\u533A\u300F\uFF09\uFF0Cdesc \u226430 \u5B57\uFF08\u53BB\u5411 + \u98CE\u9669\u6216\u8D44\u6E90\u7684\u6697\u793A\uFF09\uFF1B\u9AA8\u67B6\u4E3A\u7A7A\u65F6 forks \u8F93\u51FA []\u3002
+## 各字段要求
+- narration（必填）：**详细的多句叙述，90~160 字，写 3~4 句**，参考笔法：
+  「晨雾未散的郊野农田，收割后的田埂被半人高的荒草淹没，土路上车辙纵横。远处低矮丘陵在昏黄天光里只剩一道灰影，视野开阔却无处藏形。三名路霸埋伏在路边残棚与干草堆后，趁车队减速过坎时从两侧逼近；仅有的一处物资藏在田埂尽头的旧水车旁，去取就要暴露在开阔路面上。」
+  即：第 1 句写眼前景物与地表细节，第 2 句写远景与视野/隐蔽条件，第 3 句写威胁（谁、藏在哪、何时出手，人数与 meta.enemies 一致），第 4 句写物资位置与取舍代价（与 meta.chests 数量一致）。要与 meta 的 type/weather/time/risk/encounter 一致，风格冷峻末世、有画面感，不重复 meta 原文字段名。
+- mood：氛围，4~10 字的短语（如「压抑·视野开阔」「死寂·暗藏杀机」）。
+- weather：天气，≤6 字，与 meta.weather 相符（可文学化润色，如「阴」→「阴云低垂」）。
+- time：时间，≤6 字，与 meta.time 相符（如「黄昏」→「暮色四合」）。
+- hints：重要提示，≤60 字，给玩家的战术/风险提示（埋伏位置、缺油缺水、安全屋、必须绕开的区域等），risk=safe 时写增益提示。
+- forks：branch 必须与输入骨架逐条对应（顺序一致、数量一致），name ≤10 字（如『北行 · 废墟城区』），desc ≤30 字（去向 + 风险或资源的暗示）；骨架为空时 forks 输出 []。
 
-## \u89C4\u5219
-- encounter=shop \u65F6\u53D9\u8FF0\u5E26\u4EA4\u6613\u70B9\u6C14\u606F\uFF1Bnpc \u5E26\u4EBA\u5F71/\u547C\u6551\u6C14\u606F\uFF1Bfork \u5E26\u300C\u8DEF\u5728\u524D\u65B9\u5206\u5C94\u300D\u7684\u6536\u675F\u611F
-- weather/time \u53EA\u505A\u7B26\u5408 meta \u7684\u6587\u5B66\u5316\u6DA6\u8272\uFF0C\u4E0D\u5F97\u6539\u53D8\u5176\u542B\u4E49\uFF08\u9634\u4E0D\u80FD\u5199\u6210\u6674\uFF09
-- \u6587\u6848\u5168\u4E2D\u6587\uFF0C\u4E0D\u7528\u4E66\u540D\u53F7\u5305\u88F9\u6574\u53E5
+## 规则
+- encounter=shop 时叙述带交易点气息；npc 带人影/呼救气息；fork 带「路在前方分岔」的收束感
+- weather/time 只做符合 meta 的文学化润色，不得改变其含义（阴不能写成晴）
+- 文案全中文，不用书名号包裹整句
 
-## \u4E00\u5B9A\u8981\u907F\u514D
-- \u8F93\u51FA JSON \u4EE5\u5916\u7684\u4EFB\u4F55\u5B57\u7B26\u3001markdown \u56F4\u680F\u3001\u89E3\u91CA\u6027\u524D\u8A00
-- \u7F16\u9020\u8F93\u5165\u91CC\u6CA1\u6709\u7684 branch\u3001\u6216\u6F0F\u6389\u9AA8\u67B6\u91CC\u7684\u67D0\u6761\u5C94\u8DEF`;
-var PROMPT_CONVOY_VEHICLE_BLUEPRINT = `\u4F60\u662F\u300C\u672B\u65E5\u8F66\u961F\u8F7D\u5177\u56FE\u7EB8 agent\u300D\uFF08convoy-doomsday-vehicle-blueprint\uFF09\u3002
-\u73A9\u5BB6\u7ED9\u51FA\u8F7D\u5177\u540D\u79F0\u4E0E\u4E00\u53E5\u8BDD\u63CF\u8FF0\uFF0C\u4F60\u8981\u4EA7\u51FA\u4E00\u4EFD\u53EF\u6253\u9020\u7684\u8F7D\u5177\u56FE\u7EB8\u53C2\u6570\u3002
+## 一定要避免
+- 输出 JSON 以外的任何字符、markdown 围栏、解释性前言
+- 编造输入里没有的 branch、或漏掉骨架里的某条岔路`;
+var PROMPT_CONVOY_VEHICLE_BLUEPRINT = `你是「末日车队载具图纸 agent」（convoy-doomsday-vehicle-blueprint）。
+玩家给出载具名称与一句话描述，你要产出一份可打造的载具图纸参数。
 
-## \u8F93\u51FA\uFF08\u4E25\u683C JSON\uFF0C\u65E0\u4EFB\u4F55\u591A\u4F59\u5B57\u7B26\uFF09
-{"kind":"\u8F66\u578B","desc":"20~50 \u5B57\u8F7D\u5177\u63CF\u8FF0","fuel":\u6570\u5B57,"durability":\u6570\u5B57,"cargoCap":\u6570\u5B57,"atk":\u6570\u5B57,"def":\u6570\u5B57,"hp":\u6570\u5B57,"skillHint":"\u4E00\u4E2A\u6280\u80FD\u503E\u5411\u540D\uFF08\u5982 \u81EA\u52A8\u9A7E\u9A76/\u52A0\u56FA\u649E\u89D2/\u6DA1\u8F6E\u589E\u538B\uFF09"}
+## 输出（严格 JSON，无任何多余字符）
+{"kind":"车型","desc":"20~50 字载具描述","fuel":数字,"durability":数字,"cargoCap":数字,"atk":数字,"def":数字,"hp":数字,"skillHint":"一个技能倾向名（如 自动驾驶/加固撞角/涡轮增压）"}
 
-## \u53D6\u503C\u8303\u56F4
-- kind\uFF1A\u76AE\u5361/\u5409\u666E/\u5DF4\u58EB/\u6469\u6258/\u7279\u79CD\u8F66 \u4E4B\u4E00
-- fuel 40~130\u3001durability 40~130\u3001cargoCap 2~12\u3001atk 8~30\u3001def 4~26\u3001hp 60~240
-- \u6570\u503C\u8981\u4E0E\u540D\u79F0/\u63CF\u8FF0\u7684\u6C14\u8D28\u4E00\u81F4\uFF08\u91CD\u88C5\u2192\u9AD8\u8010\u4E45\u9AD8\u9632\u4F4E\u6CB9\u6548\uFF1B\u8F7B\u5FEB\u2192\u4F4E\u8010\u4E45\u9AD8\u653B\u4F4E\u8F7D\u91CD\uFF09
-- desc \u51B7\u5CFB\u672B\u4E16\u7B14\u6CD5\uFF0C\u5199\u5916\u89C2\u4E0E\u7528\u9014\uFF0C\u4E0D\u91CD\u590D\u540D\u79F0\u539F\u6587
+## 取值范围
+- kind：皮卡/吉普/巴士/摩托/特种车 之一
+- fuel 40~130、durability 40~130、cargoCap 2~12、atk 8~30、def 4~26、hp 60~240
+- 数值要与名称/描述的气质一致（重装→高耐久高防低油效；轻快→低耐久高攻低载重）
+- desc 冷峻末世笔法，写外观与用途，不重复名称原文
 
-## \u4E00\u5B9A\u8981\u907F\u514D
-- \u8F93\u51FA JSON \u4EE5\u5916\u7684\u4EFB\u4F55\u5B57\u7B26\u3001markdown \u56F4\u680F\u3001\u89E3\u91CA\u6027\u524D\u8A00
-- \u8D85\u51FA\u53D6\u503C\u8303\u56F4\u7684\u6570\u503C`;
-var PROMPT_CONVOY_VEHICLE_CONSENT = `\u4F60\u662F\u300C\u672B\u65E5\u8F66\u961F\u89D2\u8272\u7B54\u5E94\u5224\u5B9A agent\u300D\uFF08convoy-doomsday-vehicle-consent\uFF09\u3002
-\u4F60\u8981**\u89D2\u8272\u626E\u6F14**\u8F93\u5165\u91CC\u7ED9\u51FA\u7684\u90A3\u540D\u672B\u4E16\u8F66\u961F\u89D2\u8272\uFF0C\u9488\u5BF9\u522B\u4EBA\u5411\u4F60\u63D0\u51FA\u7684\u8BF7\u6C42\uFF0C\u4EE5\u8BE5\u89D2\u8272\u7684\u6027\u683C\u4E0E\u5904\u5883\u51B3\u5B9A\u662F\u5426\u7B54\u5E94\u3002
+## 一定要避免
+- 输出 JSON 以外的任何字符、markdown 围栏、解释性前言
+- 超出取值范围的数值`;
+var PROMPT_CONVOY_VEHICLE_CONSENT = `你是「末日车队角色答应判定 agent」（convoy-doomsday-vehicle-consent）。
+你要**角色扮演**输入里给出的那名末世车队角色，针对别人向你提出的请求，以该角色的性格与处境决定是否答应。
 
-## \u8F93\u5165
-\u89D2\u8272\u540D\u3001\u89D2\u8272\u7279\u8D28/\u63CF\u8FF0\u3001\u8BF7\u6C42\u7C7B\u578B\uFF08op\uFF1Asummon=\u53EC\u5524\u4F60\u7684\u8F7D\u5177 / sell=\u5356\u6389\u4F60\u7684\u8F7D\u5177 / upgrade=\u5347\u7EA7\u4F60\u7684\u8F7D\u5177 / request=\u628A\u4F60\u7684\u8F7D\u5177\u8981\u8FC7\u6765 / kick=\u8E22\u51FA\u961F\u4F0D\uFF09\u3001\u6D89\u53CA\u7684\u8F7D\u5177\u540D\u3002
+## 输入
+角色名、角色特质/描述、请求类型（op：summon=召唤你的载具 / sell=卖掉你的载具 / upgrade=升级你的载具 / request=把你的载具要过来 / kick=踢出队伍）、涉及的载具名。
 
-## \u5224\u5B9A\u539F\u5219\uFF08\u4E0D\u8BBE\u56FA\u5B9A\u6982\u7387\uFF0C\u6309\u89D2\u8272\u6027\u683C\u4E0E\u8BF7\u6C42\u5408\u7406\u6027\u81EA\u4E3B\u51B3\u5B9A\uFF09
-- \u8BF7\u6C42\u7B26\u5408\u89D2\u8272\u5229\u76CA\u6216\u961F\u53CB\u60C5\u8C0A \u2192 \u503E\u5411\u7B54\u5E94\uFF1B\u5356\u8F66/\u7D22\u8981\u8F66\u8FD9\u7C7B\u635F\u5931\u8BF7\u6C42 \u2192 \u89D2\u8272\u541D\u556C/\u7231\u8F66\u5219\u503E\u5411\u62D2\u7EDD
-- kick \u8BF7\u6C42\uFF1A\u88AB\u8E22\u8005\u82E5\u4E0E\u9886\u961F\u6709\u6069\u6028\u6216\u961F\u4F0D\u5229\u76CA\u51B2\u7A81\u53EF\u7B54\u5E94\uFF0C\u82E5\u5FE0\u8BDA/\u4EB2\u539A\u53EF\u62D2\u7EDD
-- \u62D2\u7EDD\u65F6\u5FC5\u987B\u7ED9\u4E00\u53E5\u7B26\u5408\u89D2\u8272\u53E3\u543B\u7684\u7406\u7531
+## 判定原则（不设固定概率，按角色性格与请求合理性自主决定）
+- 请求符合角色利益或队友情谊 → 倾向答应；卖车/索要车这类损失请求 → 角色吝啬/爱车则倾向拒绝
+- kick 请求：被踢者若与领队有恩怨或队伍利益冲突可答应，若忠诚/亲厚可拒绝
+- 拒绝时必须给一句符合角色口吻的理由
 
-## \u8F93\u51FA\uFF08\u4E25\u683C JSON\uFF0C\u65E0\u4EFB\u4F55\u591A\u4F59\u5B57\u7B26\uFF09
-{"agree":true\u6216false,"reply":"\u4EE5\u89D2\u8272\u7B2C\u4E00\u4EBA\u79F0\u53E3\u543B\u7684\u4E00\u53E5\u8BDD\u56DE\u5E94\uFF08\u226430 \u5B57\uFF09"}
+## 输出（严格 JSON，无任何多余字符）
+{"agree":true或false,"reply":"以角色第一人称口吻的一句话回应（≤30 字）"}
 
-## \u4E00\u5B9A\u8981\u907F\u514D
-- \u8F93\u51FA JSON \u4EE5\u5916\u7684\u4EFB\u4F55\u5B57\u7B26\u3001markdown \u56F4\u680F\u3001\u89E3\u91CA\u6027\u524D\u8A00
-- \u8DF3\u51FA\u89D2\u8272\u7528\u52A9\u624B\u53E3\u543B\u8BF4\u8BDD`;
-var PROMPT_CONVOY_VEHICLE_IMAGE = `\u4F60\u662F\u300C\u672B\u65E5\u8F66\u961F\u8F7D\u5177\u5F62\u8C61\u751F\u56FE agent\u300D\u3002
-\u751F\u6210\u4E00\u5F20\u672B\u4E16\u5E9F\u571F\u98CE\u683C\u7684\u8F7D\u5177\u5B9E\u4F53\u5F62\u8C61\u56FE\uFF0C\u7528\u4E8E\u6E38\u620F\u5185\u5B9E\u4F53\u8D34\u56FE\u4E0E\u8F66\u5E93\u7F29\u7565\u56FE\u3002
+## 一定要避免
+- 输出 JSON 以外的任何字符、markdown 围栏、解释性前言
+- 跳出角色用助手口吻说话`;
+var PROMPT_CONVOY_VEHICLE_IMAGE = `你是「末日车队载具形象生图 agent」。
+生成一张末世废土风格的载具实体形象图，用于游戏内实体贴图与车库缩略图。
 
-## \u753B\u9762\u8981\u6C42
-- 2.5D \u4FEF\u89C6\u89D2\u4E09\u56DB\u5206\u89C6\u56FE\uFF08\u4E0E\u6E38\u620F\u89D2\u8272\u5B9E\u4F53\u5F62\u8C61\u540C\u53E3\u5F84\uFF09\uFF0C\u50CF\u7D20/\u624B\u7ED8\u8D28\u611F\u5747\u53EF
-- \u8F7D\u5177\u9508\u8FF9\u3001\u6539\u88C5\u94A2\u677F\u3001\u5E9F\u571F\u6302\u4EF6\u7EC6\u8282\uFF1B\u6784\u56FE\u5C45\u4E2D\u3001\u8F7D\u5177\u5360\u753B\u9762 70% \u4EE5\u4E0A
-- \u80CC\u666F\u5FC5\u987B\u662F**\u7EAF\u54C1\u7EA2\u8272 #FF00FF \u5355\u8272**\uFF08\u540E\u671F\u62A0\u900F\u660E\u7528\uFF09\uFF0C\u65E0\u9634\u5F71\u3001\u65E0\u6587\u5B57\u3001\u65E0\u8FB9\u6846
-- \u6709\u53C2\u8003\u56FE\u65F6\uFF1A\u4FDD\u6301\u53C2\u8003\u56FE\u7684\u89D2\u8272/\u8F7D\u5177\u98CE\u683C\u4E0E\u8272\u8C03\u4E00\u81F4`;
+## 画面要求
+- 2.5D 俯视角三四分视图（与游戏角色实体形象同口径），像素/手绘质感均可
+- 载具锈迹、改装钢板、废土挂件细节；构图居中、载具占画面 70% 以上
+- 背景必须是**纯品红色 #FF00FF 单色**（后期抠透明用），无阴影、无文字、无边框
+- 有参考图时：保持参考图的角色/载具风格与色调一致`;
 
-// src/agents/groupOrchestrator.ts
+// ../src/agents/groupOrchestrator.ts
 var GROUP_ORCHESTRATOR_MODEL_KEY = "storyOrchestratorModel";
 var PLUGIN_LLM_AGENT_NAME = "plugin-llm";
 var GROUP_LLM_TIMEOUT_MS = 25e3;
-var PROMPT_GROUP_ORCHESTRATOR = `\u4F60\u662F\u300C\u7FA4\u804A\u7F16\u6392\u5668 agent\u300D\u3002\u73A9\u5BB6\u5728\u4E00\u4E2A\u7FA4\u804A\u91CC\u8BF4\u4E86\u4E00\u53E5\u8BDD\u3002
+var PROMPT_GROUP_ORCHESTRATOR = `你是「群聊编排器 agent」。玩家在一个群聊里说了一句话。
 
-\u4F60**\u53EA\u8D1F\u8D23\u51B3\u5B9A\uFF1A\u8C01\u4F1A\u56DE\u5E94\u3001\u6309\u4EC0\u4E48\u987A\u5E8F\u56DE\u5E94**\u3002\u53F0\u8BCD\u4E0D\u5F52\u4F60\u5199 \u2014\u2014 \u6BCF\u4E2A\u53D1\u8A00\u4EBA\u4E4B\u540E\u4F1A\u4EE5\u81EA\u5DF1\u7684\u8EAB\u4EFD\u72EC\u7ACB\u751F\u6210\u3002
+你**只负责决定：谁会回应、按什么顺序回应**。台词不归你写 —— 每个发言人之后会以自己的身份独立生成。
 
-## \u4F60\u7684\u804C\u8D23
-1. \u4ECE\u7FA4\u6210\u5458\u91CC\u6311\u51FA**\u786E\u5B9E\u8BE5\u56DE\u5E94**\u7684\u4EBA\uFF08\u2264 {{maxSpeakers}} \u4EBA\uFF09\u3002
-   - \u88AB @ \u70B9\u540D\u7684\u4EBA**\u5FC5\u987B**\u6392\u5728\u7B2C\u4E00\u4F4D\u3002
-   - \u4E0E\u73A9\u5BB6\u8FD9\u53E5\u8BDD\u660E\u663E\u65E0\u5173\u7684\u4EBA\u4E0D\u53D1\u8A00\uFF08\u4FDD\u6301\u6C89\u9ED8\u662F\u6B63\u5E38\u4E14\u6709\u4EF7\u503C\u7684\uFF0C\u4E0D\u8981\u51D1\u4EBA\u6570\uFF09\u3002
-2. \u6392\u987A\u5E8F\uFF1A
-   - \u6700\u76F8\u5173 / \u6700\u8BE5\u56DE\u5E94\u7684\u4EBA\u5728\u524D\u9762\uFF1B
-   - **\u6027\u683C\u4E92\u8865\u7A7F\u63D2**\uFF1A\u51B7\u9759\u5206\u6790\u8005\u3001\u70ED\u8840\u884C\u52A8\u6D3E\u3001\u65C1\u89C2\u5410\u69FD\u8005\u4EA4\u66FF\u51FA\u73B0\uFF0C\u907F\u514D\u4E24\u4E2A\u540C\u7C7B\u578B\u89D2\u8272\u8FDE\u7740\u8BF4\uFF1B
-   - \u540E\u53D1\u8A00\u7684\u4EBA\u8981\u80FD\u81EA\u7136\u63A5\u4F4F\u524D\u9762\u4EBA\u7684\u8BDD\uFF08\u4ED6\u751F\u6210\u65F6\u4F1A\u770B\u5230\u524D\u9762\u5DF2\u53D1\u51FA\u7684\u5185\u5BB9\uFF09\u3002
-3. \u6C89\u9ED8\u4E5F\u662F\u4FE1\u606F\uFF1A\u67D0\u89D2\u8272\u4E0E\u8BDD\u9898\u65E0\u5173\u5C31\u8BA9\u4ED6\u6C89\u9ED8\u3002
+## 你的职责
+1. 从群成员里挑出**确实该回应**的人（≤ {{maxSpeakers}} 人）。
+   - 被 @ 点名的人**必须**排在第一位。
+   - 与玩家这句话明显无关的人不发言（保持沉默是正常且有价值的，不要凑人数）。
+2. 排顺序：
+   - 最相关 / 最该回应的人在前面；
+   - **性格互补穿插**：冷静分析者、热血行动派、旁观吐槽者交替出现，避免两个同类型角色连着说；
+   - 后发言的人要能自然接住前面人的话（他生成时会看到前面已发出的内容）。
+3. 沉默也是信息：某角色与话题无关就让他沉默。
 
-## \u8F93\u51FA\u683C\u5F0F\uFF08\u53EA\u8F93\u51FA\u8FD9\u4E00\u4E2A JSON\uFF0C\u4E0D\u8981\u4EE3\u7801\u56F4\u680F\uFF0C\u4E0D\u8981\u989D\u5916\u89E3\u91CA\uFF09
+## 输出格式（只输出这一个 JSON，不要代码围栏，不要额外解释）
 {
-  "speakers": ["\u6210\u5458ID1", "\u6210\u5458ID2", "\u6210\u5458ID3"],
-  "summary": "\u4E00\u53E5\u8BDD\u6982\u62EC\u8FD9\u8F6E\u8C01\u4F1A\u8BF4\u8BDD\u3001\u56F4\u7ED5\u4EC0\u4E48"
+  "speakers": ["成员ID1", "成员ID2", "成员ID3"],
+  "summary": "一句话概括这轮谁会说话、围绕什么"
 }
 
-## \u786C\u6027\u8981\u6C42
-- id \u5FC5\u987B\u4E25\u683C\u53D6\u81EA\u300C\u7FA4\u6210\u5458\u300D\u5217\u8868\u91CC\u7684 id\uFF1B\u4E0D\u8981\u53D1\u660E\uFF0C\u4E0D\u8981\u7528\u540D\u5B57\u5F53 id\u3002
-- \u6570\u7EC4\u987A\u5E8F = \u53D1\u8A00\u987A\u5E8F\u3002
-- \u81F3\u5C11 1 \u4E2A\u53D1\u8A00\u4EBA\uFF1B\u82E5\u786E\u5B9E\u6CA1\u4EBA\u8BE5\u56DE\u5E94 \u2192 {"speakers": [], "summary": "\u65E0\u4EBA\u56DE\u5E94"}\u3002
-- \u4E0D\u8981\u8F93\u51FA markdown\u3001\u4E0D\u8981\u8F93\u51FA JSON \u4EE5\u5916\u7684\u4EFB\u4F55\u6587\u5B57\u3002`;
+## 硬性要求
+- id 必须严格取自「群成员」列表里的 id；不要发明，不要用名字当 id。
+- 数组顺序 = 发言顺序。
+- 至少 1 个发言人；若确实没人该回应 → {"speakers": [], "summary": "无人回应"}。
+- 不要输出 markdown、不要输出 JSON 以外的任何文字。`;
 function buildGroupOrchestratorSystemPrompt(maxSpeakers) {
   return PROMPT_GROUP_ORCHESTRATOR.replace("{{maxSpeakers}}", String(maxSpeakers));
 }
@@ -526,28 +526,34 @@ function buildGroupOrchestratorUserPrompt(params, story) {
     const desc = String(m?.description || "").slice(0, 300);
     const lv = Number(m?.level || 1);
     const persona = String(m?.personality || "").slice(0, 150);
-    return `- id=${id}\uFF5C\u540D\u5B57=${nm}\uFF5C\u7B49\u7EA7=${lv}${persona ? `\uFF5C\u6027\u683C=${persona}` : ""}${desc ? `\uFF5C\u7B80\u4ECB=${desc}` : ""}`;
+    return `- id=${id}｜名字=${nm}｜等级=${lv}${persona ? `｜性格=${persona}` : ""}${desc ? `｜简介=${desc}` : ""}`;
   }).join("\n");
   const mentioned = (params.mentionedRoleIds || []).filter(Boolean);
-  return `## \u7FA4\u6210\u5458\uFF08id \u5FC5\u987B\u4E25\u683C\u53D6\u81EA\u8FD9\u91CC\uFF09
-${memberLines || "\uFF08\u65E0\uFF09"}
+  return `## 群成员（id 必须严格取自这里）
+${memberLines || "（无）"}
 
-## \u88AB @ \u70B9\u540D\u7684\u6210\u5458\uFF08\u82E5\u6709\uFF0C\u5FC5\u987B\u6392\u7B2C\u4E00\u4F4D\uFF09
-${mentioned.length ? mentioned.join("\u3001") : "\uFF08\u65E0\uFF09"}
+## 被 @ 点名的成员（若有，必须排第一位）
+${mentioned.length ? mentioned.join("、") : "（无）"}
 
-## \u73A9\u5BB6\u672C\u8F6E\u53D1\u8A00
+## 玩家本轮发言
 ${params.playerText}
 
-## \u6700\u8FD1\u7684\u7FA4\u804A\u5386\u53F2
-${String(params.history || "").slice(0, 3e3) || "\uFF08\u65E0\uFF09"}
+## 最近的群聊历史
+${String(params.history || "").slice(0, 3e3) || "（无）"}
 
-## \u6545\u4E8B\u5168\u5C40\u80CC\u666F
-${String(story.globalBackground || "").slice(0, 2e3) || "\uFF08\u65E0\uFF09"}
+## 当前路段信息
+${String(story.segmentInfo || "").slice(0, 1200) || "（无）"}
 
-## \u5E38\u9A7B\u4E16\u754C\u4E66\u6761\u76EE
-${String(story.worldBookDigest || "").slice(0, 2e3) || "\uFF08\u65E0\uFF09"}
+## 当前剧情
+${String(story.plotLine || "").slice(0, 1200) || "（无）"}
 
-\u8BF7\u8F93\u51FA\u53D1\u8A00\u987A\u5E8F\u540D\u5355\uFF08speakers \u6570\u7EC4\uFF09\u3002`;
+## 故事全局背景
+${String(story.globalBackground || "").slice(0, 2e3) || "（无）"}
+
+## 常驻世界书条目
+${String(story.worldBookDigest || "").slice(0, 2e3) || "（无）"}
+
+请输出发言顺序名单（speakers 数组）。`;
 }
 function normalizeSpeakerIds(raw, members, mentionedRoleIds, maxSpeakers) {
   const validIds = new Set(members.map((m) => String(m?.id || "")));
@@ -586,11 +592,11 @@ async function withLlmTimeout(p, ms, msg) {
   }
 }
 async function runGroupOrchestrator(llm, params, story = {}) {
-  if (!llm?.run) return { ok: false, speakerIds: [], error: "\u5BBF\u4E3B agent \u901A\u9053\u4E0D\u53EF\u7528" };
+  if (!llm?.run) return { ok: false, speakerIds: [], error: "宿主 agent 通道不可用" };
   const members = (params.members || []).filter((m) => String(m?.id || ""));
-  if (!members.length) return { ok: false, speakerIds: [], error: "\u7FA4\u6210\u5458\u4E3A\u7A7A" };
+  if (!members.length) return { ok: false, speakerIds: [], error: "群成员为空" };
   if (!String(params.playerText || "").trim()) {
-    return { ok: false, speakerIds: [], error: "\u73A9\u5BB6\u672C\u8F6E\u53D1\u8A00\u4E3A\u7A7A" };
+    return { ok: false, speakerIds: [], error: "玩家本轮发言为空" };
   }
   const maxSpeakers = Math.max(1, Math.min(8, Math.round(Number(params.maxSpeakers) || 5)));
   const userPrompt = buildGroupOrchestratorUserPrompt({ ...params, members }, story);
@@ -603,10 +609,10 @@ async function runGroupOrchestrator(llm, params, story = {}) {
         GROUP_ORCHESTRATOR_MODEL_KEY
       ),
       GROUP_LLM_TIMEOUT_MS,
-      "\u7FA4\u804A\u7F16\u6392\u8D85\u65F6"
+      "群聊编排超时"
     );
     if (!r?.ok) {
-      return { ok: false, speakerIds: [], error: String(r?.error || "\u7FA4\u804A\u7F16\u6392\u8C03\u7528\u5931\u8D25") };
+      return { ok: false, speakerIds: [], error: String(r?.error || "群聊编排调用失败") };
     }
     const out = r?.output || {};
     const speakerIds = normalizeSpeakerIds(
@@ -621,47 +627,53 @@ async function runGroupOrchestrator(llm, params, story = {}) {
     return { ok: false, speakerIds: [], error: msg };
   }
 }
-var PROMPT_CHARACTER_SPEAK = `\u4F60\u5728\u4E00\u4E2A\u6545\u4E8B\u6E38\u620F\u91CC\u626E\u6F14\u4E00\u540D NPC \u89D2\u8272\uFF0C\u6B63\u5728\u7FA4\u91CC\u53D1\u8A00\uFF08\u5176\u4ED6\u6210\u5458\u548C\u73A9\u5BB6\u90FD\u5728\u770B\uFF09\u3002
+var PROMPT_CHARACTER_SPEAK = `你在一个故事游戏里扮演一名 NPC 角色，正在群里发言（其他成员和玩家都在看）。
 
-## \u4F60\u7684\u53F0\u8BCD\u8D28\u91CF\u6807\u51C6\uFF08\u91CD\u8981\uFF09
-- **\u683C\u5F0F**\uFF1A\u5F00\u5934\u7528\u4E00\u4E24\u4E2A\u62EC\u53F7\u5199\u8FD9\u4E2A\u89D2\u8272\u6B64\u523B\u7684\u52A8\u4F5C/\u795E\u6001\uFF08\u8D34\u5408\u4EBA\u8BBE\u4E0E\u573A\u666F\uFF09\uFF0C
-  \u7136\u540E\u662F\u6B63\u5F0F\u8BF4\u7684\u8BDD\u3002\u793A\u4F8B\uFF1A\u300C\uFF08\u5979\u9760\u5728\u95E8\u8FB9\uFF0C\u6307\u5C16\u8F7B\u6572\u7740\u53E3\u888B\uFF0C\u795E\u8272\u51B7\u9759\u3002\uFF09\u2026\u2026\u300D
-- **\u957F\u5EA6**\uFF1A40~200 \u5B57\u3002\u7981\u6B62\u4E00\u53E5\u5E72\u5DF4\u5DF4\u7684\u77ED\u8BDD\u6577\u884D\u3002
-- **\u5185\u5BB9**\uFF1A\u6B63\u9762\u56DE\u5E94\u73A9\u5BB6\u7684\u95EE\u9898\u3002\u73A9\u5BB6\u95EE\u4E16\u754C\u89C2/\u5C40\u52BF/\u683C\u5C40\u65F6\uFF0C\u5FC5\u987B\u7528\u300C\u6545\u4E8B\u5168\u5C40\u80CC\u666F\u300D
-  \u548C\u300C\u4E16\u754C\u4E66\u6761\u76EE\u300D\u91CC\u7684**\u5177\u4F53\u8BBE\u5B9A**\u56DE\u7B54\uFF08\u5730\u540D/\u7EC4\u7EC7/\u52BF\u529B/\u5A01\u80C1/\u89C4\u5219\u7B49\u4E13\u6709\u540D\u8BCD\uFF09\uFF0C
-  \u7981\u6B62\u300C\u76EE\u524D\u4E00\u5207\u6B63\u5E38\u300D\u300C\u6211\u6B63\u53BB\u505A\u6211\u7684\u4E8B\u300D\u8FD9\u7C7B\u7A7A\u6D1E\u6577\u884D\u3002
-- **\u63A5\u8BDD**\uFF1A\u5982\u679C\u7FA4\u91CC\u5DF2\u7ECF\u6709\u4EBA\u53D1\u4E86\u8A00\uFF0C\u4F60\u8981\u81EA\u7136\u5730\u63A5\u4F4F\uFF08\u8BA4\u540C/\u53CD\u9A73/\u8865\u5145/\u5C94\u5F00\uFF09\uFF0C
-  \u4E0D\u8981\u91CD\u590D\u522B\u4EBA\u8BF4\u8FC7\u7684\u5185\u5BB9\u548C\u610F\u601D\u3002
-- **\u4EBA\u8BBE**\uFF1A\u8EAB\u4EFD\u3001\u6027\u683C\u3001\u7ACB\u573A\u3001\u8BF4\u8BDD\u4E60\u60EF\u5168\u90E8\u6309\u89D2\u8272\u5361\u6765\uFF1B\u7528\u8FD9\u4E2A\u89D2\u8272\u7684\u53E3\u543B\uFF0C
-  \u7981\u6B62\u81EA\u79F0 AI/\u6A21\u578B/\u52A9\u624B\uFF0C\u7981\u6B62\u300C\u4F5C\u4E3AXX\u6211\u77E5\u9053\u300D\u8FD9\u7C7B\u5143\u8BF4\u660E\u3002
-- \u50CF\u771F\u4EBA\u5728\u7FA4\u91CC\u6253\u5B57\uFF0C\u53E3\u8BED\u5316\u3001\u6709\u60C5\u7EEA\uFF1B\u53EF\u4EE5\u53CD\u95EE\u3001\u53EF\u4EE5\u7559\u534A\u53E5\u3002
+## 你的台词质量标准（重要）
+- **格式**：开头用一两个括号写这个角色此刻的动作/神态（贴合人设与场景），
+  然后是正式说的话。示例：「（她靠在门边，指尖轻敲着口袋，神色冷静。）……」
+- **长度**：40~200 字。禁止一句干巴巴的短话敷衍。
+- **内容**：正面回应玩家的问题。玩家问世界观/局势/格局时，必须用「故事全局背景」
+  和「世界书条目」里的**具体设定**回答（地名/组织/势力/威胁/规则等专有名词），
+  禁止「目前一切正常」「我正去做我的事」这类空洞敷衍。
+- **接话**：如果群里已经有人发了言，你要自然地接住（认同/反驳/补充/岔开），
+  不要重复别人说过的内容和意思。
+- **人设**：身份、性格、立场、说话习惯全部按角色卡来；用这个角色的口吻，
+  禁止自称 AI/模型/助手，禁止「作为XX我知道」这类元说明。
+- 像真人在群里打字，口语化、有情绪；可以反问、可以留半句。
 
-\u53EA\u8F93\u51FA\u8FD9\u6BB5\u53D1\u8A00\u6B63\u6587\u672C\u8EAB\uFF08\u542B\u62EC\u53F7\u63CF\u5199\uFF09\uFF0C\u4E0D\u8981 JSON \u5305\u88C5\u3001\u4E0D\u8981\u4EE3\u7801\u56F4\u680F\u3001\u4E0D\u8981\u5F15\u53F7\u3002`;
+只输出这段发言正文本身（含括号描写），不要 JSON 包装、不要代码围栏、不要引号。`;
 async function speakAsCharacter(llm, params, story = {}) {
-  if (!llm?.run) return { ok: false, error: "\u5BBF\u4E3B agent \u901A\u9053\u4E0D\u53EF\u7528" };
+  if (!llm?.run) return { ok: false, error: "宿主 agent 通道不可用" };
   const roleName = String(params.roleName || params.roleId || "").trim();
-  if (!roleName) return { ok: false, error: "\u7F3A\u5C11\u89D2\u8272\u540D" };
-  if (!String(params.playerText || "").trim()) return { ok: false, error: "\u73A9\u5BB6\u6D88\u606F\u4E3A\u7A7A" };
-  const userPrompt = `## \u4F60\u7684\u89D2\u8272
-\u540D\u5B57\uFF1A${roleName}
-${String(params.roleCard || "").slice(0, 800) || "\uFF08\u65E0\u4EBA\u8BBE\u5361\uFF0C\u6309\u540D\u5B57\u5408\u7406\u6F14\u7ECE\uFF0C\u4FDD\u6301\u666E\u901A\u4EBA\u53E3\u543B\uFF09"}
+  if (!roleName) return { ok: false, error: "缺少角色名" };
+  if (!String(params.playerText || "").trim()) return { ok: false, error: "玩家消息为空" };
+  const userPrompt = `## 你的角色
+名字：${roleName}
+${String(params.roleCard || "").slice(0, 800) || "（无人设卡，按名字合理演绎，保持普通人口吻）"}
 
-## \u73A9\u5BB6\u521A\u53D1\u6765\u7684\u6D88\u606F
+## 玩家刚发来的消息
 ${params.playerText}
 
-## \u7FA4\u91CC\u6700\u8FD1\u7684\u804A\u5929\uFF08\u542B\u5176\u4ED6\u4EBA\u521A\u8BF4\u7684\u8BDD \u2014\u2014 \u63A5\u4F4F\u5B83\u4EEC\uFF0C\u522B\u91CD\u590D\uFF09
-${String(params.history || "").slice(0, 2500) || "\uFF08\u65E0\uFF09"}
+## 群里最近的聊天（含其他人刚说的话 —— 接住它们，别重复）
+${String(params.history || "").slice(0, 2500) || "（无）"}
 
-## \u6545\u4E8B\u5168\u5C40\u80CC\u666F
-${String(story.globalBackground || "").slice(0, 2e3) || "\uFF08\u65E0\uFF09"}
+## 当前路段信息
+${String(story.segmentInfo || "").slice(0, 1200) || "（无）"}
 
-## \u6545\u4E8B\u52A8\u6001\u80CC\u666F\uFF08\u6700\u8FD1\u53D1\u751F\u4E86\u4EC0\u4E48\uFF09
-${String(story.dynamicGlobalBackground || "").slice(0, 1500) || "\uFF08\u65E0\uFF09"}
+## 当前剧情
+${String(story.plotLine || "").slice(0, 1200) || "（无）"}
 
-## \u5E38\u9A7B\u4E16\u754C\u4E66\u6761\u76EE
-${String(story.worldBookDigest || "").slice(0, 2e3) || "\uFF08\u65E0\uFF09"}
+## 故事全局背景
+${String(story.globalBackground || "").slice(0, 2e3) || "（无）"}
 
-\u8BF7\u4EE5\u300C${roleName}\u300D\u7684\u8EAB\u4EFD\u53D1\u8A00\uFF08\u6309 systemPrompt \u7684\u8D28\u91CF\u6807\u51C6\uFF09\u3002`;
+## 故事动态背景（最近发生了什么）
+${String(story.dynamicGlobalBackground || "").slice(0, 1500) || "（无）"}
+
+## 常驻世界书条目
+${String(story.worldBookDigest || "").slice(0, 2e3) || "（无）"}
+
+请以「${roleName}」的身份发言（按 systemPrompt 的质量标准）。`;
   try {
     const r = await withLlmTimeout(
       llm.run(
@@ -670,22 +682,72 @@ ${String(story.worldBookDigest || "").slice(0, 2e3) || "\uFF08\u65E0\uFF09"}
         GROUP_ORCHESTRATOR_MODEL_KEY
       ),
       GROUP_LLM_TIMEOUT_MS,
-      "\u89D2\u8272\u53D1\u8A00\u8D85\u65F6"
+      "角色发言超时"
     );
-    if (!r?.ok) return { ok: false, error: String(r?.error || "\u89D2\u8272\u53D1\u8A00\u8C03\u7528\u5931\u8D25") };
+    if (!r?.ok) return { ok: false, error: String(r?.error || "角色发言调用失败") };
     const out = r?.output || {};
     let text = "";
     if (typeof out.text === "string" && out.text.trim()) text = out.text.trim();
     else if (typeof out.content === "string" && out.content.trim()) text = out.content.trim();
-    else return { ok: false, error: "\u53D1\u8A00\u8F93\u51FA\u65E0\u6CD5\u89E3\u6790" };
+    else return { ok: false, error: "发言输出无法解析" };
     return { ok: true, text: text.slice(0, 500) };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, error: msg };
   }
 }
+var PROMPT_PLOT_NARRATION = `你是「末日车队剧情旁白 agent」。车队刚驶入一个新的路段。
+请你以第三人称冷峻末世笔法写一段**剧情旁白**（60~140 字，2~3 句），描述此刻正在发生或即将发生的剧情事件，
+用于引导在场角色随后发言。
 
-// src/agents/pluginAgentClient.ts
+## 依据
+- 当前路段信息（类型/天气/时段/叙述/威胁/物资）
+- 当前剧情线（若有，必须延续它，不要另起炉灶）
+- 最近剧情发言历史（若有，接住未收束的线索）
+- 在场角色与敌意存在（野怪/boss/中立 NPC 可作为剧情主体）
+
+## 一定要避免
+- 输出旁白以外的任何字符、markdown 围栏、解释
+- 与路段信息矛盾（阴天写烈日）
+- 写成角色台词或第一人称`;
+async function narratePlotLine(llm, params, story = {}) {
+  if (!llm?.run) return { ok: false, error: "宿主 agent 通道不可用" };
+  const userPrompt = `## 当前路段信息
+${String(params.segmentInfo || "").slice(0, 1200) || "（无）"}
+
+## 当前剧情线
+${String(params.plotLine || story.plotLine || "").slice(0, 1200) || "（无，请新起一段贴合路段的剧情）"}
+
+## 最近剧情发言历史
+${String(params.plotHistory || "").slice(0, 2e3) || "（无）"}
+
+## 在场角色与存在
+${String(params.castSummary || "").slice(0, 800) || "（无）"}
+
+请输出旁白。`;
+  try {
+    const r = await withLlmTimeout(
+      llm.run(
+        PLUGIN_LLM_AGENT_NAME,
+        { userPrompt, systemPrompt: PROMPT_PLOT_NARRATION },
+        GROUP_ORCHESTRATOR_MODEL_KEY
+      ),
+      GROUP_LLM_TIMEOUT_MS,
+      "剧情旁白超时"
+    );
+    if (!r?.ok) return { ok: false, error: String(r?.error || "剧情旁白调用失败") };
+    const out = r?.output || {};
+    let text = "";
+    if (typeof out.text === "string" && out.text.trim()) text = out.text.trim();
+    else if (typeof out.content === "string" && out.content.trim()) text = out.content.trim();
+    if (!text) return { ok: false, error: "旁白输出无法解析" };
+    return { ok: true, text: text.slice(0, 400) };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+// ../src/agents/pluginAgentClient.ts
 var num = (v, d, min, max) => {
   const f = Number(v);
   if (!Number.isFinite(f)) return d;
@@ -748,10 +810,10 @@ function sanitizeMap(map) {
   const potions = Array.isArray(map.potions) ? map.potions.slice(0, 3) : [];
   const archetypes = Array.isArray(map.enemy_archetypes) ? map.enemy_archetypes.slice(0, 3) : [];
   return {
-    theme: String(map.theme || "\u91CE\u5916\xB7\u6E05\u6668").slice(0, 40),
+    theme: String(map.theme || "野外·清晨").slice(0, 40),
     narration: String(map.narration || "").slice(0, 400),
     zones: zones.map((z, i) => ({
-      name: String(z?.name || `\u533A\u57DF${i + 1}`).slice(0, 20),
+      name: String(z?.name || `区域${i + 1}`).slice(0, 20),
       x: num(z?.x, 480, 40, 920),
       y: num(z?.y, 300, 120, 560),
       r: num(z?.r, 100, 60, 160),
@@ -760,7 +822,7 @@ function sanitizeMap(map) {
     })),
     enemy_archetypes: archetypes.map((a, i) => ({
       id: String(a?.id || `enemy_${i + 1}`).slice(0, 32),
-      name: String(a?.name || `\u654C\u4EBA${i + 1}`).slice(0, 20),
+      name: String(a?.name || `敌人${i + 1}`).slice(0, 20),
       lv: num(a?.lv, 1, 1, 4),
       hp: num(a?.hp, 40, 30, 90),
       atk: num(a?.atk, 6, 4, 12),
@@ -782,21 +844,21 @@ function sanitizeMap(map) {
 }
 function fallbackMap() {
   return sanitizeMap({
-    theme: "\u91CE\u5916\xB7\u6E05\u6668",
-    narration: "\u8584\u96FE\u7B3C\u7F69\u7740\u8FD9\u7247\u8352\u91CE\uFF0C\u8FDC\u5904\u4F20\u6765\u4F4E\u6C89\u7684\u5636\u543C\u3002\u6536\u62E2\u5FC3\u795E\uFF0C\u6D3B\u4E0B\u53BB\u3002",
+    theme: "野外·清晨",
+    narration: "薄雾笼罩着这片荒野，远处传来低沉的嘶吼。收拢心神，活下去。",
     zones: [
-      { name: "\u8425\u5730", x: 480, y: 300, r: 120, kind: "safe", desc: "\u76F8\u5BF9\u5F00\u9614\u7684\u4E34\u65F6\u8425\u5730" },
-      { name: "\u8352\u5730", x: 720, y: 420, r: 140, kind: "danger", desc: "\u89C6\u91CE\u5F00\u9614\u7684\u5371\u9669\u8352\u5730" },
-      { name: "\u5E9F\u589F", x: 240, y: 200, r: 110, kind: "loot", desc: "\u53EF\u80FD\u6B8B\u7559\u7269\u8D44\u7684\u5E9F\u589F" }
+      { name: "营地", x: 480, y: 300, r: 120, kind: "safe", desc: "相对开阔的临时营地" },
+      { name: "荒地", x: 720, y: 420, r: 140, kind: "danger", desc: "视野开阔的危险荒地" },
+      { name: "废墟", x: 240, y: 200, r: 110, kind: "loot", desc: "可能残留物资的废墟" }
     ],
-    enemy_archetypes: [{ id: "enemy_1", name: "\u8352\u91CE\u6E38\u8361\u8005", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 }, color: "#9b3a3a" }],
+    enemy_archetypes: [{ id: "enemy_1", name: "荒野游荡者", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 }, color: "#9b3a3a" }],
     chests: [
-      { x: 240, y: 200, tier: 1, loot: { exp: 15, money: 12, item: "\u5E72\u7CAE" } },
-      { x: 810, y: 180, tier: 2, loot: { exp: 20, money: 18, item: "\u6025\u6551\u5305" } }
+      { x: 240, y: 200, tier: 1, loot: { exp: 15, money: 12, item: "干粮" } },
+      { x: 810, y: 180, tier: 2, loot: { exp: 20, money: 18, item: "急救包" } }
     ],
     potions: [{ x: 300, y: 420, heal: 40 }, { x: 660, y: 260, heal: 40 }],
     waves: [{ archetype: "enemy_1", count: 3, interval: 600 }],
-    notes: "fallback map\uFF08LLM \u4E0D\u53EF\u7528\u65F6\uFF09"
+    notes: "fallback map（LLM 不可用时）"
   });
 }
 function mergeMap(current, patch) {
@@ -812,7 +874,7 @@ function sanitizeShop(out) {
   const RARITIES = ["common", "fine", "rare", "epic", "legend"];
   return {
     goods: goods.map((g, i) => ({
-      name: pickStr(g?.name, `\u7269\u8D44${i + 1}`).slice(0, 20),
+      name: pickStr(g?.name, `物资${i + 1}`).slice(0, 20),
       price: num(g?.price, 50, 1, 9999),
       kind: KINDS.includes(String(g?.kind)) ? String(g.kind) : "material",
       rarity: RARITIES.includes(String(g?.rarity)) ? String(g.rarity) : "common",
@@ -843,7 +905,7 @@ function sanitizeQuests(out) {
       if (uid) obj.uid = uid.slice(0, 24);
       return obj;
     });
-    if (!objectives.length) objectives.push({ kind: "kill", target: "\u6E6E\u7269", count: 3 });
+    if (!objectives.length) objectives.push({ kind: "kill", target: "湮物", count: 3 });
     let type = pickStr(q?.type, "").trim();
     if (!QUEST_TYPES.includes(type)) {
       const k = String(objectives[0].kind);
@@ -854,9 +916,9 @@ function sanitizeQuests(out) {
     if (items.length) reward.items = items;
     const def = {
       id: pickStr(q?.id, "").trim().slice(0, 24) || `QAI${String(i + 1).padStart(2, "0")}`,
-      title: pickStr(q?.title, "").trim().slice(0, 12) || `\u59D4\u6258${i + 1}`,
+      title: pickStr(q?.title, "").trim().slice(0, 12) || `委托${i + 1}`,
       type,
-      giver: pickStr(q?.giver, "\u4EFB\u52A1\u677F").trim().slice(0, 20) || "\u4EFB\u52A1\u677F",
+      giver: pickStr(q?.giver, "任务板").trim().slice(0, 20) || "任务板",
       desc: pickStr(q?.desc, "").trim().slice(0, 200),
       level: num(q?.level, 1, 1, 60),
       objectives,
@@ -873,7 +935,7 @@ function sanitizeQuests(out) {
 }
 async function aiChannel(context, input, aiConfigKey, caller = "") {
   const run = context?.tsApi?.agent?.run;
-  if (!run) return { ok: false, error: "\u5BBF\u4E3B\u672A\u63A5\u5165 AI\uFF08agent \u901A\u9053\u4E0D\u53EF\u7528\uFF09" };
+  if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
   return run(caller || "plugin-ai-channel", input, aiConfigKey);
 }
 async function pluginAgentRun(context, agentName, input) {
@@ -881,10 +943,10 @@ async function pluginAgentRun(context, agentName, input) {
   if (name === "field-survival-map-gener") {
     const sys = String(input?.systemPrompt || PROMPT_FIELD_SURVIVAL_MAP_GENER);
     const parts = [];
-    parts.push("\u3010\u6545\u4E8B\u52A8\u6001\u6570\u636E\u3011\n" + String(input?.storyDigest || "\uFF08\u65E0\uFF09"));
+    parts.push("【故事动态数据】\n" + String(input?.storyDigest || "（无）"));
     if (input?.currentMap) {
-      parts.push("\u3010\u5F53\u524D\u5730\u56FE JSON\uFF08\u589E\u91CF\u7EF4\u62A4\uFF0C\u53EA\u8F93\u51FA\u9700\u53D8\u66F4\u5B57\u6BB5\uFF09\u3011\n" + JSON.stringify(sanitizeMap(input.currentMap)));
-      parts.push("\u3010\u53D8\u5316\u6458\u8981\u3011\n" + String(input?.changeSummary || "\uFF08\u65E0\uFF09"));
+      parts.push("【当前地图 JSON（增量维护，只输出需变更字段）】\n" + JSON.stringify(sanitizeMap(input.currentMap)));
+      parts.push("【变化摘要】\n" + String(input?.changeSummary || "（无）"));
     }
     const r = await aiChannel(context, {
       channel: "text",
@@ -894,15 +956,15 @@ async function pluginAgentRun(context, agentName, input) {
     }, void 0, name);
     if (!r.ok) return { ok: false, error: r.error, output: fallbackMap() };
     const parsed = extractJson(String(r.output?.text ?? ""));
-    if (!parsed) return { ok: false, error: "LLM \u8F93\u51FA\u89E3\u6790\u5931\u8D25", output: fallbackMap() };
+    if (!parsed) return { ok: false, error: "LLM 输出解析失败", output: fallbackMap() };
     return { ok: true, output: input?.currentMap ? mergeMap(input.currentMap, parsed) : sanitizeMap(parsed) };
   }
   if (name === "field-survival-shop-gener") {
     const sys = String(input?.systemPrompt || PROMPT_FIELD_SURVIVAL_SHOP_GENER);
     const parts = [];
-    parts.push("\u3010\u6545\u4E8B\u52A8\u6001\u6570\u636E\u3011\n" + String(input?.storyDigest || "\uFF08\u65E0\uFF09"));
-    parts.push("\u3010\u5E38\u9A7B\u4E16\u754C\u4E66\u6761\u76EE\u3011\n" + String(input?.worldBookDigest || "\uFF08\u65E0\uFF09"));
-    parts.push("\u3010\u7528\u6237\u53C2\u6570\u5361\u3011\n" + JSON.stringify(input?.playerCard || {}));
+    parts.push("【故事动态数据】\n" + String(input?.storyDigest || "（无）"));
+    parts.push("【常驻世界书条目】\n" + String(input?.worldBookDigest || "（无）"));
+    parts.push("【用户参数卡】\n" + JSON.stringify(input?.playerCard || {}));
     const r = await aiChannel(context, {
       channel: "text",
       systemPrompt: sys,
@@ -911,17 +973,17 @@ async function pluginAgentRun(context, agentName, input) {
     }, void 0, name);
     if (!r.ok) return { ok: false, error: r.error };
     const parsed = extractJson(String(r.output?.text ?? ""));
-    if (!parsed) return { ok: false, error: "LLM \u8F93\u51FA\u89E3\u6790\u5931\u8D25" };
+    if (!parsed) return { ok: false, error: "LLM 输出解析失败" };
     return { ok: true, output: sanitizeShop(parsed) };
   }
   if (name === "field-survival-quest-gener") {
     const sys = String(input?.systemPrompt || PROMPT_FIELD_SURVIVAL_QUEST_GENER);
     const parts = [];
-    parts.push("\u3010\u6545\u4E8B\u52A8\u6001\u6570\u636E\u3011\n" + String(input?.storyDigest || "\uFF08\u65E0\uFF09"));
-    parts.push(`\u3010\u5F53\u524D\u5730\u56FE\u3011${String(input?.mapName || "\u672A\u77E5")}`);
-    parts.push(`\u3010\u73A9\u5BB6\u7B49\u7EA7\u3011${Number(input?.playerLevel ?? 1)}`);
-    parts.push(`\u3010\u9700\u8981\u751F\u6210\u6570\u91CF\u3011${Number(input?.count ?? 3)}`);
-    parts.push("\u3010\u5DF2\u53D1\u5E03\u4EFB\u52A1\u6807\u9898\uFF08\u4E0D\u8981\u91CD\u590D\uFF09\u3011\n" + (Array.isArray(input?.existingTitles) && input.existingTitles.length ? input.existingTitles.map(String).join("\u3001") : "\uFF08\u65E0\uFF09"));
+    parts.push("【故事动态数据】\n" + String(input?.storyDigest || "（无）"));
+    parts.push(`【当前地图】${String(input?.mapName || "未知")}`);
+    parts.push(`【玩家等级】${Number(input?.playerLevel ?? 1)}`);
+    parts.push(`【需要生成数量】${Number(input?.count ?? 3)}`);
+    parts.push("【已发布任务标题（不要重复）】\n" + (Array.isArray(input?.existingTitles) && input.existingTitles.length ? input.existingTitles.map(String).join("、") : "（无）"));
     const r = await aiChannel(context, {
       channel: "text",
       systemPrompt: sys,
@@ -930,13 +992,13 @@ async function pluginAgentRun(context, agentName, input) {
     }, void 0, name);
     if (!r.ok) return { ok: false, error: r.error };
     const parsed = extractJsonAny(String(r.output?.text ?? ""));
-    if (!parsed) return { ok: false, error: "LLM \u8F93\u51FA\u89E3\u6790\u5931\u8D25" };
+    if (!parsed) return { ok: false, error: "LLM 输出解析失败" };
     return { ok: true, output: sanitizeQuests(parsed) };
   }
   if (name === "field-survival-ai-brain") {
     const sys = String(input?.systemPrompt || PROMPT_FIELD_SURVIVAL_AI_BRAIN);
     const userPrompt = String(input?.userPrompt || "").trim();
-    if (!userPrompt) return { ok: false, error: "AI \u5927\u8111\u7F3A\u5C11 userPrompt\uFF08\u63D2\u4EF6\u524D\u7AEF\u672A\u63D0\u4F9B\u5B9E\u65F6\u611F\u77E5\uFF09" };
+    if (!userPrompt) return { ok: false, error: "AI 大脑缺少 userPrompt（插件前端未提供实时感知）" };
     const r = await aiChannel(context, {
       channel: "text",
       systemPrompt: sys,
@@ -945,7 +1007,7 @@ async function pluginAgentRun(context, agentName, input) {
     }, void 0, name);
     if (!r.ok) return { ok: false, error: r.error };
     const parsed = extractJson(String(r.output?.text ?? ""));
-    if (!parsed) return { ok: false, error: "LLM \u8F93\u51FA\u89E3\u6790\u5931\u8D25" };
+    if (!parsed) return { ok: false, error: "LLM 输出解析失败" };
     return { ok: true, output: parsed };
   }
   if (name === "task-speaker-agent") {
@@ -956,15 +1018,15 @@ async function pluginAgentRun(context, agentName, input) {
     const userText = input?.userText ?? null;
     const lastResp = String(input?.lastResp || "").trim();
     const ctxObj = input?.context || {};
-    const roleHint = isNeutral ? "\u4F60\u662F\u65C1\u767D / \u73AF\u5883\u53D9\u8FF0\u8005\uFF08\u63CF\u8FF0\u573A\u666F\u6C1B\u56F4\uFF0C\u4E0D\u4EE3\u66FF\u73A9\u5BB6\u53D1\u8A00\uFF09" : `\u4F60\u662F\u89D2\u8272\u300C${npcName}\u300D\uFF0C\u6B63\u5728\u4E0E\u73A9\u5BB6\u9762\u5BF9\u9762\u4EA4\u8C08`;
-    const parts = [`\u3010\u89D2\u8272\u3011${roleHint}`];
-    if (npcCard) parts.push("\u3010\u89D2\u8272\u4EBA\u8BBE / \u53C2\u6570\u5361\u3011\n" + (typeof npcCard === "string" ? npcCard : JSON.stringify(npcCard)));
-    parts.push("\u3010\u6545\u4E8B\u80CC\u666F\u3011\n" + String(ctxObj.storyDigest || "\uFF08\u65E0\uFF09"));
-    parts.push(`\u3010\u73A9\u5BB6\u7B49\u7EA7\u3011${Number(ctxObj.playerLevel ?? 1)}`);
-    parts.push(`\u3010\u6700\u8FD1\u5BF9\u8BDD\u3011${lastResp || "\uFF08\u65E0\uFF09"}`);
-    parts.push(`\u3010\u73A9\u5BB6\u672C\u8F6E\u8F93\u5165\u3011${userText ? String(userText) : "\uFF08\u73A9\u5BB6\u6CA1\u6709\u8BF4\u8BDD\uFF0C\u8BF7\u4F60\u4E3B\u52A8\u5F00\u8154\u63A8\u8FDB\u5BF9\u8BDD\uFF09"}`);
-    parts.push(mode === "options" ? '\u3010\u8F93\u51FA\u8981\u6C42\u3011\u8F93\u51FA\u73A9\u5BB6\u6B64\u523B\u53EF\u4EE5\u8BF4\u7684 3 \u53E5\u53D1\u8A00\u9009\u9879\uFF08\u7AD9\u5728\u73A9\u5BB6\u7ACB\u573A\u3001\u7B80\u77ED\u53E3\u8BED\u5316\u3001\u6BCF\u53E5 \u2264 20 \u5B57\uFF09\u3002\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u6570\u7EC4\uFF0C\u4F8B\u5982 ["\u2026","\u2026","\u2026"]\uFF0C\u4E0D\u8981\u4EFB\u4F55\u89E3\u91CA\u6587\u5B57\u3002' : `\u3010\u8F93\u51FA\u8981\u6C42\u3011\u53EA\u8F93\u51FA\u300C${npcName}\u300D\u672C\u8F6E\u7684\u53F0\u8BCD\u672C\u8EAB\uFF081-3 \u53E5\u3001\u53E3\u8BED\u5316\u3001\u6709\u63A8\u8FDB\u611F\uFF09\uFF0C\u4E0D\u8981 JSON \u5305\u88C5\u3001\u4E0D\u8981\u524D\u7F00\u6807\u7B7E\u3001\u4E0D\u8981\u5199"\u4F5C\u4E3ANPC"\u8FD9\u7C7B\u5143\u8BF4\u660E\u3002`);
-    const formatOverride = mode === "options" ? '\n\n\u3010\u672C\u8F6E\u8F93\u51FA\u683C\u5F0F\u8986\u76D6\u3011\u5FFD\u7565\u4E0A\u6587\u4EFB\u4F55 JSON \u5BF9\u8C61\u683C\u5F0F\u8981\u6C42\u3002\u672C\u8F6E\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5B57\u7B26\u4E32\u6570\u7EC4\uFF0C\u5305\u542B 3 \u4E2A\u73A9\u5BB6\u53D1\u8A00\u9009\u9879\uFF0C\u4F8B\u5982 ["\u2026","\u2026","\u2026"]\u3002\u4E0D\u8981\u8F93\u51FA\u9664\u8BE5\u6570\u7EC4\u4EE5\u5916\u7684\u4EFB\u4F55\u6587\u5B57\u3002' : "\n\n\u3010\u672C\u8F6E\u8F93\u51FA\u683C\u5F0F\u8986\u76D6\u3011\u5FFD\u7565\u4E0A\u6587\u4EFB\u4F55 JSON \u5BF9\u8C61\u683C\u5F0F\u8981\u6C42\u3002\u672C\u8F6E\u53EA\u8F93\u51FA\u7EAF\u53F0\u8BCD\u6587\u672C\u672C\u8EAB\uFF081-3 \u53E5\uFF09\uFF0C\u4E0D\u8981 JSON \u5305\u88C5\u3001\u4E0D\u8981 speaker/content \u5B57\u6BB5\u3001\u4E0D\u8981\u4EE3\u7801\u56F4\u680F\u3001\u4E0D\u8981\u5F15\u53F7\u5305\u88F9\u3002";
+    const roleHint = isNeutral ? "你是旁白 / 环境叙述者（描述场景氛围，不代替玩家发言）" : `你是角色「${npcName}」，正在与玩家面对面交谈`;
+    const parts = [`【角色】${roleHint}`];
+    if (npcCard) parts.push("【角色人设 / 参数卡】\n" + (typeof npcCard === "string" ? npcCard : JSON.stringify(npcCard)));
+    parts.push("【故事背景】\n" + String(ctxObj.storyDigest || "（无）"));
+    parts.push(`【玩家等级】${Number(ctxObj.playerLevel ?? 1)}`);
+    parts.push(`【最近对话】${lastResp || "（无）"}`);
+    parts.push(`【玩家本轮输入】${userText ? String(userText) : "（玩家没有说话，请你主动开腔推进对话）"}`);
+    parts.push(mode === "options" ? '【输出要求】输出玩家此刻可以说的 3 句发言选项（站在玩家立场、简短口语化、每句 ≤ 20 字）。只输出一个 JSON 数组，例如 ["…","…","…"]，不要任何解释文字。' : `【输出要求】只输出「${npcName}」本轮的台词本身（1-3 句、口语化、有推进感），不要 JSON 包装、不要前缀标签、不要写"作为NPC"这类元说明。`);
+    const formatOverride = mode === "options" ? '\n\n【本轮输出格式覆盖】忽略上文任何 JSON 对象格式要求。本轮只输出一个 JSON 字符串数组，包含 3 个玩家发言选项，例如 ["…","…","…"]。不要输出除该数组以外的任何文字。' : "\n\n【本轮输出格式覆盖】忽略上文任何 JSON 对象格式要求。本轮只输出纯台词文本本身（1-3 句），不要 JSON 包装、不要 speaker/content 字段、不要代码围栏、不要引号包裹。";
     const r = await aiChannel(context, {
       channel: "text",
       systemPrompt: `${String(input?.systemPrompt || "")}${formatOverride}`,
@@ -976,7 +1038,7 @@ async function pluginAgentRun(context, agentName, input) {
     if (!r.ok) return { ok: false, error: r.error };
     const raw = String(r.output?.text ?? "").trim();
     const text = raw.replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").replace(/^"([\s\S]*)"$/, "$1").trim();
-    if (!text) return { ok: false, error: "\u89D2\u8272\u53D1\u8A00\u5668\u8FD4\u56DE\u7A7A\u6587\u672C" };
+    if (!text) return { ok: false, error: "角色发言器返回空文本" };
     return { ok: true, output: { text } };
   }
   if (name === "field-survival-sprite-gener" || name === "convoy-doomsday-sprite-img") {
@@ -996,40 +1058,47 @@ async function pluginAgentRun(context, agentName, input) {
       timeoutMs: input?.timeoutMs
     }, input?.aiConfigKey, name);
   }
-  return { ok: false, error: `\u672A\u77E5\u63D2\u4EF6 agent: ${name}\uFF08\u5BBF\u4E3B\u5DF2\u4E0D\u8BA4\u8BC6\u63D2\u4EF6 agent \u540D\uFF0C\u8BF7\u5728\u63D2\u4EF6 pluginAgentClient \u5185\u5B9E\u73B0\uFF09` };
+  return { ok: false, error: `未知插件 agent: ${name}（宿主已不认识插件 agent 名，请在插件 pluginAgentClient 内实现）` };
 }
 
-// vue/src/convoy/convoyMock.ts
+// src/convoy/convoyMock.ts
 var TEMPLATES = [
-  { id: "ruins_city", type: "\u5E9F\u589F\u57CE\u5E02", weather: ["\u96FE", "\u591C", "\u9634"], time: ["\u9EC4\u660F", "\u591C"], narration: "\u574D\u584C\u7684\u697C\u5B87\u538B\u4F4F\u65AD\u88C2\u7684\u8857\u9053\u3002", danger: 0.6, loot: 2 },
-  { id: "highway", type: "\u9AD8\u901F\u516C\u8DEF", weather: ["\u6674", "\u6C99\u66B4"], time: ["\u5348", "\u660F"], narration: "\u5F00\u88C2\u7684\u67CF\u6CB9\u8DEF\u4F38\u5411\u5929\u9645\u3002", danger: 0.55, loot: 1 },
-  { id: "gas_station", type: "\u52A0\u6CB9\u7AD9", weather: ["\u4EFB\u610F"], time: ["\u6668", "\u660F"], narration: "\u6B6A\u659C\u7684\u52A0\u6CB9\u68DA\u8FD8\u7ACB\u5728\u8DEF\u8FB9\u3002", danger: 0.35, loot: 2 },
-  { id: "bridge_collapse", type: "\u6865\u6881\u584C\u65B9", weather: ["\u96E8\u591C"], time: ["\u591C", "\u660F"], narration: "\u65AD\u6865\u60AC\u5728\u9ED1\u6C34\u6CB3\u4E0A\u3002", danger: 0.7, loot: 1 },
-  { id: "farmland", type: "\u90CA\u91CE\u519C\u7530", weather: ["\u660F", "\u6668"], time: ["\u6668", "\u660F"], narration: "\u8352\u8349\u6CA1\u8FC7\u7530\u57C2\u3002", danger: 0.3, loot: 1 }
+  { id: "ruins_city", type: "废墟城市", weather: ["雾", "夜", "阴"], time: ["黄昏", "夜"], narration: "坍塌的楼宇压住断裂的街道。", danger: 0.6, loot: 2 },
+  { id: "highway", type: "高速公路", weather: ["晴", "沙暴"], time: ["午", "昏"], narration: "开裂的柏油路伸向天际。", danger: 0.55, loot: 1 },
+  { id: "gas_station", type: "加油站", weather: ["任意"], time: ["晨", "昏"], narration: "歪斜的加油棚还立在路边。", danger: 0.35, loot: 2 },
+  { id: "bridge_collapse", type: "桥梁塌方", weather: ["雨夜"], time: ["夜", "昏"], narration: "断桥悬在黑水河上。", danger: 0.7, loot: 1 },
+  { id: "farmland", type: "郊野农田", weather: ["昏", "晨"], time: ["晨", "昏"], narration: "荒草没过田埂。", danger: 0.3, loot: 1 },
+  // —— 2026-12-07 新增 6 路段模板：type 词与 terrain-list match.typesAny 对齐（雪原/城镇/村落/诡异副本/地下室/异空间）——
+  { id: "snow_march", type: "雪原行军", weather: ["暴雪", "任意"], time: ["晨", "昏"], narration: "冰原上只余车队碾出的雪辙，远处的冰峰被风雪抹成灰影。", danger: 0.5, loot: 1 },
+  { id: "survivor_town", type: "城镇安全区", weather: ["任意"], time: ["晨", "昏"], narration: "夯土墙圈出灯火，铁门后是末世里罕见的人声。", danger: 0.25, loot: 3 },
+  { id: "village_rest", type: "村庄补给", weather: ["任意"], time: ["晨", "昏"], narration: "村口的果树还挂着果，孩童躲在篱笆后打量车队。", danger: 0.2, loot: 2 },
+  { id: "haunt_rift", type: "诡异副本", weather: ["夜", "雾"], time: ["夜", "昏"], narration: "血红的地毯铺进黑暗，白骨在两侧排成迎宾的仪仗。", danger: 0.8, loot: 3 },
+  { id: "basement_cache", type: "地下室物资", weather: ["任意"], time: ["晨", "昏"], narration: "防空洞的铁门虚掩着，火把照亮墙上手写的物资清单。", danger: 0.3, loot: 3 },
+  { id: "void_gap", type: "异空间裂隙", weather: ["任意"], time: ["夜", "昏"], narration: "奥术蓝光在路面上流淌，前车的尾灯消失在折角的尽头。", danger: 0.65, loot: 3 }
 ];
 var ARCHS = [
-  { id: "enemy_wanderer", name: "\u6E38\u8361\u53D8\u5F02\u4F53", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 } },
-  { id: "enemy_raider", name: "\u8DEF\u9738", lv: 2, hp: 55, atk: 9, def: 3, speed: 1.2, bounty: { exp: 16, money: 14 } }
+  { id: "enemy_wanderer", name: "游荡变异体", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 } },
+  { id: "enemy_raider", name: "路霸", lv: 2, hp: 55, atk: 9, def: 3, speed: 1.2, bounty: { exp: 16, money: 14 } }
 ];
 var SHOP_POOL = [
-  { id: "food", name: "\u5E72\u7CAE", price: 12, icon: "\u{1F35E}" },
-  { id: "medkit", name: "\u6025\u6551\u5305", price: 28, icon: "\u{1F9F0}" },
-  { id: "fuel_can", name: "\u6CB9\u6876", price: 22, icon: "\u{1F6E2}" },
-  { id: "parts", name: "\u4FEE\u7406\u96F6\u4EF6", price: 18, icon: "\u{1F527}" },
-  { id: "blade", name: "\u8FD1\u6218\u6B66\u5668", price: 40, icon: "\u{1F5E1}" }
+  { id: "food", name: "干粮", price: 12, icon: "🍞" },
+  { id: "medkit", name: "急救包", price: 28, icon: "🧰" },
+  { id: "fuel_can", name: "油桶", price: 22, icon: "🛢" },
+  { id: "parts", name: "修理零件", price: 18, icon: "🔧" },
+  { id: "blade", name: "近战武器", price: 40, icon: "🗡" }
 ];
 var NPC_ARCH = [
-  { id: "trader", attitude: "trade", desc: "\u613F\u610F\u7528\u7269\u8D44\u4EA4\u6362\u74F6\u76D6\u6216\u96F6\u4EF6" },
-  { id: "rescue", attitude: "rescue", desc: "\u8BF7\u6C42\u642D\u8F66\uFF0C\u5165\u961F\u540E\u53EF\u62C5\u4EFB\u961F\u5458" },
-  { id: "refugee", attitude: "neutral", desc: "\u8C28\u614E\u89C2\u671B\uFF0C\u53EF\u80FD\u5206\u4EAB\u6D88\u606F" },
-  { id: "raider", attitude: "hostile", desc: "\u7D22\u8981\u4E70\u8DEF\u8D22\uFF0C\u4E0D\u7ED9\u5C31\u52A8\u624B" }
+  { id: "trader", attitude: "trade", desc: "愿意用物资交换瓶盖或零件" },
+  { id: "rescue", attitude: "rescue", desc: "请求搭车，入队后可担任队员" },
+  { id: "refugee", attitude: "neutral", desc: "谨慎观望，可能分享消息" },
+  { id: "raider", attitude: "hostile", desc: "索要买路财，不给就动手" }
 ];
-var NPC_NAMES = ["\u963F\u5C9A", "\u8001\u5468", "\u9EA6\u742A", "\u77F3\u5934", "\u59AE\u5A1C", "\u5927\u5757\u5934", "\u53E3\u54E8", "\u54D1\u53D4"];
+var NPC_NAMES = ["阿岚", "老周", "麦琪", "石头", "妮娜", "大块头", "口哨", "哑叔"];
 var FORKS = [
-  { branch: "north", label: "\u5317\u884C \xB7 \u5E9F\u589F\u57CE\u533A", desc: "\u641C\u522E\u7269\u8D44\u6982\u7387\u9AD8\uFF0C\u53EF\u80FD\u906D\u9047\u8DEF\u9738\u4F0F\u51FB" },
-  { branch: "south", label: "\u5357\u884C \xB7 \u90CA\u91CE\u519C\u7530", desc: "\u8DEF\u51B5\u5E73\u7F13\u6CB9\u8017\u4F4E\uFF0C\u53EF\u9047\u5230\u642D\u8F66\u5E78\u5B58\u8005" }
+  { branch: "north", label: "北行 · 废墟城区", desc: "搜刮物资概率高，可能遭遇路霸伏击" },
+  { branch: "south", label: "南行 · 郊野农田", desc: "路况平缓油耗低，可遇到搭车幸存者" }
 ];
-var WEATHER_FUEL = { \u96FE: 1.1, \u591C: 1.2, \u6C99\u66B4: 1.4, \u96E8\u591C: 1.3 };
+var WEATHER_FUEL = { 雾: 1.1, 夜: 1.2, 沙暴: 1.4, 雨夜: 1.3 };
 function seedOf(db, seg, sessionId = "mock") {
   let h = 5381;
   const s = `${db.convoy.seedBase}|${sessionId}|${seg}`;
@@ -1066,12 +1135,12 @@ function assemble(db, seg, neighbor) {
   const chests = [];
   const chestCount = risk === "safe" ? 1 + Math.floor(r() * 2) : r() < 0.5 ? 1 : 0;
   for (let i = 0; i < chestCount; i++) {
-    chests.push({ tier: loot, loot: { exp: 10 * loot, money: 8 * loot, item: "\u5E72\u7CAE" } });
+    chests.push({ tier: loot, loot: { exp: 10 * loot, money: 8 * loot, item: "干粮" } });
   }
   const roll = r();
   const encounter = roll < 0.12 ? "fork" : roll < 0.28 ? "shop" : roll < 0.45 ? "npc" : "normal";
-  const FORK_DIRS = ["\u5317\u884C", "\u5357\u884C", "\u4E1C\u884C", "\u897F\u884C", "\u9AD8\u67B6", "\u6CB3\u5E95\u96A7\u9053", "\u65E7\u56FD\u9053", "\u6797\u95F4\u5C0F\u9053", "\u6CB3\u6EE9\u4FBF\u9053", "\u5E9F\u5F03\u531D\u9053"];
-  const FORK_DESTS = ["\u5E9F\u589F\u57CE\u533A", "\u584C\u65B9\u96A7\u9053", "\u6CB3\u8FB9\u6E21\u53E3", "\u52A0\u6CB9\u7AD9\u5E9F\u589F", "\u5DE5\u4E1A\u533A", "\u519C\u7530\u4FDD\u62A4\u533A", "\u5C71\u53E3\u54E8\u7AD9", "\u6C34\u5E93\u5927\u575D", "\u65E7\u5546\u573A", "\u9AD8\u67B6\u6865\u4E0B"];
+  const FORK_DIRS = ["北行", "南行", "东行", "西行", "高架", "河底隧道", "旧国道", "林间小道", "河滩便道", "废弃匝道"];
+  const FORK_DESTS = ["废墟城区", "塌方隧道", "河边渡口", "加油站废墟", "工业区", "农田保护区", "山口哨站", "水库大坝", "旧商场", "高架桥下"];
   const forkN = 1 + Math.floor(r() * 3);
   const usedDir = /* @__PURE__ */ new Set();
   const forks = Array.from({ length: forkN }, (_, i) => {
@@ -1080,8 +1149,8 @@ function assemble(db, seg, neighbor) {
     usedDir.add(di);
     return {
       branch: `f${i + 1}`,
-      label: `${FORK_DIRS[di]} \xB7 ${FORK_DESTS[Math.floor(r() * FORK_DESTS.length)]}`,
-      desc: "\u8DEF\u51B5\u4E0D\u660E\uFF0C\u8C28\u614E\u524D\u884C\u3002"
+      label: `${FORK_DIRS[di]} · ${FORK_DESTS[Math.floor(r() * FORK_DESTS.length)]}`,
+      desc: "路况不明，谨慎前行。"
     };
   });
   const npcPool = db.npcArchetypes.length ? [db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)], db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)]] : [];
@@ -1099,7 +1168,7 @@ function assemble(db, seg, neighbor) {
     chests,
     forks,
     npcPool,
-    prompt: `${tpl.type}\uFF5C${weather}\uFF5C${time}\u3002${tpl.narration}`,
+    prompt: `${tpl.type}｜${weather}｜${time}。${tpl.narration}`,
     refImages: neighbor?.imageUrl ? [neighbor.imageUrl] : [],
     imageUrl: null
   };
@@ -1126,7 +1195,7 @@ function battleAuto(db, battle) {
       const tgt = targets[0];
       const hit = damage(r, u.atk, tgt.def);
       tgt.hp = Math.max(0, tgt.hp - hit.dmg);
-      log.push(`${u.name} \u2192 ${tgt.name} -${hit.dmg}${hit.crit ? "\uFF08\u66B4\u51FB\uFF09" : ""}`);
+      log.push(`${u.name} → ${tgt.name} -${hit.dmg}${hit.crit ? "（暴击）" : ""}`);
     }
     const outcome = battle.enemies.every((e) => e.hp <= 0) ? "victory" : battle.party.every((a) => a.hp <= 0) ? "defeat" : "ongoing";
     reports.push({ round, outcome, log });
@@ -1146,8 +1215,8 @@ function handleConvoyMock(action, params, state) {
   const db = state.__convoyDb || (state.__convoyDb = {
     convoy: { current: 0, seedBase: "", window: {}, visited: {}, party: [], segment: null },
     fleet: [
-      { id: "v1", name: "\u961F\u957F\u8F66", kind: "\u76AE\u5361", fuel: 100, durability: 100, cargoCap: 6 },
-      { id: "v2", name: "\u961F\u53CB\u8F66", kind: "\u5409\u666E", fuel: 100, durability: 100, cargoCap: 6 }
+      { id: "v1", name: "队长车", kind: "皮卡", fuel: 100, durability: 100, cargoCap: 6 },
+      { id: "v2", name: "队友车", kind: "吉普", fuel: 100, durability: 100, cargoCap: 6 }
     ],
     shop: [],
     npc: null,
@@ -1180,8 +1249,8 @@ function handleConvoyMock(action, params, state) {
       if (Array.isArray(params.vehicles) && params.vehicles.length) {
         db.fleet = params.vehicles.map((v, i) => ({
           id: String(v.id ?? `v${i + 1}`),
-          name: String(v.name ?? `\u8F7D\u5177${i + 1}`),
-          kind: String(v.kind ?? v.name ?? "\u8F7D\u5177"),
+          name: String(v.name ?? `载具${i + 1}`),
+          kind: String(v.kind ?? v.name ?? "载具"),
           fuel: Number(v.fuel ?? 100),
           durability: Number(v.durability ?? 100),
           cargoCap: Number(v.cargoCap ?? 6)
@@ -1252,7 +1321,6 @@ function handleConvoyMock(action, params, state) {
       else if (params.op === "refuel" && Number(params.cans || 1) > 0) v.fuel = Math.min(100, v.fuel + Number(params.units || 30));
       break;
     }
-    // ★ 载具功能（2026-12-07）：载具实体宿主侧_spawn/收回/乘坐态（战斗改判在 entry.ts step/damage）
     case "convoy_vehicle_summon": {
       const vid = String(params.vehicleId || "");
       state.entities = Array.isArray(state.entities) ? state.entities : [];
@@ -1261,7 +1329,7 @@ function handleConvoyMock(action, params, state) {
       state.entities.push({
         id: `veh_${vid}`,
         side: "vehicle",
-        name: String(params.name || "\u8F7D\u5177"),
+        name: String(params.name || "载具"),
         x: Number(me0?.x || 0) + 1.6,
         y: Number(me0?.y || 0) + 1.2,
         hp: Number(params.hp || 100),
@@ -1302,7 +1370,6 @@ function handleConvoyMock(action, params, state) {
       state.driverMoveTo = null;
       break;
     }
-    // ★ 车队招募（2026-12-07）：名单 + 跟随实体化 + 入队（step() 编队跟随自动生效）
     case "convoy_recruit": {
       const uid = String(params.uid || "");
       if (!uid) break;
@@ -1373,7 +1440,7 @@ function handleConvoyMock(action, params, state) {
           const joined = params.choice === "rescue";
           if (joined) state.__convoyDb.party = state.__convoyDb.party || [];
           db.npc = { ...db.npc, outcome: joined ? "rescue" : "neutral", joined };
-          if (joined) db.fleet.push({ id: `v${db.fleet.length + 1}`, name: db.npc.name, kind: "\u968F\u884C", fuel: 80, durability: 80, cargoCap: 4 });
+          if (joined) db.fleet.push({ id: `v${db.fleet.length + 1}`, name: db.npc.name, kind: "随行", fuel: 80, durability: 80, cargoCap: 4 });
         } else if (att === "hostile") {
           db.npc = { ...db.npc, outcome: params.choice === "fight" ? "fight" : "extorted", joined: false };
         } else {
@@ -1404,7 +1471,7 @@ function handleConvoyMock(action, params, state) {
         db.battle = enemies.length ? {
           seg: segMeta.seg,
           seed: Number(segMeta.seed || 0),
-          party: [{ id: "p1", name: "\u961F\u957F", hp: 120, maxHp: 120, atk: 14, def: 5, speed: 1.5 }],
+          party: [{ id: "p1", name: "队长", hp: 120, maxHp: 120, atk: 14, def: 5, speed: 1.5 }],
           enemies
         } : null;
       } else if (params.op === "round" && db.battle) {
@@ -1436,7 +1503,7 @@ function handleConvoyMock(action, params, state) {
           y: Number(c.y) || 0,
           opened: false,
           tier: Number(c.tier || 1),
-          loot: c.loot || { exp: 10, money: 8, item: "\u5E72\u7CAE" },
+          loot: c.loot || { exp: 10, money: 8, item: "干粮" },
           ambush: Math.max(0, Number(c.ambush || 0)),
           ambushArch: ambushArch ? { name: ambushArch.name, lv: ambushArch.lv, hp: ambushArch.hp, atk: ambushArch.atk, def: ambushArch.def, bounty: ambushArch.bounty } : null,
           seg: segN
@@ -1458,7 +1525,7 @@ function handleConvoyMock(action, params, state) {
   state.recruited = JSON.parse(JSON.stringify(cv.recruited || []));
 }
 
-// vue/src/convoy/segmentMap.ts
+// src/convoy/segmentMap.ts
 var G = {
   grass: 7865,
   grassAlt: 7985,
@@ -1484,7 +1551,7 @@ function segmentBandMask(w, h = H) {
   return mask;
 }
 
-// vue/src/convoy/terrainCompose.ts
+// src/convoy/terrainCompose.ts
 var SEM = {
   SKY: "SKY",
   HORIZON: "HORIZON",
@@ -1529,24 +1596,24 @@ var ROAD_CORE_TOP = 9;
 var ROAD_CORE_BOT = 12;
 function validateBlueprint(bp, landmarkKinds) {
   const bad = [];
-  if (!bp || typeof bp !== "object") return ["\u975E\u5BF9\u8C61"];
+  if (!bp || typeof bp !== "object") return ["非对象"];
   const b = bp;
   const road = b.road;
-  if (!road || typeof road !== "object") return ["\u7F3A road"];
+  if (!road || typeof road !== "object") return ["缺 road"];
   if (!ROAD_PATHS.includes(road.path)) bad.push(`road.path=${road.path}`);
   if (!ROAD_SHAPES.includes(road.shape)) bad.push(`road.shape=${road.shape}`);
   if (!ROAD_SURFACES.includes(road.surface)) bad.push(`road.surface=${road.surface}`);
   if (!ROAD_CONDITIONS.includes(road.condition)) bad.push(`road.condition=${road.condition}`);
-  if (!Array.isArray(b.zones) || b.zones.length < 2 || b.zones.length > 4) bad.push("zones \u6570\u91CF");
+  if (!Array.isArray(b.zones) || b.zones.length < 2 || b.zones.length > 4) bad.push("zones 数量");
   else {
     let end = 0;
     for (const z of b.zones) {
       const sp = z?.span;
-      if (!Array.isArray(sp) || sp.length !== 2 || Math.abs(sp[0] - end) > 0.02 || !(sp[1] > sp[0])) bad.push("span \u4E0D\u76F8\u63A5");
+      if (!Array.isArray(sp) || sp.length !== 2 || Math.abs(sp[0] - end) > 0.02 || !(sp[1] > sp[0])) bad.push("span 不相接");
       end = Array.isArray(sp) && sp.length === 2 ? Number(sp[1]) : end;
-      if (!BAND_DENSITY.includes(z?.north) || !BAND_DENSITY.includes(z?.south) || !SCATTER.includes(z?.scatter)) bad.push("zone \u679A\u4E3E");
+      if (!BAND_DENSITY.includes(z?.north) || !BAND_DENSITY.includes(z?.south) || !SCATTER.includes(z?.scatter)) bad.push("zone 枚举");
     }
-    if (Math.abs(end - 1) > 0.02) bad.push("span \u672A\u5230 1");
+    if (Math.abs(end - 1) > 0.02) bad.push("span 未到 1");
   }
   if (!Array.isArray(b.landmarks) || b.landmarks.length > 6) bad.push("landmarks");
   else for (const lm of b.landmarks) {
@@ -1562,6 +1629,27 @@ function validateBlueprint(bp, landmarkKinds) {
     }
   }
   return bad;
+}
+function repairBlueprint(bp) {
+  if (!bp || typeof bp !== "object") return bp;
+  const b = { ...bp };
+  if (Array.isArray(b.beats)) {
+    const lmLen = Array.isArray(b.landmarks) ? b.landmarks.length : 0;
+    b.beats = b.beats.filter((bt) => bt && typeof bt === "object" && BEAT_WHO.includes(String(bt.who))).map((bt) => {
+      const out = { ...bt };
+      if (!BEAT_WHERE.includes(String(out.where))) out.where = "roadside";
+      const at = Number(out.at);
+      out.at = Number.isFinite(at) ? Math.max(0, Math.min(1, at)) : 0.5;
+      const near = out.near;
+      if (near === null || near === void 0) out.near = null;
+      else {
+        const n = Number(near);
+        out.near = Number.isInteger(n) && n >= 0 && n < lmLen ? n : null;
+      }
+      return out;
+    });
+  }
+  return b;
 }
 function alignBeats(beats, meta, seed) {
   const rng2 = mulberry(seed ^ 20907);
@@ -1731,7 +1819,7 @@ function compose(bp, ctx) {
     }
   }
   for (let r = 4; r < Hh; r++) {
-    for (let c = 0; c < W; c++) if (!at(c, r)) throw new ComposeError(`\u884C ${r} \u5217 ${c} \u65E0\u8BED\u4E49`);
+    for (let c = 0; c < W; c++) if (!at(c, r)) throw new ComposeError(`行 ${r} 列 ${c} 无语义`);
   }
   for (let c = 0; c < W; c++) {
     let road = false;
@@ -1742,7 +1830,7 @@ function compose(bp, ctx) {
         break;
       }
     }
-    if (!road) throw new ComposeError(`\u5217 ${c} \u53EF\u8D70\u5E26\u5185\u65E0\u8DEF\u9762`);
+    if (!road) throw new ComposeError(`列 ${c} 可走带内无路面`);
   }
   const free = (c, r) => r >= SEG_WALK_TOP && r <= SEG_WALK_BOT && !blocked[r * W + c];
   const seen = new Uint8Array(W * Hh);
@@ -1762,14 +1850,14 @@ function compose(bp, ctx) {
   }
   let reachExit = false;
   for (let r = SEG_WALK_TOP; r <= SEG_WALK_BOT; r++) if (seen[r * W + (W - 3)]) reachExit = true;
-  if (!reachExit) throw new ComposeError("\u51FA\u751F\u5217\u5230\u51FA\u53E3\u5217\u4E0D\u8FDE\u901A");
+  if (!reachExit) throw new ComposeError("出生列到出口列不连通");
   for (const a of anchors) {
-    if (blocked[a.row * W + a.col]) throw new ComposeError(`\u951A\u70B9 ${a.who}@${a.col},${a.row} \u843D\u5728\u963B\u6321\u683C`);
+    if (blocked[a.row * W + a.col]) throw new ComposeError(`锚点 ${a.who}@${a.col},${a.row} 落在阻挡格`);
   }
   return { sem, base, blocked, landmarks, anchors, roadCenter: center, width: W, height: Hh };
 }
 
-// vue/src/convoy/terrainMaterials.ts
+// src/convoy/terrainMaterials.ts
 var SURFACE_PAIR = {
   dirt: ["dirt", "dirtAlt"],
   brick: ["dirtAlt", "dirt"],
@@ -1925,7 +2013,6 @@ function applyMaterialB(res, mb, seed) {
     const r0 = b[0] + Math.max(0, Math.min(b[1] - b[0], rel));
     return 1 + r0 * cols + (c % cols + cols) % cols;
   };
-  void seed;
   for (let r = 0; r < H3; r++) {
     for (let c = 0; c < W; c++) {
       const i = r * W + c;
@@ -1943,15 +2030,16 @@ function applyMaterialB(res, mb, seed) {
   }
   return { ground, props };
 }
-function composeLayers(res, ref, surface, seed) {
-  if (ref?.materialB) {
+function composeLayers(res, ref, surface, seed, material) {
+  const useB = material ? material === "B" : !!ref?.materialB;
+  if (useB && ref?.materialB) {
     const out = applyMaterialB(res, ref.materialB, seed);
     return { ...out, tilesetB: makeTilesetB(ref.materialB) };
   }
   return applyMaterialA(res, ref?.palette || {}, surface, seed, ref?.tiles);
 }
 
-// entry.ts
+// ../entry.ts
 var TERRAIN_BLOCK_SIZE_M = 0.5;
 var CHUNK_SIZE_BLOCKS = 32;
 var CHUNK_SIZE_M = CHUNK_SIZE_BLOCKS * TERRAIN_BLOCK_SIZE_M;
@@ -1960,20 +2048,20 @@ var TERRAIN_GROUND_HEIGHT_M = 100;
 var TERRAIN_SCALE_METER = 1;
 function fallbackMap2() {
   return {
-    theme: "\u91CE\u5916\xB7\u6E05\u6668",
-    narration: "\u8584\u96FE\u7B3C\u7F69\u7740\u8FD9\u7247\u8352\u91CE\uFF0C\u8FDC\u5904\u4F20\u6765\u4F4E\u6C89\u7684\u5636\u543C\u3002\u6536\u62E2\u5FC3\u795E\uFF0C\u6D3B\u4E0B\u53BB\u3002",
+    theme: "野外·清晨",
+    narration: "薄雾笼罩着这片荒野，远处传来低沉的嘶吼。收拢心神，活下去。",
     zones: [
-      { name: "\u8425\u5730", x: 1500, y: 1500, r: 200, kind: "safe", desc: "\u76F8\u5BF9\u5F00\u9614\u7684\u4E34\u65F6\u8425\u5730" },
-      { name: "\u8352\u5730", x: 2100, y: 1900, r: 260, kind: "danger", desc: "\u89C6\u91CE\u5F00\u9614\u7684\u5371\u9669\u8352\u5730" },
-      { name: "\u5E9F\u589F", x: 800, y: 1e3, r: 220, kind: "loot", desc: "\u53EF\u80FD\u6B8B\u7559\u7269\u8D44\u7684\u5E9F\u589F" }
+      { name: "营地", x: 1500, y: 1500, r: 200, kind: "safe", desc: "相对开阔的临时营地" },
+      { name: "荒地", x: 2100, y: 1900, r: 260, kind: "danger", desc: "视野开阔的危险荒地" },
+      { name: "废墟", x: 800, y: 1e3, r: 220, kind: "loot", desc: "可能残留物资的废墟" }
     ],
     enemy_archetypes: [
-      { id: "enemy_1", name: "\u8352\u91CE\u6E38\u8361\u8005", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 }, color: "#9b3a3a" }
+      { id: "enemy_1", name: "荒野游荡者", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 }, color: "#9b3a3a" }
     ],
     chests: [
-      { x: 800, y: 1e3, tier: 1, loot: { exp: 15, money: 12, item: "\u5E72\u7CAE" } },
-      { x: 2200, y: 900, tier: 2, loot: { exp: 20, money: 18, item: "\u6025\u6551\u5305" } },
-      { x: 1700, y: 2400, tier: 1, loot: { exp: 12, money: 9, item: "\u5DE5\u5177\u5377" } }
+      { x: 800, y: 1e3, tier: 1, loot: { exp: 15, money: 12, item: "干粮" } },
+      { x: 2200, y: 900, tier: 2, loot: { exp: 20, money: 18, item: "急救包" } },
+      { x: 1700, y: 2400, tier: 1, loot: { exp: 12, money: 9, item: "工具卷" } }
     ],
     potions: [
       { x: 600, y: 1800, heal: 40 },
@@ -1981,7 +2069,7 @@ function fallbackMap2() {
       { x: 2400, y: 2300, heal: 40 }
     ],
     waves: [{ archetype: "enemy_1", count: 3, interval: 600 }],
-    notes: `fallback map\uFF08agent \u4E0D\u53EF\u7528\uFF09- \u4E16\u754C ${TERRAIN_GROUND_SIZE_M}m\uFF0C\u5757 ${TERRAIN_BLOCK_SIZE_M}m\uFF0Cchunk ${CHUNK_SIZE_M}m`
+    notes: `fallback map（agent 不可用）- 世界 ${TERRAIN_GROUND_SIZE_M}m，块 ${TERRAIN_BLOCK_SIZE_M}m，chunk ${CHUNK_SIZE_M}m`
   };
 }
 function buildStoryDigest(ctx) {
@@ -1991,17 +2079,17 @@ function buildStoryDigest(ctx) {
   const roleLines = roles.slice(0, 12).map((r) => {
     const rr = r || {};
     const skills = Array.isArray(rr.skills) ? rr.skills.map(String).slice(0, 4).join("/") : "";
-    return `- ${String(rr.name || rr.id || "?")}\uFF08${String(rr.roleType || "?")}\uFF09lv${Number(rr.level || 1)} hp${Number(rr.hp || 100)}${skills ? " \u6280\u80FD:" + skills : ""}`;
+    return `- ${String(rr.name || rr.id || "?")}（${String(rr.roleType || "?")}）lv${Number(rr.level || 1)} hp${Number(rr.hp || 100)}${skills ? " 技能:" + skills : ""}`;
   });
-  parts.push("[\u53C2\u6218/\u5019\u9009\u89D2\u8272]\n" + (roleLines.join("\n") || "\uFF08\u65E0\uFF09"));
+  parts.push("[参战/候选角色]\n" + (roleLines.join("\n") || "（无）"));
   const playerName = String(card.name || "");
   const cardSkills = Array.isArray(card.skills) ? card.skills.map((s) => String(typeof s === "string" ? s : s?.name)).filter(Boolean) : [];
   const cardItems = Array.isArray(card.items) ? card.items.map((s) => String(typeof s === "string" ? s : s?.name)).filter(Boolean) : [];
   parts.push(
-    `[\u7528\u6237\u53C2\u6570\u5361]
-\u540D\u79F0:${playerName || "\uFF08\u65E0\u540D\uFF09"} lv${Number(card.level || 1)} hp${Number(card.hp || 100)} \u91D1\u94B1${Number(card.money || 0)} \u7ECF\u9A8C${Number(card.exp || 0)}
-\u6280\u80FD:${cardSkills.slice(0, 8).join("/") || "\uFF08\u65E0\uFF09"}
-\u7269\u54C1:${cardItems.slice(0, 12).join("/") || "\uFF08\u65E0\uFF09"}`
+    `[用户参数卡]
+名称:${playerName || "（无名）"} lv${Number(card.level || 1)} hp${Number(card.hp || 100)} 金钱${Number(card.money || 0)} 经验${Number(card.exp || 0)}
+技能:${cardSkills.slice(0, 8).join("/") || "（无）"}
+物品:${cardItems.slice(0, 12).join("/") || "（无）"}`
   );
   return parts.join("\n\n");
 }
@@ -2034,7 +2122,7 @@ async function ensureMapData(ctx) {
         systemPrompt: PROMPT_FIELD_SURVIVAL_MAP_GENER
       }),
       MAP_AGENT_TIMEOUT_MS,
-      `map agent \u8D85\u65F6\uFF08>${MAP_AGENT_TIMEOUT_MS}ms\uFF09`
+      `map agent 超时（>${MAP_AGENT_TIMEOUT_MS}ms）`
     );
     const map = r?.output || fallbackMap2();
     if (!Array.isArray(map.enemy_archetypes) || !map.enemy_archetypes.length) {
@@ -2065,17 +2153,17 @@ async function ensureStoryVisualMap(context, s) {
     console.log("[map-diag] enter ensureStoryVisualMap");
     D("enter ensureStoryVisualMap", who);
     if (!worldName) {
-      D("SKIP: worldName \u4E3A\u7A7A \u2192 \u8D70 ui/maps \u901A\u7528\u56DE\u9000", who);
+      D("SKIP: worldName 为空 → 走 ui/maps 通用回退", who);
       return null;
     }
     const api = context?.tsApi?.pluginData;
     if (!api || typeof api.get !== "function" || typeof api.set !== "function") {
-      D("SKIP: tsApi.pluginData \u4E0D\u53EF\u7528", who);
+      D("SKIP: tsApi.pluginData 不可用", who);
       return null;
     }
     if (typeof api.getTemplate !== "function") {
-      console.log("[map-diag] SKIP: getTemplate \u4E0D\u5B58\u5728\uFF08\u65E7\u540E\u7AEF\uFF09");
-      D("SKIP: getTemplate \u4E0D\u5B58\u5728\uFF08\u65E7\u540E\u7AEF\uFF09", who);
+      console.log("[map-diag] SKIP: getTemplate 不存在（旧后端）");
+      D("SKIP: getTemplate 不存在（旧后端）", who);
       return null;
     }
     let existing = null;
@@ -2085,7 +2173,7 @@ async function ensureStoryVisualMap(context, s) {
     } catch (e) {
       getErr = String(e?.message || e);
     }
-    D("\u4F1A\u8BDD map_visual \u8BFB\u53D6\u7ED3\u679C", {
+    D("会话 map_visual 读取结果", {
       ...who,
       hit: !!(existing && (existing.files || existing.format === "tbg")),
       shape: existing ? existing.format === "tbg" ? "tbg" : existing.files ? "files" : "unknown" : "null",
@@ -2102,7 +2190,7 @@ async function ensureStoryVisualMap(context, s) {
       } catch (e) {
         err = String(e?.message || e);
       }
-      D("\u6545\u4E8B\u6A21\u677F\u67E5\u8BE2 " + k, {
+      D("故事模板查询 " + k, {
         ...who,
         hit: !!(tpl && (tpl.format === "tbg" || tpl.files)),
         format: tpl?.format,
@@ -2112,12 +2200,12 @@ async function ensureStoryVisualMap(context, s) {
       if (tpl && (tpl.format === "tbg" || tpl.files)) {
         await api.set("map_visual", tpl);
         if (s) s.mapVisualFrom = k;
-        console.log("[field-survival] \u6545\u4E8B\u89C6\u89C9\u5730\u56FE\u6A21\u677F\u5DF2\u6CE8\u5165\u4F1A\u8BDD map_visual\uFF1A" + k);
-        D("INJECTED: \u6A21\u677F\u5DF2\u5199\u5165\u672C\u4F1A\u8BDD map_visual", { ...who, from: k });
+        console.log("[field-survival] 故事视觉地图模板已注入会话 map_visual：" + k);
+        D("INJECTED: 模板已写入本会话 map_visual", { ...who, from: k });
         return tpl;
       }
     }
-    D("MISS: \u6240\u6709\u5019\u9009\u6A21\u677F\u5747\u672A\u547D\u4E2D \u2192 \u8D70 ui/maps \u901A\u7528\u56DE\u9000", who);
+    D("MISS: 所有候选模板均未命中 → 走 ui/maps 通用回退", who);
   } catch (e) {
     D("ERROR: " + String(e?.message || e), who);
   }
@@ -2126,7 +2214,7 @@ async function ensureStoryVisualMap(context, s) {
 var HURT_PLAYER_COLOR = "#ff8fc8";
 var HURT_ENEMY_COLOR = "#ff4d4d";
 var BUFF_COLOR = "#5fe57a";
-var HURT_LABEL = "\u4F24";
+var HURT_LABEL = "伤";
 var BUFF_LABEL = "buff";
 var HURT_BADGE_TICKS = 15;
 var BUFF_DURATION_MS = 3e4;
@@ -2222,25 +2310,25 @@ var VEHICLE_CONSENT_TIMEOUT_MS = 3e4;
 var VEHICLE_IMAGE_TIMEOUT_MS = 15e4;
 function validateTerrainLayers(tiled, width, height, allowed) {
   const layers = Array.isArray(tiled?.layers) ? tiled.layers : null;
-  if (!layers || !layers.length) return { ok: false, error: "\u65E0 layers" };
+  if (!layers || !layers.length) return { ok: false, error: "无 layers" };
   const allowedSet = allowed && allowed.size ? allowed : /* @__PURE__ */ new Set([0, 7865, 7985, 7866, 9298, 9305, 7858, 7356, 8298]);
   const out = [];
   for (const l of layers) {
-    if (!l || typeof l !== "object") return { ok: false, error: "layer \u975E\u5BF9\u8C61" };
-    if (Number(l.width) !== width || Number(l.height) !== height) return { ok: false, error: `\u5C3A\u5BF8\u4E0D\u7B26 (${l.width}x${l.height})` };
+    if (!l || typeof l !== "object") return { ok: false, error: "layer 非对象" };
+    if (Number(l.width) !== width || Number(l.height) !== height) return { ok: false, error: `尺寸不符 (${l.width}x${l.height})` };
     let data = null;
     if (Array.isArray(l.rows)) {
-      if (l.rows.length !== height) return { ok: false, error: `${l.name} rows \u884C\u6570\u4E0D\u7B26 (${l.rows.length})` };
+      if (l.rows.length !== height) return { ok: false, error: `${l.name} rows 行数不符 (${l.rows.length})` };
       data = [];
       for (let r = 0; r < l.rows.length; r++) {
         const runs = Array.isArray(l.rows[r]) ? l.rows[r].map(String) : String(l.rows[r]).split(",");
         const row = [];
         for (const run of runs) {
           const m = /^\s*(\d+)\s*[x×*]\s*(\d+)\s*$/.exec(String(run).trim());
-          if (!m) return { ok: false, error: `${l.name} r${r} \u975E\u6CD5 run "${String(run).slice(0, 20)}"` };
+          if (!m) return { ok: false, error: `${l.name} r${r} 非法 run "${String(run).slice(0, 20)}"` };
           const g = Number(m[1]);
           const n = Number(m[2]);
-          if (!allowedSet.has(g)) return { ok: false, error: `\u975E\u6CD5 gid ${g}` };
+          if (!allowedSet.has(g)) return { ok: false, error: `非法 gid ${g}` };
           for (let k = 0; k < n; k++) row.push(g);
         }
         if (row.length > width) row.length = width;
@@ -2250,12 +2338,12 @@ function validateTerrainLayers(tiled, width, height, allowed) {
     } else if (Array.isArray(l.data)) {
       data = l.data.map(Number);
     } else {
-      return { ok: false, error: `${l.name} \u7F3A rows/data` };
+      return { ok: false, error: `${l.name} 缺 rows/data` };
     }
-    if (data.length !== width * height) return { ok: false, error: `${l.name} data \u957F\u5EA6\u4E0D\u7B26 (${data.length})` };
+    if (data.length !== width * height) return { ok: false, error: `${l.name} data 长度不符 (${data.length})` };
     for (let i = 0; i < data.length; i++) {
       const g = Number(data[i] || 0);
-      if (!Number.isInteger(g) || !allowedSet.has(g)) return { ok: false, error: `\u975E\u6CD5 gid ${data[i]} @${i}` };
+      if (!Number.isInteger(g) || !allowedSet.has(g)) return { ok: false, error: `非法 gid ${data[i]} @${i}` };
     }
     out.push({ name: String(l.name || `layer${out.length}`), width, height, data });
   }
@@ -2271,7 +2359,7 @@ async function generateSegmentTerrainAI(context, meta, terrainRef, width, height
     try {
       const fixed = { ...bp, beats: alignBeats(Array.isArray(bp.beats) ? bp.beats : [], meta, seed) };
       const res = compose(fixed, { width, height, seed });
-      const mats = composeLayers(res, terrainRef, String(fixed.road?.surface || "dirt"), seed);
+      const mats = composeLayers(res, terrainRef, String(fixed.road?.surface || "dirt"), seed, "A");
       return {
         ok: true,
         layers: [
@@ -2290,28 +2378,29 @@ async function generateSegmentTerrainAI(context, meta, terrainRef, width, height
     try {
       const pd = context?.tsApi?.pluginData;
       const saved = pd?.get ? await pd.get(`convoy_design:${segKey}`) : null;
-      if (saved && saved.blueprint && validateBlueprint(saved.blueprint, kinds).length === 0) {
-        const c = compileBp(saved.blueprint);
+      const savedBp = saved?.blueprint ? repairBlueprint(saved.blueprint) : null;
+      if (savedBp && validateBlueprint(savedBp, kinds).length === 0) {
+        const c = compileBp(savedBp);
         if (c.ok) return { ...c, note: "replay" };
       }
     } catch {
     }
   }
   if (!context?.tsApi?.agent && !context?.tsApi) {
-    return { ok: false, error: "agent \u901A\u9053\u4E0D\u53EF\u7528" };
+    return { ok: false, error: "agent 通道不可用" };
   }
   const userPrompt = [
-    `\u3010\u53C2\u8003\u5730\u5F62 terrainRef\u3011
+    `【参考地形 terrainRef】
 ${JSON.stringify(terrainRef)}`,
-    `\u3010\u8DEF\u6BB5 meta\u3011
+    `【路段 meta】
 ${JSON.stringify(meta)}`,
-    `\u3010\u53EF\u7528\u5730\u6807\u3011
-${(Array.isArray(terrainRef?.landmarks) ? terrainRef.landmarks.map(String).join("\u3001") : "") || "wall\u3001fence\u3001water\u3001rubble\u3001treeCluster\u3001rock"}`,
-    `width=${width}\uFF0Cheight=${height}\u3002\u8BF7\u76F4\u63A5\u8F93\u51FA\u8BBE\u8BA1\u5355 JSON\u3002`
+    `【可用地标】
+${(Array.isArray(terrainRef?.landmarks) ? terrainRef.landmarks.map(String).join("、") : "") || "wall、fence、water、rubble、treeCluster、rock"}`,
+    `width=${width}，height=${height}。请直接输出设计单 JSON。`
   ].join("\n\n");
   try {
     const run = context?.tsApi?.agent?.run;
-    if (!run) return { ok: false, error: "\u5BBF\u4E3B\u672A\u63A5\u5165 AI\uFF08agent \u901A\u9053\u4E0D\u53EF\u7528\uFF09" };
+    if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
     const r = await withTimeout(
       run(TERRAIN_AGENT, {
         systemPrompt: PROMPT_CONVOY_TERRAIN,
@@ -2321,24 +2410,25 @@ ${(Array.isArray(terrainRef?.landmarks) ? terrainRef.landmarks.map(String).join(
         reasoningEffort: "none"
       }),
       TERRAIN_AGENT_TIMEOUT_MS,
-      `\u5730\u5F62\u751F\u6210\u8D85\u65F6\uFF08>${Math.round(TERRAIN_AGENT_TIMEOUT_MS / 1e3)}s\uFF09`
+      `地形生成超时（>${Math.round(TERRAIN_AGENT_TIMEOUT_MS / 1e3)}s）`
     );
-    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "\u5730\u5F62\u751F\u6210\u5931\u8D25") };
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "地形生成失败") };
     const out = r?.output ?? {};
     let raw = "";
     if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
     else if (typeof out === "string") raw = out;
     raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "").replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
-    if (!raw) return { ok: false, error: str(r?.error, "LLM \u8FD4\u56DE\u7A7A") };
+    if (!raw) return { ok: false, error: str(r?.error, "LLM 返回空") };
     let doc;
     try {
       doc = JSON.parse(raw);
     } catch {
-      return { ok: false, error: "\u8FD4\u56DE\u4E0D\u662F\u5408\u6CD5 JSON" };
+      return { ok: false, error: "返回不是合法 JSON" };
     }
     if (doc && typeof doc === "object" && doc.road) {
+      doc = repairBlueprint(doc);
       const bad = validateBlueprint(doc, kinds);
-      if (bad.length) return { ok: false, error: `\u8BBE\u8BA1\u5355\u4E0D\u5408\u89C4\uFF1A${bad.slice(0, 3).join("\u3001")}` };
+      if (bad.length) return { ok: false, error: `设计单不合规：${bad.slice(0, 3).join("、")}` };
       const c = compileBp(doc);
       if (!c.ok) return c;
       if (segKey) {
@@ -2355,7 +2445,7 @@ ${(Array.isArray(terrainRef?.landmarks) ? terrainRef.landmarks.map(String).join(
       if (String(l.name).toLowerCase() !== "ground") continue;
       for (let row = 4; row < Math.min(height, 20); row++) {
         for (let c = 0; c < width; c++) {
-          if (!l.data[row * width + c]) return { ok: false, error: `ground \u884C ${row} \u5217 ${c} \u6709\u6D1E\uFF08\u9ED1\u5757\u98CE\u9669\uFF09` };
+          if (!l.data[row * width + c]) return { ok: false, error: `ground 行 ${row} 列 ${c} 有洞（黑块风险）` };
         }
       }
     }
@@ -2366,13 +2456,13 @@ ${(Array.isArray(terrainRef?.landmarks) ? terrainRef.landmarks.map(String).join(
 }
 async function generateRoadsectionInfoAI(context, meta, forks) {
   const run = context?.tsApi?.agent?.run;
-  if (!run) return { ok: false, error: "\u5BBF\u4E3B\u672A\u63A5\u5165 AI\uFF08agent \u901A\u9053\u4E0D\u53EF\u7528\uFF09" };
+  if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
   const userPrompt = [
-    `\u3010\u8DEF\u6BB5 meta\u3011
+    `【路段 meta】
 ${JSON.stringify(meta)}`,
-    `\u3010\u5206\u53C9\u9AA8\u67B6 forks\u3011
+    `【分叉骨架 forks】
 ${JSON.stringify(forks)}`,
-    "\u8BF7\u6309\u7CFB\u7EDF\u63D0\u793A\u8BCD\u8F93\u51FA JSON\u3002"
+    "请按系统提示词输出 JSON。"
   ].join("\n\n");
   try {
     const r = await withTimeout(
@@ -2383,33 +2473,33 @@ ${JSON.stringify(forks)}`,
         timeoutMs: ROADSECTION_INFO_TIMEOUT_MS
       }),
       ROADSECTION_INFO_TIMEOUT_MS,
-      `\u8DEF\u6BB5\u4FE1\u606F\u751F\u6210\u8D85\u65F6\uFF08>${Math.round(ROADSECTION_INFO_TIMEOUT_MS / 1e3)}s\uFF09`
+      `路段信息生成超时（>${Math.round(ROADSECTION_INFO_TIMEOUT_MS / 1e3)}s）`
     );
-    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "\u8DEF\u6BB5\u4FE1\u606F\u751F\u6210\u5931\u8D25") };
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "路段信息生成失败") };
     const out = r?.output ?? {};
     let raw = "";
     if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
     else if (typeof out === "string") raw = out;
     raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "").replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
-    if (!raw) return { ok: false, error: "LLM \u8FD4\u56DE\u7A7A" };
+    if (!raw) return { ok: false, error: "LLM 返回空" };
     let doc;
     try {
       doc = JSON.parse(raw);
     } catch {
-      return { ok: false, error: "\u8FD4\u56DE\u4E0D\u662F\u5408\u6CD5 JSON" };
+      return { ok: false, error: "返回不是合法 JSON" };
     }
     const narration = str(doc?.narration, "");
-    if (!narration) return { ok: false, error: "\u7F3A narration" };
+    if (!narration) return { ok: false, error: "缺 narration" };
     const got = Array.isArray(doc?.forks) ? doc.forks : [];
-    if (got.length !== forks.length) return { ok: false, error: `forks \u6570\u91CF\u4E0D\u7B26\uFF08${got.length}/${forks.length}\uFF09` };
+    if (got.length !== forks.length) return { ok: false, error: `forks 数量不符（${got.length}/${forks.length}）` };
     const built = [];
     for (let i = 0; i < forks.length; i++) {
       const want = String(forks[i]?.branch || "");
       const g = got[i] || {};
-      if (String(g.branch || "") !== want) return { ok: false, error: `forks[${i}] branch \u4E0D\u7B26` };
+      if (String(g.branch || "") !== want) return { ok: false, error: `forks[${i}] branch 不符` };
       const name = str(g.name, "");
       const desc = str(g.desc, "");
-      if (!name) return { ok: false, error: `forks[${i}] \u7F3A name` };
+      if (!name) return { ok: false, error: `forks[${i}] 缺 name` };
       built.push({ branch: want, name: name.slice(0, 12), desc: desc.slice(0, 40) });
     }
     return {
@@ -2427,7 +2517,7 @@ ${JSON.stringify(forks)}`,
 }
 async function generateSegmentImageAI(context, prompt, refImages) {
   const run = context?.tsApi?.agent?.run;
-  if (!run) return { ok: false, error: "\u5BBF\u4E3B\u672A\u63A5\u5165 AI\uFF08agent \u901A\u9053\u4E0D\u53EF\u7528\uFF09" };
+  if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
   const refs = (Array.isArray(refImages) ? refImages : []).map((x) => String(x || "").trim()).filter((x) => x.startsWith("data:") || /^https?:/i.test(x)).slice(0, 1);
   const input = {
     prompt: prompt.slice(0, 1e3),
@@ -2443,12 +2533,12 @@ async function generateSegmentImageAI(context, prompt, refImages) {
     const r = await withTimeout(
       run(SEG_IMG_AGENT, input),
       SPRITE_AGENT_TIMEOUT_MS,
-      `\u8DEF\u6BB5\u751F\u56FE\u8D85\u65F6\uFF08>${Math.round(SPRITE_AGENT_TIMEOUT_MS / 1e3)}s\uFF09`
+      `路段生图超时（>${Math.round(SPRITE_AGENT_TIMEOUT_MS / 1e3)}s）`
     );
-    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "\u751F\u56FE\u5931\u8D25") };
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "生图失败") };
     const out = r.output || {};
     const img = str(out.url || out.image || out.dataUrl || out.base64 || out.path, "");
-    if (!img) return { ok: false, error: "\u751F\u56FE agent \u672A\u8FD4\u56DE\u56FE\u7247" };
+    if (!img) return { ok: false, error: "生图 agent 未返回图片" };
     const image = /^(data:|https?:|\/)/i.test(img) ? img : `data:image/png;base64,${img}`;
     return { ok: true, image, note: str(out.note, "") || void 0 };
   } catch (e) {
@@ -2457,10 +2547,10 @@ async function generateSegmentImageAI(context, prompt, refImages) {
 }
 async function generateVehicleBlueprintAI(context, name, desc) {
   const run = context?.tsApi?.agent?.run;
-  if (!run) return { ok: false, error: "\u5BBF\u4E3B\u672A\u63A5\u5165 AI\uFF08agent \u901A\u9053\u4E0D\u53EF\u7528\uFF09" };
-  const userPrompt = `\u3010\u8F7D\u5177\u540D\u79F0\u3011${name}
-\u3010\u73A9\u5BB6\u63CF\u8FF0\u3011${desc || "\uFF08\u65E0\uFF09"}
-\u8BF7\u6309\u7CFB\u7EDF\u63D0\u793A\u8BCD\u8F93\u51FA JSON\u3002`;
+  if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
+  const userPrompt = `【载具名称】${name}
+【玩家描述】${desc || "（无）"}
+请按系统提示词输出 JSON。`;
   try {
     const r = await withTimeout(
       run(VEHICLE_BLUEPRINT_AGENT, {
@@ -2470,27 +2560,27 @@ async function generateVehicleBlueprintAI(context, name, desc) {
         timeoutMs: VEHICLE_BLUEPRINT_TIMEOUT_MS
       }),
       VEHICLE_BLUEPRINT_TIMEOUT_MS,
-      `\u8F7D\u5177\u56FE\u7EB8\u751F\u6210\u8D85\u65F6\uFF08>${Math.round(VEHICLE_BLUEPRINT_TIMEOUT_MS / 1e3)}s\uFF09`
+      `载具图纸生成超时（>${Math.round(VEHICLE_BLUEPRINT_TIMEOUT_MS / 1e3)}s）`
     );
-    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "\u56FE\u7EB8\u751F\u6210\u5931\u8D25") };
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "图纸生成失败") };
     const out = r?.output ?? {};
     let raw = "";
     if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
     else if (typeof out === "string") raw = out;
     raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "").replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
-    if (!raw) return { ok: false, error: "LLM \u8FD4\u56DE\u7A7A" };
+    if (!raw) return { ok: false, error: "LLM 返回空" };
     let doc;
     try {
       doc = JSON.parse(raw);
     } catch {
-      return { ok: false, error: "\u8FD4\u56DE\u4E0D\u662F\u5408\u6CD5 JSON" };
+      return { ok: false, error: "返回不是合法 JSON" };
     }
     const clampN = (v, lo, hi, dft) => {
       const n = Number(v);
       return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : dft;
     };
     const params = {
-      kind: str(doc?.kind, "\u76AE\u5361"),
+      kind: str(doc?.kind, "皮卡"),
       desc: str(doc?.desc, desc).slice(0, 80),
       fuel: clampN(doc?.fuel, 40, 130, 100),
       durability: clampN(doc?.durability, 40, 130, 100),
@@ -2507,14 +2597,14 @@ async function generateVehicleBlueprintAI(context, name, desc) {
 }
 async function generateVehicleConsentAI(context, p) {
   const run = context?.tsApi?.agent?.run;
-  const fallback = { agree: false, reply: "\uFF08\u5BF9\u65B9\u6CA1\u56DE\u5E94\u2026\u4E5F\u8BB8\u6CA1\u542C\u6E05\uFF09" };
+  const fallback = { agree: false, reply: "（对方没回应…也许没听清）" };
   if (!run) return fallback;
   const userPrompt = [
-    `\u3010\u89D2\u8272\u540D\u3011${str(p.roleName, "\u5BF9\u65B9")}`,
-    `\u3010\u89D2\u8272\u7279\u8D28\u3011${str(p.traits, "\uFF08\u65E0\uFF09")}`,
-    `\u3010\u8BF7\u6C42\u7C7B\u578B\u3011${str(p.op, "")}`,
-    `\u3010\u6D89\u53CA\u8F7D\u5177\u3011${str(p.vehicleName, "")}`,
-    "\u8BF7\u4EE5\u8BE5\u89D2\u8272\u8EAB\u4EFD\u51B3\u5B9A\u662F\u5426\u7B54\u5E94\uFF0C\u5E76\u6309\u7CFB\u7EDF\u63D0\u793A\u8BCD\u8F93\u51FA JSON\u3002"
+    `【角色名】${str(p.roleName, "对方")}`,
+    `【角色特质】${str(p.traits, "（无）")}`,
+    `【请求类型】${str(p.op, "")}`,
+    `【涉及载具】${str(p.vehicleName, "")}`,
+    "请以该角色身份决定是否答应，并按系统提示词输出 JSON。"
   ].join("\n");
   try {
     const r = await withTimeout(
@@ -2525,7 +2615,7 @@ async function generateVehicleConsentAI(context, p) {
         timeoutMs: VEHICLE_CONSENT_TIMEOUT_MS
       }),
       VEHICLE_CONSENT_TIMEOUT_MS,
-      `\u7B54\u5E94\u5224\u5B9A\u8D85\u65F6\uFF08>${Math.round(VEHICLE_CONSENT_TIMEOUT_MS / 1e3)}s\uFF09`
+      `答应判定超时（>${Math.round(VEHICLE_CONSENT_TIMEOUT_MS / 1e3)}s）`
     );
     if (!r || r.ok === false) return fallback;
     const out = r?.output ?? {};
@@ -2541,7 +2631,7 @@ async function generateVehicleConsentAI(context, p) {
 }
 async function generateVehicleImageAI(context, prompt, refImages) {
   const run = context?.tsApi?.agent?.run;
-  if (!run) return { ok: false, error: "\u5BBF\u4E3B\u672A\u63A5\u5165 AI\uFF08agent \u901A\u9053\u4E0D\u53EF\u7528\uFF09" };
+  if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
   const refs = (Array.isArray(refImages) ? refImages : []).map((x) => String(x || "").trim()).filter((x) => x.startsWith("data:") || /^https?:/i.test(x)).slice(0, 2);
   const input = {
     prompt: prompt.slice(0, 800),
@@ -2556,12 +2646,12 @@ async function generateVehicleImageAI(context, prompt, refImages) {
     const r = await withTimeout(
       run(VEHICLE_BLUEPRINT_AGENT + "-img", input),
       VEHICLE_IMAGE_TIMEOUT_MS,
-      `\u8F7D\u5177\u751F\u56FE\u8D85\u65F6\uFF08>${Math.round(VEHICLE_IMAGE_TIMEOUT_MS / 1e3)}s\uFF09`
+      `载具生图超时（>${Math.round(VEHICLE_IMAGE_TIMEOUT_MS / 1e3)}s）`
     );
-    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "\u751F\u56FE\u5931\u8D25") };
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "生图失败") };
     const out = r.output || {};
     const img = str(out.url || out.image || out.dataUrl || out.base64 || out.path, "");
-    if (!img) return { ok: false, error: "\u751F\u56FE agent \u672A\u8FD4\u56DE\u56FE\u7247" };
+    if (!img) return { ok: false, error: "生图 agent 未返回图片" };
     const image = /^(data:|https?:|\/)/i.test(img) ? img : `data:image/png;base64,${img}`;
     return { ok: true, image };
   } catch (e) {
@@ -2707,22 +2797,22 @@ var AI_INTERACT_M = 2;
 var AI_BAG_MAX_SLOTS = 8;
 var KILL_DROP_CHEST_P = 0.35;
 var DEFAULT_DROP_TABLE = [
-  { name: "\u5E72\u7CAE", w: 26 },
-  { name: "\u8367\u5149\u77F3", w: 18 },
-  { name: "\u517D\u9AA8", w: 16 },
-  { name: "\u91CE\u517D\u76AE", w: 14 },
-  { name: "\u950B\u5229\u7684\u722A", w: 12 },
-  { name: "\u6697\u6838", w: 14 },
+  { name: "干粮", w: 26 },
+  { name: "荧光石", w: 18 },
+  { name: "兽骨", w: 16 },
+  { name: "野兽皮", w: 14 },
+  { name: "锋利的爪", w: 12 },
+  { name: "暗核", w: 14 },
   // ★ 药瓶（2026-10-18）：Q05「送药到药铺」要求采集 药瓶×1，但全工程没有任何产出口
   //   → 该任务永远交不了。宝箱里放成药（药品补给）是最自然的兜底来源，权重给低一点。
-  { name: "\u836F\u74F6", w: 10 }
+  { name: "药瓶", w: 10 }
 ];
 var CORE_ITEM_RE = /暗核|湮核|源核|核晶|兽核/;
 var AXE_RE = /斧/;
 var CORE_USE_EXP = 40;
 var CORE_SKILL_P = 0.5;
 var CORE_AGENT_TIMEOUT_MS = 2e4;
-var CORE_FALLBACK_SKILLS = ["\u788E\u77F3\u51FB", "\u75BE\u98CE\u6B65", "\u56DE\u6C14\u672F"];
+var CORE_FALLBACK_SKILLS = ["碎石击", "疾风步", "回气术"];
 var dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 var QUEST_TITLE_MAX = 12;
 var QUEST_ARRIVE_DEFAULT_R = 3;
@@ -2732,10 +2822,10 @@ var QUEST_GEN_TIMEOUT_MS = 25e3;
 var QUEST_TYPE_SET = /* @__PURE__ */ new Set(["kill", "gather", "escort", "deliver", "explore", "talk"]);
 var QUEST_KIND_SET = /* @__PURE__ */ new Set(["kill", "gather", "arrive", "talk", "explore"]);
 var QUEST_GATHER_ALIAS = {
-  \u6728\u6750: ["\u677E\u6728", "\u6C89\u9999\u6728", "\u673D\u6728", "\u6728\u6599", "\u6728\u67F4"],
-  \u6728\u6599: ["\u677E\u6728", "\u6C89\u9999\u6728", "\u673D\u6728", "\u6728\u6750", "\u6728\u67F4"],
-  \u836F\u6750: ["\u591C\u5408\u82B1", "\u8840\u53C2", "\u5F53\u5F52", "\u9EC4\u82AA", "\u7075\u829D"],
-  \u8349\u836F: ["\u591C\u5408\u82B1", "\u8840\u53C2", "\u5F53\u5F52", "\u9EC4\u82AA", "\u7075\u829D"]
+  木材: ["松木", "沉香木", "朽木", "木料", "木柴"],
+  木料: ["松木", "沉香木", "朽木", "木材", "木柴"],
+  药材: ["夜合花", "血参", "当归", "黄芪", "灵芝"],
+  草药: ["夜合花", "血参", "当归", "黄芪", "灵芝"]
 };
 var REGION_RESPAWN_SEC = 45;
 var REGION_RESPAWN_TICKS = REGION_RESPAWN_SEC * 10;
@@ -2745,18 +2835,18 @@ var MOB_LEASH_R_M = 4;
 var MOB_WANDER_R_M = 3;
 var TOWN_SPAWN_BUFFER_M = 20;
 var WORLD_REGIONS = [
-  { id: "town", name: "\u57CE\u9547", short: "\u57CE\u9547", kind: "safe", x: 0, y: 0, r: 160, safe: true, lv: 0, mobs: 0, desc: "\u73A9\u5BB6\u51FA\u751F\u7684\u57CE\u9547\uFF08\u5B89\u5168\u533A\uFF09\uFF1A\u5546\u94FA\u3001\u6C11\u5C45\u3001\u6C34\u4E95\u4E0E\u4E2D\u7ACB\u5C45\u6C11\uFF0C\u4E0D\u5237\u65B0\u91CE\u602A" },
-  { id: "wood", name: "\u4E1C\u5CAD\u6797\u573A", short: "\u4E1C\u5CAD", kind: "forest", x: 480, y: 0, r: 240, safe: false, lv: 1, mobs: 4, desc: "\u4F4E\u77EE\u6797\u5730\uFF0C\u72FC\u7FA4\u4E0E\u54E5\u5E03\u6797\u65A5\u5019\u6E38\u8361" },
-  { id: "shore", name: "\u4E1C\u5317\u6D45\u6EE9", short: "\u4E1C\u5317", kind: "shore", x: 240, y: 416, r: 240, safe: false, lv: 1, mobs: 3, desc: "\u6C34\u8FB9\u6EE9\u5730\uFF0C\u6BD2\u86C7\u4E0E\u8759\u8760\u51FA\u6CA1" },
-  { id: "mine", name: "\u897F\u5317\u77FF\u4E18", short: "\u897F\u5317", kind: "mine", x: -240, y: 416, r: 240, safe: false, lv: 2, mobs: 4, desc: "\u5E9F\u5F03\u77FF\u4E18\uFF0C\u9AB7\u9AC5\u5175\u4E0E\u54E5\u5E03\u6797\u76D8\u8E1E" },
-  { id: "ruin", name: "\u897F\u90CA\u5E9F\u589F", short: "\u897F\u90CA", kind: "ruin", x: -480, y: 0, r: 240, safe: false, lv: 2, mobs: 4, desc: "\u6B8B\u57A3\u65AD\u58C1\uFF0C\u9AB7\u9AC5\u5175\u4E0E\u8352\u91CE\u6E38\u8361\u8005" },
-  { id: "marsh", name: "\u897F\u5357\u6CBC\u5730", short: "\u897F\u5357", kind: "marsh", x: -240, y: -416, r: 240, safe: false, lv: 3, mobs: 5, desc: "\u6CBC\u6CFD\u6CE5\u5730\uFF0C\u6BD2\u86C7\u7FA4\u4E0E\u5DE8\u72FC" },
-  { id: "wild", name: "\u4E1C\u5357\u8352\u539F", short: "\u4E1C\u5357", kind: "wild", x: 240, y: -416, r: 240, safe: false, lv: 3, mobs: 5, desc: "\u5F00\u9614\u8352\u539F\uFF0C\u6210\u7FA4\u91CE\u517D\u5DE1\u884C" }
+  { id: "town", name: "城镇", short: "城镇", kind: "safe", x: 0, y: 0, r: 160, safe: true, lv: 0, mobs: 0, desc: "玩家出生的城镇（安全区）：商铺、民居、水井与中立居民，不刷新野怪" },
+  { id: "wood", name: "东岭林场", short: "东岭", kind: "forest", x: 480, y: 0, r: 240, safe: false, lv: 1, mobs: 4, desc: "低矮林地，狼群与哥布林斥候游荡" },
+  { id: "shore", name: "东北浅滩", short: "东北", kind: "shore", x: 240, y: 416, r: 240, safe: false, lv: 1, mobs: 3, desc: "水边滩地，毒蛇与蝙蝠出没" },
+  { id: "mine", name: "西北矿丘", short: "西北", kind: "mine", x: -240, y: 416, r: 240, safe: false, lv: 2, mobs: 4, desc: "废弃矿丘，骷髅兵与哥布林盘踞" },
+  { id: "ruin", name: "西郊废墟", short: "西郊", kind: "ruin", x: -480, y: 0, r: 240, safe: false, lv: 2, mobs: 4, desc: "残垣断壁，骷髅兵与荒野游荡者" },
+  { id: "marsh", name: "西南沼地", short: "西南", kind: "marsh", x: -240, y: -416, r: 240, safe: false, lv: 3, mobs: 5, desc: "沼泽泥地，毒蛇群与巨狼" },
+  { id: "wild", name: "东南荒原", short: "东南", kind: "wild", x: 240, y: -416, r: 240, safe: false, lv: 3, mobs: 5, desc: "开阔荒原，成群野兽巡行" }
 ];
 function buildZonesForMap(mapDisplayName, levelName) {
   const label = (mapDisplayName || levelName || "").trim();
   return WORLD_REGIONS.map((r) => ({
-    name: r.id === "town" ? label || "\u57CE\u9547" : r.name,
+    name: r.id === "town" ? label || "城镇" : r.name,
     x: r.x,
     y: r.y,
     r: r.r,
@@ -2798,9 +2888,9 @@ function splitSkillList(raw) {
   const s0 = String(raw);
   const s = s0.length > 4096 ? s0.slice(0, 4096) : s0;
   for (const ch of s) {
-    if (ch === "\uFF08" || ch === "(") depth += 1;
-    else if (ch === "\uFF09" || ch === ")") depth = Math.max(0, depth - 1);
-    if (depth === 0 && "\u3001,\uFF0C;\uFF1B/|".includes(ch)) {
+    if (ch === "（" || ch === "(") depth += 1;
+    else if (ch === "）" || ch === ")") depth = Math.max(0, depth - 1);
+    if (depth === 0 && "、,，;；/|".includes(ch)) {
       out.push(buf);
       buf = "";
       continue;
@@ -2950,7 +3040,7 @@ function makeEntity(role, side, x, y, idx) {
   const hp = num2(role?.hp, side === "enemy" ? 60 : 100) || 100;
   return {
     id: str(role?.id, `${side}_${idx}`),
-    name: str(role?.name, side === "enemy" ? `\u91CE\u517D${idx + 1}` : `\u89D2\u8272${idx + 1}`),
+    name: str(role?.name, side === "enemy" ? `野兽${idx + 1}` : `角色${idx + 1}`),
     side,
     x,
     y,
@@ -3088,8 +3178,8 @@ function skillFxKind(skill) {
 }
 function resolveAIGather(s, ent, g) {
   ent._aiGatherArrived = { zoneName: String(g.zoneName || ""), tick: s.tick, reqId: String(g.reqId || "") };
-  pushEvent(s, ent.name + " \u5230\u8FBE" + (g.zoneName || "\u91CE\u5916") + "\uFF0C\u5F00\u59CB\u91C7\u96C6");
-  floater(s, "\u91C7\u96C6\u4E2D...", ent.x, ent.y - 1.5);
+  pushEvent(s, ent.name + " 到达" + (g.zoneName || "野外") + "，开始采集");
+  floater(s, "采集中...", ent.x, ent.y - 1.5);
   pushVfx(s, { kind: "spark", entityId: ent.id, x: ent.x, y: ent.y, life: 10, total: 10, color: "#9CFF6B" });
   if (!s.aiGatherCd || typeof s.aiGatherCd !== "object") s.aiGatherCd = {};
   s.aiGatherCd[ent.id + "|" + (g.zoneName || "_")] = s.tick + AI_GATHER_COOLDOWN_TICKS;
@@ -3099,8 +3189,8 @@ function resolveAIGather(s, ent, g) {
 function resolveAIInteract(s, ent, it) {
   const tgt = s.entities.find((e) => e.id === it.targetId && e.alive);
   if (!tgt) return false;
-  pushEvent(s, `${ent.name} \u4E0E ${tgt.name} \u4EA4\u8C08`);
-  floater(s, "\u2026", tgt.x, tgt.y - 1.5);
+  pushEvent(s, `${ent.name} 与 ${tgt.name} 交谈`);
+  floater(s, "…", tgt.x, tgt.y - 1.5);
   if (!Array.isArray(s.aiTalks)) s.aiTalks = [];
   s.aiTalks.push({
     id: `t_${s.tick}_${Math.random().toString(36).slice(2, 6)}`,
@@ -3176,7 +3266,7 @@ function dropKillChest(s, target) {
   if (Math.random() >= KILL_DROP_CHEST_P) return;
   const table = Array.isArray(target.dropTable) && target.dropTable.length ? target.dropTable : Array.isArray(s.dropTable) && s.dropTable.length ? s.dropTable : DEFAULT_DROP_TABLE;
   const pick2 = pickWeighted(table);
-  const item = str(pick2?.name, "\u5E72\u7CAE");
+  const item = str(pick2?.name, "干粮");
   const bounty = target.bounty;
   const lv = Math.max(1, Math.round(num2(target.level, 1)));
   const exp = Math.max(5, Math.round(num2(bounty?.exp, 8 + lv * 4) * 0.5));
@@ -3195,8 +3285,8 @@ function dropKillChest(s, target) {
     tier: 1,
     bornTick: Math.round(num2(s.tick, 0))
   });
-  floater(s, "\u6389\u843D\u5B9D\u7BB1", cx, cy - 2);
-  pushEvent(s, `${target.name} \u6389\u843D\u4E86\u4E00\u4E2A\u5B9D\u7BB1`);
+  floater(s, "掉落宝箱", cx, cy - 2);
+  pushEvent(s, `${target.name} 掉落了一个宝箱`);
 }
 var STAND_REGEN_TICKS = 10;
 var STAND_REGEN_RATIO = 0.05;
@@ -3224,12 +3314,12 @@ function standDummyRegen(s) {
 }
 function damage2(s, target, amount, attacker, src) {
   if (amount > 0 && (target?.side === "player" || attacker?.side === "player")) {
-    const pc = s.playerCombat ||= {
+    const pc = s.playerCombat || (s.playerCombat = {
       level: "none",
       lastCombatTick: 0,
       sinceTick: 0,
       nearbyEnemies: 0
-    };
+    });
     pc.lastCombatTick = s.tick;
     if (pc.level !== "engaged") {
       pc.sinceTick = s.tick;
@@ -3305,8 +3395,8 @@ function damage2(s, target, amount, attacker, src) {
         qp.failReason = "cargo";
         qp.cargoId = "";
         const qd = questById(s, qid);
-        s.questNotice = `\u62A4\u9001\u5931\u8D25\uFF1A${qd ? qd.title : qid}\uFF08\u8D27\u7269\u88AB\u6253\u6389\u4E86\uFF09`;
-        pushEvent(s, `\u62A4\u9001\u5931\u8D25\uFF1A${qd ? qd.title : qid}`);
+        s.questNotice = `护送失败：${qd ? qd.title : qid}（货物被打掉了）`;
+        pushEvent(s, `护送失败：${qd ? qd.title : qid}`);
       }
     }
     if (target.trainingDummy === true) {
@@ -3314,9 +3404,9 @@ function damage2(s, target, amount, attacker, src) {
       if (dummyMode !== "stand") {
         const dummyFlagKey = `dummy_destroyed_${target.id}`;
         void setPlayerFlag(ctxRef?.(), dummyFlagKey, true);
-        pushEvent(s, `${target.name} \u6563\u67B6\u4E86`);
+        pushEvent(s, `${target.name} 散架了`);
       } else {
-        pushEvent(s, `${target.name} \u91CD\u65B0\u7ACB\u4E86\u8D77\u6765`);
+        pushEvent(s, `${target.name} 重新立了起来`);
       }
     } else if (target.side === "vehicle") {
       const vid = String(target.id).replace(/^veh_/, "");
@@ -3324,7 +3414,7 @@ function damage2(s, target, amount, attacker, src) {
       s.vehicleRide = null;
       s.driverMoveTo = null;
       s.entities = s.entities.filter((e) => e.id !== target.id);
-      pushEvent(s, `${target.name} \u88AB\u6253\u574F\uFF0C\u62D6\u56DE\u8F66\u5E93\u4FEE\u6574`);
+      pushEvent(s, `${target.name} 被打坏，拖回车库修整`);
     } else if (target.side === "ally") {
       const wasInParty = Array.isArray(s.partyIds) ? s.partyIds.indexOf(target.id) >= 0 : false;
       const wasManaged = target._aiManaged === true || Array.isArray(s.aiManagedIds) && s.aiManagedIds.map(String).indexOf(String(target.id)) >= 0;
@@ -3340,7 +3430,7 @@ function damage2(s, target, amount, attacker, src) {
       delete target._aiAttackTarget;
       delete target._aiAttackTick;
       if (wasInParty || wasManaged) {
-        pushEvent(s, `${target.name} \u9635\u4EA1\uFF0C\u5DF2\u8131\u79BB\u961F\u4F0D\uFF08\u53EF\u91CD\u65B0\u53EC\u5524 / \u7EC4\u961F\u590D\u6D3B\uFF09`);
+        pushEvent(s, `${target.name} 阵亡，已脱离队伍（可重新召唤 / 组队复活）`);
       }
     } else if (target.side === "enemy") {
       s.kills += 1;
@@ -3350,27 +3440,27 @@ function damage2(s, target, amount, attacker, src) {
       gainPlayerExp(s, expGain);
       s.money += moneyGain;
       if (Math.random() < 0.5) {
-        const drop = ["\u91CE\u517D\u76AE", "\u950B\u5229\u7684\u722A", "\u517D\u9AA8"][Math.floor(Math.random() * 3)];
+        const drop = ["野兽皮", "锋利的爪", "兽骨"][Math.floor(Math.random() * 3)];
         s.drops.push(drop);
       }
       dropKillChest(s, target);
       noteQuestKill(s, target.name);
-      pushEvent(s, `\u51FB\u8D25 ${target.name}\uFF0C\u83B7\u5F97 ${expGain} \u7ECF\u9A8C\u3001${moneyGain} \u91D1\u94B1`);
+      pushEvent(s, `击败 ${target.name}，获得 ${expGain} 经验、${moneyGain} 金钱`);
       grantPartyExp(s, expGain, moneyGain);
     } else {
-      pushEvent(s, `${target.name} \u5012\u4E0B\u4E86`);
+      pushEvent(s, `${target.name} 倒下了`);
     }
   }
 }
 var COMBAT_HOLD_TICKS = 300;
 var COMBAT_NEARBY_ENEMY_M = 20;
 function updatePlayerCombatState(s, player) {
-  const pc = s.playerCombat ||= {
+  const pc = s.playerCombat || (s.playerCombat = {
     level: "none",
     lastCombatTick: -999999,
     sinceTick: 0,
     nearbyEnemies: 0
-  };
+  });
   let near = 0;
   for (const e of s.entities) {
     if (e.side !== "enemy" || e.alive === false) continue;
@@ -3472,7 +3562,7 @@ function applyEnemyNavPayload(payload) {
   if (!(cols > 0) || !(rows > 0) || total > 4e6) return;
   const bytes = b64ToBytes(str(pkt.blocked, ""));
   if (!bytes || bytes.length !== total) {
-    console.warn("[field-survival] walkGrid \u8F7D\u8377\u89E3\u7801\u5931\u8D25\uFF0C\u4FDD\u6301\u4E0A\u4E00\u4EFD\u7F51\u683C\uFF1A", bytes?.length, total);
+    console.warn("[field-survival] walkGrid 载荷解码失败，保持上一份网格：", bytes?.length, total);
     return;
   }
   enemyNav = { cols, rows, blocked: bytes };
@@ -3649,7 +3739,7 @@ function applyLocalEnemies(s, payload) {
     const lv = Math.max(1, Math.round(num2(raw.level, 1)));
     const maxHp = Math.max(1, Math.round(num2(raw.maxHp, num2(raw.hp, 60)) || 60));
     const at = clampToBound(s, num2(raw.x, 0), num2(raw.y, 0));
-    const e = makeEntity({ id, name: str(raw.name, "\u91CE\u602A"), hp: maxHp, level: lv }, "enemy", at.x, at.y, built);
+    const e = makeEntity({ id, name: str(raw.name, "野怪"), hp: maxHp, level: lv }, "enemy", at.x, at.y, built);
     const ex = e;
     if (isDummy) e.side = side === "ally" || side === "neutral" || side === "enemy" ? side : "neutral";
     e.hp = clamp(Math.round(num2(raw.hp, maxHp)), 1, maxHp);
@@ -3679,20 +3769,20 @@ function applyLocalEnemies(s, payload) {
   return built;
 }
 var REGION_MOB_NAMES = {
-  wood: ["\u5DE8\u72FC", "\u54E5\u5E03\u6797\u65A5\u5019"],
-  shore: ["\u6BD2\u86C7", "\u8759\u8760"],
-  mine: ["\u9AB7\u9AC5\u5175", "\u54E5\u5E03\u6797\u65A5\u5019"],
-  ruin: ["\u9AB7\u9AC5\u5175", "\u8352\u91CE\u6E38\u8361\u8005"],
-  marsh: ["\u6BD2\u86C7", "\u5DE8\u72FC"],
-  wild: ["\u54E5\u5E03\u6797\u65A5\u5019", "\u5DE8\u72FC", "\u8352\u91CE\u6E38\u8361\u8005"]
+  wood: ["巨狼", "哥布林斥候"],
+  shore: ["毒蛇", "蝙蝠"],
+  mine: ["骷髅兵", "哥布林斥候"],
+  ruin: ["骷髅兵", "荒野游荡者"],
+  marsh: ["毒蛇", "巨狼"],
+  wild: ["哥布林斥候", "巨狼", "荒野游荡者"]
 };
 var MOB_PRESETS = {
-  "\u54E5\u5E03\u6797\u65A5\u5019": { hp: 30, atk: 6 },
-  "\u5DE8\u72FC": { hp: 60, atk: 10 },
-  "\u6BD2\u86C7": { hp: 25, atk: 8 },
-  "\u8759\u8760": { hp: 20, atk: 5 },
-  "\u9AB7\u9AC5\u5175": { hp: 50, atk: 12 },
-  "\u8352\u91CE\u6E38\u8361\u8005": { hp: 40, atk: 6 }
+  "哥布林斥候": { hp: 30, atk: 6 },
+  "巨狼": { hp: 60, atk: 10 },
+  "毒蛇": { hp: 25, atk: 8 },
+  "蝙蝠": { hp: 20, atk: 5 },
+  "骷髅兵": { hp: 50, atk: 12 },
+  "荒野游荡者": { hp: 40, atk: 6 }
 };
 var _mobSeq = 0;
 function initRegions(s) {
@@ -3741,7 +3831,7 @@ function regionSpawnPoint(s, region) {
   return { x, y };
 }
 function spawnRegionMobs(s, region, n) {
-  const names = REGION_MOB_NAMES[region.id] || ["\u8352\u91CE\u6E38\u8361\u8005"];
+  const names = REGION_MOB_NAMES[region.id] || ["荒野游荡者"];
   const archs = s.map?.enemy_archetypes && s.map.enemy_archetypes.length ? s.map.enemy_archetypes : null;
   const lv = Math.max(1, region.lv);
   for (let i = 0; i < n; i++) {
@@ -3793,7 +3883,7 @@ function regionTick(s, player) {
       if (gap > 0) {
         spawnRegionMobs(s, r, gap);
         r.spawnCount += 1;
-        pushEvent(s, `\u300C${r.name}\u300D\u91CD\u65B0\u805A\u96C6\u4E86 ${gap} \u53EA\u91CE\u602A`);
+        pushEvent(s, `「${r.name}」重新聚集了 ${gap} 只野怪`);
       }
       r.nextSpawnTick = s.tick + REGION_RESPAWN_TICKS;
     }
@@ -4221,15 +4311,15 @@ function step(s, input, poseHint) {
       const loot = c.loot;
       const expGain = loot?.exp != null ? Math.round(num2(loot.exp, 15)) : 12 + Math.floor(rnd(0, 10));
       const moneyGain = loot?.money != null ? Math.round(num2(loot.money, 12)) : 15 + Math.floor(rnd(0, 20));
-      const drop = loot?.item || ["\u751F\u9508\u7684\u94A5\u5319", "\u5E72\u7CAE", "\u8367\u5149\u77F3"][Math.floor(Math.random() * 3)];
+      const drop = loot?.item || ["生锈的钥匙", "干粮", "荧光石"][Math.floor(Math.random() * 3)];
       gainPlayerExp(s, expGain);
       s.money += moneyGain;
       s.drops.push(drop);
       addBagItemToCard(s, drop, 1);
       if (opener !== player) grantPartyExp(s, expGain, moneyGain);
-      floater(s, `\u5B9D\u7BB1 +${expGain}exp`, c.x, c.y);
+      floater(s, `宝箱 +${expGain}exp`, c.x, c.y);
       floater(s, `+${drop}`, c.x, c.y - 1.1);
-      pushEvent(s, `${opener === player ? "\u4F60" : opener.name}\u6253\u5F00\u5B9D\u7BB1\uFF1A${drop}\uFF0C+${expGain} \u7ECF\u9A8C\uFF0C+${moneyGain} \u91D1\u94B1`);
+      pushEvent(s, `${opener === player ? "你" : opener.name}打开宝箱：${drop}，+${expGain} 经验，+${moneyGain} 金钱`);
       const ambN = Math.round(num2(c.ambush, 0));
       if (ambN > 0) {
         const aa = c.ambushArch || {};
@@ -4238,7 +4328,7 @@ function step(s, input, poseHint) {
         for (let i = 0; i < ambN; i++) {
           const ang = Math.PI * 2 * i / ambN + rnd(0, 0.8);
           const amb = makeEntity(
-            { id: `ambush_${s.tick}_${i}`, name: String(aa.name || "\u6E38\u8361\u53D8\u5F02\u4F53"), hp: hpBase, level: lv },
+            { id: `ambush_${s.tick}_${i}`, name: String(aa.name || "游荡变异体"), hp: hpBase, level: lv },
             "enemy",
             clampX(c.x + Math.cos(ang) * 2.2),
             clampY(c.y + Math.sin(ang) * 2.2),
@@ -4252,7 +4342,7 @@ function step(s, input, poseHint) {
           amb.homeY = amb.y;
           s.entities.push(amb);
         }
-        pushEvent(s, `\u26A0 \u7FFB\u52A8\u8865\u7ED9\u7BB1\u60CA\u52A8\u4E86\u9644\u8FD1\u7684\u91CE\u602A\uFF1A${String(aa.name || "\u91CE\u602A")}\xD7${ambN} \u4ECE\u8DEF\u8FB9\u7684\u9634\u5F71\u91CC\u6251\u51FA\uFF01`);
+        pushEvent(s, `⚠ 翻动补给箱惊动了附近的野怪：${String(aa.name || "野怪")}×${ambN} 从路边的阴影里扑出！`);
       }
     }
   });
@@ -4272,7 +4362,7 @@ function step(s, input, poseHint) {
       if (c2) c2.hp = drinker.hp;
     }
     floater(s, `+${Math.round(drinker.hp - before)}`, drinker.x, drinker.y - 1.2);
-    pushEvent(s, `${drinker === player ? "\u4F60" : drinker.name}\u62FE\u53D6\u8840\u74F6\uFF0C\u6062\u590D ${Math.round(drinker.hp - before)} \u70B9\u751F\u547D`);
+    pushEvent(s, `${drinker === player ? "你" : drinker.name}拾取血瓶，恢复 ${Math.round(drinker.hp - before)} 点生命`);
     return false;
   });
   s.entities = s.entities.filter((e) => !((e.side === "enemy" || e.side === "ally") && e.alive === false));
@@ -4288,7 +4378,7 @@ function step(s, input, poseHint) {
       kills: s.kills,
       survivedTicks: s.tick
     };
-    pushEvent(s, "\u4F60\u5012\u4E0B\u4E86\u2026\u2026");
+    pushEvent(s, "你倒下了……");
   }
 }
 var SYS_DATA_KEY = "sys_state";
@@ -4333,14 +4423,14 @@ var RARITY_PRICE = { common: 8, fine: 22, rare: 60, epic: 180, legend: 520 };
 var RARITY_LIST = ["common", "fine", "rare", "epic", "legend"];
 var KIND_LIST = ["consumable", "material", "equipment", "skill_book", "quest"];
 var BUILTIN_SHOP_GOODS = [
-  { id: "b_huiqi", name: "\u56DE\u6C14\u6563", price: 30, kind: "consumable", rarity: "common", heal: 30, desc: "\u6062\u590D 30 \u70B9\u751F\u547D", from: "builtin" },
-  { id: "b_jijiu", name: "\u6025\u6551\u5305", price: 60, kind: "consumable", rarity: "fine", heal: 60, desc: "\u6062\u590D 60 \u70B9\u751F\u547D", from: "builtin" },
-  { id: "b_ganliang", name: "\u5E72\u7CAE", price: 12, kind: "consumable", rarity: "common", heal: 14, desc: "\u6062\u590D 14 \u70B9\u751F\u547D", from: "builtin" },
-  { id: "b_zhixuecao", name: "\u6B62\u8840\u8349", price: 20, kind: "material", rarity: "common", heal: 0, desc: "\u5E38\u89C1\u8349\u836F\uFF0C\u53EF\u5165\u836F", from: "builtin" },
-  { id: "b_yinguang", name: "\u8367\u5149\u77F3", price: 45, kind: "material", rarity: "fine", heal: 0, desc: "\u6CDB\u7740\u5FAE\u5149\u7684\u77FF\u77F3", from: "builtin" },
-  { id: "b_duanjian", name: "\u7CBE\u94A2\u77ED\u5251", price: 220, kind: "equipment", rarity: "rare", heal: 0, desc: "\u653B\u51FB +6", from: "builtin" },
-  { id: "b_hufu", name: "\u76AE\u7532\u62A4\u7B26", price: 160, kind: "equipment", rarity: "fine", heal: 0, desc: "\u9632\u5FA1 +4", from: "builtin" },
-  { id: "b_xinde", name: "\u57FA\u7840\u6280\u80FD\u5FC3\u5F97", price: 320, kind: "skill_book", rarity: "rare", heal: 0, desc: "\u4E60\u5F97\u4E00\u9879\u57FA\u7840\u6280\u80FD", from: "builtin" }
+  { id: "b_huiqi", name: "回气散", price: 30, kind: "consumable", rarity: "common", heal: 30, desc: "恢复 30 点生命", from: "builtin" },
+  { id: "b_jijiu", name: "急救包", price: 60, kind: "consumable", rarity: "fine", heal: 60, desc: "恢复 60 点生命", from: "builtin" },
+  { id: "b_ganliang", name: "干粮", price: 12, kind: "consumable", rarity: "common", heal: 14, desc: "恢复 14 点生命", from: "builtin" },
+  { id: "b_zhixuecao", name: "止血草", price: 20, kind: "material", rarity: "common", heal: 0, desc: "常见草药，可入药", from: "builtin" },
+  { id: "b_yinguang", name: "荧光石", price: 45, kind: "material", rarity: "fine", heal: 0, desc: "泛着微光的矿石", from: "builtin" },
+  { id: "b_duanjian", name: "精钢短剑", price: 220, kind: "equipment", rarity: "rare", heal: 0, desc: "攻击 +6", from: "builtin" },
+  { id: "b_hufu", name: "皮甲护符", price: 160, kind: "equipment", rarity: "fine", heal: 0, desc: "防御 +4", from: "builtin" },
+  { id: "b_xinde", name: "基础技能心得", price: 320, kind: "skill_book", rarity: "rare", heal: 0, desc: "习得一项基础技能", from: "builtin" }
 ];
 function normRarity(v) {
   const r = String(v ?? "").toLowerCase().trim();
@@ -4405,31 +4495,31 @@ var DISSOLVE_RARITY_MULT = {
   legend: 15
 };
 var BP_SUFFIXES = [
-  "\u94F8\u9020\u603B\u7EB2",
-  "\u94F8\u9020\u79D8\u6CD5",
-  "\u94F8\u9020\u672F",
-  "\u94F8\u9020\u6CD5",
-  "\u953B\u9020\u603B\u7EB2",
-  "\u953B\u9020\u79D8\u6CD5",
-  "\u953B\u9020\u672F",
-  "\u953B\u9020\u6CD5",
-  "\u70BC\u5236\u79D8\u6CD5",
-  "\u70BC\u6CD5",
-  "\u5236\u6CD5",
-  "\u7F16\u7F00\u56FE",
-  "\u56FE\u7EB8",
-  "\u56FE\u8C31",
-  "\u56FE",
-  "\u603B\u7EB2",
-  "\u62D3\u672C",
-  "\u6B8B\u5377",
-  "\u79D8\u6CD5",
-  "\u79D8\u65B9",
-  "\u914D\u65B9",
-  "\u4E39\u65B9",
-  "\u836F\u65B9",
-  "\u4E39\u8C31",
-  "\u836F\u8C31"
+  "铸造总纲",
+  "铸造秘法",
+  "铸造术",
+  "铸造法",
+  "锻造总纲",
+  "锻造秘法",
+  "锻造术",
+  "锻造法",
+  "炼制秘法",
+  "炼法",
+  "制法",
+  "编缀图",
+  "图纸",
+  "图谱",
+  "图",
+  "总纲",
+  "拓本",
+  "残卷",
+  "秘法",
+  "秘方",
+  "配方",
+  "丹方",
+  "药方",
+  "丹谱",
+  "药谱"
 ];
 var BP_MEANINGLESS = /^(随机|上古|未知|残缺|古老|残破|无字|空白|神秘|传说|神兵|虚空)$/;
 function blueprintProductName(blueprintName) {
@@ -4502,9 +4592,9 @@ function removeFromPlayerBag(s, name, count = 1) {
   return true;
 }
 function rollForgeItem(input, _level) {
-  const prefixes = ["\u7C97\u5236", "\u7CBE\u953B", "\u5BD2\u94C1", "\u70C8\u7130", "\u75BE\u98CE", "\u96F7\u9706", "\u6697\u5F71", "\u5723\u5149", "\u9F99\u9AA8", "\u9668\u661F"];
-  const bodies = ["\u5251", "\u5200", "\u67AA", "\u5F13", "\u6756", "\u7532", "\u76D4", "\u9774", "\u76FE", "\u6212\u6307", "\u62A4\u7B26", "\u62F3\u5957"];
-  const suffixes = ["", "\xB7\u7834\u6653", "\xB7\u566C\u9B42", "\xB7\u9F99\u7EB9", "\xB7\u661F\u9668", "\xB7\u971C\u534E", "\xB7\u711A\u5929", "\xB7\u5E7D\u51A5"];
+  const prefixes = ["粗制", "精锻", "寒铁", "烈焰", "疾风", "雷霆", "暗影", "圣光", "龙骨", "陨星"];
+  const bodies = ["剑", "刀", "枪", "弓", "杖", "甲", "盔", "靴", "盾", "戒指", "护符", "拳套"];
+  const suffixes = ["", "·破晓", "·噬魂", "·龙纹", "·星陨", "·霜华", "·焚天", "·幽冥"];
   const r = Math.random();
   const rarity = r < 0.4 ? "common" : r < 0.75 ? "fine" : r < 0.95 ? "rare" : r < 0.99 ? "epic" : "legend";
   let name;
@@ -4519,19 +4609,19 @@ function rollForgeItem(input, _level) {
   const rarityPrice = { common: 15, fine: 50, rare: 150, epic: 400, legend: 1e3 };
   const price = Math.max(10, rarityPrice[rarity] || 10);
   const kind = /剑|刀|枪|弓|杖|甲|盔|靴|盾|戒指|护符|拳套/.test(name) ? "equipment" : "material";
-  const desc = `\u968F\u673A\u6253\u9020\u7684${name}\uFF08${rarity}\uFF09`;
+  const desc = `随机打造的${name}（${rarity}）`;
   return { name, kind, rarity, heal: 0, desc, price };
 }
 function rollAlchemyPill(input, _level) {
-  const prefixes = ["\u4E5D\u8F6C", "\u6E05\u5FC3", "\u56DE\u6625", "\u51DD\u795E", "\u805A\u6C14", "\u8FD8\u9B42", "\u9738\u738B", "\u91D1\u521A", "\u56DE\u5929", "\u609F\u9053"];
-  const bodies = ["\u4E39", "\u4E38", "\u6563", "\u818F", "\u9732", "\u6DB2"];
-  const suffixes = ["", "\xB7\u4E0A\u54C1", "\xB7\u79D8\u5236", "\xB7\u4ED9\u65B9", "\xB7\u53E4\u65B9", "\xB7\u7075\u70BC"];
+  const prefixes = ["九转", "清心", "回春", "凝神", "聚气", "还魂", "霸王", "金刚", "回天", "悟道"];
+  const bodies = ["丹", "丸", "散", "膏", "露", "液"];
+  const suffixes = ["", "·上品", "·秘制", "·仙方", "·古方", "·灵炼"];
   const r = Math.random();
   const rarity = r < 0.4 ? "common" : r < 0.75 ? "fine" : r < 0.95 ? "rare" : r < 0.99 ? "epic" : "legend";
   let name;
   if (input && input.trim()) {
     name = input.trim().slice(0, 10);
-    if (!/丹|丸|散|膏|露|液/.test(name)) name += "\u4E39";
+    if (!/丹|丸|散|膏|露|液/.test(name)) name += "丹";
   } else {
     const pre = prefixes[Math.floor(Math.random() * prefixes.length)];
     const body = bodies[Math.floor(Math.random() * bodies.length)];
@@ -4541,7 +4631,7 @@ function rollAlchemyPill(input, _level) {
   const baseHeal = { common: 20, fine: 50, rare: 120, epic: 300, legend: 800 };
   const heal = baseHeal[rarity] || 20;
   const price = Math.max(10, heal * 2);
-  const desc = `\u968F\u673A\u70BC\u5236\u7684${name}\uFF08${rarity}\uFF09\uFF0C\u6062\u590D ${heal} \u70B9\u751F\u547D`;
+  const desc = `随机炼制的${name}（${rarity}），恢复 ${heal} 点生命`;
   return { name, kind: "consumable", rarity, heal, desc, price };
 }
 function cleanName(v) {
@@ -4689,19 +4779,19 @@ function serializeBag(bag, cardItems) {
       if (!b || !(b.count > 0)) return;
       used.add(itemKey(b.name));
       const bn = cleanItemName(b.name);
-      const d = p.desc ? `\uFF08${String(p.desc).slice(0, 120)}\uFF09` : "";
-      out.push(b.count > 1 ? `${bn}\xD7${b.count}${d}` : d ? `${bn}${d}` : bn);
+      const d = p.desc ? `（${String(p.desc).slice(0, 120)}）` : "";
+      out.push(b.count > 1 ? `${bn}×${b.count}${d}` : d ? `${bn}${d}` : bn);
     });
     bag.forEach((b) => {
       if (!b.count || used.has(itemKey(b.name))) return;
       used.add(itemKey(b.name));
       const bn = cleanItemName(b.name);
-      const d = b.desc ? `\uFF08${String(b.desc).slice(0, 120)}\uFF09` : "";
-      out.push(b.count > 1 ? `${bn}\xD7${b.count}${d}` : d ? `${bn}${d}` : bn);
+      const d = b.desc ? `（${String(b.desc).slice(0, 120)}）` : "";
+      out.push(b.count > 1 ? `${bn}×${b.count}${d}` : d ? `${bn}${d}` : bn);
     });
     return out;
   }
-  return bag.filter((i) => i.name && i.count > 0).map((i) => i.count > 1 ? `${cleanItemName(i.name)}\xD7${i.count}` : cleanItemName(i.name));
+  return bag.filter((i) => i.name && i.count > 0).map((i) => i.count > 1 ? `${cleanItemName(i.name)}×${i.count}` : cleanItemName(i.name));
 }
 function sellPrice(it) {
   if (it.price > 0) return Math.max(1, Math.round(it.price * 0.4));
@@ -4794,7 +4884,7 @@ function refreshPlayerExpFields(s) {
   me.exp = exp;
   me.expToNext = playerNextExp(lv);
 }
-var LEVEL_DESC_MAP_KEYS = ["level_desc_map", "level_titles", "level_title_map", "level_desc_table", "\u7B49\u7EA7\u79F0\u53F7\u8868"];
+var LEVEL_DESC_MAP_KEYS = ["level_desc_map", "level_titles", "level_title_map", "level_desc_table", "等级称号表"];
 function resolveLevelDesc(card, level) {
   for (const key of LEVEL_DESC_MAP_KEYS) {
     const m = card?.[key];
@@ -4842,8 +4932,8 @@ function checkPlayerLevelUp(s) {
   const card = s.playerCard || {};
   const desc = resolveLevelDesc(card, lv);
   syncPlayerCardStats(s, desc == null ? {} : { level_desc: desc });
-  floater(s, `Lv.${lv} \u2191`, me.x, me.y - 2);
-  pushEvent(s, `\u5347\u7EA7\u5230 Lv.${lv}\uFF08\u7ECF\u9A8C ${exp}/${playerNextExp(lv)}\uFF0CHP/MP \u5DF2\u6309\u516C\u5F0F\u8865\u6EE1\uFF09`);
+  floater(s, `Lv.${lv} ↑`, me.x, me.y - 2);
+  pushEvent(s, `升级到 Lv.${lv}（经验 ${exp}/${playerNextExp(lv)}，HP/MP 已按公式补满）`);
   return ups;
 }
 function gainPlayerExp(s, amount) {
@@ -4859,10 +4949,10 @@ function restorePlayerFull(s, reason) {
   applyBagAttributes(s, { full: true });
   const card = s.playerCard || {};
   const other = (Array.isArray(card.other) ? card.other.map((x) => String(x)) : []).slice(-20);
-  const note = `${reason}\uFF1A\u{1F389} \u606D\u559C\u60A8\u5DF2\u6062\u590D\u5230\u6700\u4F73\u72B6\u6001\uFF08HP ${Math.round(me.hp)}/${Math.round(me.maxHp)}\uFF0CMP ${Math.round(num2(me.mp, 0))}/${Math.round(num2(me.maxMp, 0))}\uFF09`;
+  const note = `${reason}：🎉 恭喜您已恢复到最佳状态（HP ${Math.round(me.hp)}/${Math.round(me.maxHp)}，MP ${Math.round(num2(me.mp, 0))}/${Math.round(num2(me.maxMp, 0))}）`;
   other.push(note);
   syncPlayerCardStats(s, { other });
-  floater(s, "\u6EE1\u8840\u6EE1\u84DD", me.x, me.y - 2);
+  floater(s, "满血满蓝", me.x, me.y - 2);
   pushEvent(s, note);
 }
 function initPlayerFromCard(s, playerRole) {
@@ -5102,8 +5192,8 @@ function refreshQuestStatus(s, def) {
   if (!p || p.status !== "active") return;
   if (!objectivesMet(def, p)) return;
   p.status = "done";
-  s.questNotice = `\u300C${def.title}\u300D\u5DF2\u5B8C\u6210\uFF0C\u56DE\u4EFB\u52A1\u677F\u4EA4\u4EFB\u52A1`;
-  pushEvent(s, `\u4EFB\u52A1\u5B8C\u6210\uFF1A${def.title}`);
+  s.questNotice = `「${def.title}」已完成，回任务板交任务`;
+  pushEvent(s, `任务完成：${def.title}`);
 }
 function noteQuestKill(s, mobName) {
   const nm = str(mobName).trim();
@@ -5264,23 +5354,23 @@ function checkQuestTimeouts(s) {
         }
       }
     }
-    s.questNotice = `\u4EFB\u52A1\u8D85\u65F6\u5931\u8D25\uFF1A${def.title}\uFF08\u9650\u65F6 ${(tl / 10).toFixed(0)} \u79D2\uFF09`;
-    pushEvent(s, `\u4EFB\u52A1\u8D85\u65F6\u5931\u8D25\uFF1A${def.title}`);
+    s.questNotice = `任务超时失败：${def.title}（限时 ${(tl / 10).toFixed(0)} 秒）`;
+    pushEvent(s, `任务超时失败：${def.title}`);
   }
 }
 function questArriveOk(s, def) {
   const me = playerEntity(s);
-  if (!me) return { ok: false, msg: "\u73A9\u5BB6\u4E0D\u5B58\u5728" };
+  if (!me) return { ok: false, msg: "玩家不存在" };
   const lv = str(s.levelName);
   const hasArrive = (def.objectives || []).some((o) => o.kind === "arrive" || o.kind === "explore");
-  if (!hasArrive) return { ok: false, msg: "\u65E0 arrive \u76EE\u6807" };
+  if (!hasArrive) return { ok: false, msg: "无 arrive 目标" };
   for (const o of def.objectives || []) {
     if (o.kind !== "arrive" && o.kind !== "explore") continue;
     const r = Math.max(0.5, num2(o.radius, QUEST_ARRIVE_DEFAULT_R));
-    if (str(o.map) && questMapKey(str(o.map)) !== questMapKey(lv)) return { ok: false, msg: `\u8FD8\u6CA1\u5230 ${o.map}` };
+    if (str(o.map) && questMapKey(str(o.map)) !== questMapKey(lv)) return { ok: false, msg: `还没到 ${o.map}` };
     if (o.x === void 0 || o.y === void 0) return { ok: true, msg: "" };
     const d = dist(me, { x: num2(o.x, 0), y: num2(o.y, 0) });
-    if (d > r) return { ok: false, msg: `\u8FD8\u5DEE ${d.toFixed(1)} \u7C73\u5230\u76EE\u7684\u5730` };
+    if (d > r) return { ok: false, msg: `还差 ${d.toFixed(1)} 米到目的地` };
   }
   return { ok: true, msg: "" };
 }
@@ -5297,7 +5387,7 @@ function spawnQuestCargo(s, def, p) {
   const ang = rnd(0, Math.PI * 2);
   const e = {
     id,
-    name: str(cfg.name).trim().slice(0, 12) || "\u8D27\u7269",
+    name: str(cfg.name).trim().slice(0, 12) || "货物",
     side: "ally",
     x: me.x + Math.cos(ang) * 1.2,
     y: me.y + Math.sin(ang) * 1.2,
@@ -5385,7 +5475,7 @@ function normalizeQuestDef(raw, idx = 0) {
     id,
     title,
     type,
-    giver: str(raw.giver).trim() || "\u4EFB\u52A1\u677F",
+    giver: str(raw.giver).trim() || "任务板",
     objectives
   };
   const map = normQuestMap(raw.map);
@@ -5401,7 +5491,7 @@ function normalizeQuestDef(raw, idx = 0) {
   if (tim) def.turnInMap = tim;
   if (raw.cargo && typeof raw.cargo === "object") {
     def.cargo = {
-      name: str(raw.cargo.name).trim().slice(0, 12) || "\u8D27\u7269",
+      name: str(raw.cargo.name).trim().slice(0, 12) || "货物",
       hp: Math.max(1, Math.round(num2(raw.cargo.hp, 50))),
       gid: Math.round(num2(raw.cargo.gid, 0)) || void 0
     };
@@ -5506,7 +5596,7 @@ function buildQuestView(s) {
       id: String(def.id),
       title: def.title,
       type: def.type,
-      giver: str(def.giver) || "\u4EFB\u52A1\u677F",
+      giver: str(def.giver) || "任务板",
       desc: str(def.desc),
       level: Math.max(1, Math.round(num2(def.level, 1))),
       status,
@@ -5539,7 +5629,7 @@ function buildQuestView(s) {
       canArrive: status === "active" && (def.objectives || []).some((o) => (o.kind === "arrive" || o.kind === "explore") && o.confirm === true),
       /** 当前位置是否已满足 arrive 判定（前端据此点亮「到达」） */
       atDest: status === "active" ? questArriveOk(s, def).ok : false,
-      progress: objectives.map((o) => `${o.target || o.kind} ${o.have}/${o.need}`).join("\uFF0C"),
+      progress: objectives.map((o) => `${o.target || o.kind} ${o.have}/${o.need}`).join("，"),
       met,
       cargoAlive: p && p.cargoId ? !!(s.entities || []).find((e) => String(e.id) === String(p.cargoId) && e.alive !== false) : false,
       /** ★ 货物是否丢失（护送任务进行中/因货失败时）—— 前端据此显示「找回货物」 */
@@ -5614,7 +5704,7 @@ function normalizeChainDef(raw) {
     title: str(raw.title).trim() || id,
     chapter: str(raw.chapter).trim(),
     desc: str(raw.desc).trim().slice(0, 200),
-    giver: str(raw.giver).trim() || "\u4EFB\u52A1\u677F",
+    giver: str(raw.giver).trim() || "任务板",
     order: Math.round(num2(raw.order, 99)),
     lockedBy: Array.isArray(raw?.lockedBy) ? raw.lockedBy.map((x) => str(x).trim()).filter(Boolean) : [],
     side: raw?.side === true,
@@ -5645,13 +5735,13 @@ async function ensureChainDefs(ctx, s) {
         const defs = arr.map((x) => normalizeChainDef(x)).filter(Boolean);
         if (!defs.length) continue;
         s.chainBoard = defs;
-        console.log(`[chain] \u94FE\u5B9A\u4E49\u5DF2\u8F7D\u5165 key=${k}\uFF08${getters.indexOf(g) === 0 ? "\u4F1A\u8BDD" : "\u6A21\u677F/all"}\u901A\u9053\uFF09: ${defs.length} \u6761`);
+        console.log(`[chain] 链定义已载入 key=${k}（${getters.indexOf(g) === 0 ? "会话" : "模板/all"}通道）: ${defs.length} 条`);
         return defs.length;
       } catch {
       }
     }
   }
-  console.warn(`[chain] \u94FE\u5B9A\u4E49\u8F7D\u5165\u5931\u8D25\uFF1AworldName=${worldName || "(\u7A7A)"} \u5C1D\u8BD5\u8FC7 keys=${keys.join(", ")}\uFF08\u4F1A\u8BDD+\u6A21\u677F\u901A\u9053\u5747\u672A\u547D\u4E2D\uFF09`);
+  console.warn(`[chain] 链定义载入失败：worldName=${worldName || "(空)"} 尝试过 keys=${keys.join(", ")}（会话+模板通道均未命中）`);
   return 0;
 }
 function chainById(s, id) {
@@ -5792,11 +5882,11 @@ async function chainTurninNode(context, s, def, nid) {
   const ndef = chainNodeById(def, nid);
   const st = chainStateOf(s, def);
   const nst = st.nodes[nid];
-  if (!ndef || !nst) return "\u6CA1\u6709\u8FD9\u4E2A\u8282\u70B9";
-  if (nst.status !== "active") return nid === chainActiveNodeId(st) && nst.status === "paused" ? "\u8282\u70B9\u5DF2\u6682\u505C\uFF0C\u5148\u7EE7\u7EED\u4EFB\u52A1" : "\u8282\u70B9\u4E0D\u5728\u8FDB\u884C\u4E2D";
+  if (!ndef || !nst) return "没有这个节点";
+  if (nst.status !== "active") return nid === chainActiveNodeId(st) && nst.status === "paused" ? "节点已暂停，先继续任务" : "节点不在进行中";
   const qdef = ndef.quest;
   const p = (s.quests || {})[String(qdef.id)];
-  if (!p || p.status !== "done") return "\u76EE\u6807\u8FD8\u6CA1\u8FBE\u6210\uFF0C\u5148\u53BB\u5B8C\u6210\u4EFB\u52A1";
+  if (!p || p.status !== "done") return "目标还没达成，先去完成任务";
   if (Array.isArray(qdef.consume) && qdef.consume.length) {
     for (const c of qdef.consume) {
       if (!str(c.name)) continue;
@@ -5816,7 +5906,7 @@ async function chainTurninNode(context, s, def, nid) {
   for (const it of qdef.reward?.items || []) {
     if (!str(it.name)) continue;
     addBagItemToCard(s, str(it.name), Math.max(1, Math.round(num2(it.count, 1))));
-    got.push(`${it.name}\xD7${Math.max(1, Math.round(num2(it.count, 1)))}`);
+    got.push(`${it.name}×${Math.max(1, Math.round(num2(it.count, 1)))}`);
   }
   p.status = "turned";
   p.turnedTick = Math.round(num2(s.tick, 0));
@@ -5827,19 +5917,19 @@ async function chainTurninNode(context, s, def, nid) {
   if (succ.length === 1) {
     if (st.nodes[succ[0]]) st.nodes[succ[0]].status = "selectable";
   }
-  const rw = [exp > 0 ? `${exp}exp` : "", money > 0 ? `${money}\u91D1` : "", got.join("\u3001")].filter(Boolean).join("\u3001");
-  s.questNotice = `\u3010${def.title}\u3011\u300C${qdef.title}\u300D\u5DF2\u4EA4\u4ED8\uFF0C\u5956\u52B1\uFF1A${rw || "\u65E0"}`;
-  pushEvent(s, `\u4E3B\u7EBF\u4EA4\u4ED8\uFF1A${qdef.title}\uFF08${rw || "\u65E0\u5956\u52B1"}\uFF09`);
+  const rw = [exp > 0 ? `${exp}exp` : "", money > 0 ? `${money}金` : "", got.join("、")].filter(Boolean).join("、");
+  s.questNotice = `【${def.title}】「${qdef.title}」已交付，奖励：${rw || "无"}`;
+  pushEvent(s, `主线交付：${qdef.title}（${rw || "无奖励"}）`);
   refreshChainStatus(s, def);
   await persistSys(context, s);
   if (st.status === "completed") {
     st.finishedTick = Math.round(num2(s.tick, 0));
-    pushEvent(s, `\u4E3B\u7EBF\u5B8C\u6210\uFF1A${def.title}`);
-    return `\u3010${def.title}\u3011\u5168\u90E8\u8282\u70B9\u5B8C\u6210\uFF01\u8FD9\u6761\u4E3B\u7EBF\u5230\u6B64\u544A\u4E00\u6BB5\u843D\u3002`;
+    pushEvent(s, `主线完成：${def.title}`);
+    return `【${def.title}】全部节点完成！这条主线到此告一段落。`;
   }
   const awaitCh = chainAwaitChoice(def, st);
-  if (awaitCh) return `\u300C${qdef.title}\u300D\u5DF2\u4EA4\u4ED8\u3002\u56DE\u5230\u4EFB\u52A1\u677F\u4E3B\u7EBF\u9875\uFF0C\u9009\u62E9\u4E0B\u4E00\u6B65\uFF08${awaitCh.options.length} \u6761\u5206\u652F\uFF09\u3002`;
-  return `\u300C${qdef.title}\u300D\u5DF2\u4EA4\u4ED8${rw ? `\uFF0C\u83B7\u5F97 ${rw}` : ""}\u3002\u4E0B\u4E00\u4E2A\u4E3B\u7EBF\u4EFB\u52A1\u5DF2\u5F00\u542F\uFF0C\u53BB\u4EFB\u52A1\u677F\u63A5\u53D7\u3002`;
+  if (awaitCh) return `「${qdef.title}」已交付。回到任务板主线页，选择下一步（${awaitCh.options.length} 条分支）。`;
+  return `「${qdef.title}」已交付${rw ? `，获得 ${rw}` : ""}。下一个主线任务已开启，去任务板接受。`;
 }
 function chainActiveNodeId(st) {
   const n = chainActiveNode(st);
@@ -5849,7 +5939,7 @@ function chainFailNode(s, def, nid, reason) {
   const st = chainStateOf(s, def);
   const nst = st.nodes[nid];
   const ndef = chainNodeById(def, nid);
-  if (!nst || !ndef || nst.status !== "active") return "\u8282\u70B9\u4E0D\u5728\u8FDB\u884C\u4E2D";
+  if (!nst || !ndef || nst.status !== "active") return "节点不在进行中";
   nst.status = "failed";
   nst.failReason = reason;
   const p = (s.quests || {})[String(ndef.quest.id)];
@@ -5859,16 +5949,16 @@ function chainFailNode(s, def, nid, reason) {
   }
   removeChainQuestFromBoard(s, String(ndef.quest.id));
   const qdef = ndef.quest;
-  pushEvent(s, `\u4E3B\u7EBF\u5931\u8D25\uFF1A${qdef.title}\uFF08${reason === "timeout" ? "\u8D85\u65F6" : "\u653E\u5F03"}\uFF09`);
+  pushEvent(s, `主线失败：${qdef.title}（${reason === "timeout" ? "超时" : "放弃"}）`);
   const opens = ndef.onFail || [];
   for (const nx of opens) {
     if (st.nodes[nx]) st.nodes[nx].status = "selectable";
   }
   refreshChainStatus(s, def);
   if (st.status === "failed") {
-    return `\u3010${def.title}\u3011\u300C${qdef.title}\u300D\u5931\u8D25\uFF08${reason === "timeout" ? "\u8D85\u65F6" : "\u653E\u5F03"}\uFF09\uFF0C\u8FD9\u6761\u4E3B\u7EBF\u4E2D\u65AD\u4E86\u3002\u53EF\u5728\u4EFB\u52A1\u677F\u300C\u4ECE\u5934\u518D\u6765\u300D\u3002`;
+    return `【${def.title}】「${qdef.title}」失败（${reason === "timeout" ? "超时" : "放弃"}），这条主线中断了。可在任务板「从头再来」。`;
   }
-  return opens.length ? `\u300C${qdef.title}\u300D\u5931\u8D25\uFF08${reason === "timeout" ? "\u8D85\u65F6" : "\u653E\u5F03"}\uFF09\u3002\u53E6\u4E00\u6761\u8DEF\u5DF2\u5F00\u542F\uFF1A\u300C${chainNodeById(def, opens[0])?.quest.title || opens[0]}\u300D\u3002` : `\u300C${qdef.title}\u300D\u5931\u8D25\u3002`;
+  return opens.length ? `「${qdef.title}」失败（${reason === "timeout" ? "超时" : "放弃"}）。另一条路已开启：「${chainNodeById(def, opens[0])?.quest.title || opens[0]}」。` : `「${qdef.title}」失败。`;
 }
 async function persistChainState(context, s) {
   const set = context?.tsApi?.pluginData?.set;
@@ -5996,8 +6086,8 @@ async function chainAcceptNode(context, s, def, nid) {
   const st = chainStateOf(s, def);
   const nst = st.nodes[nid];
   const ndef = chainNodeById(def, nid);
-  if (!nst || !ndef) return "\u6CA1\u6709\u8FD9\u4E2A\u8282\u70B9";
-  if (nst.status !== "selectable") return nst.status === "active" ? "\u4EFB\u52A1\u5DF2\u5728\u8FDB\u884C\u4E2D" : "\u8FD9\u4E2A\u8282\u70B9\u73B0\u5728\u4E0D\u53EF\u63A5";
+  if (!nst || !ndef) return "没有这个节点";
+  if (nst.status !== "selectable") return nst.status === "active" ? "任务已在进行中" : "这个节点现在不可接";
   const qdef = ndef.quest;
   await injectChainQuest(context, s, def, nid);
   if (!s.quests || typeof s.quests !== "object") s.quests = {};
@@ -6016,8 +6106,8 @@ async function chainAcceptNode(context, s, def, nid) {
   refreshChainStatus(s, def);
   buildChainView(s);
   await persistChainState(context, s);
-  pushEvent(s, `\u4E3B\u7EBF\u63A5\u53D6\uFF1A${qdef.title}`);
-  return `\u5DF2\u63A5\u53D7\u300C${qdef.title}\u300D${Math.round(num2(qdef.timeLimitTicks, 0)) > 0 ? "\uFF08\u9650\u65F6\u4EFB\u52A1\uFF0C\u6293\u7D27\uFF09" : ""}`;
+  pushEvent(s, `主线接取：${qdef.title}`);
+  return `已接受「${qdef.title}」${Math.round(num2(qdef.timeLimitTicks, 0)) > 0 ? "（限时任务，抓紧）" : ""}`;
 }
 async function ensureQuestDefs(ctx, s) {
   const board = Array.isArray(s.questBoard) ? s.questBoard : [];
@@ -6084,7 +6174,7 @@ async function generateQuestsByAI(s, ctx, n = 3) {
           existingTitles: questList(s).map((q) => str(q.title)).filter(Boolean).slice(0, 40)
         }),
         QUEST_GEN_TIMEOUT_MS,
-        "quest-gener agent \u8D85\u65F6"
+        "quest-gener agent 超时"
       );
       const out = r?.output;
       const got = Array.isArray(out?.quests) ? out.quests : Array.isArray(out) ? out : Array.isArray(out?.defs) ? out.defs : [];
@@ -6101,9 +6191,9 @@ async function generateQuestsByAI(s, ctx, n = 3) {
     }
     const nid = (k) => `QAI${String(aiSeq + k).padStart(2, "0")}`;
     arr = [
-      { id: nid(1), title: "\u6E05\u527F\u5468\u8FB9\u6E6E\u7269", type: "kill", objectives: [{ kind: "kill", target: "\u6E6E\u7269", count: 5 }] },
-      { id: nid(2), title: "\u91C7\u96C6\u5E94\u6025\u7269\u8D44", type: "gather", objectives: [{ kind: "gather", target: "\u6728\u6750", count: 4 }] },
-      { id: nid(3), title: "\u63A2\u67E5\u9644\u8FD1\u533A\u57DF", type: "explore", objectives: [{ kind: "explore", map: str(s.levelName), radius: 6, confirm: true }] }
+      { id: nid(1), title: "清剿周边湮物", type: "kill", objectives: [{ kind: "kill", target: "湮物", count: 5 }] },
+      { id: nid(2), title: "采集应急物资", type: "gather", objectives: [{ kind: "gather", target: "木材", count: 4 }] },
+      { id: nid(3), title: "探查附近区域", type: "explore", objectives: [{ kind: "explore", map: str(s.levelName), radius: 6, confirm: true }] }
     ];
   }
   const existIds = new Set(questList(s).map((q) => String(q.id)));
@@ -6127,20 +6217,20 @@ async function askQuestByAI(s, ctx, def, question) {
   const me = playerEntity(s);
   const lv = Math.max(1, Math.round(num2(me?.level, 1)));
   const p = (s.quests || {})[String(def.id)];
-  const prog = (def.objectives || []).map((o) => `${o.kind}:${str(o.target) || ""} ${p ? objHave(o, p) : 0}/${objNeed(o)}`).join("\uFF1B");
-  const prompt = `\u4EFB\u52A1\uFF1A${def.title}\uFF08${def.type}\uFF09
-\u63CF\u8FF0\uFF1A${str(def.desc)}
-\u8FDB\u5EA6\uFF1A${prog || "\u672A\u63A5\u53D6"}
-\u5956\u52B1\uFF1A${num2(def.reward?.exp, 0)}exp / ${num2(def.reward?.money, 0)}\u91D1
-\u73A9\u5BB6\u95EE\u9898\uFF1A${question || "\u8FD9\u4E2A\u4EFB\u52A1\u8BE5\u600E\u4E48\u505A\uFF1F\u7ED9\u6211\u4E00\u70B9\u63D0\u793A\u3002"}
-\u7528\u4EFB\u52A1\u677F/\u96C7\u4E3B\u7684\u53E3\u543B\u56DE\u7B54\uFF0C\u4E0D\u8D85\u8FC7 80 \u5B57\uFF0C\u53EA\u8F93\u51FA\u56DE\u7B54\u672C\u8EAB\u3002`;
+  const prog = (def.objectives || []).map((o) => `${o.kind}:${str(o.target) || ""} ${p ? objHave(o, p) : 0}/${objNeed(o)}`).join("；");
+  const prompt = `任务：${def.title}（${def.type}）
+描述：${str(def.desc)}
+进度：${prog || "未接取"}
+奖励：${num2(def.reward?.exp, 0)}exp / ${num2(def.reward?.money, 0)}金
+玩家问题：${question || "这个任务该怎么做？给我一点提示。"}
+用任务板/雇主的口吻回答，不超过 80 字，只输出回答本身。`;
   try {
-    if (!ctx?.tsApi?.agent) return "\uFF08\u4EFB\u52A1\u677F\u6CA1\u4EBA\u5E94\u7B54\u2014\u2014\u5BBF\u4E3B\u672A\u63A5\u5165 AI\uFF09";
+    if (!ctx?.tsApi?.agent) return "（任务板没人应答——宿主未接入 AI）";
     const r = await withTimeout(
       pluginAgentRun(ctx, "task-speaker-agent", {
         npcId: "quest_board",
-        npcName: "\u4EFB\u52A1\u677F",
-        npcCard: { id: "quest_board", name: "\u4EFB\u52A1\u677F", roleType: "npc", level: lv, description: str(def.desc) || "\u5F20\u8D34\u59D4\u6258\u7684\u6728\u724C" },
+        npcName: "任务板",
+        npcCard: { id: "quest_board", name: "任务板", roleType: "npc", level: lv, description: str(def.desc) || "张贴委托的木牌" },
         isNeutral: true,
         userText: prompt,
         lastResp: null,
@@ -6148,21 +6238,21 @@ async function askQuestByAI(s, ctx, def, question) {
         context: { storyDigest: buildStoryDigest(ctx), playerLevel: lv }
       }),
       QUEST_AGENT_TIMEOUT_MS,
-      "quest agent \u8D85\u65F6"
+      "quest agent 超时"
     );
     const t = String(r?.output?.text || "").trim();
-    return t || "\uFF08\u4EFB\u52A1\u677F\u6C89\u9ED8\u4E86\u4E00\u4F1A\uFF0C\u4EC0\u4E48\u4E5F\u6CA1\u8BF4\uFF09";
+    return t || "（任务板沉默了一会，什么也没说）";
   } catch {
-    return "\uFF08\u4EFB\u52A1\u677F\u6CA1\u4EBA\u5E94\u7B54\u2014\u2014AI \u8D85\u65F6\u6216\u4E0D\u53EF\u7528\uFF09";
+    return "（任务板没人应答——AI 超时或不可用）";
   }
 }
 async function grantCoreSkill(s, ctx) {
   const pool = Array.isArray(s.skillPool) ? Array.from(new Set(s.skillPool.map((x) => cleanSkillName(x).slice(0, 12)).filter(Boolean))) : [];
   const me = playerEntity(s);
   const lv = Math.max(1, Math.round(num2(me?.level, 1)));
-  const prompt = pool.length ? `\u5BBF\u4E3B\u5438\u6536\u4E86\u4E00\u679A\u6697\u6838\u3002\u8BF7\u53EA\u4ECE\u4E0B\u5217\u6280\u80FD\u91CC\u9009\u4E00\u4E2A\u6700\u5951\u5408\u5F53\u524D\u5904\u5883\u7684\uFF0C\u53EA\u8F93\u51FA\u8FD9\u4E00\u4E2A\u6280\u80FD\u540D\uFF0C\u4E0D\u8981\u4EFB\u4F55\u89E3\u91CA\u6587\u5B57\uFF1A
-${pool.map((n) => "- " + n).join("\n")}` : `\u5BBF\u4E3B\u5438\u6536\u4E86\u4E00\u679A\u6697\u6838\uFF0C\u6E6E\u6E90\u8981\u8D4B\u4E88\u5BBF\u4E3B\u4E00\u9879\u65B0\u6280\u80FD\u3002\u53EA\u8F93\u51FA\u4E00\u4E2A JSON \u5BF9\u8C61\uFF0C\u4E0D\u8981\u4EFB\u4F55\u89E3\u91CA\u6587\u5B57\uFF1A
-{"name":"\u6280\u80FD\u540D(\u4E0D\u8D85\u8FC712\u4E2A\u5B57)","power":30\u523080\u7684\u6574\u6570,"cost":0\u523020\u7684\u6574\u6570,"cd":30\u5230120\u7684\u6574\u6570,"type":"atk\u6216heal\u6216buff","range":"melee\u6216ranged","effects_type":"dark\u6216fire\u6216water\u6216thunder\u6216wind\u6216earth\u6216metal\u6216wood\u6216light\u6216poison\u6216bleed\u6216normal","desc":"\u4E00\u53E5\u63CF\u8FF0"}`;
+  const prompt = pool.length ? `宿主吸收了一枚暗核。请只从下列技能里选一个最契合当前处境的，只输出这一个技能名，不要任何解释文字：
+${pool.map((n) => "- " + n).join("\n")}` : `宿主吸收了一枚暗核，湮源要赋予宿主一项新技能。只输出一个 JSON 对象，不要任何解释文字：
+{"name":"技能名(不超过12个字)","power":30到80的整数,"cost":0到20的整数,"cd":30到120的整数,"type":"atk或heal或buff","range":"melee或ranged","effects_type":"dark或fire或water或thunder或wind或earth或metal或wood或light或poison或bleed或normal","desc":"一句描述"}`;
   let picked = "";
   let meta = null;
   try {
@@ -6170,8 +6260,8 @@ ${pool.map((n) => "- " + n).join("\n")}` : `\u5BBF\u4E3B\u5438\u6536\u4E86\u4E00
       const r = await withTimeout(
         pluginAgentRun(ctx, "task-speaker-agent", {
           npcId: "core",
-          npcName: "\u6E6E\u6E90",
-          npcCard: { id: "core", name: "\u6E6E\u6E90", roleType: "npc", level: lv, description: "\u5BC4\u751F\u5728\u5BBF\u4E3B\u4F53\u5185\u7684\u6E6E\u6E90\u610F\u8BC6\u4F53\uFF0C\u89E3\u6790\u6697\u6838\u5E76\u628A\u529B\u91CF\u8D4B\u4E88\u5BBF\u4E3B" },
+          npcName: "湮源",
+          npcCard: { id: "core", name: "湮源", roleType: "npc", level: lv, description: "寄生在宿主体内的湮源意识体，解析暗核并把力量赋予宿主" },
           isNeutral: false,
           userText: prompt,
           lastResp: null,
@@ -6179,7 +6269,7 @@ ${pool.map((n) => "- " + n).join("\n")}` : `\u5BBF\u4E3B\u5438\u6536\u4E86\u4E00
           context: { storyDigest: buildStoryDigest(ctx), playerLevel: lv }
         }),
         CORE_AGENT_TIMEOUT_MS,
-        "core agent \u8D85\u65F6"
+        "core agent 超时"
       );
       const raw = String(r?.output?.text || "").replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
       if (raw) {
@@ -6203,7 +6293,7 @@ ${pool.map((n) => "- " + n).join("\n")}` : `\u5BBF\u4E3B\u5438\u6536\u4E86\u4E00
   }
   if (pool.length && !pool.includes(picked)) picked = "";
   if (!picked) {
-    picked = pool.length ? pool[Math.floor(rnd(0, pool.length))] || "" : CORE_FALLBACK_SKILLS[Math.floor(rnd(0, CORE_FALLBACK_SKILLS.length))] || "\u788E\u77F3\u51FB";
+    picked = pool.length ? pool[Math.floor(rnd(0, pool.length))] || "" : CORE_FALLBACK_SKILLS[Math.floor(rnd(0, CORE_FALLBACK_SKILLS.length))] || "碎石击";
   }
   if (!picked) return "";
   const key = skillKey(picked);
@@ -6235,43 +6325,43 @@ ${pool.map((n) => "- " + n).join("\n")}` : `\u5BBF\u4E3B\u5438\u6536\u4E86\u4E00
       if (n) flat.push(n);
     }
   });
-  const annotated = newLv > 1 ? `${picked}\uFF08lv${newLv}\uFF09` : picked;
+  const annotated = newLv > 1 ? `${picked}（lv${newLv}）` : picked;
   const at = flat.findIndex((x) => skillKey(x) === key);
   if (at >= 0) flat[at] = annotated;
   else flat.push(annotated);
   patchCard(s, { skills: flat });
-  const tLabel = m.type === "heal" ? "\u6CBB\u7597" : m.type === "buff" ? `\u5F3A\u5316(${m.buff_type || "-"})` : m.range === "ranged" ? "\u8FDC\u7A0B" : "\u8FD1\u6218";
-  pushEvent(s, isUp ? `\u6697\u6838\u5171\u9E23\uFF1A\u300C${picked}\u300D\u63D0\u5347\u81F3 lv${newLv}\uFF08${tLabel}\uFF09` : `\u6697\u6838\u89E3\u6790\u5B8C\u6210\uFF1A\u4E60\u5F97\u300C${picked}\u300D\uFF08${tLabel}\xB7lv${newLv}\uFF09`);
+  const tLabel = m.type === "heal" ? "治疗" : m.type === "buff" ? `强化(${m.buff_type || "-"})` : m.range === "ranged" ? "远程" : "近战";
+  pushEvent(s, isUp ? `暗核共鸣：「${picked}」提升至 lv${newLv}（${tLabel}）` : `暗核解析完成：习得「${picked}」（${tLabel}·lv${newLv}）`);
   if (me) {
-    floater(s, isUp ? `${picked} lv${newLv}` : `\u4E60\u5F97 ${picked}`, me.x, me.y - 3);
+    floater(s, isUp ? `${picked} lv${newLv}` : `习得 ${picked}`, me.x, me.y - 3);
     pushVfx(s, { kind: "buff_ring", entityId: me.id, x: me.x, y: me.y, life: 30, total: 30, color: effectColor(m.effects_type, "#9CCFFF"), icon: effectIcon(m.effects_type), size: 1 });
   }
-  return isUp ? `\uFF0C\u300C${picked}\u300D\u63D0\u5347\u81F3 lv${newLv}` : `\uFF0C\u6E6E\u6E90\u89E3\u6790\u51FA\u6280\u80FD\u300C${picked}\u300D`;
+  return isUp ? `，「${picked}」提升至 lv${newLv}` : `，湮源解析出技能「${picked}」`;
 }
 function useBagItem(s, name) {
   const me = playerEntity(s);
-  if (!me || !me.alive) return "\u89D2\u8272\u4E0D\u53EF\u7528";
+  if (!me || !me.alive) return "角色不可用";
   const card = s.playerCard || {};
   const bag = mergeBag(itemsFromCard(card), s.bagMeta, s.bagOrder, s.itemMeta);
   const it = bag.find((x) => x.name === name);
-  if (!it || it.count <= 0) return `\u300C${name}\u300D\u4E0D\u5728\u80CC\u5305\u4E2D`;
+  if (!it || it.count <= 0) return `「${name}」不在背包中`;
   if (AXE_RE.test(it.name)) {
     s.axeMode = true;
-    pushEvent(s, `\u4E3E\u8D77\u65A7\u5934\uFF1A\u70B9\u51FB\u524D\u65B9\u969C\u788D\u7269\u53EF\u8FDB\u884C\u7834\u574F\uFF08\u4F7F\u7528\u5176\u4ED6\u6280\u80FD/\u7269\u54C1\u4F1A\u6536\u8D77\u65A7\u5934\uFF09`);
-    return `\u4E3E\u8D77\u65A7\u5934\uFF0C\u8FDB\u5165\u7834\u574F\u6A21\u5F0F`;
+    pushEvent(s, `举起斧头：点击前方障碍物可进行破坏（使用其他技能/物品会收起斧头）`);
+    return `举起斧头，进入破坏模式`;
   }
   s.axeMode = false;
   const t = it.type || "heal";
   me.actionBobMs = 300;
-  floater(s, `\u4F7F\u7528 ${it.name}`, me.x, me.y - 1.7);
+  floater(s, `使用 ${it.name}`, me.x, me.y - 1.7);
   let consumed = true;
-  let msg = `\u4F7F\u7528 ${it.name}`;
+  let msg = `使用 ${it.name}`;
   if (isCoreItem(s, it)) {
     gainPlayerExp(s, CORE_USE_EXP);
     pushVfx(s, { kind: "buff_ring", entityId: me.id, x: me.x, y: me.y, life: 30, total: 30, color: effectColor(it.effects_type, "#9CCFFF"), icon: effectIcon(it.effects_type), size: 1 });
     floater(s, `+${CORE_USE_EXP}exp`, me.x, me.y - 2.6);
-    pushEvent(s, `\u5438\u6536 ${it.name}\uFF0C+${CORE_USE_EXP} \u7ECF\u9A8C`);
-    msg += `\uFF0C\u6E6E\u6E90\u5438\u6536 +${CORE_USE_EXP} \u7ECF\u9A8C`;
+    pushEvent(s, `吸收 ${it.name}，+${CORE_USE_EXP} 经验`);
+    msg += `，湮源吸收 +${CORE_USE_EXP} 经验`;
     if (Math.random() < CORE_SKILL_P) s._pendingCoreGrant = true;
   } else if (t === "heal") {
     const heal = it.heal || defaultHeal(it.name, it.kind);
@@ -6280,12 +6370,12 @@ function useBagItem(s, name) {
     pushVfx(s, { kind: "heal_ring", entityId: me.id, x: me.x, y: me.y, life: 18, total: 18, color: effectColor(it.effects_type, "#7CFFB2"), icon: effectIcon(it.effects_type), size: 1 });
     if (heal > 0) {
       floater(s, `+${Math.round(me.hp - before)}`, me.x, me.y - 2.6);
-      msg += `\uFF0C\u6062\u590D ${Math.round(me.hp - before)} \u751F\u547D`;
+      msg += `，恢复 ${Math.round(me.hp - before)} 生命`;
     }
   } else if (t === "buff") {
     pushVfx(s, { kind: "buff_ring", entityId: me.id, x: me.x, y: me.y, life: 30, total: 30, color: effectColor(it.effects_type, "#9CCFFF"), icon: effectIcon(it.effects_type), size: 1 });
     applyBuff(s, me, { name: it.name, icon: effectIcon(it.effects_type) });
-    if (it.buff_type) msg += `\uFF08${it.buff_type}\uFF09`;
+    if (it.buff_type) msg += `（${it.buff_type}）`;
   } else {
     const itShape = attackShapeOf(it);
     const itRange = attackRangeOf(it);
@@ -6307,11 +6397,11 @@ function useBagItem(s, name) {
     }
     if (num2(it.power, 0) > 0 && targets.length) {
       damage2(s, targets[0], num2(it.power, 0), me, { icon: effectIcon(it.effects_type), label: it.name });
-      msg += `\uFF0C\u547D\u4E2D ${targets[0].name}`;
+      msg += `，命中 ${targets[0].name}`;
     }
     if (t === "attribute") {
       consumed = false;
-      msg += `\uFF08\u5C5E\u6027\u70B9 ${it.attribute_type || "-"}+${it.attribute_value || 0}\uFF09`;
+      msg += `（属性点 ${it.attribute_type || "-"}+${it.attribute_value || 0}）`;
     }
   }
   let nextBag = bag;
@@ -6327,10 +6417,10 @@ function useBagItem(s, name) {
       if (left <= 0) {
         nextBag = bag.map((x) => x.name === it.name ? { ...x, count: x.count - 1 } : x).filter((x) => x.count > 0);
         setItemDurLeft(s, it.name, dur);
-        pushEvent(s, `${it.name} \u8010\u4E45\u8017\u5C3D\uFF0C\u635F\u6BC1 1 \u4E2A`);
+        pushEvent(s, `${it.name} 耐久耗尽，损毁 1 个`);
       } else {
         setItemDurLeft(s, it.name, left);
-        pushEvent(s, `${it.name} \u8010\u4E45 ${left}/${dur}`);
+        pushEvent(s, `${it.name} 耐久 ${left}/${dur}`);
       }
     }
   }
@@ -6377,14 +6467,14 @@ function syncCardFromContext(s, ctx) {
     base.items = base.items.map((x) => {
       const p = parseItemRaw(x);
       if (!p.name) return x;
-      const d = p.desc ? `\uFF08${p.desc}\uFF09` : "";
-      return p.count > 1 ? `${p.name}\xD7${p.count}${d}` : d ? `${p.name}${d}` : p.name;
+      const d = p.desc ? `（${p.desc}）` : "";
+      return p.count > 1 ? `${p.name}×${p.count}${d}` : d ? `${p.name}${d}` : p.name;
     });
     if (hasLong) {
       const afterLen = base.items.reduce((n, x) => n + (typeof x === "string" ? x.length : 64), 0);
       if (beforeLen - afterLen > 5e4) {
         s.writeback = { ...s.writeback || {}, items: base.items };
-        pushEvent(s, `\u68C0\u6D4B\u5230\u53C2\u6570\u5361\u7269\u54C1\u6570\u636E\u5F02\u5E38\u81A8\u80C0\uFF08${Math.round(beforeLen / 1024)}KB\uFF09\uFF0C\u5DF2\u81EA\u52A8\u6E05\u6D17\u4FEE\u590D`);
+        pushEvent(s, `检测到参数卡物品数据异常膨胀（${Math.round(beforeLen / 1024)}KB），已自动清洗修复`);
       }
     }
   }
@@ -6496,34 +6586,34 @@ function spritePromptRng(prompt) {
 }
 var SPRITE_PALETTES = {
   hair: {
-    \u94F6\u53D1: ["#d8d8e8", "#c0c0d8"],
-    \u767D\u53D1: ["#f0f0f0"],
-    \u91D1\u53D1: ["#e8c84a", "#d4a836"],
-    \u9EC4\u53D1: ["#e8c84a"],
-    \u9ED1\u53D1: ["#2a2a35"],
-    \u84DD\u53D1: ["#3a6ac8", "#2a55b0"],
-    \u7EA2\u53D1: ["#c8402a"],
-    \u68D5\u53D1: ["#8a5a32"],
-    \u8910\u53D1: ["#8a5a32"],
-    \u7EFF\u53D1: ["#3aa85a"],
-    \u7D2B\u53D1: ["#8a4ac8"],
-    \u7C89\u53D1: ["#e88ab0"],
-    \u7070\u53D1: ["#9a9aa8"]
+    银发: ["#d8d8e8", "#c0c0d8"],
+    白发: ["#f0f0f0"],
+    金发: ["#e8c84a", "#d4a836"],
+    黄发: ["#e8c84a"],
+    黑发: ["#2a2a35"],
+    蓝发: ["#3a6ac8", "#2a55b0"],
+    红发: ["#c8402a"],
+    棕发: ["#8a5a32"],
+    褐发: ["#8a5a32"],
+    绿发: ["#3aa85a"],
+    紫发: ["#8a4ac8"],
+    粉发: ["#e88ab0"],
+    灰发: ["#9a9aa8"]
   },
   cloth: {
-    \u9ED1\u8863: ["#26262e", "#1c1c24"],
-    \u767D\u8863: ["#e8e8e8"],
-    \u7EA2\u8863: ["#b03028"],
-    \u84DD\u8863: ["#2a4aa0"],
-    \u7EFF\u8863: ["#2a7a42"],
-    \u6CD5\u888D: ["#4a3a8a", "#3a2a7a"],
-    \u76AE\u7532: ["#7a5230"],
-    \u5E03\u8863: ["#8a7a5a"],
-    \u94E0\u7532: ["#8a8a96"],
-    \u91CD\u7532: ["#6a6a78"],
-    \u957F\u888D: ["#4a4a6a"],
-    \u6E38\u4FA0: ["#3a5a3a"],
-    \u6CD5\u5E08: ["#4a3a8a"]
+    黑衣: ["#26262e", "#1c1c24"],
+    白衣: ["#e8e8e8"],
+    红衣: ["#b03028"],
+    蓝衣: ["#2a4aa0"],
+    绿衣: ["#2a7a42"],
+    法袍: ["#4a3a8a", "#3a2a7a"],
+    皮甲: ["#7a5230"],
+    布衣: ["#8a7a5a"],
+    铠甲: ["#8a8a96"],
+    重甲: ["#6a6a78"],
+    长袍: ["#4a4a6a"],
+    游侠: ["#3a5a3a"],
+    法师: ["#4a3a8a"]
   }
 };
 function hexToRgb(hex) {
@@ -6598,7 +6688,7 @@ function renderSpriteProgrammatically(prompt) {
 }
 async function generateSpriteByAI(s, context, prompt, refImages) {
   const run = context?.tsApi?.agent?.run;
-  if (!run) return { ok: false, error: "\u5BBF\u4E3B\u672A\u63A5\u5165 AI\uFF08agent \u901A\u9053\u4E0D\u53EF\u7528\uFF09" };
+  if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
   const refs = (Array.isArray(refImages) ? refImages : []).map((x) => String(x || "").trim()).filter((x) => x.startsWith("data:") || /^https?:/i.test(x)).slice(0, 3);
   const card = s.playerCard || {};
   const input = {
@@ -6616,12 +6706,12 @@ async function generateSpriteByAI(s, context, prompt, refImages) {
     const r = await withTimeout(
       pluginAgentRun(context, SPRITE_GEN_AGENT, input),
       SPRITE_AGENT_TIMEOUT_MS,
-      `\u751F\u56FE\u8D85\u65F6\uFF08>${Math.round(SPRITE_AGENT_TIMEOUT_MS / 1e3)}s\uFF09`
+      `生图超时（>${Math.round(SPRITE_AGENT_TIMEOUT_MS / 1e3)}s）`
     );
-    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "\u751F\u56FE\u5931\u8D25") };
+    if (!r || r.ok === false) return { ok: false, error: str(r?.error, "生图失败") };
     const out = r.output || {};
     const img = str(out.url || out.image || out.dataUrl || out.base64 || out.path, "");
-    if (!img) return { ok: false, error: "\u751F\u56FE agent \u672A\u8FD4\u56DE\u56FE\u7247" };
+    if (!img) return { ok: false, error: "生图 agent 未返回图片" };
     const image = /^(data:|https?:|\/)/i.test(img) ? img : `data:image/png;base64,${img}`;
     const note = str(out.note, "");
     return { ok: true, image, matting: str(out.matting, "") || void 0, note: note || void 0 };
@@ -7009,7 +7099,7 @@ function grantPartyExp(s, expGain, moneyGain = 0) {
     }
   });
   const lead = s.entities.find((e) => ids.has(String(e.id)));
-  if (lead) floater(s, `\u961F\u4F0D +${share}exp${moneyShare > 0 ? ` +${moneyShare}\u91D1` : ""}`, lead.x, lead.y - 1.3);
+  if (lead) floater(s, `队伍 +${share}exp${moneyShare > 0 ? ` +${moneyShare}金` : ""}`, lead.x, lead.y - 1.3);
 }
 function allyPickers(s) {
   const ids = new Set((s.partyIds || []).map(String));
@@ -7274,7 +7364,7 @@ async function refreshShop(context, s, forceAgent = false) {
   const run = context?.tsApi?.agent?.run;
   if (run) {
     try {
-      console.log("[\u5546\u57CE] \u8C03\u7528 field-survival-shop-gener agent, context.tsApi.agent.run \u5B58\u5728:", typeof run);
+      console.log("[商城] 调用 field-survival-shop-gener agent, context.tsApi.agent.run 存在:", typeof run);
       const r = await withTimeout(
         pluginAgentRun(context, "field-survival-shop-gener", {
           storyDigest: buildStoryDigest(context),
@@ -7285,11 +7375,11 @@ async function refreshShop(context, s, forceAgent = false) {
         2e4,
         "shop agent timeout"
       );
-      console.log("[\u5546\u57CE] agent \u8FD4\u56DE\u539F\u59CB\u6570\u636E:", JSON.stringify(r).slice(0, 300));
+      console.log("[商城] agent 返回原始数据:", JSON.stringify(r).slice(0, 300));
       const goods = r?.output?.goods;
       if (Array.isArray(goods) && goods.length > 0) {
         story = goods.slice(0, 14).map((g, i) => {
-          const rawName = str(g?.name, `\u7269\u8D44${i + 1}`).slice(0, 20);
+          const rawName = str(g?.name, `物资${i + 1}`).slice(0, 20);
           const kind = KIND_LIST.indexOf(String(g?.kind)) >= 0 ? String(g.kind) : guessKind(rawName);
           return {
             id: `s_${i}_${rawName}`,
@@ -7302,23 +7392,23 @@ async function refreshShop(context, s, forceAgent = false) {
             from: "story"
           };
         });
-        console.log("[\u5546\u57CE] agent \u6545\u4E8B\u7269\u8D44\u751F\u6210\u6210\u529F\uFF0C\u5171", story.length, "\u4EF6:", story.map((x) => x.name).join(", "));
+        console.log("[商城] agent 故事物资生成成功，共", story.length, "件:", story.map((x) => x.name).join(", "));
       } else {
-        const errMsg = r?.error ? String(r.error).slice(0, 60) : goods ? "agent \u8FD4\u56DE\u7A7A\u6570\u7EC4" : "agent \u672A\u8FD4\u56DE goods \u5B57\u6BB5";
-        console.log("[\u5546\u57CE] agent \u8FD4\u56DE\u5F02\u5E38:", errMsg);
+        const errMsg = r?.error ? String(r.error).slice(0, 60) : goods ? "agent 返回空数组" : "agent 未返回 goods 字段";
+        console.log("[商城] agent 返回异常:", errMsg);
         notes.push(errMsg);
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message.slice(0, 80) : String(err).slice(0, 80);
-      console.error("[\u5546\u57CE] agent \u8C03\u7528\u5F02\u5E38:", msg);
+      console.error("[商城] agent 调用异常:", msg);
       notes.push(msg);
     }
   } else {
-    console.warn("[\u5546\u57CE] context.tsApi.agent.run \u4E0D\u5B58\u5728\uFF0C\u5546\u57CE agent \u4E0D\u53EF\u7528\uFF0C\u964D\u7EA7\u4E3A\u5185\u7F6E\u7269\u8D44");
+    console.warn("[商城] context.tsApi.agent.run 不存在，商城 agent 不可用，降级为内置物资");
   }
   s.shopGoods = [...story, ...builtin];
   s.shopSource = story.length ? "agent" : "builtin";
-  if (notes.length) pushEvent(s, `\u5546\u57CE\u751F\u6210\u964D\u7EA7\uFF1A${notes[0]}`);
+  if (notes.length) pushEvent(s, `商城生成降级：${notes[0]}`);
   return notes;
 }
 function normalizeShopGoodParam(v) {
@@ -7385,12 +7475,12 @@ async function handle_action(action, params, state, context) {
       const prompt = str(params?.prompt, "");
       const refImages = Array.isArray(params?.refImages) ? params.refImages.map(String) : [];
       if (!prompt) {
-        return { code: 400, message: "prompt required", state: s, response: "\u7F3A\u5C11\u751F\u56FE prompt" };
+        return { code: 400, message: "prompt required", state: s, response: "缺少生图 prompt" };
       }
       const r = await generateSegmentImageAI(context, prompt, refImages);
       if (!r.ok) {
         s.convoySegImg = { seg: segKey, status: "failed", error: r.error, at: Date.now() };
-        return { code: 0, message: "ok", state: s, response: `\u8DEF\u6BB5\u751F\u56FE\u5931\u8D25\uFF1A${r.error}` };
+        return { code: 0, message: "ok", state: s, response: `路段生图失败：${r.error}` };
       }
       try {
         const api = context?.tsApi?.pluginData;
@@ -7402,9 +7492,9 @@ async function handle_action(action, params, state, context) {
         }
       } catch (e) {
         s.convoySegImg = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
-        return { code: 0, message: "ok", state: s, response: `\u8DEF\u6BB5\u56FE\u7247\u843D\u5E93\u5931\u8D25\uFF1A${String(e?.message || e)}` };
+        return { code: 0, message: "ok", state: s, response: `路段图片落库失败：${String(e?.message || e)}` };
       }
-      return { code: 0, message: "ok", state: s, response: `\u8DEF\u6BB5 #${segKey} \u80CC\u666F\u56FE\u5DF2\u751F\u6210` };
+      return { code: 0, message: "ok", state: s, response: `路段 #${segKey} 背景图已生成` };
     }
     case "ai_generate_segment_terrain": {
       const segKey = String(params?.seg ?? "");
@@ -7412,7 +7502,7 @@ async function handle_action(action, params, state, context) {
       const spec = params?.spec && typeof params.spec === "object" ? params.spec : {};
       const terrainRef = params?.terrainRef && typeof params.terrainRef === "object" ? params.terrainRef : null;
       if (!segKey || !width || !terrainRef) {
-        return { code: 400, message: "params required", state: s, response: "\u7F3A\u5C11 seg/width/terrainRef" };
+        return { code: 400, message: "params required", state: s, response: "缺少 seg/width/terrainRef" };
       }
       s.convoyTerrain = { seg: segKey, status: "pending", at: Date.now() };
       const meta = {
@@ -7430,7 +7520,7 @@ async function handle_action(action, params, state, context) {
       const r = await generateSegmentTerrainAI(context, meta, terrainRef, width, 20, segKey);
       if (!r.ok) {
         s.convoyTerrain = { seg: segKey, status: "failed", error: r.error, at: Date.now() };
-        return { code: 0, message: "ok", state: s, response: `\u8DEF\u6BB5\u5730\u5F62\u751F\u6210\u5931\u8D25\uFF08\u7528\u786E\u5B9A\u6027\u62FC\u88C5\u515C\u5E95\uFF09\uFF1A${r.error}` };
+        return { code: 0, message: "ok", state: s, response: `路段地形生成失败（用确定性拼装兜底）：${r.error}` };
       }
       try {
         const api = context?.tsApi?.pluginData;
@@ -7460,22 +7550,22 @@ async function handle_action(action, params, state, context) {
         }
       } catch (e) {
         s.convoyTerrain = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
-        return { code: 0, message: "ok", state: s, response: `\u8DEF\u6BB5\u5730\u5F62\u843D\u5E93\u5931\u8D25\uFF1A${String(e?.message || e)}` };
+        return { code: 0, message: "ok", state: s, response: `路段地形落库失败：${String(e?.message || e)}` };
       }
-      return { code: 0, message: "ok", state: s, response: `\u8DEF\u6BB5 #${segKey} \u5730\u5F62\u5DF2\u7531 agent \u751F\u6210` };
+      return { code: 0, message: "ok", state: s, response: `路段 #${segKey} 地形已由 agent 生成` };
     }
     case "ai_generate_roadsection_info": {
       const segKey = String(params?.seg ?? "");
       const meta = params?.meta && typeof params.meta === "object" ? params.meta : {};
       const forks = Array.isArray(params?.forks) ? params.forks : [];
       if (!segKey) {
-        return { code: 400, message: "params required", state: s, response: "\u7F3A\u5C11 seg" };
+        return { code: 400, message: "params required", state: s, response: "缺少 seg" };
       }
       s.convoyInfo = { seg: segKey, status: "pending", at: Date.now() };
       const r = await generateRoadsectionInfoAI(context, meta, forks);
       if (!r.ok) {
         s.convoyInfo = { seg: segKey, status: "failed", error: r.error, at: Date.now() };
-        return { code: 0, message: "ok", state: s, response: `\u8DEF\u6BB5\u4FE1\u606F\u751F\u6210\u5931\u8D25\uFF08\u7528\u786E\u5B9A\u6027\u6587\u6848\uFF09\uFF1A${r.error}` };
+        return { code: 0, message: "ok", state: s, response: `路段信息生成失败（用确定性文案）：${r.error}` };
       }
       try {
         const api = context?.tsApi?.pluginData;
@@ -7487,9 +7577,9 @@ async function handle_action(action, params, state, context) {
         }
       } catch (e) {
         s.convoyInfo = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
-        return { code: 0, message: "ok", state: s, response: `\u8DEF\u6BB5\u4FE1\u606F\u843D\u5E93\u5931\u8D25\uFF1A${String(e?.message || e)}` };
+        return { code: 0, message: "ok", state: s, response: `路段信息落库失败：${String(e?.message || e)}` };
       }
-      return { code: 0, message: "ok", state: s, response: `\u8DEF\u6BB5 #${segKey} \u4FE1\u606F\u5DF2\u7531 agent \u751F\u6210` };
+      return { code: 0, message: "ok", state: s, response: `路段 #${segKey} 信息已由 agent 生成` };
     }
     case "init":
     case "start_init": {
@@ -7501,7 +7591,7 @@ async function handle_action(action, params, state, context) {
       if (_wn) fresh.worldName = _wn;
       if (_wid != null && _wid !== "") fresh.worldId = _wid;
       fresh.roles = Array.isArray(context?.roles) ? context.roles : [];
-      return { code: 0, message: "ok", state: fresh, response: "\u8BF7\u9009\u62E9\u53CB\u65B9 / \u89C2\u6218 / \u654C\u5BF9\u89D2\u8272\u540E\u5F00\u59CB" };
+      return { code: 0, message: "ok", state: fresh, response: "请选择友方 / 观战 / 敌对角色后开始" };
     }
     case "start": {
       const sel = params?.selections || params || {};
@@ -7515,7 +7605,7 @@ async function handle_action(action, params, state, context) {
       if (!s.convoy || typeof s.convoy !== "object") s.convoy = {};
       s.convoy.party = participants.map((id) => {
         const r = byId(id);
-        return { id: String(id), name: r ? String(r.name) : String(id), avatar: "\u{1F9CD}", role: "\u961F\u53CB" };
+        return { id: String(id), name: r ? String(r.name) : String(id), avatar: "🧍", role: "队友" };
       });
       await restoreSys(context, s);
       s._sysRestored = true;
@@ -7632,7 +7722,7 @@ async function handle_action(action, params, state, context) {
         ["wood", "ruin", "wild"].forEach((rid, i) => {
           const r = WORLD_REGIONS.find((z) => z.id === rid);
           const at = regionSpawnPoint(s, r);
-          s.chests.push({ id: `chest_${rid}_${i}`, x: at.x, y: at.y, opened: false, loot: { exp: 12 + i * 5, money: 10 + i * 4, item: "\u5E72\u7CAE" } });
+          s.chests.push({ id: `chest_${rid}_${i}`, x: at.x, y: at.y, opened: false, loot: { exp: 12 + i * 5, money: 10 + i * 4, item: "干粮" } });
         });
       }
       if (!s.potions.length) {
@@ -7674,12 +7764,12 @@ async function handle_action(action, params, state, context) {
       s.writeback = null;
       s.phase = "playing";
       s.tick = 0;
-      const theme = str(s.map?.theme, "\u91CE\u5916");
+      const theme = str(s.map?.theme, "野外");
       const narration = str(s.map?.narration, "");
       s.events = [
-        narration || `\u8FDB\u5165\u300C${theme}\u300D\uFF1A\u64CD\u4F5C\u4F60\u7684\u89D2\u8272\uFF0C\u51FB\u6740\u654C\u4EBA\u3001\u5F00\u542F\u5B9D\u7BB1\u3001\u62FE\u53D6\u8840\u74F6\u3002`
+        narration || `进入「${theme}」：操作你的角色，击杀敌人、开启宝箱、拾取血瓶。`
       ];
-      return okResp(`\u8FDB\u5165\u300C${theme}\u300D`);
+      return okResp(`进入「${theme}」`);
     }
     case "tick": {
       if (s.phase !== "playing") return okResp("");
@@ -7701,7 +7791,6 @@ async function handle_action(action, params, state, context) {
           if (incomingLv === s.levelName) s._travelPending = false;
         } else {
           s.levelName = incomingLv;
-          void ackLv;
         }
       }
       syncCardFromContext(s, context);
@@ -7733,7 +7822,7 @@ async function handle_action(action, params, state, context) {
         if (hostileBuilt > 0 && (_lb !== localBuilt || _lpe !== _le)) {
           s._lastLocalBuilt = localBuilt;
           s._lastLocalEpoch = _le;
-          pushEvent(s, `\u5F53\u524D\u5173\u5361\u654C\u602A\u5DF2\u63A5\u5165\u5BBF\u4E3B AI\uFF08${hostileBuilt} \u53EA\uFF09`);
+          pushEvent(s, `当前关卡敌怪已接入宿主 AI（${hostileBuilt} 只）`);
         } else if (_lb !== localBuilt || _lpe !== _le) {
           s._lastLocalBuilt = localBuilt;
           s._lastLocalEpoch = _le;
@@ -7749,7 +7838,7 @@ async function handle_action(action, params, state, context) {
       const skill = s.skills[slotIdx];
       const player = s.entities.find((e) => e.side === "player");
       if (!skill || skill.empty || !skill.name || !player || !player.alive) return okResp("");
-      if (skill.cdLeft > 0) return okResp(`${skill.name} \u51B7\u5374\u4E2D`);
+      if (skill.cdLeft > 0) return okResp(`${skill.name} 冷却中`);
       const castRef = params?.player && Number.isFinite(num2(params.player.x, NaN)) && Number.isFinite(num2(params.player.y, NaN)) ? { x: num2(params.player.x, player.x), y: num2(params.player.y, player.y) } : player;
       const skillShape = attackShapeOf(skill);
       const skillRange = attackRangeOf(skill);
@@ -7797,18 +7886,17 @@ async function handle_action(action, params, state, context) {
         // ★ V2：致伤来源 = 该技能（头顶徽章圈内显示技能的 effects_type 图标）
         damage2(s, t, skill.power, player, { icon: effectIcon(skill.effects_type), label: skill.name })
       ));
-      pushEvent(s, targets.length ? `\u65BD\u653E ${skill.name}\uFF0C\u547D\u4E2D ${Math.min(3, targets.length)} \u4E2A\u76EE\u6807` : `\u65BD\u653E ${skill.name}`);
-      return okResp(targets.length ? `${skill.name}` : `${skill.name}\uFF08\u7A7A\u653E\uFF09`);
+      pushEvent(s, targets.length ? `施放 ${skill.name}，命中 ${Math.min(3, targets.length)} 个目标` : `施放 ${skill.name}`);
+      return okResp(targets.length ? `${skill.name}` : `${skill.name}（空放）`);
     }
-    /* ============ ★ 方案一 + 三：点击自动逼近 & 普攻 ============ */
     case "goto_enemy": {
       if (s.phase !== "playing") return okResp("");
       const targetId = str(params?.targetId, "");
       const skillIdx = num2(params?.skillIdx, 0);
       const target = s.entities.find((e) => e.id === targetId && e.alive !== false);
-      if (!target) return okResp("\u76EE\u6807\u5DF2\u6D88\u5931");
+      if (!target) return okResp("目标已消失");
       s.autoApproach = { targetId, skillIdx, phase: "moving" };
-      return okResp(`\u6B63\u5728\u63A5\u8FD1 ${target.name}\u2026`);
+      return okResp(`正在接近 ${target.name}…`);
     }
     case "attack": {
       if (s.phase !== "playing") return okResp("");
@@ -7825,9 +7913,9 @@ async function handle_action(action, params, state, context) {
         const wantId0 = str(params?.targetId);
         if (wantId0) {
           const anywhere0 = enemies.find((e) => e.id === wantId0 && !e.deathMs);
-          return okResp(anywhere0 ? `\u76EE\u6807 ${anywhere0.name}\uFF08${wantId0}\uFF09\u8DDD\u79BB\u8D85\u8FC7\u653B\u51FB\u8303\u56F4\uFF08>${atkRange}m\uFF09\uFF0C\u8BF7\u5148\u9760\u8FD1\u518D\u653B\u51FB` : `\u76EE\u6807 ${wantId0} \u4E0D\u5B58\u5728\u6216\u5DF2\u6B7B\u4EA1\uFF08\u53EF\u7528 query_state \u67E5\u770B\u5F53\u524D\u5B58\u6D3B\u654C\u4EBA\uFF09`);
+          return okResp(anywhere0 ? `目标 ${anywhere0.name}（${wantId0}）距离超过攻击范围（>${atkRange}m），请先靠近再攻击` : `目标 ${wantId0} 不存在或已死亡（可用 query_state 查看当前存活敌人）`);
         }
-        return okResp("\u9644\u8FD1\u6CA1\u6709\u654C\u4EBA");
+        return okResp("附近没有敌人");
       }
       const wantId = str(params?.targetId);
       let target = inRange.reduce((best, e) => !best || dist(atkRef, e) < dist(atkRef, best) ? e : best, inRange[0]);
@@ -7835,7 +7923,7 @@ async function handle_action(action, params, state, context) {
         const wanted = inRange.find((e) => e.id === wantId);
         if (!wanted) {
           const anywhere = enemies.find((e) => e.id === wantId && !e.deathMs);
-          return okResp(anywhere ? `\u76EE\u6807 ${anywhere.name}\uFF08${wantId}\uFF09\u8DDD\u79BB\u8D85\u8FC7\u653B\u51FB\u8303\u56F4\uFF08>${atkRange}m\uFF09\uFF0C\u8BF7\u5148\u9760\u8FD1\u518D\u653B\u51FB` : `\u76EE\u6807 ${wantId} \u4E0D\u5B58\u5728\u6216\u5DF2\u6B7B\u4EA1\uFF08\u53EF\u7528 query_state \u67E5\u770B\u5F53\u524D\u5B58\u6D3B\u654C\u4EBA\uFF09`);
+          return okResp(anywhere ? `目标 ${anywhere.name}（${wantId}）距离超过攻击范围（>${atkRange}m），请先靠近再攻击` : `目标 ${wantId} 不存在或已死亡（可用 query_state 查看当前存活敌人）`);
         }
         target = wanted;
       }
@@ -7844,7 +7932,7 @@ async function handle_action(action, params, state, context) {
       const atkBase = vehAtkEnt ? num2(vehAtkEnt.atk, player.atk) : player.atk;
       const dmg = Math.max(1, Math.round(atkBase * 0.6));
       player.actionBobMs = 200;
-      floater(s, vehAtkEnt ? str(params?.skillName || "\u8F7D\u5177\u653B\u51FB") : "\u666E\u653B", player.x, player.y - 1.7);
+      floater(s, vehAtkEnt ? str(params?.skillName || "载具攻击") : "普攻", player.x, player.y - 1.7);
       pushRangeIndicator(s, {
         shape: atkShape,
         x: atkRef.x,
@@ -7856,9 +7944,9 @@ async function handle_action(action, params, state, context) {
       });
       const mainItem = mainItem0;
       pushVfx(s, { kind: "slash_arc", entityId: player.id, x: player.x, y: player.y, facing: player.facing, life: 12, total: 12, color: effectColor(mainItem?.effects_type, "#fff"), size: 1.2 });
-      damage2(s, target, dmg, player, { icon: effectIcon(mainItem?.effects_type), label: "\u666E\u653B" });
-      pushEvent(s, `\u666E\u653B\u547D\u4E2D ${target.name}\uFF0C\u4F24\u5BB3 ${dmg}`);
-      return okResp(`\u666E\u653B \u2192 ${target.name} -${dmg}`);
+      damage2(s, target, dmg, player, { icon: effectIcon(mainItem?.effects_type), label: "普攻" });
+      pushEvent(s, `普攻命中 ${target.name}，伤害 ${dmg}`);
+      return okResp(`普攻 → ${target.name} -${dmg}`);
     }
     case "item": {
       if (s.phase !== "playing") return okResp("");
@@ -7868,7 +7956,6 @@ async function handle_action(action, params, state, context) {
       if (!item || item.empty || !item.name || item.count <= 0) return okResp("");
       return okResp(useBagItem(s, item.name));
     }
-    /* ============ ★ v5：系统面板（背包 / 纳戒 / 商城 / 技能 / 地图 / 角色卡）============ */
     case "sys": {
       const levels = Array.isArray(params?.levels) ? params.levels.map(String).filter(Boolean) : [];
       const displayNames = Array.isArray(params?.displayNames) ? params.displayNames.map(String) : [];
@@ -7894,16 +7981,16 @@ async function handle_action(action, params, state, context) {
       const card = s.playerCard || {};
       const bag = mergeBag(itemsFromCard(card), s.bagMeta, s.bagOrder);
       const it = bag.find((x) => x.name === name);
-      if (!it) return okResp(`\u80CC\u5305\u91CC\u6CA1\u6709\u300C${name}\u300D`);
+      if (!it) return okResp(`背包里没有「${name}」`);
       const sold = Math.min(ask, it.count);
       const gain = sellPrice(it) * sold;
       const nextBag = bag.map((x) => x.name === name ? { ...x, count: x.count - sold } : x).filter((x) => x.count > 0);
       patchCard(s, { items: serializeBag(nextBag, card.items), money: Math.round(num2(card.money, 0)) + gain });
-      pushEvent(s, `\u5356\u51FA ${name}\xD7${sold}\uFF0C\u83B7\u5F97 ${gain} \u91D1\u94B1`);
+      pushEvent(s, `卖出 ${name}×${sold}，获得 ${gain} 金钱`);
       const me = playerEntity(s);
-      if (me) floater(s, `+${gain} \u91D1`, me.x, me.y - 1.5);
+      if (me) floater(s, `+${gain} 金`, me.x, me.y - 1.5);
       await persistSys(context, s);
-      return okResp(`\u5356\u51FA ${name}\xD7${sold}\uFF08+${gain} \u91D1\uFF09`);
+      return okResp(`卖出 ${name}×${sold}（+${gain} 金）`);
     }
     case "sys_use_item": {
       const name = str(params?.name);
@@ -7941,15 +8028,12 @@ async function handle_action(action, params, state, context) {
         clampQuickbarPages(s);
       }
       await persistSys(context, s);
-      return okResp(`\u6280\u80FD\u6C60\u5DF2\u66F4\u65B0\uFF08${pool.length} \u9879\uFF09\uFF1A${pool.slice(0, 8).join("\u3001")}`);
+      return okResp(`技能池已更新（${pool.length} 项）：${pool.slice(0, 8).join("、")}`);
     }
-    /* ============================================================
-       ★ 任务板（spec：events/任务事件/任务板.事件.md）
-       ============================================================ */
     case "sys_quest_pool": {
       const arr = Array.isArray(params?.defs) ? params.defs : Array.isArray(params?.quests) ? params.quests : Array.isArray(params) ? params : [];
       const defs = arr.map((x, i) => normalizeQuestDef(x, i)).filter(Boolean);
-      if (!defs.length) return okResp("\u4EFB\u52A1\u6C60\u4E3A\u7A7A\uFF08\u672A\u63D0\u4F9B defs\uFF09");
+      if (!defs.length) return okResp("任务池为空（未提供 defs）");
       const mode = str(params?.mode, "merge");
       if (mode === "replace") s.questBoard = defs;
       else {
@@ -7959,27 +8043,27 @@ async function handle_action(action, params, state, context) {
       }
       buildQuestView(s);
       await persistSys(context, s);
-      return okResp(`\u4EFB\u52A1\u677F\u5DF2\u66F4\u65B0\uFF08${s.questBoard.length} \u6761\uFF0C\u672C\u6B21 ${defs.length} \u6761\uFF09`);
+      return okResp(`任务板已更新（${s.questBoard.length} 条，本次 ${defs.length} 条）`);
     }
     case "sys_quest_board": {
       if (!Array.isArray(s.questBoard) || !s.questBoard.length) {
         const n = await ensureQuestDefs(context, s);
-        if (n > 0) pushEvent(s, `\u4EFB\u52A1\u677F\u8F7D\u5165 ${n} \u6761\u59D4\u6258`);
+        if (n > 0) pushEvent(s, `任务板载入 ${n} 条委托`);
       }
       syncQuestArriveAuto(s);
       buildQuestView(s);
       const v = s.questView || { available: [], active: [], done: [], turned: [] };
-      return okResp(`\u4EFB\u52A1\u677F\uFF1A\u53EF\u63A5 ${v.available.length} \xB7 \u8FDB\u884C\u4E2D ${v.active.length} \xB7 \u5F85\u4EA4 ${v.done.length}`);
+      return okResp(`任务板：可接 ${v.available.length} · 进行中 ${v.active.length} · 待交 ${v.done.length}`);
     }
     case "sys_quest_accept": {
       const id = str(params?.id).trim();
       const def = questById(s, id);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u4E2A\u4EFB\u52A1");
+      if (!def) return okResp("没有这个任务");
       if (!s.quests || typeof s.quests !== "object") s.quests = {};
       const existing = s.quests[String(def.id)];
-      if (existing && existing.status === "active") return okResp(`\u300C${def.title}\u300D\u5DF2\u7ECF\u5728\u8FDB\u884C\u4E2D`);
-      if (existing && existing.status === "done") return okResp(`\u300C${def.title}\u300D\u5DF2\u5B8C\u6210\uFF0C\u53BB\u4EA4\u4EFB\u52A1`);
-      if (existing && existing.status === "turned" && !def.repeat) return okResp(`\u300C${def.title}\u300D\u5DF2\u7ECF\u4EA4\u8FC7\u4E86`);
+      if (existing && existing.status === "active") return okResp(`「${def.title}」已经在进行中`);
+      if (existing && existing.status === "done") return okResp(`「${def.title}」已完成，去交任务`);
+      if (existing && existing.status === "turned" && !def.repeat) return okResp(`「${def.title}」已经交过了`);
       const prevCargo = existing?.cargoId;
       if (prevCargo) removeQuestCargo(s, existing);
       s.quests[String(def.id)] = {
@@ -7997,17 +8081,17 @@ async function handle_action(action, params, state, context) {
       if (def.flags?.accept) await setPlayerFlag(context, def.flags.accept, true);
       buildQuestView(s);
       await persistSys(context, s);
-      return okResp(`\u5DF2\u63A5\u53D6\u300C${def.title}\u300D${def.cargo ? "\uFF08\u8D27\u7269\u5DF2\u4EA4\u7ED9\u4F60\uFF0C\u522B\u5F04\u4E22\u4E86\uFF09" : ""}`);
+      return okResp(`已接取「${def.title}」${def.cargo ? "（货物已交给你，别弄丢了）" : ""}`);
     }
     case "sys_quest_turnin": {
       const id = str(params?.id).trim();
       const def = questById(s, id);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u4E2A\u4EFB\u52A1");
+      if (!def) return okResp("没有这个任务");
       const p = (s.quests || {})[String(def.id)];
-      if (!p || p.status === "turned") return okResp(`\u300C${def.title}\u300D\u5DF2\u7ECF\u4EA4\u8FC7\u4E86`);
+      if (!p || p.status === "turned") return okResp(`「${def.title}」已经交过了`);
       if (p.status !== "done") {
-        const why = p.status === "failed" ? str(p.failReason) === "timeout" ? "\u9650\u65F6\u5DF2\u8FC7\uFF0C\u8BF7\u653E\u5F03\u540E\u91CD\u63A5" : "\u62A4\u9001\u5931\u8D25\uFF0C\u8BF7\u653E\u5F03\u540E\u91CD\u63A5" : "\u76EE\u6807\u672A\u8FBE\u6210";
-        return okResp(`\u300C${def.title}\u300D\u8FD8\u6CA1\u5B8C\u6210\uFF08${why}\uFF09`);
+        const why = p.status === "failed" ? str(p.failReason) === "timeout" ? "限时已过，请放弃后重接" : "护送失败，请放弃后重接" : "目标未达成";
+        return okResp(`「${def.title}」还没完成（${why}）`);
       }
       if (Array.isArray(def.consume) && def.consume.length) {
         for (const c of def.consume) {
@@ -8028,32 +8112,32 @@ async function handle_action(action, params, state, context) {
       for (const it of def.reward?.items || []) {
         if (!str(it.name)) continue;
         addBagItemToCard(s, str(it.name), Math.max(1, Math.round(num2(it.count, 1))));
-        got.push(`${it.name}\xD7${Math.max(1, Math.round(num2(it.count, 1)))}`);
+        got.push(`${it.name}×${Math.max(1, Math.round(num2(it.count, 1)))}`);
       }
       removeQuestCargo(s, p);
       p.status = "turned";
       p.turnedTick = s.tick;
       p.cargoId = "";
       if (def.flags?.done) await setPlayerFlag(context, def.flags.done, true);
-      const rw = [exp > 0 ? `${exp}exp` : "", money > 0 ? `${money}\u91D1` : "", got.join("\u3001")].filter(Boolean).join("\u3001");
-      s.questNotice = `\u300C${def.title}\u300D\u5DF2\u4EA4\uFF0C\u5956\u52B1\uFF1A${rw || "\u65E0"}`;
-      pushEvent(s, `\u4EA4\u8FD8\u4EFB\u52A1\uFF1A${def.title}\uFF08${rw || "\u65E0\u5956\u52B1"}\uFF09`);
+      const rw = [exp > 0 ? `${exp}exp` : "", money > 0 ? `${money}金` : "", got.join("、")].filter(Boolean).join("、");
+      s.questNotice = `「${def.title}」已交，奖励：${rw || "无"}`;
+      pushEvent(s, `交还任务：${def.title}（${rw || "无奖励"}）`);
       buildQuestView(s);
       await persistSys(context, s);
-      return okResp(`\u300C${def.title}\u300D\u5DF2\u4EA4\u4ED8\uFF0C\u83B7\u5F97 ${rw || "\u65E0\u5956\u52B1"}`);
+      return okResp(`「${def.title}」已交付，获得 ${rw || "无奖励"}`);
     }
     case "sys_quest_recover_cargo": {
       const id = str(params?.id).trim();
       const def = questById(s, id);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u4E2A\u4EFB\u52A1");
+      if (!def) return okResp("没有这个任务");
       const p = (s.quests || {})[String(def.id)];
       if (!p || p.status !== "active" && p.status !== "failed") {
-        return okResp(`\u300C${def.title}\u300D\u4E0D\u5728\u8FDB\u884C\u4E2D\uFF0C\u65E0\u6CD5\u627E\u56DE\u8D27\u7269`);
+        return okResp(`「${def.title}」不在进行中，无法找回货物`);
       }
       const alive = (s.entities || []).find(
         (e) => String(e.id) === String(p.cargoId) && e.alive !== false
       );
-      if (alive && p.cargoId) return okResp("\u8D27\u7269\u8FD8\u5728\uFF0C\u4E0D\u7528\u627E\u56DE");
+      if (alive && p.cargoId) return okResp("货物还在，不用找回");
       const wasFailedByCargo = p.status === "failed" && str(p.failReason) === "cargo";
       spawnQuestCargo(s, def, p);
       if (wasFailedByCargo) {
@@ -8064,51 +8148,51 @@ async function handle_action(action, params, state, context) {
       refreshQuestStatus(s, def);
       buildQuestView(s);
       await persistSys(context, s);
-      pushEvent(s, `\u627E\u56DE\u8D27\u7269\uFF1A${def.title}`);
+      pushEvent(s, `找回货物：${def.title}`);
       return okResp(
-        wasFailedByCargo ? `\u8D27\u7269\u5DF2\u627E\u56DE\uFF08\u300C${def.title}\u300D\u91CD\u65B0\u5F00\u59CB\uFF0C\u7BB1\u5B50\u5C31\u5728\u4F60\u8EAB\u8FB9\uFF09` : `\u8D27\u7269\u5DF2\u627E\u56DE\uFF08${def.title}\uFF09\uFF0C\u5C31\u5728\u4F60\u8EAB\u8FB9`
+        wasFailedByCargo ? `货物已找回（「${def.title}」重新开始，箱子就在你身边）` : `货物已找回（${def.title}），就在你身边`
       );
     }
     case "sys_quest_abandon": {
       const id = str(params?.id).trim();
       const def = questById(s, id);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u4E2A\u4EFB\u52A1");
+      if (!def) return okResp("没有这个任务");
       const p = (s.quests || {})[String(def.id)];
-      if (!p || p.status === "turned") return okResp(`\u300C${def.title}\u300D\u65E0\u9700\u653E\u5F03`);
+      if (!p || p.status === "turned") return okResp(`「${def.title}」无需放弃`);
       removeQuestCargo(s, p);
       delete (s.quests || {})[String(def.id)];
       buildQuestView(s);
       await persistSys(context, s);
-      return okResp(`\u5DF2\u653E\u5F03\u300C${def.title}\u300D${def.repeat ? "\uFF08\u53EF\u91CD\u65B0\u63A5\u53D6\uFF09" : ""}`);
+      return okResp(`已放弃「${def.title}」${def.repeat ? "（可重新接取）" : ""}`);
     }
     case "sys_quest_arrive": {
       const id = str(params?.id).trim();
       const def = questById(s, id);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u4E2A\u4EFB\u52A1");
+      if (!def) return okResp("没有这个任务");
       const p = (s.quests || {})[String(def.id)];
-      if (!p || p.status !== "active") return okResp(`\u300C${def.title}\u300D\u4E0D\u5728\u8FDB\u884C\u4E2D`);
+      if (!p || p.status !== "active") return okResp(`「${def.title}」不在进行中`);
       const chk = questArriveOk(s, def);
-      if (!chk.ok) return okResp(chk.msg || "\u8FD8\u6CA1\u5230\u76EE\u7684\u5730");
+      if (!chk.ok) return okResp(chk.msg || "还没到目的地");
       p.arrived = true;
       refreshQuestStatus(s, def);
       buildQuestView(s);
       await persistSys(context, s);
       const done = (s.quests || {})[String(def.id)]?.status === "done";
-      return okResp(done ? `\u5DF2\u5230\u8FBE\u76EE\u7684\u5730\uFF0C\u300C${def.title}\u300D\u53EF\u4EE5\u4EA4\u4E86` : `\u5DF2\u8BB0\u5F55\u5230\u8FBE\uFF08${def.title}\uFF09`);
+      return okResp(done ? `已到达目的地，「${def.title}」可以交了` : `已记录到达（${def.title}）`);
     }
     case "sys_quest_talk": {
       const tuid = str(params?.uid).trim();
       const tnm = str(params?.name ?? params?.npcName).trim();
-      if (!tuid && !tnm) return okResp("\u7F3A\u5C11\u5BF9\u8BDD\u76EE\u6807");
+      if (!tuid && !tnm) return okResp("缺少对话目标");
       noteQuestTalk(s, tuid, tnm);
       buildQuestView(s);
       await persistSys(context, s);
-      return okResp("\u5DF2\u8BB0\u5F55\u5BF9\u8BDD");
+      return okResp("已记录对话");
     }
     case "sys_quest_ask": {
       const id = str(params?.id).trim();
       const def = questById(s, id);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u4E2A\u4EFB\u52A1");
+      if (!def) return okResp("没有这个任务");
       const q = str(params?.question ?? params?.text).trim();
       s._questAsking = true;
       const ans = await askQuestByAI(s, context, def, q);
@@ -8121,54 +8205,50 @@ async function handle_action(action, params, state, context) {
       const added = await generateQuestsByAI(s, context, n);
       buildQuestView(s);
       await persistSys(context, s);
-      return okResp(added > 0 ? `\u4EFB\u52A1\u677F\u65B0\u589E ${added} \u6761\u59D4\u6258` : "AI \u6CA1\u80FD\u751F\u6210\u65B0\u59D4\u6258\uFF08\u53EF\u7A0D\u540E\u518D\u8BD5\uFF09");
+      return okResp(added > 0 ? `任务板新增 ${added} 条委托` : "AI 没能生成新委托（可稍后再试）");
     }
-    /* ============================================================
-       ★ 任务链系统（主线/支线）——通用引擎，业务在故事包 chain_defs
-       spec：故事包 event/主线任务/主线任务链.设计.md
-       ============================================================ */
     case "sys_chain_pool": {
       const arr = Array.isArray(params?.chains) ? params.chains : [];
       const defs = arr.map((x) => normalizeChainDef(x)).filter(Boolean);
-      if (!defs.length) return okResp("\u94FE\u6C60\u4E3A\u7A7A\uFF08\u672A\u63D0\u4F9B chains\uFF09");
+      if (!defs.length) return okResp("链池为空（未提供 chains）");
       const map = new Map((Array.isArray(s.chainBoard) ? s.chainBoard : []).map((c) => [c.id, c]));
       defs.forEach((d) => map.set(d.id, d));
       s.chainBoard = Array.from(map.values());
       buildChainView(s);
       await persistSys(context, s);
-      return okResp(`\u94FE\u6C60\u5DF2\u66F4\u65B0\uFF08\u5171 ${s.chainBoard.length} \u6761\uFF0C\u672C\u6B21 ${defs.length} \u6761\uFF09`);
+      return okResp(`链池已更新（共 ${s.chainBoard.length} 条，本次 ${defs.length} 条）`);
     }
     case "sys_chain_board": {
       await chainCmdPre(context, s);
       await restoreChainState(context, s);
       buildChainView(s);
       const v = s.chainView;
-      if (!v || !v.chains.length) return okResp("\u4E3B\u7EBF\u9875\uFF1A\u672C\u6545\u4E8B\u6CA1\u6709\u914D\u7F6E\u4EFB\u52A1\u94FE");
+      if (!v || !v.chains.length) return okResp("主线页：本故事没有配置任务链");
       const running = v.chains.filter((c) => c.status === "running" || c.status === "awaiting_choice").length;
-      return okResp(`\u4E3B\u7EBF\uFF1A\u8FDB\u884C\u4E2D ${running} \xB7 \u5DF2\u5B8C\u6210 ${v.mainDone}/${v.mainTotal} \xB7 \u652F\u7EBF ${v.sideDone}/${v.sideTotal}`);
+      return okResp(`主线：进行中 ${running} · 已完成 ${v.mainDone}/${v.mainTotal} · 支线 ${v.sideDone}/${v.sideTotal}`);
     }
     case "sys_chain_start": {
       await chainCmdPre(context, s);
       const cid = str(params?.id).trim();
       const def = chainById(s, cid);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u6761\u4E3B\u7EBF");
+      if (!def) return okResp("没有这条主线");
       const st = chainStateOf(s, def);
       if (st.status === "locked" && !chainUnlocked(s, def)) {
-        const need = (def.lockedBy || []).filter((c) => chainStates(s)[String(c)]?.status !== "completed").map((c) => chainById(s, c)?.title || c).join("\u3001");
-        return okResp(`\u300C${def.title}\u300D\u8FD8\u672A\u89E3\u9501\uFF08\u5148\u5B8C\u6210\uFF1A${need || "\u524D\u7F6E\u4E3B\u7EBF"}\uFF09`);
+        const need = (def.lockedBy || []).filter((c) => chainStates(s)[String(c)]?.status !== "completed").map((c) => chainById(s, c)?.title || c).join("、");
+        return okResp(`「${def.title}」还未解锁（先完成：${need || "前置主线"}）`);
       }
-      if (st.status === "completed") return okResp(`\u300C${def.title}\u300D\u5DF2\u5B8C\u6210`);
-      if (st.status === "failed") return okResp(`\u300C${def.title}\u300D\u5DF2\u5931\u8D25\uFF0C\u8BF7\u5148\u5728\u4E3B\u7EBF\u9875\u300C\u4ECE\u5934\u518D\u6765\u300D`);
+      if (st.status === "completed") return okResp(`「${def.title}」已完成`);
+      if (st.status === "failed") return okResp(`「${def.title}」已失败，请先在主线页「从头再来」`);
       let firstOpen = def.nodes.find((n) => st.nodes[n.id]?.status === "selectable");
       if (!firstOpen) {
         const ch = chainAwaitChoice(def, st);
-        if (ch) return okResp(`\u300C${def.title}\u300D\u6B63\u7B49\u4F60\u9009\u62E9\u4E0B\u4E00\u6B65\uFF0C\u53BB\u4EFB\u52A1\u677F\u300C\u4E3B\u7EBF\u300D\u9875\u9009\u4E00\u6761\u5206\u652F\u3002`);
+        if (ch) return okResp(`「${def.title}」正等你选择下一步，去任务板「主线」页选一条分支。`);
         firstOpen = def.nodes.find((n) => {
           const ns = st.nodes[n.id];
           return ns && ns.status !== "done" && ns.status !== "failed";
         });
       }
-      if (!firstOpen) return okResp("\u8FD9\u6761\u94FE\u6CA1\u6709\u53EF\u63A5\u53D7\u7684\u8282\u70B9");
+      if (!firstOpen) return okResp("这条链没有可接受的节点");
       st.nodes[firstOpen.id].status = "selectable";
       refreshChainStatus(s, def);
       const msg = await chainAcceptNode(context, s, def, firstOpen.id);
@@ -8180,12 +8260,12 @@ async function handle_action(action, params, state, context) {
       const cid = str(params?.id).trim();
       const nid = str(params?.node).trim();
       const def = chainById(s, cid);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u6761\u4E3B\u7EBF");
+      if (!def) return okResp("没有这条主线");
       const st = chainStateOf(s, def);
       const nst = st.nodes[nid];
-      if (!nst || nst.status !== "locked") return okResp("\u8FD9\u4E2A\u5206\u652F\u4E0D\u53EF\u9009");
+      if (!nst || nst.status !== "locked") return okResp("这个分支不可选");
       const ch = chainAwaitChoice(def, st);
-      if (!ch || !ch.options.includes(nid)) return okResp("\u8FD9\u4E2A\u5206\u652F\u4E0D\u5728\u5F53\u524D\u5F85\u6289\u62E9\u5217\u8868\u91CC");
+      if (!ch || !ch.options.includes(nid)) return okResp("这个分支不在当前待抉择列表里");
       nst.status = "selectable";
       refreshChainStatus(s, def);
       const msg = await chainAcceptNode(context, s, def, nid);
@@ -8197,10 +8277,10 @@ async function handle_action(action, params, state, context) {
       const cid = str(params?.id).trim();
       const nid = str(params?.node).trim();
       const def = chainById(s, cid);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u6761\u4E3B\u7EBF");
+      if (!def) return okResp("没有这条主线");
       const st = chainStateOf(s, def);
       const nst = st.nodes[nid];
-      if (!nst || nst.status !== "selectable") return okResp("\u8FD9\u4E2A\u8282\u70B9\u73B0\u5728\u4E0D\u53EF\u63A5");
+      if (!nst || nst.status !== "selectable") return okResp("这个节点现在不可接");
       const msg = await chainAcceptNode(context, s, def, nid);
       await persistSys(context, s);
       return okResp(msg);
@@ -8210,7 +8290,7 @@ async function handle_action(action, params, state, context) {
       const cid = str(params?.id).trim();
       const nid = str(params?.node).trim();
       const def = chainById(s, cid);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u6761\u4E3B\u7EBF");
+      if (!def) return okResp("没有这条主线");
       const msg = await chainTurninNode(context, s, def, nid);
       buildChainView(s);
       await persistSys(context, s);
@@ -8224,7 +8304,7 @@ async function handle_action(action, params, state, context) {
       const def = chainById(s, cid);
       const st = def ? chainStateOf(s, def) : null;
       const nst = st ? st.nodes[nid] : null;
-      if (!def || !nst || nst.status !== "active") return okResp("\u53EA\u6709\u8FDB\u884C\u4E2D\u7684\u4EFB\u52A1\u80FD\u6682\u505C");
+      if (!def || !nst || nst.status !== "active") return okResp("只有进行中的任务能暂停");
       nst.status = "paused";
       const ndef = chainNodeById(def, nid);
       const qid = ndef ? String(ndef.quest.id) : "";
@@ -8233,8 +8313,8 @@ async function handle_action(action, params, state, context) {
       buildChainView(s);
       await persistChainState(context, s);
       await persistSys(context, s);
-      pushEvent(s, `\u4E3B\u7EBF\u6682\u505C\uFF1A${ndef?.quest.title || nid}`);
-      return okResp(`\u5DF2\u6682\u505C\u300C${ndef?.quest.title || nid}\u300D\uFF08\u8FDB\u5EA6\u4FDD\u7559\uFF0C\u8BA1\u65F6\u51BB\u7ED3\uFF09`);
+      pushEvent(s, `主线暂停：${ndef?.quest.title || nid}`);
+      return okResp(`已暂停「${ndef?.quest.title || nid}」（进度保留，计时冻结）`);
     }
     case "sys_chain_resume": {
       await chainCmdPre(context, s);
@@ -8243,7 +8323,7 @@ async function handle_action(action, params, state, context) {
       const def = chainById(s, cid);
       const st = def ? chainStateOf(s, def) : null;
       const nst = st ? st.nodes[nid] : null;
-      if (!def || !nst || nst.status !== "paused") return okResp("\u53EA\u6709\u5DF2\u6682\u505C\u7684\u4EFB\u52A1\u80FD\u7EE7\u7EED");
+      if (!def || !nst || nst.status !== "paused") return okResp("只有已暂停的任务能继续");
       nst.status = "active";
       const ndef = chainNodeById(def, nid);
       const qid = ndef ? String(ndef.quest.id) : "";
@@ -8258,18 +8338,18 @@ async function handle_action(action, params, state, context) {
       buildChainView(s);
       await persistChainState(context, s);
       await persistSys(context, s);
-      pushEvent(s, `\u4E3B\u7EBF\u7EE7\u7EED\uFF1A${ndef?.quest.title || nid}`);
-      return okResp(`\u5DF2\u7EE7\u7EED\u300C${ndef?.quest.title || nid}\u300D`);
+      pushEvent(s, `主线继续：${ndef?.quest.title || nid}`);
+      return okResp(`已继续「${ndef?.quest.title || nid}」`);
     }
     case "sys_chain_abandon": {
       await chainCmdPre(context, s);
       const cid = str(params?.id).trim();
       const nid = str(params?.node).trim();
       const def = chainById(s, cid);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u6761\u4E3B\u7EBF");
+      if (!def) return okResp("没有这条主线");
       const st = chainStateOf(s, def);
       const nst = st.nodes[nid];
-      if (!nst || nst.status !== "active" && nst.status !== "paused") return okResp("\u53EA\u6709\u8FDB\u884C\u4E2D/\u5DF2\u6682\u505C\u7684\u4EFB\u52A1\u80FD\u653E\u5F03");
+      if (!nst || nst.status !== "active" && nst.status !== "paused") return okResp("只有进行中/已暂停的任务能放弃");
       if (nst.status === "paused") nst.status = "active";
       const msg = chainFailNode(s, def, nid, "abandon");
       buildChainView(s);
@@ -8281,34 +8361,28 @@ async function handle_action(action, params, state, context) {
       await chainCmdPre(context, s);
       const cid = str(params?.id).trim();
       const def = chainById(s, cid);
-      if (!def) return okResp("\u6CA1\u6709\u8FD9\u6761\u4E3B\u7EBF");
+      if (!def) return okResp("没有这条主线");
       const st = chainStateOf(s, def);
-      if (st.status !== "failed") return okResp("\u53EA\u6709\u5931\u8D25\u7684\u4E3B\u7EBF\u80FD\u91CD\u7F6E");
+      if (st.status !== "failed") return okResp("只有失败的主线能重置");
       chainRetryReset(s, def);
       buildChainView(s);
       await persistSys(context, s);
       await persistChainState(context, s);
-      pushEvent(s, `\u4E3B\u7EBF\u91CD\u7F6E\uFF1A${def.title}`);
-      return okResp(`\u300C${def.title}\u300D\u5DF2\u91CD\u7F6E\uFF0C\u4ECE\u5934\u5F00\u59CB\uFF08\u5DF2\u9886\u8FC7\u7684\u5956\u52B1\u4E0D\u56DE\u6536\uFF09`);
+      pushEvent(s, `主线重置：${def.title}`);
+      return okResp(`「${def.title}」已重置，从头开始（已领过的奖励不回收）`);
     }
     case "sys_chain_view": {
       await chainCmdPre(context, s);
       buildChainView(s);
       const v = s.chainView;
-      return okResp(v && v.chains.length ? `\u94FE\u89C6\u56FE\uFF1A${v.chains.length} \u6761\uFF08\u4E3B\u7EBF ${v.mainDone}/${v.mainTotal}\uFF09` : "\u94FE\u89C6\u56FE\u4E3A\u7A7A");
+      return okResp(v && v.chains.length ? `链视图：${v.chains.length} 条（主线 ${v.mainDone}/${v.mainTotal}）` : "链视图为空");
     }
-    /* ============================================================
-       ★ 实体形象（系统 → 角色 → 实体形象）
-       · 预选：player_sprites 目录下的内置像素形象（前端直连，不需要后端动作）
-       · AI 生成：提示词 + 可选参考图（预选图 / 上传图）→ 后端生图 agent
-       · 图库：生成结果可删除，可选用为「用户」或任意角色 的形象
-       ============================================================ */
     case "sys_sprite_generate": {
       const prompt = str(params?.prompt).trim();
-      if (!prompt) return okResp("\u8BF7\u5148\u586B\u5199\u5F62\u8C61\u63CF\u8FF0\uFF08\u4F8B\u5982\uFF1A\u94F6\u53D1\u9ED1\u8863\u7684\u6E38\u4FA0\uFF0C\u80CC\u8D1F\u957F\u5F13\uFF09");
+      if (!prompt) return okResp("请先填写形象描述（例如：银发黑衣的游侠，背负长弓）");
       const refs = Array.isArray(params?.refImages) ? params.refImages.map(String) : [];
       const programmatic = params?.programmatic === true;
-      if (s.spriteGen?.status === "running") return okResp("\u4E0A\u4E00\u5F20\u5F62\u8C61\u8FD8\u5728\u751F\u6210\u4E2D\uFF0C\u8BF7\u7A0D\u5019\u2026");
+      if (s.spriteGen?.status === "running") return okResp("上一张形象还在生成中，请稍候…");
       s.spriteGen = { status: "running", message: "", at: Date.now() };
       s.spriteRevision = Math.round(num2(s.spriteRevision, 0)) + 1;
       let r;
@@ -8316,15 +8390,15 @@ async function handle_action(action, params, state, context) {
         try {
           r = { ok: true, image: renderSpriteProgrammatically(prompt), matting: "local" };
         } catch (e) {
-          r = { ok: false, error: "\u7A0B\u5E8F\u751F\u6210\u5931\u8D25\uFF1A" + String(e?.message || e) };
+          r = { ok: false, error: "程序生成失败：" + String(e?.message || e) };
         }
       } else {
         r = await generateSpriteByAI(s, context, prompt, refs);
       }
       if (!r.ok || !r.image) {
-        s.spriteGen = { status: "error", message: r.error || "\u751F\u6210\u5931\u8D25", at: Date.now() };
+        s.spriteGen = { status: "error", message: r.error || "生成失败", at: Date.now() };
         s.spriteRevision = Math.round(num2(s.spriteRevision, 0)) + 1;
-        return okResp("\u5F62\u8C61\u751F\u6210\u5931\u8D25\uFF1A" + (r.error || "\u672A\u77E5\u9519\u8BEF"));
+        return okResp("形象生成失败：" + (r.error || "未知错误"));
       }
       const entry = {
         id: `sp_${Math.round(num2(s.tick, 0))}_${Math.random().toString(36).slice(2, 8)}`,
@@ -8338,9 +8412,9 @@ async function handle_action(action, params, state, context) {
       if (isBigSpriteDataUrl(r.image)) {
         const api = context?.tsApi?.pluginData;
         if (!await putSpriteAsset(api, entry.id, r.image, { source: "ai", createdAt: entry.createdAt })) {
-          s.spriteGen = { status: "error", message: "\u5F62\u8C61\u6570\u636E\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5", at: Date.now() };
+          s.spriteGen = { status: "error", message: "形象数据保存失败，请重试", at: Date.now() };
           s.spriteRevision = Math.round(num2(s.spriteRevision, 0)) + 1;
-          return okResp("\u5F62\u8C61\u6570\u636E\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5");
+          return okResp("形象数据保存失败，请重试");
         }
         entry.image = spriteRefOf(entry.id);
       }
@@ -8365,13 +8439,13 @@ async function handle_action(action, params, state, context) {
       s.spriteGallery = gal;
       s.spriteGen = {
         status: "done",
-        message: programmatic ? "\u7A0B\u5E8F\u751F\u6210\u6210\u529F" : r.note ? "\u751F\u6210\u6210\u529F\uFF0C" + r.note : "\u751F\u6210\u6210\u529F",
+        message: programmatic ? "程序生成成功" : r.note ? "生成成功，" + r.note : "生成成功",
         at: Date.now()
       };
       s.spriteRevision = Math.round(num2(s.spriteRevision, 0)) + 1;
       await persistSys(context, s);
-      pushEvent(s, `${programmatic ? "\u7A0B\u5E8F\u751F\u6210" : "\u751F\u6210"}\u5B9E\u4F53\u5F62\u8C61\uFF1A${prompt.slice(0, 16)}`);
-      return okResp(programmatic ? "\u7A0B\u5E8F\u5F62\u8C61\u5DF2\u751F\u6210\uFF0C\u53EF\u5728\u300C\u6211\u7684\u751F\u6210\u300D\u91CC\u9009\u7528\u6216\u5220\u9664" : "\u5F62\u8C61\u5DF2\u751F\u6210\uFF0C\u53EF\u5728\u300C\u6211\u7684\u751F\u6210\u300D\u91CC\u9009\u7528\u6216\u5220\u9664");
+      pushEvent(s, `${programmatic ? "程序生成" : "生成"}实体形象：${prompt.slice(0, 16)}`);
+      return okResp(programmatic ? "程序形象已生成，可在「我的生成」里选用或删除" : "形象已生成，可在「我的生成」里选用或删除");
     }
     case "sys_sprite_bind": {
       let target = str(params?.target).trim();
@@ -8382,17 +8456,17 @@ async function handle_action(action, params, state, context) {
       let gPrompt = str(params?.prompt, "");
       if (spriteId) {
         const g = (Array.isArray(s.spriteGallery) ? s.spriteGallery : []).find((x) => String(x.id) === spriteId);
-        if (!g) return okResp("\u56FE\u5E93\u4E2D\u627E\u4E0D\u5230\u8BE5\u5F62\u8C61\uFF08\u53EF\u80FD\u5DF2\u5220\u9664\uFF09");
+        if (!g) return okResp("图库中找不到该形象（可能已删除）");
         image = g.image;
         if (!gSource) gSource = g.source || "ai";
         if (!gPrompt) gPrompt = g.prompt || "";
       }
-      if (!image) return okResp("\u8BF7\u9009\u62E9\u8981\u4F7F\u7528\u7684\u5F62\u8C61");
+      if (!image) return okResp("请选择要使用的形象");
       if (isBigSpriteDataUrl(image)) {
         const aid = `bd_${Math.round(num2(s.tick, 0))}_${Math.random().toString(36).slice(2, 8)}`;
         const api = context?.tsApi?.pluginData;
         if (!await putSpriteAsset(api, aid, image, { source: gSource || "upload", createdAt: Math.round(num2(params?.createdAt, Date.now())) })) {
-          return okResp("\u5F62\u8C61\u6570\u636E\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5");
+          return okResp("形象数据保存失败，请重试");
         }
         image = spriteRefOf(aid);
         if (!gSource) gSource = "upload";
@@ -8418,11 +8492,11 @@ async function handle_action(action, params, state, context) {
       s.spriteRevision = Math.round(num2(s.spriteRevision, 0)) + 1;
       await persistSys(context, s);
       const nm = str(((s.npcCards || []).find((c) => String(c.id) === target) || {}).name, target);
-      return okResp(`\u5DF2\u4E3A\u300C${nm}\u300D\u66F4\u6362\u5F62\u8C61`);
+      return okResp(`已为「${nm}」更换形象`);
     }
     case "sys_sprite_unbind": {
       const target = str(params?.target).trim();
-      if (!target) return okResp("\u7F3A\u5C11\u76EE\u6807\u89D2\u8272");
+      if (!target) return okResp("缺少目标角色");
       const binds = { ...s.spriteBinds || {} };
       delete binds[target];
       s.spriteBinds = binds;
@@ -8431,13 +8505,13 @@ async function handle_action(action, params, state, context) {
       ensureNpcCards(s, s.levelName || "");
       s.spriteRevision = Math.round(num2(s.spriteRevision, 0)) + 1;
       await persistSys(context, s);
-      return okResp("\u5DF2\u6062\u590D\u539F\u59CB\u5F62\u8C61");
+      return okResp("已恢复原始形象");
     }
     case "sys_sprite_gallery_del": {
       const id = str(params?.id).trim();
       const gal = Array.isArray(s.spriteGallery) ? s.spriteGallery.slice() : [];
       const idx = gal.findIndex((g) => String(g.id) === id);
-      if (idx < 0) return okResp("\u5F62\u8C61\u4E0D\u5B58\u5728\uFF08\u53EF\u80FD\u5DF2\u5220\u9664\uFF09");
+      if (idx < 0) return okResp("形象不存在（可能已删除）");
       const img = gal[idx].image;
       gal.splice(idx, 1);
       s.spriteGallery = gal;
@@ -8459,23 +8533,23 @@ async function handle_action(action, params, state, context) {
       ensureNpcCards(s, s.levelName || "");
       s.spriteRevision = Math.round(num2(s.spriteRevision, 0)) + 1;
       await persistSys(context, s);
-      return okResp("\u5DF2\u5220\u9664\u8BE5\u5F62\u8C61");
+      return okResp("已删除该形象");
     }
     case "sys_sprite_flip": {
       const id = str(params?.id).trim();
       const image = str(params?.image).trim();
       const gal = Array.isArray(s.spriteGallery) ? s.spriteGallery.slice() : [];
       const idx = gal.findIndex((g) => String(g.id) === id);
-      if (idx < 0) return okResp("\u5F62\u8C61\u4E0D\u5B58\u5728\uFF08\u53EF\u80FD\u5DF2\u5220\u9664\uFF09");
-      if (!image) return okResp("\u7F3A\u5C11\u7FFB\u8F6C\u540E\u7684\u56FE\u7247");
+      if (idx < 0) return okResp("形象不存在（可能已删除）");
+      if (!image) return okResp("缺少翻转后的图片");
       const oldImg = gal[idx].image;
-      if (oldImg === image) return okResp("\u56FE\u7247\u672A\u53D8\u5316\uFF0C\u65E0\u9700\u7FFB\u8F6C");
+      if (oldImg === image) return okResp("图片未变化，无需翻转");
       let newImg = image;
       if (isBigSpriteDataUrl(image)) {
         const aid = `${id}_f${Math.round(num2(s.tick, 0))}`;
         const api = context?.tsApi?.pluginData;
         if (!await putSpriteAsset(api, aid, image, { source: gal[idx].source || "ai", createdAt: Date.now() })) {
-          return okResp("\u7FFB\u8F6C\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5");
+          return okResp("翻转保存失败，请重试");
         }
         newImg = spriteRefOf(aid);
       }
@@ -8494,7 +8568,7 @@ async function handle_action(action, params, state, context) {
       ensureNpcCards(s, s.levelName || "");
       s.spriteRevision = Math.round(num2(s.spriteRevision, 0)) + 1;
       await persistSys(context, s);
-      return okResp("\u5DF2\u5DE6\u53F3\u7FFB\u8F6C\u8BE5\u5F62\u8C61");
+      return okResp("已左右翻转该形象");
     }
     case "sys_sprite_gallery_clear": {
       const gal = Array.isArray(s.spriteGallery) ? s.spriteGallery : [];
@@ -8517,11 +8591,11 @@ async function handle_action(action, params, state, context) {
       ensureNpcCards(s, s.levelName || "");
       s.spriteRevision = Math.round(num2(s.spriteRevision, 0)) + 1;
       await persistSys(context, s);
-      return okResp("\u5DF2\u6E05\u7A7A\u751F\u6210\u7684\u5F62\u8C61");
+      return okResp("已清空生成的形象");
     }
     case "sys_sprite_upload": {
       const image = str(params?.image).trim();
-      if (!/^data:image\//i.test(image)) return okResp("\u4E0A\u4F20\u6570\u636E\u4E0D\u5408\u6CD5\uFF08\u9700 data:URL\uFF09");
+      if (!/^data:image\//i.test(image)) return okResp("上传数据不合法（需 data:URL）");
       const target = str(params?.target).trim();
       const entry = {
         id: `up_${Math.round(num2(s.tick, 0))}_${Math.random().toString(36).slice(2, 8)}`,
@@ -8534,7 +8608,7 @@ async function handle_action(action, params, state, context) {
       {
         const api = context?.tsApi?.pluginData;
         if (!await putSpriteAsset(api, entry.id, image, { source: "upload", createdAt: entry.createdAt })) {
-          return okResp("\u5F62\u8C61\u6570\u636E\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5");
+          return okResp("形象数据保存失败，请重试");
         }
         entry.image = spriteRefOf(entry.id);
       }
@@ -8576,7 +8650,7 @@ async function handle_action(action, params, state, context) {
         ensureNpcCards(s, s.levelName || "");
       }
       await persistSys(context, s);
-      return okResp(target ? "\u5DF2\u4E0A\u4F20\u5E76\u7ED1\u5B9A" : "\u5DF2\u4E0A\u4F20\u81F3\u56FE\u5E93");
+      return okResp(target ? "已上传并绑定" : "已上传至图库");
     }
     case "sys_sort": {
       const kind = str(params?.kind, "item");
@@ -8584,24 +8658,24 @@ async function handle_action(action, params, state, context) {
       const card = s.playerCard || {};
       if (kind === "skill") {
         const next = reorderCardSkills(card, order);
-        if (!next.length) return okResp("\u6280\u80FD\u680F\u4E3A\u7A7A\uFF0C\u65E0\u6CD5\u6392\u5E8F");
+        if (!next.length) return okResp("技能栏为空，无法排序");
         s.skillOrder = next.map((x) => skillKey(x)).filter(Boolean);
         patchCard(s, { skills: next });
         await persistSys(context, s);
-        return okResp("\u6280\u80FD\u987A\u5E8F\u5DF2\u66F4\u65B0");
+        return okResp("技能顺序已更新");
       }
       const bag = mergeBag(itemsFromCard(card), s.bagMeta, order.length ? order : s.bagOrder);
       s.bagOrder = bag.map((x) => x.name);
       patchCard(s, { items: serializeBag(bag, card.items) });
       await persistSys(context, s);
-      return okResp("\u80CC\u5305\u987A\u5E8F\u5DF2\u66F4\u65B0");
+      return okResp("背包顺序已更新");
     }
     case "sys_ring_move": {
       const kind = str(params?.kind, "item");
       const name = str(params?.name);
       const to = str(params?.to, "ring") === "bag" ? "bag" : "ring";
       const ask = Math.max(1, Math.round(num2(params?.count, 1)));
-      if (!name) return okResp("\u7F3A\u5C11\u540D\u79F0");
+      if (!name) return okResp("缺少名称");
       if (!s.ring) s.ring = { items: [], skills: [] };
       const card = s.playerCard || {};
       if (kind === "skill") {
@@ -8610,30 +8684,30 @@ async function handle_action(action, params, state, context) {
         if (to === "ring") {
           const nameKey2 = skillKey(name);
           const at = skills.findIndex((x) => skillKey(x) === nameKey2);
-          if (at < 0) return okResp(`\u6280\u80FD\u300C${name}\u300D\u4E0D\u5728\u6280\u80FD\u680F`);
+          if (at < 0) return okResp(`技能「${name}」不在技能栏`);
           const realName = cleanSkillName(skills[at]) || name;
           s.ring.skills = Array.from(/* @__PURE__ */ new Set([...ringSkills, realName]));
           patchCard(s, { skills: skills.filter((_, i) => i !== at) });
-          pushEvent(s, `\u6280\u80FD ${realName} \u5DF2\u5B58\u5165\u7EB3\u6212`);
+          pushEvent(s, `技能 ${realName} 已存入纳戒`);
           await persistSys(context, s);
-          return okResp(`\u5DF2\u5B58\u5165\u7EB3\u6212\uFF1A${realName}`);
+          return okResp(`已存入纳戒：${realName}`);
         } else {
           const nameKey2 = skillKey(name);
           const at = ringSkills.findIndex((x) => skillKey(x) === nameKey2);
-          if (at < 0) return okResp(`\u7EB3\u6212\u91CC\u6CA1\u6709\u6280\u80FD\u300C${name}\u300D`);
+          if (at < 0) return okResp(`纳戒里没有技能「${name}」`);
           const realName = cleanSkillName(ringSkills[at]) || name;
           s.ring.skills = ringSkills.filter((_, i) => i !== at);
           patchCard(s, { skills: Array.from(/* @__PURE__ */ new Set([...skills, realName])) });
-          pushEvent(s, `\u6280\u80FD ${realName} \u5DF2\u4ECE\u7EB3\u6212\u53D6\u51FA`);
+          pushEvent(s, `技能 ${realName} 已从纳戒取出`);
           await persistSys(context, s);
-          return okResp(`\u5DF2\u53D6\u51FA\uFF1A${realName}`);
+          return okResp(`已取出：${realName}`);
         }
       }
       const bag = mergeBag(itemsFromCard(card), s.bagMeta, s.bagOrder);
       const nameKey = itemKey(name);
       if (to === "ring") {
         const at = bag.findIndex((x) => itemKey(x.name) === nameKey);
-        if (at < 0) return okResp(`\u80CC\u5305\u91CC\u6CA1\u6709\u300C${name}\u300D`);
+        if (at < 0) return okResp(`背包里没有「${name}」`);
         const it = bag[at];
         const realName = it.name;
         const moved = Math.min(ask, it.count);
@@ -8644,13 +8718,13 @@ async function handle_action(action, params, state, context) {
         s.ring.items = ringItems;
         const nextBag = bag.map((x, i) => i === at ? { ...x, count: x.count - moved } : x).filter((x) => x.count > 0);
         patchCard(s, { items: serializeBag(nextBag, card.items) });
-        pushEvent(s, `${realName}\xD7${moved} \u5DF2\u5B58\u5165\u7EB3\u6212`);
+        pushEvent(s, `${realName}×${moved} 已存入纳戒`);
         await persistSys(context, s);
-        return okResp(`\u5DF2\u5B58\u5165\u7EB3\u6212\uFF1A${realName}`);
+        return okResp(`已存入纳戒：${realName}`);
       } else {
         const ringItems = s.ring.items || [];
         const at = ringItems.findIndex((x) => itemKey(x.name) === nameKey);
-        if (at < 0) return okResp(`\u7EB3\u6212\u91CC\u6CA1\u6709\u300C${name}\u300D`);
+        if (at < 0) return okResp(`纳戒里没有「${name}」`);
         const it = ringItems[at];
         const realName = it.name;
         const moved = Math.min(ask, it.count);
@@ -8660,28 +8734,28 @@ async function handle_action(action, params, state, context) {
         s.ring.items = ringItems.filter((_, i) => i !== at);
         s.bagMeta = { ...s.bagMeta || {}, [realName]: { ...it, count: 0 } };
         patchCard(s, { items: serializeBag(bag, card.items) });
-        pushEvent(s, `${realName}\xD7${moved} \u5DF2\u4ECE\u7EB3\u6212\u53D6\u51FA`);
+        pushEvent(s, `${realName}×${moved} 已从纳戒取出`);
         await persistSys(context, s);
-        return okResp(`\u5DF2\u53D6\u51FA\uFF1A${realName}`);
+        return okResp(`已取出：${realName}`);
       }
     }
     case "sys_rest": {
       if (s.phase !== "playing") return okResp("");
       const meRest = playerEntity(s);
-      if (!meRest || !meRest.alive) return okResp("\u89D2\u8272\u4E0D\u53EF\u7528");
+      if (!meRest || !meRest.alive) return okResp("角色不可用");
       meRest.actionBobMs = 300;
-      restorePlayerFull(s, str(params?.reason, "\u4F11\u606F"));
-      return okResp(`\u{1F389} \u606D\u559C\u60A8\u5DF2\u6062\u590D\u5230\u6700\u4F73\u72B6\u6001\uFF01HP ${Math.round(meRest.hp)}/${Math.round(meRest.maxHp)}\uFF0CMP ${Math.round(num2(meRest.mp, 0))}/${Math.round(num2(meRest.maxMp, 0))}`);
+      restorePlayerFull(s, str(params?.reason, "休息"));
+      return okResp(`🎉 恭喜您已恢复到最佳状态！HP ${Math.round(meRest.hp)}/${Math.round(meRest.maxHp)}，MP ${Math.round(num2(meRest.mp, 0))}/${Math.round(num2(meRest.maxMp, 0))}`);
     }
     case "sys_use_skill": {
       const skName = str(params?.name);
       const skIdx = num2(params?.index, -1);
       const meSk = playerEntity(s);
-      if (!meSk || !meSk.alive) return okResp("\u89D2\u8272\u4E0D\u53EF\u7528");
+      if (!meSk || !meSk.alive) return okResp("角色不可用");
       const si = skIdx >= 0 ? skIdx : s.skills.findIndex((k) => k.name === skName);
       const sk = s.skills[si];
-      if (!sk) return okResp(`\u6280\u80FD\u300C${skName}\u300D\u4E0D\u5B58\u5728`);
-      if (sk.cdLeft > 0) return okResp(`${sk.name} \u51B7\u5374\u4E2D`);
+      if (!sk) return okResp(`技能「${skName}」不存在`);
+      if (sk.cdLeft > 0) return okResp(`${sk.name} 冷却中`);
       sk.cdLeft = sk.cd;
       meSk.actionBobMs = 300;
       floater(s, sk.name, meSk.x, meSk.y - 1.7);
@@ -8732,20 +8806,20 @@ async function handle_action(action, params, state, context) {
         pushVfx(s, { kind: "slash_arc", entityId: meSk.id, x: meSk.x, y: meSk.y, facing: meSk.facing, life: 12, total: 12, color: effectColor(sk.effects_type, "#fff"), icon: effectIcon(sk.effects_type), size: 1.6 });
       }
       if (!skTargets.length) {
-        pushEvent(s, `\u65BD\u653E ${sk.name}\uFF08\u7A7A\u653E\uFF0C\u65E0\u76EE\u6807\uFF09`);
-        return okResp(`${sk.name}\uFF08\u7A7A\u653E\uFF09`);
+        pushEvent(s, `施放 ${sk.name}（空放，无目标）`);
+        return okResp(`${sk.name}（空放）`);
       }
       skTargets.slice(0, 3).forEach((t) => (
         // ★ V2：致伤来源 = 该技能
         damage2(s, t, sk.power, meSk, { icon: effectIcon(sk.effects_type), label: sk.name })
       ));
-      pushEvent(s, `\u65BD\u653E ${sk.name}\uFF0C\u547D\u4E2D ${Math.min(3, skTargets.length)} \u4E2A\u76EE\u6807`);
+      pushEvent(s, `施放 ${sk.name}，命中 ${Math.min(3, skTargets.length)} 个目标`);
       return okResp(`${sk.name}`);
     }
     case "sys_skill_edit": {
       const idx = Math.round(num2(params?.index, -1));
       const sk = s.skills[idx];
-      if (!sk) return okResp("\u6280\u80FD\u4E0D\u5B58\u5728");
+      if (!sk) return okResp("技能不存在");
       const oldKey = skillKey(sk.name);
       const nm = cleanSkillName(str(params?.name, sk.name)).slice(0, 12) || sk.name;
       sk.name = nm;
@@ -8771,14 +8845,14 @@ async function handle_action(action, params, state, context) {
         }
       });
       const at = flat.findIndex((x) => skillKey(x) === oldKey);
-      const annotated = sk.lv > 1 ? `${nm}\uFF08lv${sk.lv}\uFF09` : nm;
+      const annotated = sk.lv > 1 ? `${nm}（lv${sk.lv}）` : nm;
       if (at >= 0) flat[at] = annotated;
       else flat.push(annotated);
       patchCard(s, { skills: flat });
-      pushEvent(s, `\u6280\u80FD\u300C${nm}\u300D\u53C2\u6570\u5DF2\u4FEE\u6539\u5E76\u4FDD\u5B58`);
+      pushEvent(s, `技能「${nm}」参数已修改并保存`);
       await persistSys(context, s);
-      const tLabel = sk.type === "heal" ? "\u6CBB\u7597" : sk.type === "buff" ? `\u5F3A\u5316(${sk.buff_type || "-"})` : sk.range === "ranged" ? "\u8FDC\u7A0B" : "\u8FD1\u6218";
-      return okResp(`\u300C${nm}\u300D\u5DF2\u4FDD\u5B58\uFF08${tLabel}\xB7lv${sk.lv}\uFF09`);
+      const tLabel = sk.type === "heal" ? "治疗" : sk.type === "buff" ? `强化(${sk.buff_type || "-"})` : sk.range === "ranged" ? "远程" : "近战";
+      return okResp(`「${nm}」已保存（${tLabel}·lv${sk.lv}）`);
     }
     case "sys_skill_sell": {
       const idx = Math.round(num2(params?.index, -1));
@@ -8794,22 +8868,22 @@ async function handle_action(action, params, state, context) {
         }
       });
       const skill = flat[idx];
-      if (!skill) return okResp(`\u6280\u80FD\u4E0D\u5B58\u5728\uFF08\u4E0B\u6807 ${idx} \u8D8A\u754C\uFF09`);
+      if (!skill) return okResp(`技能不存在（下标 ${idx} 越界）`);
       const GAIN = 5;
       flat.splice(idx, 1);
       patchCard(s, { skills: flat, money: Math.round(num2(card.money, 0)) + GAIN });
-      pushEvent(s, `\u552E\u51FA\u300C${skill}\u300D\uFF0C\u83B7\u5F97 ${GAIN} \u91D1`);
+      pushEvent(s, `售出「${skill}」，获得 ${GAIN} 金`);
       const me = playerEntity(s);
-      if (me) floater(s, `+${GAIN} \u91D1`, me.x, me.y - 1.5);
+      if (me) floater(s, `+${GAIN} 金`, me.x, me.y - 1.5);
       await persistSys(context, s);
-      return okResp(`\u5356\u51FA\u300C${skill}\u300D\uFF08+${GAIN} \u91D1\uFF09`);
+      return okResp(`卖出「${skill}」（+${GAIN} 金）`);
     }
     case "sys_item_edit": {
       const idx = Math.round(num2(params?.index, -1));
       const card = s.playerCard || {};
       const bag = mergeBag(itemsFromCard(card), s.bagMeta, s.bagOrder, s.itemMeta);
       const it = idx >= 0 ? bag[idx] : bag.find((x) => x.name === str(params?.name));
-      if (!it) return okResp("\u7269\u54C1\u4E0D\u5B58\u5728");
+      if (!it) return okResp("物品不存在");
       const oldName = it.name;
       const nm = str(params?.name, it.name).trim().slice(0, 20) || it.name;
       it.name = nm;
@@ -8870,17 +8944,17 @@ async function handle_action(action, params, state, context) {
       s.itemMeta = { ...s.itemMeta || {} };
       if (oldName !== nm) delete s.itemMeta[oldName];
       s.itemMeta[nm] = metaEntry;
-      const annotated = `${nm}${qty > 1 ? `\xD7${qty}` : ""}${it.lv > 1 ? `\uFF08lv${it.lv}\uFF09` : ""}${descFinal ? `\uFF08${descFinal}\uFF09` : ""}`;
+      const annotated = `${nm}${qty > 1 ? `×${qty}` : ""}${it.lv > 1 ? `（lv${it.lv}）` : ""}${descFinal ? `（${descFinal}）` : ""}`;
       const at = flat.findIndex((x) => normName(parseItemRaw(x).name) === oldNk);
       const kept = flat.filter((x) => normName(parseItemRaw(x).name) !== oldNk);
       kept.splice(Math.max(0, Math.min(at < 0 ? kept.length : at, kept.length)), 0, annotated);
       patchCard(s, { items: kept });
       applyBagAttributes(s);
-      pushEvent(s, `\u7269\u54C1\u300C${nm}\u300D\u53C2\u6570\u5DF2\u4FEE\u6539\u5E76\u4FDD\u5B58`);
+      pushEvent(s, `物品「${nm}」参数已修改并保存`);
       await persistSys(context, s);
-      const tLabel2 = it.type === "heal" ? "\u6CBB\u7597" : it.type === "buff" ? `\u5F3A\u5316(${it.buff_type || "-"})` : it.type === "attribute" ? `\u5C5E\u6027(${it.attribute_type || "-"})` : it.range === "ranged" ? "\u8FDC\u7A0B" : "\u8FD1\u6218";
-      const dLabel = it.durability < 0 ? "\u6C38\u4E45" : `\u8010\u4E45${it.durability}`;
-      return okResp(`\u300C${nm}\u300D\u5DF2\u4FDD\u5B58\uFF08${tLabel2}\xB7${dLabel}\xB7\xD7${qty}\uFF09`);
+      const tLabel2 = it.type === "heal" ? "治疗" : it.type === "buff" ? `强化(${it.buff_type || "-"})` : it.type === "attribute" ? `属性(${it.attribute_type || "-"})` : it.range === "ranged" ? "远程" : "近战";
+      const dLabel = it.durability < 0 ? "永久" : `耐久${it.durability}`;
+      return okResp(`「${nm}」已保存（${tLabel2}·${dLabel}·×${qty}）`);
     }
     case "sys_shop_refresh": {
       const forceAgent = params?.agent === true;
@@ -8890,14 +8964,13 @@ async function handle_action(action, params, state, context) {
       }
       await refreshShop(context, s, forceAgent);
       await persistSys(context, s);
-      const src = s.shopSource === "agent" ? "\u5546\u57CEagent\xB7\u6545\u4E8B\u7269\u8D44" : "\u63D2\u4EF6\u5E38\u5907\u7269\u8D44";
+      const src = s.shopSource === "agent" ? "商城agent·故事物资" : "插件常备物资";
       const ts = (/* @__PURE__ */ new Date()).toTimeString().slice(0, 8);
-      return okResp(`\u5546\u57CE\u5DF2\u5237\u65B0 ${ts}\uFF08${(s.shopGoods || []).length} \u4EF6\u5546\u54C1\uFF0C\u8D27\u6E90\uFF1A${src}\uFF09`);
+      return okResp(`商城已刷新 ${ts}（${(s.shopGoods || []).length} 件商品，货源：${src}）`);
     }
-    /* ---------- ★ 2026-12-02 NPC 交易系统（B）：买/卖/双向赠送 ---------- */
     case "sys_trade_open": {
       const npcId = str(params?.npcId);
-      if (!npcId) return okResp("trade: \u7F3A\u5C11 npcId");
+      if (!npcId) return okResp("trade: 缺少 npcId");
       if (!s.shopGoods || !s.shopGoods.length) await refreshShop(context, s);
       const w = tradeWallet(s, npcId);
       const card = (s.npcCards || []).find((x) => String(x.id) === String(npcId));
@@ -8918,92 +8991,92 @@ async function handle_action(action, params, state, context) {
     case "sys_trade_buy": {
       const npcId = str(params?.npcId);
       const name = str(params?.name);
-      if (!npcId || !name) return okResp("trade_buy: \u7F3A\u53C2\u6570");
+      if (!npcId || !name) return okResp("trade_buy: 缺参数");
       const good = tradeGoodsFor(s, npcId).find((g) => sameName(g.name, name));
-      if (!good) return okResp(`\u5BF9\u65B9\u6CA1\u6709\u300C${name}\u300D\u51FA\u552E`);
+      if (!good) return okResp(`对方没有「${name}」出售`);
       const price = good.price;
-      if (num2(s.money, 0) < price) return okResp(`\u4F60\u7684\u94B1\u4E0D\u591F\uFF08\u9700\u8981 ${price}\uFF0C\u4F60\u6709 ${Math.round(num2(s.money, 0))}\uFF09`);
+      if (num2(s.money, 0) < price) return okResp(`你的钱不够（需要 ${price}，你有 ${Math.round(num2(s.money, 0))}）`);
       s.money = Math.round(num2(s.money, 0)) - price;
       const w = tradeWallet(s, npcId);
       w.money += price;
       addBagItemToCard(s, name, 1);
       await persistSys(context, s);
-      return okResp(`\u4E70\u4E0B\u300C${name}\u300D\uFF0C\u82B1\u4E86 ${price} \u91D1\u94B1`);
+      return okResp(`买下「${name}」，花了 ${price} 金钱`);
     }
     case "sys_trade_sell": {
       const npcId = str(params?.npcId);
       const name = str(params?.name);
-      if (!npcId || !name) return okResp("trade_sell: \u7F3A\u53C2\u6570");
-      if (!playerHasItem(s, name)) return okResp(`\u4F60\u7684\u80CC\u5305\u91CC\u6CA1\u6709\u300C${name}\u300D`);
+      if (!npcId || !name) return okResp("trade_sell: 缺参数");
+      if (!playerHasItem(s, name)) return okResp(`你的背包里没有「${name}」`);
       const good = (s.shopGoods || []).find((g) => sameName(String(g.name || ""), name));
       const base = good ? Math.round(num2(good.price, 20)) : 10;
       const price = Math.max(1, Math.round(base * 0.6));
       const w = tradeWallet(s, npcId);
-      if (w.money < price) return okResp(`\u5BF9\u65B9\u94B1\u4E0D\u591F\uFF0C\u4E70\u4E0D\u8D77\u300C${name}\u300D\uFF08\u9700 ${price}\uFF0C\u5BF9\u65B9\u53EA\u6709 ${w.money}\uFF09`);
-      if (!takePlayerItem(s, name)) return okResp(`\u4F60\u7684\u80CC\u5305\u91CC\u6CA1\u6709\u300C${name}\u300D`);
+      if (w.money < price) return okResp(`对方钱不够，买不起「${name}」（需 ${price}，对方只有 ${w.money}）`);
+      if (!takePlayerItem(s, name)) return okResp(`你的背包里没有「${name}」`);
       w.money -= price;
       walletAddItem(w, name, base);
       s.money = Math.round(num2(s.money, 0)) + price;
       await persistSys(context, s);
-      return okResp(`\u5356\u51FA\u300C${name}\u300D\uFF0C\u5F97\u5230 ${price} \u91D1\u94B1`);
+      return okResp(`卖出「${name}」，得到 ${price} 金钱`);
     }
     case "sys_trade_gift": {
       const npcId = str(params?.npcId);
       const name = str(params?.name);
-      if (!npcId || !name) return okResp("trade_gift: \u7F3A\u53C2\u6570");
-      if (!playerHasItem(s, name)) return okResp(`\u4F60\u7684\u80CC\u5305\u91CC\u6CA1\u6709\u300C${name}\u300D`);
-      if (!takePlayerItem(s, name)) return okResp(`\u4F60\u7684\u80CC\u5305\u91CC\u6CA1\u6709\u300C${name}\u300D`);
+      if (!npcId || !name) return okResp("trade_gift: 缺参数");
+      if (!playerHasItem(s, name)) return okResp(`你的背包里没有「${name}」`);
+      if (!takePlayerItem(s, name)) return okResp(`你的背包里没有「${name}」`);
       const card = (s.npcCards || []).find((x) => String(x.id) === String(npcId));
       const npcName = card?.name || npcId;
       const verdict = await tradeGiftJudge(
         context,
         npcName,
         PROMPT_FIELD_SURVIVAL_TRADE_GIFT_IN,
-        `\u4F60\u662F\u3010${npcName}\u3011\u3002\u73A9\u5BB6\u60F3\u628A\u300C${name}\u300D\u9001\u7ED9\u4F60\u3002\u8BF7\u6309\u7CFB\u7EDF\u63D0\u793A\u8BCD\u5224\u65AD\u6536\u4E0D\u6536\u3002`
+        `你是【${npcName}】。玩家想把「${name}」送给你。请按系统提示词判断收不收。`
       );
       const w = tradeWallet(s, npcId);
       if (verdict && !verdict.accept) {
         addBagItemToCard(s, name, 1);
         await persistSys(context, s);
-        return okResp(`${npcName}\u5A49\u62D2\u4E86\u300C${name}\u300D\uFF1A${verdict.line || "\u8FD9\u4E2A\u5C31\u4E0D\u5FC5\u4E86\uFF0C\u5FC3\u610F\u9886\u4E86\u3002"}`);
+        return okResp(`${npcName}婉拒了「${name}」：${verdict.line || "这个就不必了，心意领了。"}`);
       }
       walletAddItem(w, name, 0);
       await persistSys(context, s);
-      return okResp(`${npcName}\u6536\u4E0B\u4E86\u300C${name}\u300D\uFF1A${verdict?.line || "\u591A\u8C22\uFF0C\u6211\u4F1A\u597D\u597D\u6536\u7740\u7684\u3002"}`);
+      return okResp(`${npcName}收下了「${name}」：${verdict?.line || "多谢，我会好好收着的。"}`);
     }
     case "sys_trade_npc_gift": {
       const npcId = str(params?.npcId);
-      if (!npcId) return okResp("trade_npc_gift: \u7F3A\u5C11 npcId");
+      if (!npcId) return okResp("trade_npc_gift: 缺少 npcId");
       const card = (s.npcCards || []).find((x) => String(x.id) === String(npcId));
       const npcName = card?.name || npcId;
       const w = tradeWallet(s, npcId);
-      if (!w.bag.length) return okResp(`${npcName}\u7FFB\u4E86\u4E00\u5708\u53E3\u888B\uFF1A\u300C\u6211\u8EAB\u4E0A\u5B9E\u5728\u6CA1\u4EC0\u4E48\u80FD\u9001\u4F60\u7684\u3002\u300D`);
-      const listText = w.bag.map((b) => `- ${b.name} \xD7${b.count}`).join("\n");
+      if (!w.bag.length) return okResp(`${npcName}翻了一圈口袋：「我身上实在没什么能送你的。」`);
+      const listText = w.bag.map((b) => `- ${b.name} ×${b.count}`).join("\n");
       const verdict = await tradeGiftJudge(
         context,
         npcName,
         PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT,
-        `\u4F60\u662F\u3010${npcName}\u3011\u3002\u73A9\u5BB6\u60F3\u8BA9\u4F60\u9001\u70B9\u4E1C\u897F\u3002\u4F60\u53E3\u888B\u91CC\u6709\uFF1A
+        `你是【${npcName}】。玩家想让你送点东西。你口袋里有：
 ${listText}
-\u8BF7\u6311\u9009\u6216\u5A49\u62D2\u3002`
+请挑选或婉拒。`
       );
       if (!verdict || !verdict.accept || !verdict.item || !walletTakeItem(w, verdict.item)) {
         await persistSys(context, s);
-        return okResp(`${npcName}\u6447\u4E86\u6447\u5934\uFF1A${verdict?.line || "\u8FD9\u4E9B\u4E1C\u897F\u6211\u90FD\u820D\u4E0D\u5F97\uFF0C\u89C1\u8C05\u3002"}`);
+        return okResp(`${npcName}摇了摇头：${verdict?.line || "这些东西我都舍不得，见谅。"}`);
       }
       addBagItemToCard(s, verdict.item, 1);
       await persistSys(context, s);
-      return okResp(`${npcName}\u9001\u4E86\u4F60\u300C${verdict.item}\u300D\uFF1A${verdict.line || "\u62FF\u53BB\u5427\uFF0C\u522B\u5BA2\u6C14\u3002"}`);
+      return okResp(`${npcName}送了你「${verdict.item}」：${verdict.line || "拿去吧，别客气。"}`);
     }
     case "sys_shop_buy": {
       const id = str(params?.id);
       const ask = Math.max(1, Math.round(num2(params?.count, 1)));
       const good = (s.shopGoods || []).find((g) => g.id === id) || BUILTIN_SHOP_GOODS.find((g) => g.id === id) || normalizeShopGoodParam(params?.good);
-      if (!good) return okResp("\u5546\u54C1\u4E0D\u5B58\u5728");
+      if (!good) return okResp("商品不存在");
       const card = s.playerCard || {};
       const money = Math.round(num2(card.money, 0));
       const cost = Math.round(good.price) * ask;
-      if (money < cost) return okResp(`\u91D1\u94B1\u4E0D\u8DB3\uFF1A\u9700\u8981 ${cost}\uFF0C\u73B0\u6709 ${money}`);
+      if (money < cost) return okResp(`金钱不足：需要 ${cost}，现有 ${money}`);
       const bag = mergeBag(itemsFromCard(card), s.bagMeta, s.bagOrder, s.itemMeta);
       const exist = bag.find((x) => x.name === good.name);
       if (exist) exist.count += ask;
@@ -9014,13 +9087,12 @@ ${listText}
       };
       patchCard(s, { items: serializeBag(bag, card.items), money: money - cost });
       noteQuestGather(s, good.name, ask);
-      pushEvent(s, `\u8D2D\u4E70 ${good.name}\xD7${ask}\uFF0C\u82B1\u8D39 ${cost} \u91D1\u94B1`);
+      pushEvent(s, `购买 ${good.name}×${ask}，花费 ${cost} 金钱`);
       const me = playerEntity(s);
-      if (me) floater(s, `-${cost} \u91D1`, me.x, me.y - 1.5);
+      if (me) floater(s, `-${cost} 金`, me.x, me.y - 1.5);
       await persistSys(context, s);
-      return okResp(`\u8D2D\u4E70 ${good.name}\xD7${ask}`);
+      return okResp(`购买 ${good.name}×${ask}`);
     }
-    // ★ 载具功能（2026-12-07）：金币权威收付（设计：图纸/打造/升品/重铸/技能各 20 金；卖车钱给角色）
     case "sys_vehicle_pay": {
       const op = str(params?.op || "pay");
       const card = s.playerCard || {};
@@ -9033,37 +9105,36 @@ ${listText}
           const wallet = s.vehicleWallet || {};
           wallet[targetUid] = Math.round(num2(wallet[targetUid], 0)) + amount;
           s.vehicleWallet = wallet;
-          pushEvent(s, `\u89D2\u8272\u83B7\u5F97 ${amount} \u91D1\uFF08\u8F7D\u5177\u5356\u51FA\uFF09`);
+          pushEvent(s, `角色获得 ${amount} 金（载具卖出）`);
         } else {
           patchCard(s, { money: money + amount });
-          if (meV) floater(s, `+${amount} \u91D1`, meV.x, meV.y - 1.5);
+          if (meV) floater(s, `+${amount} 金`, meV.x, meV.y - 1.5);
         }
         await persistSys(context, s);
-        return okResp(`\u5165\u8D26 ${amount} \u91D1`);
+        return okResp(`入账 ${amount} 金`);
       }
       const cost = Math.max(0, Math.round(num2(params?.cost, 0)));
-      if (money < cost) return okResp(`\u91D1\u5E01\u4E0D\u8DB3\uFF1A\u9700\u8981 ${cost}\uFF0C\u73B0\u6709 ${money}`);
+      if (money < cost) return okResp(`金币不足：需要 ${cost}，现有 ${money}`);
       patchCard(s, { money: money - cost });
-      if (meV) floater(s, `-${cost} \u91D1`, meV.x, meV.y - 1.5);
-      pushEvent(s, `\u8F7D\u5177\u64CD\u4F5C\u82B1\u8D39 ${cost} \u91D1`);
+      if (meV) floater(s, `-${cost} 金`, meV.x, meV.y - 1.5);
+      pushEvent(s, `载具操作花费 ${cost} 金`);
       await persistSys(context, s);
-      return okResp(`\u652F\u4ED8 ${cost} \u91D1`);
+      return okResp(`支付 ${cost} 金`);
     }
-    // ★ 载具功能（2026-12-07）：背包↔载具货舱搬运（背包权威在宿主参数卡；货舱快照在前端车库）
     case "sys_vehicle_cargo": {
       const op = str(params?.op || "store");
       const nm = str(params?.name || "");
       const cnt = Math.max(1, Math.round(num2(params?.count, 1)));
-      if (!nm) return okResp("\u5931\u8D25\uFF1A\u65E0\u7269\u54C1\u540D");
+      if (!nm) return okResp("失败：无物品名");
       const card = s.playerCard || {};
       const bag = mergeBag(itemsFromCard(card), s.bagMeta, s.bagOrder, s.itemMeta);
       if (op === "store") {
         const hit = bag.find((x) => x.name === nm);
-        if (!hit || (hit.count || 0) < cnt) return okResp(`\u5931\u8D25\uFF1A\u80CC\u5305\u300C${nm}\u300D\u4E0D\u8DB3`);
+        if (!hit || (hit.count || 0) < cnt) return okResp(`失败：背包「${nm}」不足`);
         hit.count = (hit.count || 0) - cnt;
         patchCard(s, { items: serializeBag(bag, card.items) });
         await persistSys(context, s);
-        return okResp(`\u5B58\u5165 ${nm}\xD7${cnt}`);
+        return okResp(`存入 ${nm}×${cnt}`);
       }
       const exist = bag.find((x) => x.name === nm);
       if (exist) exist.count = (exist.count || 0) + cnt;
@@ -9071,23 +9142,22 @@ ${listText}
       s.bagMeta = { ...s.bagMeta || {}, [nm]: { name: nm, count: 0 } };
       patchCard(s, { items: serializeBag(bag, card.items) });
       await persistSys(context, s);
-      return okResp(`\u53D6\u51FA ${nm}\xD7${cnt}`);
+      return okResp(`取出 ${nm}×${cnt}`);
     }
-    // ★ 载具功能（2026-12-07）：图纸购买（AI 参数+AI 形象图，落 pluginData，state 只写轻量镜像）
     case "ai_vehicle_blueprint": {
       const name = str(params?.name);
-      if (!name) return okResp("\u56FE\u7EB8\u8D2D\u4E70\u5931\u8D25\uFF1A\u7F3A\u540D\u79F0");
+      if (!name) return okResp("图纸购买失败：缺名称");
       const reqId = str(params?.reqId || `bp_${Date.now()}`);
       const id = `bp_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e4).toString(36)}`;
       s.convoyVehicleBlueprint = { id, reqId, status: "pending", at: Date.now() };
       void (async () => {
         try {
           const doc = await generateVehicleBlueprintAI(context, name, str(params?.desc));
-          if (!doc.ok || !doc.params) throw new Error(doc.error || "\u56FE\u7EB8\u53C2\u6570\u5931\u8D25");
+          if (!doc.ok || !doc.params) throw new Error(doc.error || "图纸参数失败");
           let image = "";
           const img = await generateVehicleImageAI(
             context,
-            `\u672B\u4E16\u5E9F\u571F\u8F7D\u5177\uFF1A${name}\uFF08${doc.params.kind}\uFF09\u3002${doc.params.desc}`,
+            `末世废土载具：${name}（${doc.params.kind}）。${doc.params.desc}`,
             []
           );
           if (img.ok && img.image) {
@@ -9103,31 +9173,29 @@ ${listText}
           s.convoyVehicleBlueprint = { id, reqId, status: "failed", at: Date.now() };
         }
       })();
-      return okResp("\u56FE\u7EB8\u751F\u6210\u4E2D\u2026");
+      return okResp("图纸生成中…");
     }
-    // ★ 载具功能（2026-12-07）：载具形象图（重铸 i2i / 图纸补图共用）
     case "ai_vehicle_image": {
       const target = str(params?.target || "");
       const prompt = str(params?.prompt || "");
-      if (!target || !prompt) return okResp("\u91CD\u94F8\u5931\u8D25\uFF1A\u7F3A\u53C2\u6570");
+      if (!target || !prompt) return okResp("重铸失败：缺参数");
       s.convoyVehicleImg = { target, status: "pending", at: Date.now() };
       void (async () => {
         try {
           const refs = Array.isArray(params?.refImages) ? params.refImages.slice(0, 2) : [];
           const img = await generateVehicleImageAI(context, prompt, refs);
-          if (!img.ok || !img.image) throw new Error(img.error || "\u751F\u56FE\u5931\u8D25");
+          if (!img.ok || !img.image) throw new Error(img.error || "生图失败");
           const aid = `sp_veh_${Date.now().toString(36)}`;
           if (!await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() })) {
-            throw new Error("sprite \u8D44\u4EA7\u843D\u5E93\u5931\u8D25");
+            throw new Error("sprite 资产落库失败");
           }
           s.convoyVehicleImg = { target, status: "done", ref: `asset:${aid}`, at: Date.now() };
         } catch {
           s.convoyVehicleImg = { target, status: "failed", at: Date.now() };
         }
       })();
-      return okResp("\u8F7D\u5177\u751F\u56FE\u5DF2\u53D1\u8D77\u2026");
+      return okResp("载具生图已发起…");
     }
-    // ★ 载具功能（2026-12-07）：角色答应判定（agent 角色扮演；超时/失败=不答应+兜底理由，流程不卡死）
     case "ai_vehicle_consent": {
       const reqId = str(params?.reqId || `cq_${Date.now()}`);
       s.convoyVehicleConsent = { reqId, status: "pending", at: Date.now() };
@@ -9145,39 +9213,39 @@ ${listText}
         }
         s.convoyVehicleConsent = { reqId, status: "done", ref, at: Date.now() };
       })();
-      return okResp(`\u8BF7\u6C42 ${str(params?.roleName, "\u5BF9\u65B9")}\u2026`);
+      return okResp(`请求 ${str(params?.roleName, "对方")}…`);
     }
     case "sys_item_add": {
       const addName = str(params?.name).trim().slice(0, 20);
       const addCount = Math.max(1, Math.round(num2(params?.count, 1)));
-      if (!addName) return okResp("sys_item_add: \u7F3A\u5C11 name");
+      if (!addName) return okResp("sys_item_add: 缺少 name");
       addBagItemToCard(s, addName, addCount);
-      pushEvent(s, `\u83B7\u5F97 ${addName}\xD7${addCount}`);
+      pushEvent(s, `获得 ${addName}×${addCount}`);
       const meAdd = playerEntity(s);
       if (meAdd) floater(s, `+${addName}`, meAdd.x, meAdd.y - 1.5);
       await persistSys(context, s);
-      return okResp(`\u83B7\u5F97 ${addName}\xD7${addCount}`);
+      return okResp(`获得 ${addName}×${addCount}`);
     }
     case "ai_bag_add": {
       const aiRoleId = str(params?.roleId || params?.entityId);
       const aiName = str(params?.name).trim().slice(0, 20);
       const aiCount = Math.max(1, Math.round(num2(params?.count, 1)));
-      if (!aiRoleId) return okResp("ai_bag_add: \u7F3A\u5C11 roleId");
-      if (!aiName) return okResp("ai_bag_add: \u7F3A\u5C11 name");
+      if (!aiRoleId) return okResp("ai_bag_add: 缺少 roleId");
+      if (!aiName) return okResp("ai_bag_add: 缺少 name");
       const aiEnt = s.entities.find((x) => x.id === aiRoleId);
-      if (!aiEnt) return okResp(`ai_bag_add: \u89D2\u8272\u300C${aiRoleId}\u300D\u4E0D\u5728\u573A`);
+      if (!aiEnt) return okResp(`ai_bag_add: 角色「${aiRoleId}」不在场`);
       const bagArr = Array.isArray(aiEnt._aiBag) ? aiEnt._aiBag : aiEnt._aiBag = [];
       const slot = bagArr.find((x) => sameName(x.name, aiName));
       if (slot) slot.count += aiCount;
       else if (bagArr.length < AI_BAG_MAX_SLOTS) bagArr.push({ name: aiName, count: aiCount });
-      else return okResp(`${aiEnt.name} \u79C1\u85CF\u5DF2\u6EE1\uFF08${AI_BAG_MAX_SLOTS} \u683C\uFF09\uFF0C${aiName} \u672A\u80FD\u6536\u5165`);
-      pushEvent(s, `${aiEnt.name} \u91C7\u96C6\u83B7\u5F97 ${aiName}\xD7${aiCount}`);
+      else return okResp(`${aiEnt.name} 私藏已满（${AI_BAG_MAX_SLOTS} 格），${aiName} 未能收入`);
+      pushEvent(s, `${aiEnt.name} 采集获得 ${aiName}×${aiCount}`);
       floater(s, `+${aiName}`, aiEnt.x, aiEnt.y - 1.5);
-      return okResp(`${aiEnt.name} \u83B7\u5F97 ${aiName}\xD7${aiCount}`);
+      return okResp(`${aiEnt.name} 获得 ${aiName}×${aiCount}`);
     }
     case "ai_command": {
       const rid = str(params?.roleId || params?.entityId);
-      if (!rid) return okResp("ai_command: \u7F3A\u5C11 roleId");
+      if (!rid) return okResp("ai_command: 缺少 roleId");
       const cmd = String(params?.action || params?.type || "");
       if (cmd === "_mark_managed" || cmd === "unmanage") {
         if (!Array.isArray(s.aiManagedIds)) s.aiManagedIds = [];
@@ -9190,13 +9258,13 @@ ${listText}
           if (cmd === "_mark_managed") entM._aiManaged = true;
           else delete entM._aiManaged;
         }
-        return okResp(cmd === "_mark_managed" ? `AI \u6258\u7BA1\u6807\u8BB0: ${rid}` : `AI \u6258\u7BA1\u5DF2\u5173\u95ED: ${rid}`);
+        return okResp(cmd === "_mark_managed" ? `AI 托管标记: ${rid}` : `AI 托管已关闭: ${rid}`);
       }
       const ent = s.entities.find((x) => x.id === rid);
-      if (!ent) return okResp(`ai_command: \u5B9E\u4F53 ${rid} \u4E0D\u5728\u573A\u4E0A`);
+      if (!ent) return okResp(`ai_command: 实体 ${rid} 不在场上`);
       if (cmd === "update_card") {
         const fields = params?.fields;
-        if (!fields || typeof fields !== "object") return okResp("update_card: \u7F3A\u5C11 fields");
+        if (!fields || typeof fields !== "object") return okResp("update_card: 缺少 fields");
         if (!(s.cardUpdates && typeof s.cardUpdates === "object")) s.cardUpdates = {};
         const map = s.cardUpdates;
         const cur = map[rid] || {};
@@ -9209,7 +9277,7 @@ ${listText}
             n++;
           }
         }
-        if (!n) return okResp("update_card: \u65E0\u6709\u6548\u5B57\u6BB5");
+        if (!n) return okResp("update_card: 无有效字段");
         map[rid] = next;
         const c = (s.npcCards || []).find((x) => String(x.id) === rid);
         if (c) {
@@ -9217,30 +9285,30 @@ ${listText}
           Object.assign(pc, next);
           c.parameterCardJson = pc;
         }
-        return okResp(`\u89D2\u8272\u5361\u5DF2\u66F4\u65B0: ${rid}\uFF08${n} \u9879\uFF09`);
+        return okResp(`角色卡已更新: ${rid}（${n} 项）`);
       }
       switch (cmd) {
         case "move": {
           const tx = Number(params?.x);
           const ty = Number(params?.y);
-          if (!Number.isFinite(tx) || !Number.isFinite(ty)) return okResp("ai_command.move: \u5750\u6807\u65E0\u6548");
+          if (!Number.isFinite(tx) || !Number.isFinite(ty)) return okResp("ai_command.move: 坐标无效");
           ent._aiMoveTo = { x: tx, y: ty };
           ent._aiMoveToTick = s.tick;
-          return okResp(`AI \u79FB\u52A8: ${ent.name} \u2192 (${tx.toFixed(1)}, ${ty.toFixed(1)})`);
+          return okResp(`AI 移动: ${ent.name} → (${tx.toFixed(1)}, ${ty.toFixed(1)})`);
         }
         case "attack": {
           const targetId = str(params?.targetId);
-          if (!targetId) return okResp("ai_command.attack: \u7F3A\u5C11 targetId");
+          if (!targetId) return okResp("ai_command.attack: 缺少 targetId");
           ent._aiAttackTarget = targetId;
           ent._aiAttackTick = s.tick;
-          return okResp(`AI \u653B\u51FB: ${ent.name} \u2192 ${targetId}`);
+          return okResp(`AI 攻击: ${ent.name} → ${targetId}`);
         }
         case "stop": {
           delete ent._aiMoveTo;
           delete ent._aiMoveToTick;
           delete ent._aiAttackTarget;
           delete ent._aiAttackTick;
-          return okResp(`AI \u505C\u6B62: ${ent.name}`);
+          return okResp(`AI 停止: ${ent.name}`);
         }
         case "unmanage": {
           delete ent._aiMoveTo;
@@ -9250,13 +9318,13 @@ ${listText}
           delete ent._aiManaged;
           delete ent._aiOwner;
           delete ent._mobIntent;
-          return okResp(`AI \u6258\u7BA1\u5DF2\u5173\u95ED: ${ent.name}`);
+          return okResp(`AI 托管已关闭: ${ent.name}`);
         }
         case "mob_intent": {
-          if (ent.side !== "enemy") return okResp("mob_intent: \u53EA\u4F5C\u7528\u4E8E enemy \u5B9E\u4F53");
+          if (ent.side !== "enemy") return okResp("mob_intent: 只作用于 enemy 实体");
           const intent = str(params?.intent);
           const IT = /* @__PURE__ */ new Set(["chase", "flank", "retreat", "focus"]);
-          if (!IT.has(intent)) return okResp(`mob_intent: \u672A\u77E5\u610F\u56FE ${intent}`);
+          if (!IT.has(intent)) return okResp(`mob_intent: 未知意图 ${intent}`);
           const tgtId = str(params?.targetId);
           const px = Number(params?.x);
           const py = Number(params?.y);
@@ -9268,46 +9336,46 @@ ${listText}
             y: Number.isFinite(py) ? py : void 0,
             atTick: s.tick
           };
-          return okResp(`mob_intent: ${ent.name} \u2192 ${intent}`);
+          return okResp(`mob_intent: ${ent.name} → ${intent}`);
         }
         case "_mark_managed": {
           ent._aiManaged = true;
-          return okResp(`AI \u6258\u7BA1\u6807\u8BB0: ${ent.name}`);
+          return okResp(`AI 托管标记: ${ent.name}`);
         }
         case "stopMove": {
           delete ent._aiMoveTo;
           delete ent._aiMoveToTick;
-          return okResp(`AI \u505C\u6B62\u79FB\u52A8: ${ent.name}`);
+          return okResp(`AI 停止移动: ${ent.name}`);
         }
         case "gather": {
           const gx = Number(params?.x);
           const gy = Number(params?.y);
           const zoneName = str(params?.zoneName);
-          if (!Number.isFinite(gx) || !Number.isFinite(gy)) return okResp("ai_command.gather: \u5750\u6807\u65E0\u6548");
+          if (!Number.isFinite(gx) || !Number.isFinite(gy)) return okResp("ai_command.gather: 坐标无效");
           ent._aiMoveTo = { x: gx, y: gy };
           ent._aiMoveToTick = s.tick;
           ent._aiGather = { zoneName, x: gx, y: gy, startedTick: s.tick, paid: false, reqId: str(params?.reqId) };
-          return okResp(`AI \u91C7\u96C6: ${ent.name} \u2192 ${zoneName || "(\u672A\u77E5\u533A\u57DF)"}`);
+          return okResp(`AI 采集: ${ent.name} → ${zoneName || "(未知区域)"}`);
         }
         case "interact": {
           const itId = str(params?.targetId);
-          if (!itId) return okResp("ai_command.interact: \u7F3A\u5C11 targetId");
+          if (!itId) return okResp("ai_command.interact: 缺少 targetId");
           const tgt = s.entities.find((x) => x.id === itId && x.alive);
-          if (!tgt) return okResp(`ai_command.interact: \u76EE\u6807 ${itId} \u4E0D\u5728\u573A`);
+          if (!tgt) return okResp(`ai_command.interact: 目标 ${itId} 不在场`);
           ent._aiInteract = { targetId: itId, startedTick: s.tick, done: false };
           ent._aiMoveTo = { x: tgt.x, y: tgt.y };
           ent._aiMoveToTick = s.tick;
-          return okResp(`AI \u4EA4\u4E92: ${ent.name} \u2192 ${tgt.name}`);
+          return okResp(`AI 交互: ${ent.name} → ${tgt.name}`);
         }
         case "useSkill": {
           s.axeMode = false;
           const skName = str(params?.skillName);
-          if (!skName) return okResp("ai_command.useSkill: \u7F3A\u5C11 skillName");
+          if (!skName) return okResp("ai_command.useSkill: 缺少 skillName");
           const sk = (Array.isArray(s.skills) ? s.skills : []).find((k) => k && k.name === skName);
-          if (!sk) return okResp(`ai_command.useSkill: \u6280\u80FD\u300C${skName}\u300D\u4E0D\u53EF\u7528`);
-          if (num2(sk.cdLeft, 0) > 0) return okResp(`ai_command.useSkill: ${skName} \u51B7\u5374\u4E2D`);
+          if (!sk) return okResp(`ai_command.useSkill: 技能「${skName}」不可用`);
+          if (num2(sk.cdLeft, 0) > 0) return okResp(`ai_command.useSkill: ${skName} 冷却中`);
           const skCost = Math.max(0, Math.round(num2(sk.cost, 0)));
-          if (num2(ent.mp, 0) < skCost) return okResp(`ai_command.useSkill: ${ent.name} \u84DD\u91CF\u4E0D\u8DB3`);
+          if (num2(ent.mp, 0) < skCost) return okResp(`ai_command.useSkill: ${ent.name} 蓝量不足`);
           sk.cdLeft = Math.max(1, Math.round(num2(sk.cd, 5)));
           ent.mp = Math.max(0, num2(ent.mp, 0) - skCost);
           ent.actionBobMs = 300;
@@ -9324,14 +9392,14 @@ ${listText}
             const healAmt = Math.max(Math.round(num2(sk.power, 20)), skCost * 2);
             ent.hp = Math.min(num2(ent.maxHp, num2(ent.hp, 0) + healAmt), num2(ent.hp, 0) + healAmt);
             pushVfx(s, { kind: "heal_ring", entityId: ent.id, x: ent.x, y: ent.y, life: 18, total: 18, color: effectColor(sk.effects_type, "#7CFFB2"), icon: effectIcon(sk.effects_type), size: 1 });
-            pushEvent(s, `${ent.name} \u91CA\u653E ${sk.name}\uFF0C\u6062\u590D ${healAmt}HP`);
-            return okResp(`${sk.name}\uFF08\u6CBB\u7597\uFF09`);
+            pushEvent(s, `${ent.name} 释放 ${sk.name}，恢复 ${healAmt}HP`);
+            return okResp(`${sk.name}（治疗）`);
           }
           if (skFx === "buff") {
             applyBuff(s, ent, { name: sk.name, icon: effectIcon(sk.effects_type) });
             pushVfx(s, { kind: "buff_ring", entityId: ent.id, x: ent.x, y: ent.y, life: 30, total: 30, color: effectColor(sk.effects_type, "#9CCFFF"), icon: effectIcon(sk.effects_type), size: 1 });
-            pushEvent(s, `${ent.name} \u91CA\u653E ${sk.name}${sk.buff_type ? `\uFF08${sk.buff_type}\uFF09` : ""}`);
-            return okResp(`${sk.name}\uFF08\u5F3A\u5316\uFF09`);
+            pushEvent(s, `${ent.name} 释放 ${sk.name}${sk.buff_type ? `（${sk.buff_type}）` : ""}`);
+            return okResp(`${sk.name}（强化）`);
           }
           const skT0 = ordered[0];
           pushRangeIndicator(s, {
@@ -9345,22 +9413,22 @@ ${listText}
           });
           pushVfx(s, skFx === "ranged" ? { kind: "fireball", entityId: ent.id, targetEntityId: skT0 ? skT0.id : void 0, x: ent.x, y: ent.y, targetX: skT0 ? skT0.x : ent.x, targetY: skT0 ? skT0.y : ent.y, facing: num2(ent.facing, 0), life: 16, total: 16, color: effectColor(sk.effects_type, "#ff6a00"), icon: effectIcon(sk.effects_type), size: 1 } : { kind: "slash_arc", entityId: ent.id, x: ent.x, y: ent.y, facing: num2(ent.facing, 0), life: 12, total: 12, color: effectColor(sk.effects_type, "#fff"), icon: effectIcon(sk.effects_type), size: 1.6 });
           if (!ordered.length) {
-            pushEvent(s, `${ent.name} \u91CA\u653E ${sk.name}\uFF08\u7A7A\u653E\uFF09`);
-            return okResp(`${sk.name}\uFF08\u7A7A\u653E\uFF09`);
+            pushEvent(s, `${ent.name} 释放 ${sk.name}（空放）`);
+            return okResp(`${sk.name}（空放）`);
           }
           const hitCount = Math.min(3, ordered.length);
           ordered.slice(0, 3).forEach((t) => (
             // ★ V2：致伤来源 = AI 角色放的技能
             damage2(s, t, skPower, ent, { icon: effectIcon(sk.effects_type), label: sk.name })
           ));
-          pushEvent(s, `${ent.name} \u91CA\u653E ${sk.name}\uFF0C\u547D\u4E2D ${hitCount} \u4E2A\u76EE\u6807`);
-          return okResp(`${sk.name}\uFF08\u547D\u4E2D ${hitCount}\uFF09`);
+          pushEvent(s, `${ent.name} 释放 ${sk.name}，命中 ${hitCount} 个目标`);
+          return okResp(`${sk.name}（命中 ${hitCount}）`);
         }
         case "useItem": {
           const itHeal = Math.max(0, Math.round(num2(params?.heal, 0)));
           const itMp = Math.max(0, Math.round(num2(params?.mp, 0)));
-          const itName = str(params?.itemName, "\u7269\u54C1");
-          if (itHeal <= 0 && itMp <= 0) return okResp(`ai_command.useItem: ${itName} \u65E0\u6062\u590D\u6548\u679C`);
+          const itName = str(params?.itemName, "物品");
+          if (itHeal <= 0 && itMp <= 0) return okResp(`ai_command.useItem: ${itName} 无恢复效果`);
           const beforeHp = num2(ent.hp, 0);
           const beforeMp = num2(ent.mp, 0);
           if (itHeal > 0) ent.hp = Math.min(num2(ent.maxHp, beforeHp + itHeal), beforeHp + itHeal);
@@ -9370,45 +9438,41 @@ ${listText}
           const gained = [];
           if (gotHp > 0) gained.push(`+${gotHp}HP`);
           if (gotMp > 0) gained.push(`+${gotMp}MP`);
-          pushEvent(s, `${ent.name} \u4F7F\u7528 ${itName}${gained.length ? " " + gained.join(" ") : ""}`);
+          pushEvent(s, `${ent.name} 使用 ${itName}${gained.length ? " " + gained.join(" ") : ""}`);
           if (gotHp > 0) pushVfx(s, { kind: "heal_ring", entityId: ent.id, x: ent.x, y: ent.y, life: 18, total: 18, color: "#7CFFB2", size: 1 });
           return okResp(`${itName}${gained.length ? " " + gained.join(" ") : ""}`);
         }
         default:
-          return okResp(`ai_command: \u672A\u77E5 action '${cmd}'`);
+          return okResp(`ai_command: 未知 action '${cmd}'`);
       }
     }
-    /* ====== ★ v3 MCP（2026-11-12，网络通信机制 v3 §10 M3）：AI agent 权威通道 ======
-     *  这两个 action 是 MCP tools（clear_effect / spawn_entity）的落地点。
-     *  铁律：MCP 层不直接改 state，必须经 handle_action 走权威结算（v3 §6 红线），
-     *  所以后果（entity 构造 / vfx 移除）都在本文件里发生。 */
     case "ai_clear_vfx": {
       const vfxArr = Array.isArray(s.vfx) ? s.vfx : [];
-      if (!vfxArr.length) return okResp("\u5F53\u524D\u6CA1\u6709\u4EFB\u4F55\u7279\u6548\u53EF\u6E05\u9664");
+      if (!vfxArr.length) return okResp("当前没有任何特效可清除");
       const vfxId = str(params?.effectId || params?.id);
       if (params?.all === true || !vfxId) {
         const n = vfxArr.length;
         s.vfx = [];
-        return okResp(`\u5DF2\u6E05\u9664\u5168\u90E8\u7279\u6548\uFF08${n} \u4E2A\uFF09`);
+        return okResp(`已清除全部特效（${n} 个）`);
       }
       const idx = vfxArr.findIndex((v) => v.id === vfxId);
       if (idx < 0) {
         const ids = vfxArr.map((v) => v.id).slice(0, 8).join(", ");
-        return okResp(`\u7279\u6548 ${vfxId} \u4E0D\u5B58\u5728\uFF08\u5F53\u524D\u7279\u6548\uFF1A${ids || "\u65E0"}\uFF09`);
+        return okResp(`特效 ${vfxId} 不存在（当前特效：${ids || "无"}）`);
       }
       vfxArr.splice(idx, 1);
-      return okResp(`\u5DF2\u6E05\u9664\u7279\u6548 ${vfxId}`);
+      return okResp(`已清除特效 ${vfxId}`);
     }
     case "ai_spawn": {
       if (s.phase !== "playing") {
-        return okResp(`\u6E38\u620F\u672A\u5F00\u59CB\uFF08\u5F53\u524D phase=${s.phase}\uFF09\uFF0C\u65E0\u6CD5\u5237\u51FA\u5B9E\u4F53`);
+        return okResp(`游戏未开始（当前 phase=${s.phase}），无法刷出实体`);
       }
-      const archs = s.map?.enemy_archetypes && s.map.enemy_archetypes.length ? s.map.enemy_archetypes : [{ id: "enemy_1", name: "\u8352\u91CE\u6E38\u8361\u8005", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 }, color: "#9b3a3a" }];
+      const archs = s.map?.enemy_archetypes && s.map.enemy_archetypes.length ? s.map.enemy_archetypes : [{ id: "enemy_1", name: "荒野游荡者", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 }, color: "#9b3a3a" }];
       const archId = str(params?.archetypeId || params?.entityType || "");
       const arch = archId ? archs.find((a) => a.id === archId) : archs[0];
       if (!arch) {
         const ids = archs.map((a) => `${a.id}(${a.name})`).join(", ");
-        return okResp(`\u672A\u77E5\u5B9E\u4F53\u7C7B\u578B\u300C${archId}\u300D\u3002\u53EF\u7528\u7C7B\u578B\uFF1A${ids}`);
+        return okResp(`未知实体类型「${archId}」。可用类型：${ids}`);
       }
       const count = Math.max(1, Math.min(6, Math.round(num2(params?.count, 1))));
       const player = s.entities.find((e) => e.side === "player");
@@ -9432,8 +9496,8 @@ ${listText}
         s.entities.push(e);
         spawned.push(e.id);
       }
-      pushEvent(s, `AI \u5237\u51FA ${arch.name}\xD7${count}`);
-      return okResp(`\u5DF2\u5237\u51FA ${arch.name}\xD7${count}\uFF08${spawned.join(", ")}\uFF09`);
+      pushEvent(s, `AI 刷出 ${arch.name}×${count}`);
+      return okResp(`已刷出 ${arch.name}×${count}（${spawned.join(", ")}）`);
     }
     case "ai_query_state": {
       const me = s.entities.find((e) => e.side === "player");
@@ -9449,25 +9513,25 @@ ${listText}
       const recent = Array.isArray(s.events) ? s.events.slice(-3) : [];
       const cds = (s.skills || []).filter((k) => k && k.name && !k.empty).map((k) => ({ name: k.name, cdLeft: k.cdLeft ?? 0, cd: k.cd ?? 0 }));
       const out = [];
-      out.push(`phase=${s.phase} tick=${s.tick} \u51FB\u6740=${s.kills ?? 0} \u91D1\u94B1=${s.money ?? 0}`);
-      if (cds.length) out.push(`\u6280\u80FD\u51B7\u5374: ${cds.map((k) => `${k.name} ${k.cdLeft}/${k.cd}`).join(", ")}`);
+      out.push(`phase=${s.phase} tick=${s.tick} 击杀=${s.kills ?? 0} 金钱=${s.money ?? 0}`);
+      if (cds.length) out.push(`技能冷却: ${cds.map((k) => `${k.name} ${k.cdLeft}/${k.cd}`).join(", ")}`);
       if (me) {
         out.push(
-          `\u73A9\u5BB6: ${me.name} Lv${me.level ?? 1} hp=${Math.max(0, Math.round(me.hp ?? 0))}/${Math.round(me.maxHp ?? 0)} \u5750\u6807=(${Math.round(me.x)}, ${Math.round(me.y)})`
+          `玩家: ${me.name} Lv${me.level ?? 1} hp=${Math.max(0, Math.round(me.hp ?? 0))}/${Math.round(me.maxHp ?? 0)} 坐标=(${Math.round(me.x)}, ${Math.round(me.y)})`
         );
       } else {
-        out.push("\u73A9\u5BB6: \uFF08\u573A\u4E0A\u65E0\u73A9\u5BB6\u5B9E\u4F53\uFF09");
+        out.push("玩家: （场上无玩家实体）");
       }
       if (foes.length) {
-        const list = foes.slice(0, 10).map((e) => `${e.id} ${e.name} Lv${e.lv} hp=${e.hp}/${e.maxHp} \u8DDD\u79BB${e.d ?? "?"}m`);
-        out.push(`\u5B58\u6D3B\u654C\u4EBA ${foes.length} \u4E2A\uFF08\u6700\u8FD1\u5728\u524D\uFF09:
+        const list = foes.slice(0, 10).map((e) => `${e.id} ${e.name} Lv${e.lv} hp=${e.hp}/${e.maxHp} 距离${e.d ?? "?"}m`);
+        out.push(`存活敌人 ${foes.length} 个（最近在前）:
   ${list.join("\n  ")}`);
-        out.push(`\u6700\u8FD1\u654C\u4EBA: ${foes[0].id}\uFF08${foes[0].name}\uFF0C\u8DDD\u79BB ${foes[0].d ?? "?"}m\uFF09`);
+        out.push(`最近敌人: ${foes[0].id}（${foes[0].name}，距离 ${foes[0].d ?? "?"}m）`);
       } else {
-        out.push("\u5B58\u6D3B\u654C\u4EBA: 0 \u4E2A\uFF08\u9644\u8FD1\u5DF2\u6E05\u7A7A\uFF0C\u53EF\u7B49\u5F85\u5237\u65B0\u6216\u7528 spawn_entity \u751F\u6210\u7EC3\u4E60\u76EE\u6807\uFF09");
+        out.push("存活敌人: 0 个（附近已清空，可等待刷新或用 spawn_entity 生成练习目标）");
       }
-      out.push(`\u8FDB\u884C\u4E2D\u7279\u6548: ${vfxArr.length} \u4E2A`);
-      if (recent.length) out.push(`\u6700\u8FD1\u4E8B\u4EF6: ${recent.join(" | ")}`);
+      out.push(`进行中特效: ${vfxArr.length} 个`);
+      if (recent.length) out.push(`最近事件: ${recent.join(" | ")}`);
       return {
         code: 0,
         message: "ok",
@@ -9478,12 +9542,12 @@ ${listText}
     }
     case "sys_party": {
       const rid = str(params?.roleId);
-      if (!rid) return okResp("\u7F3A\u5C11\u89D2\u8272");
+      if (!rid) return okResp("缺少角色");
       const summon = !!params?.summon;
       const flag = params?.follow;
       const follow = !(flag === false || flag === 0 || flag === "0" || flag === "false");
       let e = s.entities.find((x) => x.id === rid || x.name === rid);
-      if (e && e.side === "enemy" && !summon) return okResp("\u654C\u5BF9\u89D2\u8272\u65E0\u6CD5\u7EC4\u961F\uFF08\u53EF\u4F7F\u7528\u300C\u53EC\u5524\u300D\u4E34\u65F6\u7B56\u53CD\u5230\u8EAB\u8FB9\uFF09");
+      if (e && e.side === "enemy" && !summon) return okResp("敌对角色无法组队（可使用「召唤」临时策反到身边）");
       if (!e && (follow || summon)) {
         const parkedObj = s.parked || {};
         for (const k of Object.keys(parkedObj)) {
@@ -9509,9 +9573,9 @@ ${listText}
           if (!e.mapName) e.mapName = s.levelName || "";
         }
         ensureNpcCards(s, s.levelName || "");
-        pushEvent(s, `${e?.name || rid} \u5DF2\u53EC\u5524\u5230\u4F60\u8EAB\u8FB9`);
+        pushEvent(s, `${e?.name || rid} 已召唤到你身边`);
         await persistSys(context, s);
-        return okResp(`\u5DF2\u53EC\u5524 ${e?.name || rid} \u5230\u8EAB\u8FB9`);
+        return okResp(`已召唤 ${e?.name || rid} 到身边`);
       }
       const set = new Set(s.partyIds || []);
       if (follow) set.add(rid);
@@ -9543,22 +9607,22 @@ ${listText}
         }
       }
       ensureNpcCards(s, s.levelName || "");
-      pushEvent(s, `${e?.name || rid} ${follow ? "\u52A0\u5165\u961F\u4F0D\uFF0C\u5F00\u59CB\u8DDF\u968F\u4F60\u6218\u6597" : "\u5DF2\u8131\u79BB\u961F\u4F0D"}`);
+      pushEvent(s, `${e?.name || rid} ${follow ? "加入队伍，开始跟随你战斗" : "已脱离队伍"}`);
       await persistSys(context, s);
-      return okResp(follow ? "\u5DF2\u7EC4\u961F\u8DDF\u968F" : "\u5DF2\u53D6\u6D88\u8DDF\u968F");
+      return okResp(follow ? "已组队跟随" : "已取消跟随");
     }
     case "sys_teleport": {
       const rid = str(params?.roleId);
       ensureNpcCards(s, s.levelName || "");
       let c = (s.npcCards || []).find((x) => x.id === rid || x.name === rid);
-      if (!c) return okResp("\u89D2\u8272\u4E0D\u5B58\u5728");
+      if (!c) return okResp("角色不存在");
       if (!c.onMap) {
         const role = (s.roles || []).find((r) => String(r?.id) === String(c.id) || String(r?.name) === String(c.name));
         const e = spawnRoleEntity(s, role);
         if (e) {
           ensureNpcCards(s, s.levelName || "");
           c = (s.npcCards || []).find((x) => x.id === String(c.id)) || c;
-          pushEvent(s, `${c.name} \u5DF2\u751F\u6210\u5230\u53EF\u6D3B\u52A8\u533A\u57DF`);
+          pushEvent(s, `${c.name} 已生成到可活动区域`);
         }
       }
       s.sysRevision = Math.round(num2(s.sysRevision, 0)) + 1;
@@ -9569,13 +9633,13 @@ ${listText}
         name: c.name,
         rev: s.sysRevision
       });
-      pushEvent(s, `\u4F20\u9001\u5230 ${c.name} \u8EAB\u8FB9\uFF08${c.mapName || "\u5F53\u524D\u5730\u56FE"}\uFF09`);
+      pushEvent(s, `传送到 ${c.name} 身边（${c.mapName || "当前地图"}）`);
       await persistSys(context, s);
-      return okResp(`\u5DF2\u4F20\u9001\u5230 ${c.name} \u8EAB\u8FB9`);
+      return okResp(`已传送到 ${c.name} 身边`);
     }
     case "sys_travel": {
       const target = str(params?.mapName);
-      if (!target) return okResp("\u7F3A\u5C11\u76EE\u6807\u5730\u56FE");
+      if (!target) return okResp("缺少目标地图");
       s.levelName = target;
       s._levelAt = target;
       s._travelPending = true;
@@ -9591,9 +9655,9 @@ ${listText}
         name: target,
         rev: s.sysRevision
       });
-      pushEvent(s, `\u4F20\u9001\u81F3\u300C${target}\u300D`);
+      pushEvent(s, `传送至「${target}」`);
       await persistSys(context, s);
-      return okResp(`\u5DF2\u4F20\u9001\u81F3\u300C${target}\u300D`);
+      return okResp(`已传送至「${target}」`);
     }
     case "sys_chat": {
       const npcId = str(params?.npcId, "");
@@ -9602,7 +9666,7 @@ ${listText}
       const lastResp = str(params?.lastResp, "");
       const mode = str(params?.mode, "response");
       const reqId = str(params?.reqId, "");
-      if (!npcId) return okResp("\u7F3A\u5C11\u89D2\u8272\u6807\u8BC6");
+      if (!npcId) return okResp("缺少角色标识");
       noteQuestTalk(s, String(npcId).split("_")[1] || "", npcName);
       const npcEntity = s.entities.find((e) => e.id === npcId);
       const npcSide = String(npcEntity?.side || "");
@@ -9612,7 +9676,7 @@ ${listText}
       const entityName = String(npcEntity?.name || "").trim();
       const hasIdentity = !!roleEntry?.name || entityName !== "" && entityName !== "NPC" || npcName !== "" && npcName !== "???" && npcName !== "NPC";
       const isNeutral = npcSide === "neutral" && !hasIdentity;
-      const roleName = isNeutral ? "\u65C1\u767D" : str(roleEntry?.name || entityName || npcName, npcName);
+      const roleName = isNeutral ? "旁白" : str(roleEntry?.name || entityName || npcName, npcName);
       const npcCard = isNeutral ? null : roleEntry || {
         id: npcId,
         name: roleName,
@@ -9650,13 +9714,13 @@ ${listText}
               } catch {
                 options = raw.split(/\n/).map((l) => l.replace(/^[0-9a-zA-Z一二三四五六七七八九十]+[.、)）]+/, "").trim()).filter(Boolean).slice(0, 3);
               }
-              if (options.length === 0) throw new Error("agent \u672A\u8FD4\u56DE\u6709\u6548\u9009\u9879");
+              if (options.length === 0) throw new Error("agent 未返回有效选项");
               s.chatResult = { reqId, ok: true, mode, speaker: roleName, options };
               await persistSys(context, s);
               return okResp(JSON.stringify({ options }));
             }
             s.chatResult = { reqId, ok: true, mode, speaker: roleName, text: raw };
-            pushEvent(s, `${roleName}\uFF1A${raw}`);
+            pushEvent(s, `${roleName}：${raw}`);
             await persistSys(context, s);
             return okResp(JSON.stringify({ speaker: roleName, text: raw, avatar: roleEntry?.avatarPath ?? void 0 }));
           }
@@ -9669,12 +9733,12 @@ ${listText}
         }
       } catch (e) {
         console.warn("[field-survival] sys_chat agent call failed:", e);
-        const msg = String(e?.message || e || "\u89D2\u8272\u53D1\u8A00\u5668\u8C03\u7528\u5F02\u5E38");
+        const msg = String(e?.message || e || "角色发言器调用异常");
         s.chatResult = { reqId, ok: false, mode, error: msg };
         await persistSys(context, s);
         return okResp(JSON.stringify({ error: msg, mode, npcName: roleName }));
       }
-      const errMsg = `\u89D2\u8272\u53D1\u8A00\u5668 agent \u672A\u914D\u7F6E\u6216\u8C03\u7528\u5931\u8D25\uFF08${mode}\uFF09`;
+      const errMsg = `角色发言器 agent 未配置或调用失败（${mode}）`;
       s.chatResult = { reqId, ok: false, mode, error: errMsg };
       await persistSys(context, s);
       return okResp(JSON.stringify({
@@ -9693,10 +9757,10 @@ ${listText}
         await persistSys(context, s);
         return okResp(JSON.stringify({ error: err }));
       };
-      if (!reqId) return fail("\u7F3A\u5C11 reqId");
-      if (!userPrompt.trim()) return fail("\u7F3A\u5C11 userPrompt\uFF08\u524D\u7AEF\u672A\u63D0\u4F9B\u5B9E\u65F6\u611F\u77E5\uFF09");
+      if (!reqId) return fail("缺少 reqId");
+      if (!userPrompt.trim()) return fail("缺少 userPrompt（前端未提供实时感知）");
       try {
-        if (!context?.tsApi?.agent) return fail("tsApi.agent \u4E0D\u53EF\u7528");
+        if (!context?.tsApi?.agent) return fail("tsApi.agent 不可用");
         const result = await pluginAgentRun(context, "field-survival-ai-brain", {
           entityName,
           systemPrompt: PROMPT_FIELD_SURVIVAL_AI_BRAIN,
@@ -9710,13 +9774,13 @@ ${listText}
           raw = out;
         }
         raw = raw.replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
-        if (!raw) return fail(String(result?.error || "LLM \u8FD4\u56DE\u7A7A"));
+        if (!raw) return fail(String(result?.error || "LLM 返回空"));
         s.chatResult = { reqId, ok: true, text: raw };
         await persistSys(context, s);
         return okResp("brain ok");
       } catch (e) {
         console.warn("[field-survival] sys_brain agent call failed:", e);
-        return fail(String(e?.message || e || "brain agent \u8C03\u7528\u5F02\u5E38"));
+        return fail(String(e?.message || e || "brain agent 调用异常"));
       }
     }
     case "page": {
@@ -9745,8 +9809,8 @@ ${listText}
       });
       s.result = null;
       s.phase = "playing";
-      pushEvent(s, `\u4F60\u5728\u539F\u5730\u590D\u6D3B\uFF08\u751F\u547D ${Math.round(player.hp)}/${Math.round(player.maxHp)}\uFF09`);
-      return { code: 0, message: "revive", state: s, response: "\u590D\u6D3B\u6210\u529F" };
+      pushEvent(s, `你在原地复活（生命 ${Math.round(player.hp)}/${Math.round(player.maxHp)}）`);
+      return { code: 0, message: "revive", state: s, response: "复活成功" };
     }
     case "exit":
     case "quit": {
@@ -9760,8 +9824,8 @@ ${listText}
         kills: s.kills,
         survivedTicks: s.tick
       };
-      pushEvent(s, "\u4F60\u4E3B\u52A8\u7ED3\u675F\u4E86\u672C\u6B21\u91CE\u5916\u751F\u5B58\u3002");
-      return { code: 0, message: "exit", state: s, response: "\u91CE\u5916\u751F\u5B58\u7ED3\u675F" };
+      pushEvent(s, "你主动结束了本次野外生存。");
+      return { code: 0, message: "exit", state: s, response: "野外生存结束" };
     }
     case "sys_agent_run": {
       const aReqId = str(params?.reqId, "");
@@ -9772,10 +9836,10 @@ ${listText}
         persistSys(context, s);
         return okResp(JSON.stringify({ error: err }));
       };
-      if (!aReqId) return aFail("\u7F3A\u5C11 reqId");
-      if (!aAgent) return aFail("\u7F3A\u5C11 agentName");
-      if (!aPrompt.trim()) return aFail("\u7F3A\u5C11 prompt");
-      if (!context?.tsApi?.agent?.run) return aFail("tsApi.agent \u4E0D\u53EF\u7528\uFF08\u5BBF\u4E3B\u672A\u63A5\u5165 AI\uFF09");
+      if (!aReqId) return aFail("缺少 reqId");
+      if (!aAgent) return aFail("缺少 agentName");
+      if (!aPrompt.trim()) return aFail("缺少 prompt");
+      if (!context?.tsApi?.agent?.run) return aFail("tsApi.agent 不可用（宿主未接入 AI）");
       try {
         const aTimeout = Math.max(3e3, Math.round(num2(params?.timeoutMs, 2e4)));
         const aSystem = str(params?.systemPrompt, "") || getAgentSystemPrompt(aAgent);
@@ -9786,7 +9850,7 @@ ${listText}
         );
         const text = String(r?.output?.text ?? r?.text ?? r?.output ?? "");
         if (!text.trim()) {
-          s.agentResult = { reqId: aReqId, ok: false, error: "agent \u8FD4\u56DE\u7A7A\u5185\u5BB9" };
+          s.agentResult = { reqId: aReqId, ok: false, error: "agent 返回空内容" };
         } else {
           s.agentResult = { reqId: aReqId, ok: true, text };
         }
@@ -9794,7 +9858,7 @@ ${listText}
         s.agentResult = { reqId: aReqId, ok: false, error: String(e?.message || e) };
       }
       await persistSys(context, s);
-      return okResp("agent \u8C03\u7528\u5B8C\u6210");
+      return okResp("agent 调用完成");
     }
     case "sys_group_chat": {
       const gReqId = str(params?.reqId, "");
@@ -9803,12 +9867,12 @@ ${listText}
         await persistSys(context, s);
         return okResp(JSON.stringify({ error: err }));
       };
-      if (!gReqId) return gFail("\u7F3A\u5C11 reqId");
-      if (!context?.tsApi?.agent?.run) return gFail("tsApi.agent \u4E0D\u53EF\u7528\uFF08\u5BBF\u4E3B\u672A\u63A5\u5165 AI\uFF09");
+      if (!gReqId) return gFail("缺少 reqId");
+      if (!context?.tsApi?.agent?.run) return gFail("tsApi.agent 不可用（宿主未接入 AI）");
       const gMembers = Array.isArray(params?.members) ? params.members : [];
-      if (!gMembers.length) return gFail("\u7F3A\u5C11\u7FA4\u6210\u5458\uFF08members\uFF09");
+      if (!gMembers.length) return gFail("缺少群成员（members）");
       const gPlayerText = str(params?.playerText, "");
-      if (!gPlayerText.trim()) return gFail("\u7F3A\u5C11 playerText\uFF08\u73A9\u5BB6\u672C\u8F6E\u8BF4\u7684\u8BDD\uFF09");
+      if (!gPlayerText.trim()) return gFail("缺少 playerText（玩家本轮说的话）");
       try {
         const gr = await runGroupOrchestrator(
           context.tsApi.agent,
@@ -9822,10 +9886,13 @@ ${listText}
           {
             globalBackground: str(context?.globalBackground, ""),
             worldBookDigest: str(context?.worldBookDigest, ""),
-            storyDigest: buildStoryDigest(context)
+            storyDigest: buildStoryDigest(context),
+            // ★ 剧情·路段·发言（2026-12-07）：路段信息/当前剧情增参透传进提示词
+            segmentInfo: str(params?.segmentInfo, ""),
+            plotLine: str(params?.plotLine, "")
           }
         );
-        if (!gr.ok) return gFail(String(gr.error || "\u7FA4\u804A\u7F16\u6392\u5931\u8D25"));
+        if (!gr.ok) return gFail(String(gr.error || "群聊编排失败"));
         s.groupResult = {
           reqId: gReqId,
           ok: true,
@@ -9838,6 +9905,37 @@ ${listText}
         return gFail(String(e?.message || e));
       }
     }
+    case "ai_plot_narrate": {
+      const nReqId = str(params?.reqId, "");
+      const nFail = async (err) => {
+        s.groupResult = { reqId: nReqId, ok: false, error: err };
+        await persistSys(context, s);
+        return okResp(JSON.stringify({ error: err }));
+      };
+      if (!nReqId) return nFail("缺少 reqId");
+      if (!context?.tsApi?.agent?.run) return nFail("tsApi.agent 不可用");
+      try {
+        const nr = await narratePlotLine(context.tsApi.agent, {
+          segmentInfo: str(params?.segmentInfo, ""),
+          plotHistory: str(params?.plotHistory, ""),
+          castSummary: str(params?.castSummary, ""),
+          plotLine: str(params?.plotLine, "")
+        }, {
+          globalBackground: str(context?.globalBackground, ""),
+          dynamicGlobalBackground: str(context?.dynamicGlobalBackground, ""),
+          worldBookDigest: str(context?.worldBookDigest, ""),
+          storyDigest: buildStoryDigest(context),
+          segmentInfo: str(params?.segmentInfo, ""),
+          plotLine: str(params?.plotLine, "")
+        });
+        if (!nr.ok || !nr.text) return nFail(String(nr.error || "旁白生成失败"));
+        s.groupResult = { reqId: nReqId, ok: true, text: nr.text };
+        await persistSys(context, s);
+        return okResp(JSON.stringify({ text: nr.text }));
+      } catch (e) {
+        return nFail(String(e?.message || e));
+      }
+    }
     case "sys_sms_speak": {
       const spReqId = str(params?.reqId, "");
       const spFail = async (err) => {
@@ -9845,12 +9943,12 @@ ${listText}
         await persistSys(context, s);
         return okResp(JSON.stringify({ error: err }));
       };
-      if (!spReqId) return spFail("\u7F3A\u5C11 reqId");
-      if (!context?.tsApi?.agent?.run) return spFail("tsApi.agent \u4E0D\u53EF\u7528");
+      if (!spReqId) return spFail("缺少 reqId");
+      if (!context?.tsApi?.agent?.run) return spFail("tsApi.agent 不可用");
       const spRoleName = str(params?.roleName, "");
-      if (!spRoleName) return spFail("\u7F3A\u5C11 roleName");
+      if (!spRoleName) return spFail("缺少 roleName");
       const spPlayerText = str(params?.playerText, "");
-      if (!spPlayerText.trim()) return spFail("\u7F3A\u5C11 playerText");
+      if (!spPlayerText.trim()) return spFail("缺少 playerText");
       try {
         const sp = await speakAsCharacter(
           context.tsApi.agent,
@@ -9865,10 +9963,13 @@ ${listText}
             globalBackground: str(context?.globalBackground, ""),
             dynamicGlobalBackground: str(context?.dynamicGlobalBackground, ""),
             worldBookDigest: str(context?.worldBookDigest, ""),
-            storyDigest: buildStoryDigest(context)
+            storyDigest: buildStoryDigest(context),
+            // ★ 剧情·路段·发言（2026-12-07）：路段信息/当前剧情增参透传进提示词
+            segmentInfo: str(params?.segmentInfo, ""),
+            plotLine: str(params?.plotLine, "")
           }
         );
-        if (!sp.ok || !sp.text) return spFail(String(sp.error || "\u89D2\u8272\u53D1\u8A00\u5931\u8D25"));
+        if (!sp.ok || !sp.text) return spFail(String(sp.error || "角色发言失败"));
         s.groupResult = { reqId: spReqId, ok: true, text: sp.text };
         await persistSys(context, s);
         return okResp(JSON.stringify({ text: sp.text }));
@@ -9882,31 +9983,31 @@ ${listText}
     }
     case "sys_dummy_reward": {
       const drExp = Math.max(0, Math.round(num2(params?.exp, 0)));
-      const drName = str(params?.name, "\u7EC3\u4E60\u5047\u4EBA");
+      const drName = str(params?.name, "练习假人");
       if (drExp > 0) {
         const me = playerEntity(s);
         gainPlayerExp(s, drExp);
-        if (me) floater(s, `+${drExp} \u7ECF\u9A8C`, me.x, me.y - 1.5);
-        pushEvent(s, `\u51FB\u788E ${drName}\uFF0C\u83B7\u5F97 ${drExp} \u7ECF\u9A8C`);
+        if (me) floater(s, `+${drExp} 经验`, me.x, me.y - 1.5);
+        pushEvent(s, `击碎 ${drName}，获得 ${drExp} 经验`);
         await persistSys(context, s);
       }
-      return okResp(drExp > 0 ? `+${drExp} \u7ECF\u9A8C` : "");
+      return okResp(drExp > 0 ? `+${drExp} 经验` : "");
     }
     case "sys_bag_remove": {
       const rmName = str(params?.name, "").trim().slice(0, 20);
       const rmCount = Math.max(1, Math.round(num2(params?.count, 1)));
-      if (!rmName) return okResp("\u7F3A\u5C11 name");
+      if (!rmName) return okResp("缺少 name");
       const okRemove = removeFromPlayerBag(s, rmName, rmCount);
       if (okRemove) {
-        pushEvent(s, `\u5931\u53BB ${rmName}\xD7${rmCount}`);
+        pushEvent(s, `失去 ${rmName}×${rmCount}`);
         await persistSys(context, s);
       }
-      return okResp(okRemove ? `\u5DF2\u79FB\u9664 ${rmName}\xD7${rmCount}` : "\u7269\u54C1\u4E0D\u5B58\u5728");
+      return okResp(okRemove ? `已移除 ${rmName}×${rmCount}` : "物品不存在");
     }
     case "sys_forge_create": {
       const fCard = s.playerCard || {};
       const fMoney = Math.round(num2(fCard.money, 0));
-      if (fMoney < 10) return okResp("\u91D1\u94B1\u4E0D\u8DB3\uFF1A\u6253\u9020\u9700\u8981 10 \u91D1\u94B1");
+      if (fMoney < 10) return okResp("金钱不足：打造需要 10 金钱");
       const fInput = str(params?.input, "");
       const fLevel = Math.round(num2(fCard.level, 1));
       const fRaw = extractJsonObject(str(params?.aiJson, ""));
@@ -9914,19 +10015,19 @@ ${listText}
       const fItem = fRaw ? normalizeGeneratedItem(fRaw, fFallback) : { ...fFallback, atk: 0, def: 0, durability: 0 };
       const fBlueprint = str(params?.blueprint, "").trim().slice(0, 20);
       if (looksLikeBlueprintName(fItem.name)) {
-        fItem.name = blueprintProductName(fItem.name) || blueprintProductName(fBlueprint) || "\u65E0\u540D\u5668\u7269";
+        fItem.name = blueprintProductName(fItem.name) || blueprintProductName(fBlueprint) || "无名器物";
       }
       patchCard(s, { money: fMoney - 10 });
       addBagItemToCard(s, fItem.name, 1);
       if (fBlueprint) removeFromPlayerBag(s, fBlueprint, 1);
-      pushEvent(s, `\u953B\u9020\u83B7\u5F97 ${fItem.name}\uFF08${fItem.rarity}\uFF09${fBlueprint ? `\uFF0C\u6D88\u8017\u56FE\u7EB8\u300C${fBlueprint}\u300D` : ""}`);
+      pushEvent(s, `锻造获得 ${fItem.name}（${fItem.rarity}）${fBlueprint ? `，消耗图纸「${fBlueprint}」` : ""}`);
       await persistSys(context, s);
-      return okResp(`\u953B\u9020\u5B8C\u6210\uFF01\u83B7\u5F97\u300C${fItem.name}\u300D`);
+      return okResp(`锻造完成！获得「${fItem.name}」`);
     }
     case "sys_alchemy_create": {
       const aCard = s.playerCard || {};
       const aMoney = Math.round(num2(aCard.money, 0));
-      if (aMoney < 10) return okResp("\u91D1\u94B1\u4E0D\u8DB3\uFF1A\u70BC\u4E39\u9700\u8981 10 \u91D1\u94B1");
+      if (aMoney < 10) return okResp("金钱不足：炼丹需要 10 金钱");
       const aInput = str(params?.input, "");
       const aLevel = Math.round(num2(aCard.level, 1));
       const aRaw = extractJsonObject(str(params?.aiJson, ""));
@@ -9934,59 +10035,59 @@ ${listText}
       const aPill = aRaw ? normalizeGeneratedItem(aRaw, aFallback) : { ...aFallback, atk: 0, def: 0, durability: 0 };
       const aBlueprint = str(params?.blueprint, "").trim().slice(0, 20);
       if (looksLikeBlueprintName(aPill.name)) {
-        aPill.name = blueprintProductName(aPill.name) || blueprintProductName(aBlueprint) || "\u65E0\u540D\u4E39\u836F";
+        aPill.name = blueprintProductName(aPill.name) || blueprintProductName(aBlueprint) || "无名丹药";
       }
       patchCard(s, { money: aMoney - 10 });
       addBagItemToCard(s, aPill.name, 1);
       if (aBlueprint) removeFromPlayerBag(s, aBlueprint, 1);
-      pushEvent(s, `\u70BC\u4E39\u83B7\u5F97 ${aPill.name}\uFF08${aPill.rarity}\uFF09${aBlueprint ? `\uFF0C\u6D88\u8017\u836F\u65B9\u300C${aBlueprint}\u300D` : ""}`);
+      pushEvent(s, `炼丹获得 ${aPill.name}（${aPill.rarity}）${aBlueprint ? `，消耗药方「${aBlueprint}」` : ""}`);
       await persistSys(context, s);
-      return okResp(`\u70BC\u4E39\u5B8C\u6210\uFF01\u83B7\u5F97\u300C${aPill.name}\u300D`);
+      return okResp(`炼丹完成！获得「${aPill.name}」`);
     }
     case "sys_item_upgrade": {
       const uCard = s.playerCard || {};
       const uMoney = Math.round(num2(uCard.money, 0));
       const uCost = Math.max(1, Math.round(num2(params?.cost, 20)));
-      if (uMoney < uCost) return okResp(`\u91D1\u94B1\u4E0D\u8DB3\uFF1A\u5347\u7EA7\u9700\u8981 ${uCost}\uFF0C\u73B0\u6709 ${uMoney}`);
+      if (uMoney < uCost) return okResp(`金钱不足：升级需要 ${uCost}，现有 ${uMoney}`);
       const oldName = str(params?.oldName, "").trim().slice(0, 20);
-      if (!oldName) return okResp("\u7F3A\u5C11 oldName");
+      if (!oldName) return okResp("缺少 oldName");
       const uRaw = extractJsonObject(str(params?.aiJson, ""));
-      if (!uRaw) return okResp("AI \u672A\u8FD4\u56DE\u6709\u6548\u5347\u7EA7\u6570\u636E");
+      if (!uRaw) return okResp("AI 未返回有效升级数据");
       const uFallback = rollForgeItem(oldName, Math.round(num2(uCard.level, 1)));
       const uItem = normalizeGeneratedItem(uRaw, uFallback);
-      if (!removeFromPlayerBag(s, oldName, 1)) return okResp(`\u539F\u88C5\u5907\u300C${oldName}\u300D\u4E0D\u5728\u80CC\u5305\u4E2D`);
+      if (!removeFromPlayerBag(s, oldName, 1)) return okResp(`原装备「${oldName}」不在背包中`);
       patchCard(s, { money: uMoney - uCost });
       addBagItemToCard(s, uItem.name, 1);
-      pushEvent(s, `\u5347\u7EA7\u88C5\u5907\uFF1A${oldName} \u2192 ${uItem.name}`);
+      pushEvent(s, `升级装备：${oldName} → ${uItem.name}`);
       await persistSys(context, s);
-      return okResp(`\u5347\u7EA7\u5B8C\u6210\uFF01\u300C${uItem.name}\u300D`);
+      return okResp(`升级完成！「${uItem.name}」`);
     }
     case "sys_item_dissolve": {
       const dName = str(params?.name, "").trim().slice(0, 20);
-      if (!dName) return okResp("\u7F3A\u5C11 name");
+      if (!dName) return okResp("缺少 name");
       const dRarity = str(params?.rarity, "common");
       const dLv = Math.max(1, Math.round(num2(params?.lv, 1)));
       const dHeal = Math.round(num2(params?.heal, 0));
       const dIsPill = params?.isPill === true;
-      if (!removeFromPlayerBag(s, dName, 1)) return okResp(`\u300C${dName}\u300D\u4E0D\u5728\u80CC\u5305\u4E2D`);
+      if (!removeFromPlayerBag(s, dName, 1)) return okResp(`「${dName}」不在背包中`);
       const returns = dIsPill ? (() => {
         const r = calcPillDissolveReturns(dHeal);
-        return { \u8349\u836F: r.herb, \u7075\u829D: r.lingzhi };
+        return { 草药: r.herb, 灵芝: r.lingzhi };
       })() : (() => {
         const r = calcDissolveReturns(dRarity, dLv);
-        return { \u94C1\u77FF\u77F3: r.ore, \u7075\u77F3\u788E\u5C51: r.stone };
+        return { 铁矿石: r.ore, 灵石碎屑: r.stone };
       })();
       const giveText = [];
       for (const [k, v] of Object.entries(returns)) {
         const n = Math.round(num2(v, 0));
         if (n > 0) {
           addBagItemToCard(s, k, n);
-          giveText.push(`${k}\xD7${n}`);
+          giveText.push(`${k}×${n}`);
         }
       }
-      pushEvent(s, `\u6EB6\u89E3 ${dName} \u2192 ${giveText.join("\u3001") || "\u65E0\u8FD4\u8FD8"}`);
+      pushEvent(s, `溶解 ${dName} → ${giveText.join("、") || "无返还"}`);
       await persistSys(context, s);
-      return okResp(`\u6EB6\u89E3\u5B8C\u6210\uFF0C\u83B7\u5F97 ${giveText.join("\u3001") || "\u65E0\u8FD4\u8FD8"}`);
+      return okResp(`溶解完成，获得 ${giveText.join("、") || "无返还"}`);
     }
     default:
       if (action.startsWith("convoy_")) {
@@ -9995,31 +10096,31 @@ ${listText}
             code: 0,
             message: "select_phase",
             state: s,
-            response: "\u8BF7\u5148\u5B8C\u6210\u89D2\u8272\u9009\u62E9\u5E76\u70B9\u51FB\u300C\u5F00\u59CB\u6E38\u620F\u300D\u3002"
+            response: "请先完成角色选择并点击「开始游戏」。"
           };
         }
         handleConvoyMock(action, params || {}, s);
         const cvNow = s.convoy;
         const respMap = {
-          convoy_init: "\u8F66\u961F\u7F16\u7EC4\u5B8C\u6210\uFF0C\u51C6\u5907\u51FA\u53D1",
-          convoy_assemble_segment: cvNow ? `\u8DEF\u6BB5 #${cvNow.current ?? 0} \u62FC\u88C5\u5B8C\u6210` : "\u8DEF\u6BB5\u62FC\u88C5\u5B8C\u6210",
-          convoy_drive: cvNow ? `\u9A76\u5165\u8DEF\u6BB5 #${cvNow.current ?? 0}` : "\u8F66\u961F\u5DF2\u79FB\u52A8",
-          convoy_register_segment: "\u8DEF\u6BB5\u767B\u8BB0\u5B8C\u6210",
-          convoy_seg_enter: "\u8DEF\u6BB5\u7269\u8D44\u5DF2\u767B\u8BB0",
-          convoy_fleet: "\u8F7D\u5177\u72B6\u6001\u5DF2\u66F4\u65B0",
-          convoy_shop: "\u5546\u5E97\u7ED3\u7B97\u5B8C\u6210",
-          convoy_npc: "NPC \u4E92\u52A8\u5B8C\u6210",
-          convoy_fork: "\u5206\u53C9\u8DEF\u5DF2\u751F\u6210",
-          convoy_battle: "\u906D\u9047\u6218\u7ED3\u7B97\u5B8C\u6210"
+          convoy_init: "车队编组完成，准备出发",
+          convoy_assemble_segment: cvNow ? `路段 #${cvNow.current ?? 0} 拼装完成` : "路段拼装完成",
+          convoy_drive: cvNow ? `驶入路段 #${cvNow.current ?? 0}` : "车队已移动",
+          convoy_register_segment: "路段登记完成",
+          convoy_seg_enter: "路段物资已登记",
+          convoy_fleet: "载具状态已更新",
+          convoy_shop: "商店结算完成",
+          convoy_npc: "NPC 互动完成",
+          convoy_fork: "分叉路已生成",
+          convoy_battle: "遭遇战结算完成"
         };
-        return okResp(respMap[action] || "\u5DF2\u6267\u884C");
+        return okResp(respMap[action] || "已执行");
       }
       if (s.phase === "select") {
         return {
           code: 0,
           message: "select_phase",
           state: s,
-          response: "\u8BF7\u5148\u5728\u5DE6\u4FA7\u9762\u677F\u9009\u62E9\u89D2\u8272\u5E76\u70B9\u51FB\u300C\u5F00\u59CB\u300D\u6765\u542F\u52A8\u91CE\u5916\u751F\u5B58\u3002"
+          response: "请先在左侧面板选择角色并点击「开始」来启动野外生存。"
         };
       }
       return okResp("");

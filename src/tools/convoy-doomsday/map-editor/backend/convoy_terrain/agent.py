@@ -232,7 +232,8 @@ def _reject_constant(name: str) -> None:
 
 
 def generate(*, plugin_root: Path, config: dict, terrain_ref: dict, meta: dict, width: int,
-             height: int = SEG_HEIGHT, cache_dir: Optional[Path] = None) -> dict:
+             height: int = SEG_HEIGHT, cache_dir: Optional[Path] = None,
+             material: str = "A") -> dict:
     """
     调地形 agent。★ M2 设计单流：LLM 出设计单 → 校验 → 走游戏内编译器（bridge）编译成图块层；
     返回 { layers, blockedCells, anchors, blueprint, note, elapsedMs, raw, systemPromptChars, userPromptChars }。
@@ -259,7 +260,7 @@ def generate(*, plugin_root: Path, config: dict, terrain_ref: dict, meta: dict, 
             width=width, height=height, seed=seed, meta=meta,
             kinds=terrain_ref.get("landmarks") or [],
             tiles=terrain_ref.get("tiles") or {},
-            material_b=terrain_ref.get("materialB") or None)
+            material_b=(terrain_ref.get("materialB") or None) if material == "B" else None)
         if comp.get("bad"):
             raise AgentError(
                 f"设计单不合规（{'、'.join(map(str, comp['bad'][:3]))}）——游戏内此时同样回落默认设计单；原文开头：{text[:300]}")

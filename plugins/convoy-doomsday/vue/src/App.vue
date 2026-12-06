@@ -51,6 +51,15 @@ import {
   vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake,
   enterRide, exitRide, setSquadLeader, recruitUid, kickUid, addBlueprint, getBlueprint,
 } from "./convoy/vehicleStore";
+// ★ 剧情·路段·发言（2026-12-07）：进段弹幕/剧情聊天框/boss 刷出
+import { runBarrageChain, BARRAGE_ROLL_P } from "./convoy/barrageStore";
+import { runPlotChain, continuePlotChat, PLOT_ROLL_P, plotBox, plotLog, plotRev, closePlotBox, openPlotBox, plotLineNow } from "./convoy/plotStore";
+import { loadConvoyPack } from "./convoy/tbgPack";
+// ★ 任务栏（2026-12-08 任务栏.md）：进段刷任务板 + 任务目标当场生成
+import { rollSegmentBoard } from "./convoy/questBoardSpawn";
+import { ensureQuestTargetsInSegment, segTargetMark } from "./convoy/questTargetSpawn";
+import BarrageOverlay from "./panels/BarrageOverlay.vue";
+import PlotChatBox from "./panels/PlotChatBox.vue";
 
 // ── 地图自带图集（插画切片样例：maps/terrain-sample/<id>.json 的 tilesets[0].image）──
 // 样例路段的 Ground/Props gid 指向专属图集（maps/images/terrain-sample/<id>.png），
@@ -1263,21 +1272,85 @@ function onNearVehicleExit(): void {
   exitRide();
   showToast("已下车");
 }
-/** 驾驶中进段油耗（口径同 convoy_vehicle.py：每段 6 × 天气倍率） */
-watch(currentLevelName, (lv) => {
-  if (!rideState.vehicleId || rideState.mode !== "drive") return;
-  window.setTimeout(() => {
-    const card = getVehicle(rideState.vehicleId || "");
-    if (!card || rideState.mode !== "drive") return;
-    const ref = parseSegmentLevel(lv);
-    const meta = ref ? getSegMeta(state.value, ref.seg, ref.variant) : null;
-    const broke = consumeFuelForSegment(card, String(meta?.weather || "晴"));
-    if (broke) {
-      sendTick("convoy_vehicle_board", { op: "off" });
-      exitRide();
-      showToast("⚠ 油料耗尽，载具瘫痪");
-    }
-  }, 400);
+
+// ---------- 剧情·路段·发言（2026-12-07）：进段三掷骰 ----------
+/** boss 刷出（30%）：池=pack boss_archetypes（npc_ex）+选人界面地方故事角色；场上已有活 boss 不刷 */
+async function trySpawnSegmentBoss(segKey: string): Promise<void> {
+  const s = state.value;
+  if (!s) return;
+  if ((s.entities || []).some((e: any) => e.side === "enemy" && e.alive !== false && ((e as any).is_boss === true || Number((e as any).bossScale || 1) > 1))) return;
+  const pack = await loadConvoyPack();
+  const bosses: any[] = Array.isArray((pack?.entities as any)?.boss_archetypes) ? (pack!.entities as any).boss_archetypes : [];
+  const roles: any[] = Array.isArray((s as any).roles) ? (s as any).roles : [];
+  const pool = [
+    ...bosses.map((b) => ({ src: "arch" as const, b })),
+    ...roles.slice(0, 6).map((r) => ({ src: "role" as const, b: r })),
+  ];
+  if (!pool.length) return;
+  const me = (s.entities || []).find((e: any) => e.side === "player");
+  if (!me) return;
+  const pick = pool[Math.floor(Math.random() * pool.length)];
+  const b = pick.b || {};
+  const ref = parseSegmentLevel(currentLevelName.value);
+  const scale = 1 + Math.max(0, Number(ref?.seg || 0)) * 0.05;   // 段越深 boss 越厚
+  const hp = Math.round(Number(b.hp || b.maxHp || 400) * scale);
+  const sprite = pick.src === "arch" && b.sprite ? String(b.sprite) : "";
+  const roleImg = pick.src === "role" ? String(b.customSprite?.image || b.avatarPath || "") : "";
+  const img = sprite || roleImg;
+  const id = `mapmob_boss_${Date.now().toString(36)}`;
+  (s.entities as any[]).push({
+    id, side: "enemy", name: String(b.name || b.id || "boss"),
+    x: me.x + 6, y: me.y + 2,
+    hp, maxHp: hp, mp: 0, maxMp: 0,
+    atk: Math.round(Number(b.atk || 25) * scale),
+    def: Math.round(Number(b.def || 12) * scale),
+    level: Number(b.lv || b.level || 8),
+    alive: true, facing: 180, cooldown: 0,
+    is_boss: true, bossScale: 1.4,
+    ...(img ? { exSprite: img, customSprite: { image: img, source: pick.src === "arch" ? "npc_ex" : "role" } } : {}),
+    bounty: b.bounty || { exp: 200, money: 150 },
+    dropTable: Array.isArray(b.dropTable) ? b.dropTable.map((n: any) => ({ name: String(n), w: 1 })) : undefined,
+  } as any);
+  bumpLocalMobsEpoch();   // 上报宿主接入战斗（localEnemies 世代对账）
+  showToast(`⚠ boss 现身：${String(b.name || b.id || "")}`);
+}
+/** 进段钩子：弹幕 50% / 剧情 30% / boss 30% 三掷骰互相独立 */
+function onSegmentEntered(levelName: string): void {
+  const ref = parseSegmentLevel(levelName);
+  if (!ref) return;
+  const segKey = windowKeyOf(ref);
+  const meta = getSegMeta(state.value, ref.seg, ref.variant);
+  const roadInfo = getRoadsectionInfo(segKey);
+  const dep = { getState: () => state.value, userCard: (sysCard.value || {}) as Record<string, any>, segKey, meta, roadInfo };
+  // ★ 任务栏（2026-12-08）：任务板 30% 刷出（有待交任务保底必刷）+ 进行中任务目标当场生成
+  questGenTried = false;
+  if (rollSegmentBoard(state.value, segKey)) showToast("📜 路边立着一块任务板");
+  const ensured = ensureQuestTargetsInSegment(state.value, segKey);
+  if (ensured.spawnedMob) bumpLocalMobsEpoch();
+  if (Math.random() < 0.3) void trySpawnSegmentBoss(segKey);
+  if (Math.random() < BARRAGE_ROLL_P) void runBarrageChain(dep);
+  if (Math.random() < PLOT_ROLL_P) void runPlotChain(dep);
+}
+/** 剧情页签继续聊天（PlotPanel 经 SystemPanel/App 事件调入） */
+function onSysPlotSend(text: string): void {
+  const ref = parseSegmentLevel(currentLevelName.value);
+  const segKey = ref ? windowKeyOf(ref) : "0";
+  const meta = ref ? getSegMeta(state.value, ref.seg, ref.variant) : null;
+  void continuePlotChat({
+    getState: () => state.value,
+    userCard: (sysCard.value || {}) as Record<string, any>,
+    segKey, meta,
+    roadInfo: getRoadsectionInfo(segKey),
+    playerText: text,
+  });
+}
+const sysPlotLog = computed(() => { void plotRev.value; return plotLog.entries; });
+const sysPlotOpen = computed(() => plotBox.open);
+const sysPlotMessages = computed(() => plotBox.messages);
+const sysPlotLine = computed(() => plotLineNow.value);
+const sysPlotCurrentSeg = computed(() => {
+  const ref = parseSegmentLevel(currentLevelName.value);
+  return ref ? windowKeyOf(ref) : "";
 });
 
 function guessKindLocal(name: string): string {
@@ -1925,6 +1998,33 @@ const questDestinations = computed<any[]>(() => {
     });
   }
 
+  // ★ 任务栏（2026-12-08）：车队路段兜底——当场生成目标留下的虚拟目的地标记
+  //   （gather 无事件采集区 / arrive 无坐标 / 护送目的地 都走这里，面板「去」按钮与寻路共用）
+  if (isSegmentLevel(currentLevelName.value)) {
+    const segRef = parseSegmentLevel(currentLevelName.value);
+    const segKey = segRef ? windowKeyOf(segRef) : "";
+    for (const q of (questView.value.active || [])) {
+      if (q.status !== "active") continue;
+      const key = String(q.id);
+      if (seen.has(key)) continue;
+      const mk = segKey ? segTargetMark(segKey, key) : null;
+      if (!mk) continue;
+      seen.add(key);
+      out.push({
+        id: key,
+        title: String(q.title || ""),
+        x: mk.x,
+        y: mk.y,
+        r: 3,
+        needConfirm: false,
+        atDest: false,
+        met: false,
+        type: q.type || "arrive",
+        gatherZone: mk.label,
+      });
+    }
+  }
+
   return out;
 });
 
@@ -1942,13 +2042,21 @@ let pendingQuestWalk: { x: number; y: number; map: string; title: string } | nul
 function questGoToDest(id: string): void {
   const me = (state.value?.entities ?? []).find((e) => e.side === "player");
   if (!me) { showToast("玩家还没进场"); return; }
+  // ★ 任务栏（2026-12-08 任务栏.md 差异点）：车队路段不跨图传送——目标不在本段就当场生成再寻路
+  const inSeg = isSegmentLevel(currentLevelName.value);
+  if (inSeg) {
+    const segRef = parseSegmentLevel(currentLevelName.value);
+    const ensured = ensureQuestTargetsInSegment(state.value, segRef ? windowKeyOf(segRef) : "0");
+    if (ensured.spawnedMob) bumpLocalMobsEpoch();
+    if (ensured.spawned.length) showToast(`目标已在本路段生成：${ensured.spawned.map((x) => x.split(":")[0]).join("、")}`);
+  }
   // ★ 对话 NPC 寻路（含跨图）：目标坐标由 talkNavTargets 从实体 / 故事地图包解析
   const talk = talkNavTargets.value[id];
   if (talk) {
     input.value.dx = 0;
     input.value.dy = 0;
     const travel = levelKeyOf(talk.mapKey) || talk.mapKey;
-    if (!travel || sameLevel(travel, currentLevelName.value)) {
+    if (!travel || sameLevel(travel, currentLevelName.value) || inSeg) {
       input.value.moveTo = { x: talk.x, y: talk.y };
       recomputeMoveToPath(talk.x, talk.y);
       showToast(`自动寻路中：去找 ${talk.label}`);
@@ -1983,6 +2091,19 @@ function questGoToDest(id: string): void {
   // 本图没有 → 找跨图目的地：先传送，落地后 pendingQuestWalk 接着走
   for (const q of (questView.value.active || [])) {
     if (String(q.id) !== id || q.status !== "active") continue;
+    // ★ 任务栏（2026-12-08）：车队路段内不跨图传送——用当场生成留下的本段虚拟目的地
+    if (inSeg) {
+      const segRef2 = parseSegmentLevel(currentLevelName.value);
+      const mk = segRef2 ? segTargetMark(windowKeyOf(segRef2), id) : null;
+      if (mk) {
+        input.value.dx = 0;
+        input.value.dy = 0;
+        input.value.moveTo = { x: mk.x, y: mk.y };
+        recomputeMoveToPath(mk.x, mk.y);
+        showToast(`自动寻路中：${mk.label}`);
+        return;
+      }
+    }
 
     // ── gather 类（★ 新增）：目标物品 → 采集区，可能跨图 ──
     if (q.type === "gather") {
@@ -4226,6 +4347,24 @@ const decorationsByChunk = new Map<string, Decoration[]>();
  *  （缺失 / 读取失败 → 回退 DEFAULT_START_LEVEL，即 "Mulberry Town"）。
  *  关卡切换的唯一入口是场景内 portal（LEVEL_TRANSITION）；宿主 theme 不参与切图。 */
 const currentLevelName = ref(DEFAULT_START_LEVEL);
+/** ★ 驾驶中进段油耗（口径同 convoy_vehicle.py：每段 6 × 天气倍率）。
+ *  注意：watch 源是 currentLevelName，必须放在其声明之后（setup 期 watch 会立即取一次源，
+ *  放前面会 TDZ：Cannot access 'currentLevelName' before initialization）。 */
+watch(currentLevelName, (lv) => {
+  if (!rideState.vehicleId || rideState.mode !== "drive") return;
+  window.setTimeout(() => {
+    const card = getVehicle(rideState.vehicleId || "");
+    if (!card || rideState.mode !== "drive") return;
+    const ref = parseSegmentLevel(lv);
+    const meta = ref ? getSegMeta(state.value, ref.seg, ref.variant) : null;
+    const broke = consumeFuelForSegment(card, String(meta?.weather || "晴"));
+    if (broke) {
+      sendTick("convoy_vehicle_board", { op: "off" });
+      exitRide();
+      showToast("⚠ 油料耗尽，载具瘫痪");
+    }
+  }, 400);
+});
 const levelSwitching = ref(false);
 // ★ 车队路段：开局生成遮罩 / 岔路选择弹层
 const segLoading = ref(false);
@@ -4860,6 +4999,8 @@ async function switchLevel(levelName: string): Promise<boolean> {
       forkPick.value = null;
       requestSegmentBackground(levelName);
       pregenNextSegment(levelName, () => state.value);
+      // ★ 剧情·路段·发言（2026-12-07）：弹幕 50% / 剧情框 30% / boss 30% 三掷骰
+      onSegmentEntered(levelName);
     }
     return true;
   } catch (e) {
@@ -9070,14 +9211,33 @@ const chainView = computed<any>(() => (state.value as any)?.chainView || {
   chains: [], playerLevel: 1, mainDone: 0, mainTotal: 0, sideDone: 0, sideTotal: 0,
 });
 
+let questGenTried = false;   // 每次进段重置：开板时可用清单为空 → AI 生成一次（免播种定义源）
 function onQuestOpen(): void {
   if (!nearBoard.value) return;
   runSysCmd("sys_quest_board", {});
   // ★ 同时拉主线链视图（链定义在 pluginData.chain_defs，引擎侧恢复进度后重算）
   runSysCmd("sys_chain_board", {});
   questOpen.value = true;
+  // ★ 任务栏（2026-12-08）：convoy 无播种 quest_defs——可接清单为空时 AI 按当前段生成一次（不可用走宿主兜底池）
+  const avail = ((state.value as any)?.questView?.available || []) as any[];
+  if (!avail.length && !questGenTried) {
+    questGenTried = true;
+    runSysCmd("sys_quest_generate", { n: 3 });
+    window.setTimeout(() => runSysCmd("sys_quest_board", {}), 2500);
+  }
 }
-function onQuestAccept(id: string): void { sfx.questAccept(); runSysCmd("sys_quest_accept", { id }); }
+function onQuestAccept(id: string): void {
+  sfx.questAccept();
+  runSysCmd("sys_quest_accept", { id });
+  // ★ 任务栏（2026-12-08）：接完立即把目标生成本段（交谈 NPC/任务怪/采集点/目的地标记）
+  window.setTimeout(() => {
+    const segRef = parseSegmentLevel(currentLevelName.value);
+    if (!segRef) return;
+    const ensured = ensureQuestTargetsInSegment(state.value, windowKeyOf(segRef));
+    if (ensured.spawnedMob) bumpLocalMobsEpoch();
+    if (ensured.spawned.length) showToast(`任务目标已在本路段就位：${ensured.spawned.length} 处`);
+  }, 600);
+}
 function onQuestTurnin(id: string): void { sfx.questDone(); runSysCmd("sys_quest_turnin", { id }); }
 function onQuestAbandon(id: string): void { runSysCmd("sys_quest_abandon", { id }); }
 function onQuestArrive(id: string): void { runSysCmd("sys_quest_arrive", { id }); }
@@ -11370,6 +11530,16 @@ watch(() => state.value?.phase, (p) => {
         <button class="ev-confirm__ok" @click="onNearVehicleExit">⬇ 下车</button>
       </div>
 
+      <!-- ★ 剧情·路段·发言（2026-12-07）：进段弹幕漂浮气泡 + 剧情聊天框浮层 -->
+      <BarrageOverlay />
+      <PlotChatBox
+        :open="sysPlotOpen"
+        :messages="sysPlotMessages"
+        :plot-line="sysPlotLine"
+        @close="closePlotBox"
+        @send="onSysPlotSend"
+      />
+
       <!-- ★ game.md 对话功能：聊天面板 -->
       <div v-if="chatActive" class="chat-panel" :class="{ 'chat-panel--fullscreen': chatFullscreen }">
         <div class="chat-panel__header">
@@ -11702,6 +11872,9 @@ watch(() => state.value?.phase, (p) => {
         :veh-gold="sysGold"
         :veh-user-level="sysUserLevel"
         :veh-ride="sysRide"
+        :plot-log="sysPlotLog"
+        :plot-line="sysPlotLine"
+        :plot-current-seg="sysPlotCurrentSeg"
         @drag-start="onSysPanelDragStart"
         @sell="onSysSellItem"
         @use-item="onSysUseItem"
@@ -11765,6 +11938,8 @@ watch(() => state.value?.phase, (p) => {
         @veh-set-leader="onSysVehSetLeader"
         @veh-kick="onSysVehKick"
         @veh-member-op="onSysVehMemberOp"
+        @plot-send="onSysPlotSend"
+        @plot-open-box="openPlotBox"
         @close="() => { sysFullscreen = false; showSystemPanel = false; }"
       />
 

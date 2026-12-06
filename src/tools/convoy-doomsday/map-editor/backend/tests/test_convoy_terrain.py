@@ -951,18 +951,27 @@ class TestAgentEndToEndWithFakeLlm(unittest.TestCase):
         self.assertEqual(width * height, len(out["blockedCells"]))
         self.assertIsInstance(out["anchors"], list)
 
+        # ★ 2026-12-08 材质口径：默认 A（像素砖）不带专属图集；B 需显式 material="B"
+        self.assertIsNone(out.get("tileset"), "默认材质 A：不带专属图集（与样例插画可辨）")
         merged, replaced = agent.merge_layers(
             self.fallback["tiled"], out["layers"], width, height,
-            allowed="ALL" if out.get("tileset") else agent.allowed_gids(self.ref))   # 与 routes 同口径
-        if out.get("tileset"):
-            merged["tilesets"] = [out["tileset"]]
+            allowed=agent.allowed_gids(self.ref))   # A 包 gid 走白名单（与 routes 同口径）
         self.assertEqual(["Ground", "Props"], replaced)
         self.assertEqual(out["layers"][0]["data"], merged["layers"][0]["data"])
         self.assertNotEqual(self.fallback["tiled"]["layers"][0]["data"], merged["layers"][0]["data"])
         self.assertEqual(self.fallback["tiled"]["layers"][2], merged["layers"][2], "对象层原样保留")
         self.assertTrue(merged.get("ignoreTileFlags"), "合并产物必须带掩码开关")
         self.assertEqual(width * height, len(merged["blockedCells"]))
-        self.assertTrue(merged["tilesets"][0]["image"].endswith(f"terrain-materials/{self.ref['id']}.png"),
+
+        outB = agent.generate(plugin_root=PLUGIN_ROOT, config=self.config("minimax"),
+                              terrain_ref=self.ref, meta=self.meta, width=self.fallback["width"],
+                              material="B")
+        self.assertTrue(outB.get("tileset"), "B 包结果必须自带专属图集")
+        mergedB, replacedB = agent.merge_layers(
+            self.fallback["tiled"], outB["layers"], width, height, allowed="ALL")
+        mergedB["tilesets"] = [outB["tileset"]]
+        self.assertEqual(["Ground", "Props"], replacedB)
+        self.assertTrue(mergedB["tilesets"][0]["image"].endswith(f"terrain-materials/{self.ref['id']}.png"),
                         "B 包结果必须自带专属图集")
         self.assertEqual(agent.system_prompt(PLUGIN_ROOT), body["instructions"])
 

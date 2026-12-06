@@ -399,7 +399,7 @@ function applyComposedDefault(levelName: string, b: BuiltSegment, key: string, t
   try {
     const bp = defaultBlueprint(String(terrainRef.id || ""), b.spec as any, seed);
     const res = compose(bp, { width: b.width, height: b.height || 20, seed });
-    const mats = composeLayers(res, terrainRef as any, bp.road.surface, seed);
+    const mats = composeLayers(res, terrainRef as any, bp.road.surface, seed, "A");
     const tiled: any = JSON.parse(JSON.stringify(b.tiled));
     if ((mats as any).tilesetB) tiled.tilesets = [(mats as any).tilesetB];   // ★ B 包：自带专属图集
     for (const l of Array.isArray(tiled.layers) ? tiled.layers : []) {

@@ -13,7 +13,7 @@
  */
 import { readFileSync } from "node:fs";
 import { buildSegmentTiled } from "@convoy-segment-map";
-import { alignBeats, compose, defaultBlueprint, validateBlueprint } from "@convoy-terrain-compose";
+import { alignBeats, compose, defaultBlueprint, validateBlueprint, repairBlueprint } from "@convoy-terrain-compose";
 import { applyMaterialB, composeLayers, makeTilesetB } from "@convoy-terrain-materials";
 
 function fail(message) {
@@ -36,15 +36,20 @@ try {
   }
   if (spec && spec.op === "compose") {
     const kinds = new Set(Array.isArray(spec.kinds) ? spec.kinds.map(String) : []);
-    const bad = validateBlueprint(spec.blueprint, kinds);
+    // ★ 2026-12-08：先修 LLM 高频笔误（beat near 漏写/越界等）再校验，与游戏宿主同口径
+    const bp = repairBlueprint(spec.blueprint);
+    const bad = validateBlueprint(bp, kinds);
     if (bad.length) {
       process.stdout.write(JSON.stringify({ bad }));
       process.exit(0);
     }
     const seed = Number(spec.seed) || 1;
-    const bp = { ...spec.blueprint, beats: alignBeats(spec.blueprint.beats || [], spec.meta || {}, seed) };
-    const res = compose(bp, { width: Number(spec.width) || 0, height: Number(spec.height) || 20, seed });
-    const mats = composeLayers(res, spec, String(bp.road?.surface || "dirt"), seed);
+    const bpr = { ...bp, beats: alignBeats(bp.beats || [], spec.meta || {}, seed) };
+    const res = compose(bpr, { width: Number(spec.width) || 0, height: Number(spec.height) || 20, seed });
+    // ★ 2026-12-08：材质默认 A 包像素砖（B 插画条带切自样例插画，观感≈样例图）；
+    //   显式 spec.material==="B" 或调用方塞了 materialB（routes 仅在请求 B 时塞）才走 B
+    const matMode = spec.material === "B" || (!spec.material && spec.materialB) ? "B" : "A";
+    const mats = composeLayers(res, spec, String(bpr.road?.surface || "dirt"), seed, matMode);
     process.stdout.write(JSON.stringify({
       bad: [], ground: mats.ground, props: mats.props,
       blocked: res.blocked, anchors: res.anchors, landmarks: res.landmarks,

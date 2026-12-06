@@ -586,7 +586,7 @@ export const PROMPT_CONVOY_TERRAIN = `你是「末日车队路段设计师 agent
 - road.path ∈ {narrow, normal, wide}；road.shape ∈ {straight, gentle, winding, dip}；road.surface ∈ {dirt, brick, gravel}；road.condition ∈ {intact, worn, broken}
 - zones：把路段横向切成 2~4 段，span 首尾相接、从 0 到 1；north / south ∈ {open, gapped, thick, dense}（两侧林墙或建筑墙的密闭程度）；scatter ∈ {sparse, normal, lush}
 - landmarks：0~6 个；kind 只能取「可用地标」；at ∈ [0,1]（在路段上的位置比例）；side ∈ {north, south, road}；size ∈ {small, medium, large}
-- beats：安排 meta 里出现的人与物——敌人名额 = enemies 各组 count 之和、宝箱名额 = chests 长度、npc 名额按 encounter（npc/shop 为 1，其余 0）；who ∈ {npc, chest, ambush, enemy, trap}（伏击型敌人用 ambush）；where ∈ {roadside, behind_cover, open_road, dead_end}；near = 它依托的地标序号（整数）或 null
+- beats：安排 meta 里出现的人与物——敌人名额 = enemies 各组 count 之和、宝箱名额 = chests 长度、npc 名额按 encounter（npc/shop 为 1，其余 0）；who ∈ {npc, chest, ambush, enemy, trap}（伏击型敌人用 ambush）；where ∈ {roadside, behind_cover, open_road, dead_end}；near = 它依托的地标序号（整数）或 null；**不依托地标时必须显式写 "near": null，省略该字段或写越界序号都会被判不合规**
 - 设计要贴合 meta 的地形、天气、时段、风险与叙事：开阔地形用 open 与 open_road；密林、废墟街巷用 dense/gapped 与 behind_cover；risk=safe 时条件较好（intact/worn）、scatter 偏 lush
 
 ## 一定要避免

@@ -11,6 +11,7 @@ import AIPanel from "./panels/AIPanel.vue";
 import SoundPanel from "./panels/SoundPanel.vue";
 import SegmentPanel from "./panels/SegmentPanel.vue";
 import VehiclePanel from "./panels/VehiclePanel.vue";
+import PlotPanel from "./panels/PlotPanel.vue";
 import SmsPanel from "./sms/SmsPanel.vue";
 import type { SmsContact } from "./sms/SmsNewGroupModal.vue";
 import type { Conversation } from "./sms/types";
@@ -20,7 +21,7 @@ import type { AISettings } from "./ai/aiConfig";
 import { DEFAULT_AI_SETTINGS } from "./ai/aiConfig";
 import { getSampleRate, setSampleRate } from "./convoy/convoySegment";
 
-type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "role" | "event" | "quest" | "segment" | "vehicle" | "ai" | "config";
+type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "role" | "event" | "quest" | "segment" | "vehicle" | "plot" | "ai" | "config";
 
 const props = defineProps<{
   player: any;
@@ -92,6 +93,10 @@ const props = defineProps<{
   vehGold?: number;
   vehUserLevel?: number;
   vehRide?: { vehicleId: string | null; mode: "drive" | "ride" | null };
+  /** ★ 剧情页（2026-12-07）：剧情记录/当前剧情线/当前段 key */
+  plotLog?: any[];
+  plotLine?: string;
+  plotCurrentSeg?: string;
 }>();
 
 const emit = defineEmits<{ (e: string, ...args: any[]): void }>();
@@ -110,6 +115,7 @@ const tabs: { id: TabId; label: string; icon: string }[] = [
   { id: "quest", label: "任务", icon: "📜" },
   { id: "segment", label: "路段", icon: "🛣" },
   { id: "vehicle", label: "载具", icon: "🚚" },
+  { id: "plot", label: "剧情", icon: "📖" },
   { id: "config", label: "设置", icon: "🤖" },
 ];
 
@@ -328,6 +334,14 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @set-leader="(u: string | null) => emit('veh-set-leader', u)"
         @kick="(u: string) => emit('veh-kick', u)"
         @member-op="(u: string, op: string, vid: string) => emit('veh-member-op', u, op, vid)"
+      />
+      <PlotPanel
+        v-else-if="activeTab === 'plot'"
+        :log="plotLog || []"
+        :plot-line="plotLine || ''"
+        :current-seg="plotCurrentSeg || ''"
+        @send="(t: string) => emit('plot-send', t)"
+        @open-box="() => emit('plot-open-box')"
       />
       <!-- ★ 设置页内部分两区：AI 托管 / 音效（音效默认关闭，需用户手动打开） -->
       <div v-else-if="activeTab === 'config'" class="sp-config">

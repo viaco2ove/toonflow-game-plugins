@@ -13,6 +13,7 @@
 import copy
 import hashlib
 import json
+import re
 import shutil
 import sys
 import threading
@@ -80,10 +81,12 @@ class SegmentReq(BaseModel):
 class AgentReq(SegmentReq):
     modelId: Optional[int] = None      # 缺省用「功能绑定」里绑定的地形模型
     refresh: bool = False              # True = 绕过进程内缓存，重新调一次模型
+    material: str = "A"                # ★ 2026-12-08：A=像素砖（默认，与样例插画可辨）/ B=插画条带（对比用）
 
 
 class ComposeReq(SegmentReq):
     blueprint: Optional[dict] = None   # 缺省 = 该地形默认设计单（与游戏内 L0 同一份）
+    material: str = "A"                # ★ 2026-12-08：同 AgentReq.material
 
 
 # ─── 内部 ───
@@ -186,14 +189,16 @@ def _model_config(model_id: Optional[int]) -> dict:
     return config
 
 
-def _agent_cache_key(config: dict, plugin_root: Path, terrain_ref_doc: dict, meta: dict, width: int) -> str:
+def _agent_cache_key(config: dict, plugin_root: Path, terrain_ref_doc: dict, meta: dict, width: int,
+                     material: str = "A") -> str:
     system = agent.system_prompt(plugin_root)
     user = agent.user_prompt(terrain_ref_doc, meta, width)
-    material = json.dumps(
-        [config.get("id"), config.get("model"), config.get("reasoningEffort"), system, user],
+    sig = json.dumps(
+        {"material": material,
+         "sig": [config.get("id"), config.get("model"), config.get("reasoningEffort"), system, user]},
         ensure_ascii=False,
     )
-    return hashlib.sha1(material.encode("utf-8")).hexdigest()
+    return hashlib.sha1(sig.encode("utf-8")).hexdigest()
 
 
 def _cache_get(key: str) -> Optional[dict]:
@@ -267,7 +272,7 @@ def agent_terrain(req: AgentReq) -> dict:
     meta = agent.agent_meta(r["spec"], r["segKey"])
 
     try:
-        cache_key = _agent_cache_key(config, srv.PLUGIN_ROOT, r["terrain"]["ref"], meta, width)
+        cache_key = _agent_cache_key(config, srv.PLUGIN_ROOT, r["terrain"]["ref"], meta, width, req.material or "A")
     except agent.AgentError as e:
         raise HTTPException(503, str(e))
     if not req.refresh:
@@ -279,7 +284,7 @@ def agent_terrain(req: AgentReq) -> dict:
     try:
         out = agent.generate(
             plugin_root=srv.PLUGIN_ROOT, config=config, terrain_ref=r["terrain"]["ref"],
-            meta=meta, width=width, height=height,
+            meta=meta, width=width, height=height, material=req.material or "A",
         )
     except agent.AgentError as e:
         raise HTTPException(502, str(e))
@@ -328,7 +333,7 @@ def compose_route(req: ComposeReq) -> dict:
             palette=r["terrain"]["ref"].get("palette") or {}, width=width, height=height,
             seed=seed, meta=r["meta"], kinds=r["terrain"]["ref"].get("landmarks") or [],
             tiles=r["terrain"]["ref"].get("tiles") or {},
-            material_b=r["terrain"]["ref"].get("materialB") or None)
+            material_b=(r["terrain"]["ref"].get("materialB") or None) if (req.material or "A") == "B" else None)
     except assembler.AssemblerError as e:
         raise HTTPException(503, str(e))
     if comp.get("bad"):
@@ -369,12 +374,15 @@ class SaveSampleReq(BaseModel):
     terrainId: str                  # 样例对应的地形说明 id → 文件名 maps/terrain-sample/<id>.json
     tiled: dict                     # agent 生成（或兜底拼装）的完整 Tiled JSON
     note: str = ""                  # 可选备注，写进样例的 notes 字段
+    name: str = ""                  # ★ 2026-12-08（任务栏/临时图需求）：另存为新文件名；空=覆盖 terrainId 同名样例
 
 
 @router.post("/save-sample")
 def save_sample(req: SaveSampleReq) -> dict:
-    """把 agent 生成的测试图「另存为样例地图」（maps/terrain-sample/<地形id>.json，旧版进 bak）。
+    """把 agent 生成的**临时测试图**另存为地形样例地图。
 
+    ★ 2026-12-08：支持输入新名字另存为新样例（maps/terrain-sample/<name>.json），
+    不覆盖旧样例；name 缺省才覆盖 terrainId 同名文件（旧版进 bak）。
     样例地图 = 与 mulberryForest 同构的真 Tiled 地图：编辑器列表直接显示、点击渲染；
     terrainId 必须是当前清单里的地形。"""
     srv = _server()
@@ -387,9 +395,12 @@ def save_sample(req: SaveSampleReq) -> dict:
     if not isinstance(tiled, dict) or not isinstance(tiled.get("layers"), list):
         raise HTTPException(400, "tiled 不是合法的 Tiled 地图（缺 layers）")
 
+    # ★ 新名 slug 化（只留字母数字-_，防路径逃逸/空名）；缺省回落地形 id（旧行为）
+    want = re.sub(r"[^0-9A-Za-z_\-]+", "-", req.name.strip())[:40].strip("-")
+    fname = want or str(t["id"])
     sample_dir = coll_dir / "maps" / "terrain-sample"
     sample_dir.mkdir(exist_ok=True)
-    sample_file = sample_dir / f"{t['id']}.json"
+    sample_file = sample_dir / f"{fname}.json"
     bak = None
     if sample_file.exists():
         bak_dir = coll_dir / "maps" / "bak" / "terrain-sample"
@@ -398,7 +409,7 @@ def save_sample(req: SaveSampleReq) -> dict:
         bak = str(bak_dir / (sample_file.name + ".bak"))
 
     doc = dict(tiled)
-    doc["name"] = f"{t.get('name') or t['id']}样例"
+    doc["name"] = f"{t.get('name') or t['id']}样例" if not want else f"{want}"
     notes = (f"地形样例图（terrain-sample）：对应地形说明 terrain/terrain.{t['id']}.json"
              f"（{t.get('name') or t['id']}）。")
     if req.note.strip():
@@ -410,11 +421,12 @@ def save_sample(req: SaveSampleReq) -> dict:
         json.dump(doc, fp, ensure_ascii=False, indent=2)
     return {
         "ok": True,
-        "name": f"terrain-sample/{t['id']}",
+        "name": f"terrain-sample/{fname}",
         "file": str(sample_file),
         "terrainId": t["id"],
         "terrainName": t.get("name") or t["id"],
         "overwritten": bak is not None,
+        "newName": bool(want),
     }
 
 

@@ -222,13 +222,18 @@ export function applyMaterialB(res: ComposeResult, mb: MaterialB, seed: number):
   return { ground, props };
 }
 
-/** 材质调度统一入口：terrainRef.materialB 存在走 B 包（插画纹理池），否则 A 包（像素砖） */
+/** 材质调度统一入口：material 显式指定优先；否则 terrainRef.materialB 存在走 B 包（插画纹理池），无则 A 包（像素砖）。
+ *  ★ 2026-12-08（用户反馈「agent 生成后看见的依然是样例图」）：B 包图集切自样例插画，
+ *  agent/默认设计单走 B 时观感≈样例图，AI 像白跑。现游戏与编辑器默认显式传 "A"，
+ *  B 仅留给编辑器「插画材质」对比开关。 */
 export function composeLayers(
   res: ComposeResult,
   ref: { palette?: Palette; tiles?: TilesTable; materialB?: MaterialB } | null | undefined,
   surface: string, seed: number,
+  material?: "A" | "B",
 ): MaterialOut & { tilesetB?: ReturnType<typeof makeTilesetB> } {
-  if (ref?.materialB) {
+  const useB = material ? material === "B" : !!ref?.materialB;
+  if (useB && ref?.materialB) {
     const out = applyMaterialB(res, ref.materialB, seed);
     return { ...out, tilesetB: makeTilesetB(ref.materialB) };
   }

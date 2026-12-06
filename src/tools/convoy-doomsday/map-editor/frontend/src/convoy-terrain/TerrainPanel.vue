@@ -123,6 +123,19 @@
       >📐 默认设计单</button>
     </div>
     <div class="tp-line">
+      <span class="tp-k">材质</span>
+      <button
+        class="palette-cat-btn" :class="{ active: form.material === 'A' }"
+        title="像素砖重上色（公共图集）——与样例插画肉眼可辨，游戏内非样例路段同口径"
+        @click="switchMaterial('A')"
+      >🧱 像素砖</button>
+      <button
+        class="palette-cat-btn" :class="{ active: form.material === 'B' }"
+        title="插画条带（样例插画切片纹理池）——观感接近样例图，仅对比用"
+        @click="switchMaterial('B')"
+      >🎨 插画条带</button>
+    </div>
+    <div class="tp-line">
       <span class="tp-k">模型</span>
       <select v-if="models.length" v-model.number="modelId" class="tp-grow" :disabled="!!busy" @change="onModelChange" title="文本模型（建议与游戏内「故事小游戏模型」用同一个，看到的就是游戏里会生成的东西）">
         <option v-for="m in models" :key="m.id" :value="m.id">{{ m.model }}{{ m.reasoningEffort ? ` · ${m.reasoningEffort}` : '' }}</option>
@@ -152,12 +165,21 @@
         <button class="btn" style="margin-top:4px" :disabled="!!busy" @click="compileEditedSheet">🔧 按此设计单重编</button>
       </details>
       <div class="tp-line" style="margin-top:4px">
+        <input
+          v-model="sampleName"
+          class="tp-grow"
+          style="flex:1"
+          :placeholder="`另存新名（空=覆盖 ${terrainId || ''}.json）`"
+          title="★ 临时图另存：输入新名字存成新样例（不覆盖旧样例）；留空则覆盖 terrain-sample/<地形id>.json（旧版进 bak）"
+          maxlength="40"
+        />
         <button
           class="btn btn-save-sample" style="flex:1"
           :disabled="savingSample || !agent.tiled" @click="saveAsSample"
-          title="把当前测试图保存为地形样例地图：maps/terrain-sample/<地形id>.json（旧版进 bak）。之后左侧列表点「🎨」即可查看这张样例"
-        >{{ savingSample ? '保存中…' : `💾 另存为样例图（maps/terrain-sample/${terrainId || ''}.json）` }}</button>
+          title="把当前临时测试图保存为地形样例地图：maps/terrain-sample/<名字或地形id>.json。之后左侧列表点「🎨」即可查看这张样例"
+        >{{ savingSample ? '保存中…' : '💾 另存为样例图' }}</button>
       </div>
+      <div class="tp-dim">临时预览图：不落盘直到「另存为样例图」；输入新名=存成新样例（不覆盖旧样例图），留空=覆盖本地形同名样例（旧版进 bak）。</div>
       <details class="tp-more">
         <summary>模型原始输出（{{ agent.raw?.length ?? 0 }} 字符）</summary>
         <pre class="tp-raw">{{ agent.raw }}</pre>
@@ -239,6 +261,8 @@ const form = reactive({
   seg: 1,
   sessionId: 'default',
   metaSource: 'game',
+  // ★ 2026-12-08：材质 A=像素砖（默认）/ B=插画条带；切换后用当前结果源重publish 或直接重跑
+  material: 'A',
   custom: { type: '废土', weather: '晴', time: '清晨', risk: 'safe', narration: '', enemyCount: 0, chestCount: 1 },
 })
 
@@ -308,6 +332,8 @@ function body(extra = {}) {
     seg: Number(form.seg) || 0,
     sessionId: form.sessionId || 'default',
     metaSource: form.metaSource,
+    // ★ 2026-12-08：材质开关 A=像素砖（默认，与样例插画肉眼可辨）/ B=插画条带（对比用）
+    material: form.material,
     custom: form.metaSource === 'custom'
       ? { ...c, enemyCount: Number(c.enemyCount) || 0, chestCount: Number(c.chestCount) || 0 }
       : undefined,
@@ -379,6 +405,15 @@ async function generateAgent(refresh) {
   }
 }
 
+/** ★ 2026-12-08 材质切换：A 像素砖 / B 插画条带。零模型重编当前结果（agent 有设计单就走 compose），不重调 LLM */
+function switchMaterial(m) {
+  if (form.material === m) return
+  form.material = m
+  if (!props.terrainId || !!busy.value) return
+  if (props.source === 'agent' && agent.value?.blueprint) compileSheet(agent.value.blueprint)
+  else showTerrain(props.terrainId)
+}
+
 /** ★ M4：零模型编译设计单（blueprint 缺省 = 该地形默认设计单，与游戏内 L0 同一路径） */
 async function compileSheet(blueprint) {
   if (!props.coll || !props.terrainId) return
@@ -415,7 +450,8 @@ function compileEditedSheet() {
   compileSheet(bp)
 }
 
-/** 把 agent 测试图另存为地形样例地图（maps/terrain-sample/<地形id>.json） */
+/** 把 agent 临时测试图另存为地形样例地图（可输入新名存成新样例；空名=覆盖 terrainId 同名） */
+const sampleName = ref('')
 async function saveAsSample() {
   const a = agent.value
   if (!props.coll || !props.terrainId || !a?.tiled) return
@@ -423,7 +459,9 @@ async function saveAsSample() {
   error.value = ''
   try {
     const resp = await api.saveSample(props.coll, props.terrainId, a.tiled,
-      `由 ${a.model?.model || 'agent'} 生成（${(a.elapsedMs / 1000).toFixed(1)}s），路段 ${a.levelName || ''}`)
+      `由 ${a.model?.model || 'agent'} 生成（${(a.elapsedMs / 1000).toFixed(1)}s），路段 ${a.levelName || ''}`,
+      sampleName.value.trim())
+    if (resp?.newName) sampleName.value = ''   // 新名用完即清，避免下次误覆盖同名
     emit('sample-saved', resp)
   } catch (e) {
     error.value = e.message

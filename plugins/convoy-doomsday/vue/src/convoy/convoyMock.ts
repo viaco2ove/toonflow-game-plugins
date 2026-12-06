@@ -32,6 +32,13 @@ const TEMPLATES = [
   { id: "gas_station", type: "加油站", weather: ["任意"], time: ["晨", "昏"], narration: "歪斜的加油棚还立在路边。", danger: 0.35, loot: 2 },
   { id: "bridge_collapse", type: "桥梁塌方", weather: ["雨夜"], time: ["夜", "昏"], narration: "断桥悬在黑水河上。", danger: 0.7, loot: 1 },
   { id: "farmland", type: "郊野农田", weather: ["昏", "晨"], time: ["晨", "昏"], narration: "荒草没过田埂。", danger: 0.3, loot: 1 },
+  // —— 2026-12-07 新增 6 路段模板：type 词与 terrain-list match.typesAny 对齐（雪原/城镇/村落/诡异副本/地下室/异空间）——
+  { id: "snow_march", type: "雪原行军", weather: ["暴雪", "任意"], time: ["晨", "昏"], narration: "冰原上只余车队碾出的雪辙，远处的冰峰被风雪抹成灰影。", danger: 0.5, loot: 1 },
+  { id: "survivor_town", type: "城镇安全区", weather: ["任意"], time: ["晨", "昏"], narration: "夯土墙圈出灯火，铁门后是末世里罕见的人声。", danger: 0.25, loot: 3 },
+  { id: "village_rest", type: "村庄补给", weather: ["任意"], time: ["晨", "昏"], narration: "村口的果树还挂着果，孩童躲在篱笆后打量车队。", danger: 0.2, loot: 2 },
+  { id: "haunt_rift", type: "诡异副本", weather: ["夜", "雾"], time: ["夜", "昏"], narration: "血红的地毯铺进黑暗，白骨在两侧排成迎宾的仪仗。", danger: 0.8, loot: 3 },
+  { id: "basement_cache", type: "地下室物资", weather: ["任意"], time: ["晨", "昏"], narration: "防空洞的铁门虚掩着，火把照亮墙上手写的物资清单。", danger: 0.3, loot: 3 },
+  { id: "void_gap", type: "异空间裂隙", weather: ["任意"], time: ["夜", "昏"], narration: "奥术蓝光在路面上流淌，前车的尾灯消失在折角的尽头。", danger: 0.65, loot: 3 },
 ];
 const ARCHS = [
   { id: "enemy_wanderer", name: "游荡变异体", lv: 1, hp: 40, atk: 6, def: 2, speed: 1.4, bounty: { exp: 10, money: 8 } },

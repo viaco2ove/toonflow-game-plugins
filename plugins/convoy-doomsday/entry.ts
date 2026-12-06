@@ -43,14 +43,14 @@ import {
   getAgentSystemPrompt,
 } from "./src/agents/plugins.prompts";
 /** ★ 2026-11-22：群聊编排器（插件业务：提示词/编排规则/输出校验都在插件仓） */
-import { runGroupOrchestrator, speakAsCharacter } from "./src/agents/groupOrchestrator";
+import { runGroupOrchestrator, speakAsCharacter, narratePlotLine } from "./src/agents/groupOrchestrator";
 import { pluginAgentRun } from "./src/agents/pluginAgentClient";
 // ★ convoy_* 玩法层后端镜像（M1/M4/M5）：与 entry.py convoy_* action 同参同构的 TS 实现。
 //   此前 --conn 真宿主侧没有 convoy_* 处理器，前端发的 convoy_init/assemble/drive 全部
 //   落 default 被丢弃 → 车队永不编队（MemberPanel「尚未编队」）、路段恒 #0「尚未出发」。
 import { handleConvoyMock } from "./vue/src/convoy/convoyMock";
 // ★ M2（2026-12-06）：设计单编译器单源（与游戏前端 / 编辑器桥执行同一文件）
-import { alignBeats, compose, validateBlueprint } from "./vue/src/convoy/terrainCompose";
+import { alignBeats, compose, validateBlueprint, repairBlueprint } from "./vue/src/convoy/terrainCompose";
 import { allowedGids, composeLayers, type Palette } from "./vue/src/convoy/terrainMaterials";
 
 interface PluginGameContext {
@@ -779,7 +779,7 @@ async function generateSegmentTerrainAI(
     try {
       const fixed = { ...bp, beats: alignBeats(Array.isArray(bp.beats) ? bp.beats : [], meta as any, seed) };
       const res = compose(fixed, { width, height, seed });
-      const mats = composeLayers(res, terrainRef as any, String(fixed.road?.surface || "dirt"), seed);
+      const mats = composeLayers(res, terrainRef as any, String(fixed.road?.surface || "dirt"), seed, "A");
       return {
         ok: true as const,
         layers: [
@@ -799,8 +799,9 @@ async function generateSegmentTerrainAI(
     try {
       const pd = context?.tsApi?.pluginData;
       const saved: any = pd?.get ? await pd.get(`convoy_design:${segKey}`) : null;
-      if (saved && saved.blueprint && validateBlueprint(saved.blueprint, kinds).length === 0) {
-        const c = compileBp(saved.blueprint);
+      const savedBp = saved?.blueprint ? (repairBlueprint(saved.blueprint) as any) : null;
+      if (savedBp && validateBlueprint(savedBp, kinds).length === 0) {
+        const c = compileBp(savedBp);
         if (c.ok) return { ...c, note: "replay" };
       }
     } catch { /* 重放读失败 → 走 LLM */ }
@@ -836,8 +837,9 @@ async function generateSegmentTerrainAI(
     if (!raw) return { ok: false, error: str(r?.error, "LLM 返回空") };
     let doc: any;
     try { doc = JSON.parse(raw); } catch { return { ok: false, error: "返回不是合法 JSON" }; }
-    // 2) 设计单契约
+    // 2) 设计单契约（★ 2026-12-08：先修 LLM 高频笔误再校验，避免 chest beat 的 near 漏写整单作废）
     if (doc && typeof doc === "object" && doc.road) {
+      doc = repairBlueprint(doc);
       const bad = validateBlueprint(doc, kinds);
       if (bad.length) return { ok: false, error: `设计单不合规：${bad.slice(0, 3).join("、")}` };
       const c = compileBp(doc);
@@ -10388,6 +10390,9 @@ export async function handle_action(
             globalBackground: str(context?.globalBackground, ""),
             worldBookDigest: str(context?.worldBookDigest, ""),
             storyDigest: buildStoryDigest(context),
+            // ★ 剧情·路段·发言（2026-12-07）：路段信息/当前剧情增参透传进提示词
+            segmentInfo: str(params?.segmentInfo, ""),
+            plotLine: str(params?.plotLine, ""),
           },
         );
         if (!gr.ok) return gFail(String(gr.error || "群聊编排失败"));
@@ -10401,6 +10406,39 @@ export async function handle_action(
         return okResp(JSON.stringify({ speakers: gr.speakerIds }));
       } catch (e: any) {
         return gFail(String(e?.message || e));
+      }
+    }
+
+    // ★ 剧情·路段·发言（2026-12-07）：剧情旁白（进段命中剧情概率时先出一次旁白引导发言）
+    case "ai_plot_narrate": {
+      const nReqId = str(params?.reqId, "");
+      const nFail = async (err: string) => {
+        s.groupResult = { reqId: nReqId, ok: false, error: err };
+        await persistSys(context, s);
+        return okResp(JSON.stringify({ error: err }));
+      };
+      if (!nReqId) return nFail("缺少 reqId");
+      if (!context?.tsApi?.agent?.run) return nFail("tsApi.agent 不可用");
+      try {
+        const nr = await narratePlotLine(context.tsApi.agent, {
+          segmentInfo: str(params?.segmentInfo, ""),
+          plotHistory: str(params?.plotHistory, ""),
+          castSummary: str(params?.castSummary, ""),
+          plotLine: str(params?.plotLine, ""),
+        }, {
+          globalBackground: str(context?.globalBackground, ""),
+          dynamicGlobalBackground: str(context?.dynamicGlobalBackground, ""),
+          worldBookDigest: str(context?.worldBookDigest, ""),
+          storyDigest: buildStoryDigest(context),
+          segmentInfo: str(params?.segmentInfo, ""),
+          plotLine: str(params?.plotLine, ""),
+        });
+        if (!nr.ok || !nr.text) return nFail(String(nr.error || "旁白生成失败"));
+        s.groupResult = { reqId: nReqId, ok: true, text: nr.text };
+        await persistSys(context, s);
+        return okResp(JSON.stringify({ text: nr.text }));
+      } catch (e: any) {
+        return nFail(String(e?.message || e));
       }
     }
 
@@ -10435,6 +10473,9 @@ export async function handle_action(
             dynamicGlobalBackground: str(context?.dynamicGlobalBackground, ""),
             worldBookDigest: str(context?.worldBookDigest, ""),
             storyDigest: buildStoryDigest(context),
+            // ★ 剧情·路段·发言（2026-12-07）：路段信息/当前剧情增参透传进提示词
+            segmentInfo: str(params?.segmentInfo, ""),
+            plotLine: str(params?.plotLine, ""),
           },
         );
         if (!sp.ok || !sp.text) return spFail(String(sp.error || "角色发言失败"));

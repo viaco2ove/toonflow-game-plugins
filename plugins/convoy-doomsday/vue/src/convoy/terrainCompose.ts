@@ -141,6 +141,37 @@ export function validateBlueprint(bp: unknown, landmarkKinds: ReadonlySet<string
   return bad;
 }
 
+/** ★ 2026-12-08（编辑器「设计单不合规 beat chest」修复）：修 LLM 设计单的高频笔误后再校验。
+ *  实测 MiniMax 等模型常把 chest/npc beat 的 near 漏写（undefined）或写越界地标序号 →
+ *  整单被判不合规 → 游戏/编辑器双双回落默认设计单（AI 白跑）。这里只做**保守修补**：
+ *   - near 缺省/非整数/越界 → null（不依托地标）；
+ *   - where 不在枚举 → roadside；at 越界 → 夹进 [0,1]（缺省 0.5）；
+ *   - who 不在枚举的 beat 直接丢弃。
+ *  其余不合规项（zones/span/landmarks kind）不猜不修，照旧回落——游戏与编辑器共用本函数，口径一致。 */
+export function repairBlueprint(bp: unknown): unknown {
+  if (!bp || typeof bp !== "object") return bp;
+  const b: any = { ...(bp as any) };
+  if (Array.isArray(b.beats)) {
+    const lmLen = Array.isArray(b.landmarks) ? b.landmarks.length : 0;
+    b.beats = b.beats
+      .filter((bt: any) => bt && typeof bt === "object" && (BEAT_WHO as readonly string[]).includes(String(bt.who)))
+      .map((bt: any) => {
+        const out: any = { ...bt };
+        if (!(BEAT_WHERE as readonly string[]).includes(String(out.where))) out.where = "roadside";
+        const at = Number(out.at);
+        out.at = Number.isFinite(at) ? Math.max(0, Math.min(1, at)) : 0.5;
+        const near = out.near;
+        if (near === null || near === undefined) out.near = null;
+        else {
+          const n = Number(near);
+          out.near = Number.isInteger(n) && n >= 0 && n < lmLen ? n : null;
+        }
+        return out;
+      });
+  }
+  return b;
+}
+
 /** beats 计数以 meta 为准对齐（模型计数不可信：实测只会少排不会多排）：
  *  缺的按种子补在空闲 at 位，多的截掉。who 口径：ambush/enemy 都算敌人名额。 */
 export function alignBeats(beats: BlueprintBeat[], meta: { enemies?: unknown; chests?: unknown; npcs?: number }, seed: number): BlueprintBeat[] {
@@ -271,6 +302,107 @@ const PRESETS: Record<string, Preset> = {
       { at: 0.18, kind: "fenceWood", side: "north", size: "medium" },
       { at: 0.45, kind: "haystack", side: "south", size: "medium" },
       { at: 0.75, kind: "fenceWood", side: "south", size: "medium" },
+    ],
+  },
+  // —— 2026-12-07 新增 6 地形预设（kind 与 terrain.<id>.json 的 tiles.landmark 键对齐）——
+  town: {
+    version: 2,
+    road: { path: "normal", shape: "straight", surface: "brick", condition: "worn" },
+    zones: [
+      { span: [0, 0.35], north: "thick", south: "thick", scatter: "sparse" },
+      { span: [0.35, 0.7], north: "gapped", south: "gapped", scatter: "sparse" },
+      { span: [0.7, 1], north: "thick", south: "thick", scatter: "sparse" },
+    ],
+    landmarks: [
+      { at: 0.1, kind: "streetLamp", side: "road", size: "small" },
+      { at: 0.24, kind: "door", side: "north", size: "medium" },
+      { at: 0.5, kind: "fountain", side: "road", size: "large" },
+      { at: 0.68, kind: "barrel", side: "north", size: "small" },
+      { at: 0.82, kind: "crate", side: "south", size: "small" },
+      { at: 0.93, kind: "sign", side: "north", size: "small" },
+    ],
+  },
+  village: {
+    version: 2,
+    road: { path: "normal", shape: "gentle", surface: "dirt", condition: "worn" },
+    zones: [
+      { span: [0, 0.35], north: "gapped", south: "gapped", scatter: "normal" },
+      { span: [0.35, 0.7], north: "gapped", south: "open", scatter: "normal" },
+      { span: [0.7, 1], north: "open", south: "gapped", scatter: "lush" },
+    ],
+    landmarks: [
+      { at: 0.14, kind: "appleTree", side: "north", size: "medium" },
+      { at: 0.3, kind: "fenceWood", side: "south", size: "medium" },
+      { at: 0.46, kind: "well", side: "road", size: "medium" },
+      { at: 0.62, kind: "haystack", side: "north", size: "large" },
+      { at: 0.78, kind: "blossomTree", side: "south", size: "medium" },
+      { at: 0.9, kind: "cart", side: "north", size: "small" },
+    ],
+  },
+  haunt: {
+    version: 2,
+    road: { path: "normal", shape: "winding", surface: "brick", condition: "broken" },
+    zones: [
+      { span: [0, 0.4], north: "thick", south: "thick", scatter: "sparse" },
+      { span: [0.4, 0.75], north: "thick", south: "dense", scatter: "sparse" },
+      { span: [0.75, 1], north: "dense", south: "thick", scatter: "sparse" },
+    ],
+    landmarks: [
+      { at: 0.12, kind: "torch", side: "road", size: "small" },
+      { at: 0.26, kind: "cobweb", side: "north", size: "small" },
+      { at: 0.42, kind: "grave", side: "south", size: "medium" },
+      { at: 0.58, kind: "bones", side: "road", size: "small" },
+      { at: 0.74, kind: "coffin", side: "north", size: "large" },
+      { at: 0.9, kind: "altar", side: "road", size: "large" },
+    ],
+  },
+  basement: {
+    version: 2,
+    road: { path: "narrow", shape: "gentle", surface: "brick", condition: "intact" },
+    zones: [
+      { span: [0, 0.35], north: "thick", south: "thick", scatter: "sparse" },
+      { span: [0.35, 0.7], north: "thick", south: "gapped", scatter: "normal" },
+      { span: [0.7, 1], north: "thick", south: "thick", scatter: "sparse" },
+    ],
+    landmarks: [
+      { at: 0.12, kind: "torch", side: "road", size: "small" },
+      { at: 0.28, kind: "barrel", side: "north", size: "small" },
+      { at: 0.44, kind: "bookcase", side: "south", size: "medium" },
+      { at: 0.6, kind: "crate", side: "north", size: "small" },
+      { at: 0.76, kind: "sleepingBag", side: "south", size: "small" },
+      { at: 0.9, kind: "table", side: "road", size: "small" },
+    ],
+  },
+  snowfield: {
+    version: 2,
+    road: { path: "wide", shape: "gentle", surface: "gravel", condition: "worn" },
+    zones: [
+      { span: [0, 0.35], north: "open", south: "open", scatter: "sparse" },
+      { span: [0.35, 0.7], north: "gapped", south: "open", scatter: "sparse" },
+      { span: [0.7, 1], north: "open", south: "gapped", scatter: "sparse" },
+    ],
+    landmarks: [
+      { at: 0.16, kind: "snowPine", side: "north", size: "medium" },
+      { at: 0.36, kind: "drift", side: "road", size: "small" },
+      { at: 0.56, kind: "iceRock", side: "south", size: "large" },
+      { at: 0.76, kind: "drift", side: "north", size: "small" },
+      { at: 0.9, kind: "campfire", side: "road", size: "small" },
+    ],
+  },
+  void: {
+    version: 2,
+    road: { path: "normal", shape: "winding", surface: "brick", condition: "intact" },
+    zones: [
+      { span: [0, 0.35], north: "gapped", south: "gapped", scatter: "sparse" },
+      { span: [0.35, 0.7], north: "open", south: "gapped", scatter: "normal" },
+      { span: [0.7, 1], north: "gapped", south: "open", scatter: "sparse" },
+    ],
+    landmarks: [
+      { at: 0.14, kind: "rift", side: "road", size: "small" },
+      { at: 0.32, kind: "crystal", side: "north", size: "medium" },
+      { at: 0.5, kind: "altar", side: "road", size: "large" },
+      { at: 0.68, kind: "crystal", side: "south", size: "large" },
+      { at: 0.86, kind: "portal", side: "road", size: "medium" },
     ],
   },
 };

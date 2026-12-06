@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-06",
+  "updated": "2026-12-07",
   "purpose": "路段地形参考清单。流程：路段生成（convoy_drive 拼装出路段 meta：type/weather/time/risk/encounter/narration/enemies/chests/seed）→ 本清单按 match 规则挑出参考地形 → 地形生成 agent（convoy-doomsday-terrain，真 LLM）结合「参考地形 + 路段 meta」生成最终横向卷轴 Tiled JSON → 前端 registerStoryMapFile 覆盖注册。agent 失败/超时时由前端确定性拼装器（segmentMap.buildSegmentTiled）兜底。",
   "canvas": {
     "orientation": "横向卷轴（左→右行进）",
@@ -80,20 +80,33 @@
       "blurb": "干裂焦土与废弃柏油：裂缝、残骸、锈壳车辆，开阔且压抑"
     },
     {
+      "id": "town",
+      "name": "末世城镇",
+      "refFile": "terrain.town.json",
+      "match": {
+        "typesAny": [
+          "城镇",
+          "小镇",
+          "安全区",
+          "聚居地",
+          "集市"
+        ]
+      },
+      "blurb": "幸存者城镇：石板大街、灰石广场、砖墙街区、路灯喷泉木箱，末世里最后的秩序（排在 ruins 前：城镇/小镇 关键词已从 ruins 挪入本项）"
+    },
+    {
       "id": "ruins",
       "name": "废墟街巷",
       "refFile": "terrain.ruins.json",
       "match": {
         "typesAny": [
           "废墟",
-          "城镇",
           "街区",
-          "小镇",
           "城区",
           "难民"
         ]
       },
-      "blurb": "坍塌街道：砖石路面、断墙残垣、瓦砾堆，掩体多、拐角多"
+      "blurb": "坍塌街道：砖石路面、断墙残垣、瓦砾堆，掩体多、拐角多（城镇/小镇 关键词移交 town）"
     },
     {
       "id": "camp",
@@ -114,6 +127,84 @@
         ]
       },
       "blurb": "车队营地：栅栏围合的驻扎区，土路出入，篝火帐区为中心，适合休整与交易段"
+    },
+    {
+      "id": "village",
+      "name": "荒村",
+      "refFile": "terrain.village.json",
+      "match": {
+        "typesAny": [
+          "村落",
+          "村庄",
+          "渔村",
+          "农村",
+          "民居"
+        ]
+      },
+      "blurb": "幸存村落：土路穿村、果树花树、干草垛与水井，绿篱木栅围院，半荒废的烟火气"
+    },
+    {
+      "id": "haunt",
+      "name": "诡异副本",
+      "refFile": "terrain.haunt.json",
+      "match": {
+        "typesAny": [
+          "诡异",
+          "副本",
+          "怪谈",
+          "禁忌",
+          "异变",
+          "深渊"
+        ]
+      },
+      "blurb": "诡异禁地：血红地毯甬道、暗石厅、墓碑石棺白骨蛛网、火炬祭坛血池，压抑邪异"
+    },
+    {
+      "id": "basement",
+      "name": "地下庇护所",
+      "refFile": "terrain.basement.json",
+      "match": {
+        "typesAny": [
+          "地下室",
+          "地下",
+          "密室",
+          "地窖",
+          "防空洞"
+        ]
+      },
+      "blurb": "地下庇护所：木地板大间、石板走道、木墙书架木桶、火把睡袋，室内暖光生活痕迹"
+    },
+    {
+      "id": "void",
+      "name": "异空间",
+      "refFile": "terrain.void.json",
+      "match": {
+        "typesAny": [
+          "异空间",
+          "异界",
+          "虚空",
+          "神域",
+          "迷雾空间",
+          "夹缝"
+        ]
+      },
+      "blurb": "异空间夹缝：奥术蓝光道漂浮虚空、星夜碎砖、紫水晶簇紫篱、秘祭坛，规则失效之地"
+    },
+    {
+      "id": "snowfield",
+      "name": "积雪原",
+      "refFile": "terrain.snowfield.json",
+      "match": {
+        "typesAny": [
+          "雪原",
+          "雪地",
+          "冰原",
+          "冰川",
+          "雪林",
+          "寒原"
+        ]
+      },
+      "blurb": "寒带雪原：冰面甬道、积雪盖地、雪松冰峰，暴风雪中的行军地带"
     },
     {
       "id": "grassland",
