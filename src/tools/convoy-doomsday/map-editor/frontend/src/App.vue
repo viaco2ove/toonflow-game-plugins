@@ -1757,7 +1757,7 @@ function render() {
       if (exIm && exIm.complete && exIm.naturalWidth > 0) {
           const bk = (props.is_boss === true || props.is_boss === 'true') ? 1.4 : 1
           const w = sz * bk, h = sz * bk
-          ctx.drawImage(im, sx + sz / 2 - w / 2, sy + sz - h, w, h)
+          ctx.drawImage(exIm, sx + sz / 2 - w / 2, sy + sz - h, w, h)
           const lb = String(props.arch_name || props.name || meta.label || '')
           if (lb) {
             const lw = ctx.measureText(lb).width

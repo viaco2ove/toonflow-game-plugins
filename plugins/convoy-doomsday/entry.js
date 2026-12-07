@@ -634,7 +634,18 @@ async function runGroupOrchestrator(llm, params, story = {}) {
     const r = await withLlmTimeout(
       llm.run(
         PLUGIN_LLM_AGENT_NAME,
-        { userPrompt, systemPrompt, maxSpeakers },
+        {
+          userPrompt,
+          systemPrompt,
+          maxSpeakers,
+          // ★ 剧情·路段·发言验证修复（2026-12-10）：必须显式 parseJson="object"。
+          //   PluginAiChannel text 通道缺省**原文直通**（output={text:LLM原文}），
+          //   只有 input.parseJson 声明了才解析 JSON 并把解析对象作为 output ——
+          //   不传的话 out.speakers 恒为 undefined → 编排永远返回空名单 →
+          //   弹幕/剧情链在「编排器只定名单」第一步就静默收尾（实测：旁白正常出、
+          //   编排器 3s 返回 ok:true 但 speakers=[]，plot_log 7 条全是 narration）。
+          parseJson: "object"
+        },
         GROUP_ORCHESTRATOR_MODEL_KEY
       ),
       GROUP_LLM_TIMEOUT_MS,
@@ -644,13 +655,27 @@ async function runGroupOrchestrator(llm, params, story = {}) {
       return { ok: false, speakerIds: [], error: String(r?.error || "群聊编排调用失败") };
     }
     const out = r?.output || {};
+    let rawSpeakers = out.speakers;
+    let summary = String(out.summary || "");
+    if (!Array.isArray(rawSpeakers) && typeof out.text === "string" && out.text.trim()) {
+      try {
+        const s = out.text.indexOf("{");
+        const e = out.text.lastIndexOf("}");
+        if (s >= 0 && e > s) {
+          const j = JSON.parse(out.text.slice(s, e + 1));
+          if (Array.isArray(j?.speakers)) rawSpeakers = j.speakers;
+          if (!summary && typeof j?.summary === "string") summary = j.summary;
+        }
+      } catch {
+      }
+    }
     const speakerIds = normalizeSpeakerIds(
-      out.speakers,
+      rawSpeakers,
       members,
       params.mentionedRoleIds || [],
       maxSpeakers
     );
-    return { ok: true, speakerIds, summary: String(out.summary || "").slice(0, 200) };
+    return { ok: true, speakerIds, summary: summary.slice(0, 200) };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, speakerIds: [], error: msg };
@@ -1154,12 +1179,17 @@ function assemble(db, seg, neighbor) {
   const danger = Number(tpl.danger ?? tpl.danger_bias ?? 0.4);
   const loot = Number(tpl.loot ?? tpl.loot_tier ?? 1);
   const risk = r() < danger ? "danger" : "safe";
-  const arch = archPool[Math.floor(r() * archPool.length)];
+  const arch = ARCHS[Math.floor(r() * ARCHS.length)];
   const enemies = [];
   if (risk === "danger") {
     enemies.push({ ...arch, count: 2 + Math.floor(r() * 3), placement: "entry" });
   } else if (r() < 0.5) {
     enemies.push({ ...arch, count: 1, placement: "loot-ambush" });
+  }
+  const exEnemies = [];
+  if (archPool.length && archPool !== ARCHS && r() < 0.5) {
+    const ex = archPool[Math.floor(r() * archPool.length)];
+    exEnemies.push({ ...ex, count: 1 + Math.floor(r() * 2), placement: "entry" });
   }
   const chests = [];
   const chestCount = risk === "safe" ? 1 + Math.floor(r() * 2) : r() < 0.5 ? 1 : 0;
@@ -1182,7 +1212,18 @@ function assemble(db, seg, neighbor) {
       desc: "路况不明，谨慎前行。"
     };
   });
-  const npcPool = db.npcArchetypes.length ? [db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)], db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)]] : [];
+  const exNpcPool = [];
+  if (db.npcArchetypes.length && r() < 0.5) {
+    const first = db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)];
+    exNpcPool.push(first);
+    if (db.npcArchetypes.length > 1) {
+      let second = db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)];
+      for (let k = 0; k < 4 && String(second?.id) === String(first?.id); k++) {
+        second = db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)];
+      }
+      if (String(second?.id) !== String(first?.id)) exNpcPool.push(second);
+    }
+  }
   return {
     seg,
     seed: seedOf(db, seg),
@@ -1194,9 +1235,10 @@ function assemble(db, seg, neighbor) {
     encounter,
     narration: tpl.narration,
     enemies,
+    exEnemies,
     chests,
     forks,
-    npcPool,
+    exNpcPool,
     prompt: `${tpl.type}｜${weather}｜${time}。${tpl.narration}`,
     refImages: neighbor?.imageUrl ? [neighbor.imageUrl] : [],
     imageUrl: null
@@ -1363,6 +1405,13 @@ function handleConvoyMock(action, params, state) {
         name: String(params.name || "载具"),
         x: px,
         y: py,
+        // ★ 2026-12-10 修复「召唤后载具不出现」：**vx/vy 必须给数值**。
+        //   entry.ts step() 的积分阶段对**每个**实体做 `e.x + e.vx * TICK_DT_S`，
+        //   载具实体若缺 vx/vy → `undefined * dt = NaN` → 坐标变 NaN →
+        //   实体既画不出来（drawX/drawY = NaN），走近扫描（Math.hypot）也恒为 NaN，
+        //   于是「召唤后看不见、也走不近、点不出驾驶/乘坐」。
+        vx: 0,
+        vy: 0,
         hp: Number(params.hp || 100),
         maxHp: Number(params.hpMax || params.hp || 100),
         mp: Number(params.mp || 0),
@@ -1494,7 +1543,11 @@ function handleConvoyMock(action, params, state) {
         const segMeta = params.segMeta || cv.window[String(cv.current)] || {};
         const enemies = [];
         let idx = 0;
-        for (const g of segMeta.enemies || []) {
+        const battleGroups = [
+          ...segMeta.enemies || [],
+          ...Array.isArray(segMeta.exEnemies) ? segMeta.exEnemies : []
+        ];
+        for (const g of battleGroups) {
           for (let i = 0; i < Number(g.count || 1); i++) {
             enemies.push({ id: `e${++idx}`, name: g.name, lv: g.lv, hp: g.hp, maxHp: g.hp, atk: g.atk, def: g.def, speed: g.speed, bounty: g.bounty, dropTable: g.dropTable });
           }
@@ -2688,6 +2741,26 @@ async function generateVehicleConsentAI(context, p) {
     return fallback;
   }
 }
+function parseAgentJson(output) {
+  let raw = "";
+  const out = output ?? {};
+  if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+  else if (typeof out === "string") raw = out;
+  raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "").replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+  }
+  const s = raw.indexOf("{"), e = raw.lastIndexOf("}");
+  if (s >= 0 && e > s) {
+    try {
+      return JSON.parse(raw.slice(s, e + 1));
+    } catch {
+    }
+  }
+  return null;
+}
 async function generateVehicleImageAI(context, prompt, refImages) {
   const run = context?.tsApi?.agent?.run;
   if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
@@ -3821,6 +3894,15 @@ function applyLocalEnemies(s, payload) {
     if (Array.isArray(raw.dropTable) && raw.dropTable.length) {
       ex.dropTable = raw.dropTable.map((d) => ({ name: str(d?.name, ""), w: num2(d?.w, 1) })).filter((d) => d.name);
     }
+    if (raw.is_boss === true) {
+      ex.is_boss = true;
+      ex.bossScale = Math.max(1, num2(raw.bossScale, 1.4));
+      const img = str(raw.exSprite, "");
+      if (img) {
+        ex.exSprite = img;
+        ex.customSprite = raw.customSprite && typeof raw.customSprite === "object" ? { ...raw.customSprite } : { image: img, source: "npc_ex" };
+      }
+    }
     s.entities.push(e);
     built += 1;
   }
@@ -4319,6 +4401,10 @@ function step(s, input, poseHint) {
       const keep = e.headBadges.filter((b) => b.expireTick == null || b.expireTick > s.tick);
       if (keep.length !== e.headBadges.length) e.headBadges = keep;
     }
+    if (!Number.isFinite(num2(e.vx, NaN))) e.vx = 0;
+    if (!Number.isFinite(num2(e.vy, NaN))) e.vy = 0;
+    if (!Number.isFinite(num2(e.x, NaN))) e.x = 0;
+    if (!Number.isFinite(num2(e.y, NaN))) e.y = 0;
     const nx = e.x + e.vx * TICK_DT_S;
     const ny = e.y + e.vy * TICK_DT_S;
     if (e.side === "enemy" && e.isLocal) {
@@ -9256,7 +9342,8 @@ ${listText}
     }
     case "ai_vehicle_blueprint_pool": {
       const count = Math.max(2, Math.min(8, Math.round(num2(params?.count, 5))));
-      s.convoyVehicleBlueprintPool = { status: "pending", at: Date.now() };
+      const ref = "convoy_bp_pool";
+      const api = context?.tsApi?.pluginData;
       void (async () => {
         try {
           const run = context?.tsApi?.agent?.run;
@@ -9272,44 +9359,100 @@ ${listText}
             "图纸池生成超时"
           );
           if (!r || r.ok === false) throw new Error(str(r?.error || "图纸池生成失败"));
-          const out = r?.output ?? {};
-          let raw = "";
-          if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
-          else if (typeof out === "string") raw = out;
-          raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "").replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
-          const doc = JSON.parse(raw || "{}");
+          const doc = parseAgentJson(r?.output);
           const arr = Array.isArray(doc?.blueprints) ? doc.blueprints : [];
           if (!arr.length) throw new Error("图纸池为空");
-          const clampN = (v, lo, hi, dft) => {
-            const n = Number(v);
-            return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : dft;
-          };
+          const stamp = Date.now().toString(36);
           const pool = arr.slice(0, count).map((b, i) => ({
-            id: `bpp_${Date.now().toString(36)}_${i}`,
+            id: `bpp_${stamp}_${i}`,
             name: str(b?.name, `图纸${i + 1}`).slice(0, 16),
             desc: str(b?.desc, "").slice(0, 80),
-            params: {
-              kind: str(b?.kind, "皮卡"),
-              fuel: clampN(b?.fuel, 40, 130, 100),
-              durability: clampN(b?.durability, 40, 130, 100),
-              cargoCap: clampN(b?.cargoCap, 2, 12, 6),
-              atk: clampN(b?.atk, 8, 30, 16),
-              def: clampN(b?.def, 4, 26, 12),
-              hp: clampN(b?.hp, 60, 240, 120),
-              skillHint: str(b?.skillHint, "").slice(0, 12)
-            },
+            params: {},
             image: "",
-            // 形象图按需生成（打造时或前端触发）
+            status: "generating",
+            // generating | done | failed
+            error: "",
+            source: "ai",
             createdAt: Date.now()
           }));
-          const ref = `convoy_bp_pool`;
-          await context?.tsApi?.pluginData?.set?.(ref, { version: 1, blueprints: pool });
+          await api?.set?.(ref, { version: 2, blueprints: pool });
           s.convoyVehicleBlueprintPool = { status: "done", ref, count: pool.length, at: Date.now() };
+          for (let i = 0; i < pool.length; i++) {
+            const item = pool[i];
+            try {
+              const bp = await generateVehicleBlueprintAI(context, item.name, item.desc);
+              if (!bp.ok || !bp.params) throw new Error(bp.error || "图纸参数失败");
+              item.params = bp.params;
+              const img = await generateVehicleImageAI(
+                context,
+                `末世废土载具：${item.name}（${bp.params.kind}）。${bp.params.desc || item.desc}`,
+                []
+              );
+              if (img.ok && img.image) {
+                const aid = `sp_veh_${item.id}`;
+                if (await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() })) {
+                  item.image = `asset:${aid}`;
+                }
+              }
+              item.status = "done";
+              item.error = "";
+            } catch (e) {
+              item.status = "failed";
+              item.error = String(e?.message || e);
+            }
+            await api?.set?.(ref, { version: 2, blueprints: pool });
+          }
         } catch (e) {
           s.convoyVehicleBlueprintPool = { status: "failed", error: String(e?.message || e), at: Date.now() };
         }
       })();
       return okResp("图纸池生成中…");
+    }
+    case "ai_vehicle_blueprint_regen": {
+      const id = str(params?.id || "");
+      if (!id) return okResp("重生成失败：缺图纸 id");
+      const ref = "convoy_bp_pool";
+      const api = context?.tsApi?.pluginData;
+      void (async () => {
+        try {
+          const cur = await api?.get?.(ref);
+          const pool = Array.isArray(cur?.blueprints) ? cur.blueprints : [];
+          const item = pool.find((b) => String(b?.id) === id);
+          if (!item) throw new Error("图纸不存在");
+          item.status = "generating";
+          item.error = "";
+          await api?.set?.(ref, { version: 2, blueprints: pool });
+          const bp = await generateVehicleBlueprintAI(context, str(item.name), str(item.desc));
+          if (!bp.ok || !bp.params) throw new Error(bp.error || "图纸参数失败");
+          item.params = bp.params;
+          const img = await generateVehicleImageAI(
+            context,
+            `末世废土载具：${item.name}（${bp.params.kind}）。${bp.params.desc || item.desc}`,
+            []
+          );
+          if (img.ok && img.image) {
+            const aid = `sp_veh_${item.id}`;
+            if (await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() })) {
+              item.image = `asset:${aid}`;
+            }
+          }
+          item.status = "done";
+          item.error = "";
+        } catch (e) {
+          try {
+            const cur = await api?.get?.(ref);
+            const pool = Array.isArray(cur?.blueprints) ? cur.blueprints : [];
+            const item = pool.find((b) => String(b?.id) === id);
+            if (item) {
+              item.status = "failed";
+              item.error = String(e?.message || e);
+              await api?.set?.(ref, { version: 2, blueprints: pool });
+            }
+          } catch {
+          }
+        }
+      })();
+      return okResp("图纸重新生成中…");
     }
     case "ai_vehicle_image": {
       const target = str(params?.target || "");

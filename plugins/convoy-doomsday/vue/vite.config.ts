@@ -1509,6 +1509,42 @@ function buildEntryCtx() {
                 return { ok: false, error: errMsg };
               }
             }
+            // ★ 2026-12-10 载具图纸 agent（convoy-doomsday-vehicle-blueprint 及其 -pool/-img 后缀）：
+            //   名字既不含 "sprite" 也不含 "terrain"/"seg-img" → 此前落到末尾 throw
+            //   「dev-host 桩无插件 agent 通道」（即截图里的那条红字），图纸池永远生成不出来。
+            //   按通用通道口径处理：
+            //     · channel==="image"（-img 后缀）→ 走 /plugin/agentRun（storyImageModel）
+            //     · 文本（参数/图纸池）→ /plugin/agentRun（storyMiniGameModel）
+            if (n.indexOf("vehicle-blueprint") >= 0) {
+              const isImg = n.indexOf("-img") >= 0 || (args && args.channel === "image");
+              try {
+                const headers = { "Content-Type": "application/json" };
+                if (typeof window !== "undefined" && window.__AUTH_TOKEN__) {
+                  headers["Authorization"] = "Bearer " + window.__AUTH_TOKEN__;
+                }
+                const r = await fetch("/toon-api/plugin/agentRun", {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify({
+                    agentName: n,
+                    input: args || {},
+                    aiConfigKey: (args && args.aiConfigKey) || (isImg ? "storyImageModel" : "storyMiniGameModel"),
+                  }),
+                });
+                const j = await r.json();
+                if (j && j.code === 200 && j.data && j.data.ok && j.data.output) {
+                  log("✓ 载具图纸 agent(真LLM) " + n + " → " + JSON.stringify(j.data.output).slice(0, 60) + "…");
+                  return j.data;
+                }
+                const errMsg = (j && j.data && j.data.error) || (j && (j.msg || j.message)) || "后端载具图纸 agent 返回失败";
+                log("✗ 载具图纸 agent 失败：" + errMsg);
+                return { ok: false, error: errMsg };
+              } catch (err) {
+                const errMsg = String((err && err.message) || err);
+                log("✗ 载具图纸 agent 异常：" + errMsg + "（后端 60002 未启动时属于预期失败）");
+                return { ok: false, error: errMsg };
+              }
+            }
             if (n === "plugin-llm") {
               // ★ 2026-11-22 通用插件 LLM 通道（宿主不认识插件业务）：
               //   插件给 systemPrompt + userPrompt + 想要的模型 key，宿主只负责调模型、返回 JSON。

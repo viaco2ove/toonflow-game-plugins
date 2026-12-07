@@ -89,6 +89,10 @@ function assemble(db: ConvoyDb, seg: number, neighbor?: Seg): Seg {
   // ★ 优先用 convoy_init 注入的故事专属模板/图鉴（tbg 设定包），空则回落内置兜底；
   //   tbg 字段 danger_bias/loot_tier 与内置 danger/loot 双口径兼容（同 Python SegmentAssembler）。
   const tplPool = db.templates.length ? db.templates : TEMPLATES;
+  // ★ 2026-12-10 用户定调：「基础野怪照常刷，扩充野怪额外 50% 追加」——
+  //   旧口径「有故事图鉴就 100% 顶替内置池」被否决（用户原话「100% 出扩充实体？
+  //   啥意思 非扩充的就不出？？？？」）。基础组固定抽内置 ARCHS，
+  //   故事图鉴（db.archetypes）走独立的 exEnemies 掷骰（见下）。
   const archPool = db.archetypes.length ? db.archetypes : ARCHS;
   const tpl = tplPool[Math.floor(r() * tplPool.length)];
   const weather = tpl.weather[Math.floor(r() * tpl.weather.length)];
@@ -96,12 +100,20 @@ function assemble(db: ConvoyDb, seg: number, neighbor?: Seg): Seg {
   const danger = Number(tpl.danger ?? tpl.danger_bias ?? 0.4);
   const loot = Number(tpl.loot ?? tpl.loot_tier ?? 1);
   const risk = r() < danger ? "danger" : "safe";
-  const arch = archPool[Math.floor(r() * archPool.length)];
+  const arch = ARCHS[Math.floor(r() * ARCHS.length)];
   const enemies: Seg[] = [];
   if (risk === "danger") {
     enemies.push({ ...arch, count: 2 + Math.floor(r() * 3), placement: "entry" });
   } else if (r() < 0.5) {
     enemies.push({ ...arch, count: 1, placement: "loot-ambush" });
+  }
+  // ★ 剧情.路段.发言.md「生成野怪时有 50% 的机率生成扩充的野怪 实体」（2026-12-10
+  //   改为用户定的「额外追加」口径）：与基础组无关，独立掷骰 50% → 追加 1~2 只
+  //   故事图鉴野怪（带图鉴名字与数值；拼装器按 spec.exEnemies 摆进对象层）。
+  const exEnemies: Seg[] = [];
+  if (archPool.length && archPool !== ARCHS && r() < 0.5) {
+    const ex = archPool[Math.floor(r() * archPool.length)];
+    exEnemies.push({ ...ex, count: 1 + Math.floor(r() * 2), placement: "entry" });
   }
   const chests: Seg[] = [];
   const chestCount = risk === "safe" ? 1 + Math.floor(r() * 2) : r() < 0.5 ? 1 : 0;
@@ -128,15 +140,26 @@ function assemble(db: ConvoyDb, seg: number, neighbor?: Seg): Seg {
       desc: "路况不明，谨慎前行。",
     };
   });
-  // ★ npc_ex（2026-12-07）：路段路边 NPC 候选池——故事图鉴优先（带 sprite 形象），
-  //   确定性抽 2 条进 meta，拼装器对象层按它摆 NPC（无图鉴回落 segmentMap 内置 NPC_POOL）
-  const npcPool = db.npcArchetypes.length
-    ? [db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)], db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)]]
-    : [];
+  // ★ 2026-12-10 用户定调（同上「额外再加」口径）：路边基础 NPC 恢复内置池
+  //   （segmentMap 用内置 NPC_POOL 摆），故事图鉴 NPC 改为**额外追加**——
+  //   50% 概率抽 1~2 条进 exNpcPool，拼装器把它们当额外对象摆进路段。
+  //   旧口径「有图鉴 100% 顶替内置」被否决。两次抽取尽量不同条。
+  const exNpcPool: Seg[] = [];
+  if (db.npcArchetypes.length && r() < 0.5) {
+    const first = db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)];
+    exNpcPool.push(first);
+    if (db.npcArchetypes.length > 1) {
+      let second = db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)];
+      for (let k = 0; k < 4 && String(second?.id) === String(first?.id); k++) {
+        second = db.npcArchetypes[Math.floor(r() * db.npcArchetypes.length)];
+      }
+      if (String(second?.id) !== String(first?.id)) exNpcPool.push(second);
+    }
+  }
   return {
     seg, seed: seedOf(db, seg), templateId: tpl.id, type: tpl.type,
     weather, time, risk, encounter, narration: tpl.narration,
-    enemies, chests, forks, npcPool,
+    enemies, exEnemies, chests, forks, exNpcPool,
     prompt: `${tpl.type}｜${weather}｜${time}。${tpl.narration}`,
     refImages: neighbor?.imageUrl ? [neighbor.imageUrl] : [], imageUrl: null,
   };
@@ -313,6 +336,12 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
       state.entities.push({
         id: `veh_${vid}`, side: "vehicle", name: String(params.name || "载具"),
         x: px, y: py,
+        // ★ 2026-12-10 修复「召唤后载具不出现」：**vx/vy 必须给数值**。
+        //   entry.ts step() 的积分阶段对**每个**实体做 `e.x + e.vx * TICK_DT_S`，
+        //   载具实体若缺 vx/vy → `undefined * dt = NaN` → 坐标变 NaN →
+        //   实体既画不出来（drawX/drawY = NaN），走近扫描（Math.hypot）也恒为 NaN，
+        //   于是「召唤后看不见、也走不近、点不出驾驶/乘坐」。
+        vx: 0, vy: 0,
         hp: Number(params.hp || 100), maxHp: Number(params.hpMax || params.hp || 100),
         mp: Number(params.mp || 0), maxMp: Number(params.mpMax || params.mp || 0),
         atk: Number(params.atk || 15), def: Number(params.def || 10), level: Number(params.level || 1),
@@ -423,7 +452,12 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
         const segMeta: Seg = params.segMeta || cv.window[String(cv.current)] || {};
         const enemies: Seg[] = [];
         let idx = 0;
-        for (const g of segMeta.enemies || []) {
+        // ★ 2026-12-10「额外再加」口径：回合战斗同样打扩充野怪组（exEnemies 与基础组同场）
+        const battleGroups: Seg[] = [
+          ...(segMeta.enemies || []),
+          ...(Array.isArray((segMeta as any).exEnemies) ? (segMeta as any).exEnemies : []),
+        ];
+        for (const g of battleGroups) {
           for (let i = 0; i < Number(g.count || 1); i++) {
             enemies.push({ id: `e${++idx}`, name: g.name, lv: g.lv, hp: g.hp, maxHp: g.hp, atk: g.atk, def: g.def, speed: g.speed, bounty: g.bounty, dropTable: g.dropTable });
           }

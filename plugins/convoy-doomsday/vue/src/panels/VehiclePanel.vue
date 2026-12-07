@@ -5,7 +5,8 @@
  *  载具商店=预设四车打造 + 图纸购买（AI 参数+AI 图）+ 已购图纸打造。 */
 import { computed, ref, watch } from "vue";
 import { resolveAssetPath, loadSpriteAssetData } from "../assets";
-import { VEHICLE_PRESETS, VEHICLE_COST } from "../convoy/vehicleStore";
+import BlueprintModal from "../components/BlueprintModal.vue";
+import { VEHICLE_PRESETS, VEHICLE_COST, VEHICLE_BP_SELL_PRICE, loadBpPool, bpStatusOf, startBpPoolWatch } from "../convoy/vehicleStore";
 import type { VehicleCard, VehicleBlueprint, SquadState } from "../convoy/vehicleStore";
 
 const props = defineProps<{
@@ -13,7 +14,7 @@ const props = defineProps<{
   vehicles?: VehicleCard[];
   /** 已购图纸 */
   blueprints?: VehicleBlueprint[];
-  /** ★ V2（2026-12-09）AI 图纸池（商店「图纸打造」抽屉的数据源） */
+  /** ★ V3（2026-12-10）AI 图纸池（「图纸打造」弹框的数据源） */
   bpPool?: VehicleBlueprint[];
   /** 图纸池生成状态（pending/done/failed） */
   bpPoolStatus?: string;
@@ -48,9 +49,11 @@ const emit = defineEmits<{
   (e: "craft", presetId: string): void;
   (e: "buy-blueprint", name: string, desc: string): void;
   (e: "craft-blueprint", bpId: string): void;
-  // ★ V2（2026-12-09）图纸池：请求 AI 生成 / 选定图纸打造
+  // ★ V3（2026-12-10）图纸池：请求 AI 生成 / 打造 / 卖出 / 单条重生成
   (e: "gen-pool"): void;
   (e: "craft-pool", bpId: string): void;
+  (e: "sell-blueprint", bpId: string): void;
+  (e: "regen-blueprint", bpId: string): void;
   (e: "set-leader", uid: string | null): void;
   (e: "kick", uid: string): void;
   (e: "member-op", uid: string, op: string, vehicleId: string): void;
@@ -122,17 +125,24 @@ const presets = computed(() => VEHICLE_PRESETS);
 const bpName = ref("");
 const bpDesc = ref("");
 const blueprints = computed(() => (Array.isArray(props.blueprints) ? props.blueprints : []));
-// ★ V2（2026-12-09 用户需求）：图纸打造抽屉——AI 生成图纸池 → 搜索/下拉挑选 → 打造
+// ★ V3（2026-12-10 用户需求）：图纸打造改**弹框**（可拖动可全屏 + 分页 + 搜索），
+//   列表 = AI 生成池 + 已购图纸（合并），每行【详细】【打造】【卖出】。
 const poolOpen = ref(false);
-const poolQuery = ref("");
-const poolPick = ref("");
 const poolItems = computed(() => (Array.isArray(props.bpPool) ? props.bpPool : []));
-const poolFiltered = computed(() => {
-  const q = poolQuery.value.trim().toLowerCase();
-  return poolItems.value.filter((b) => !q || String(b.name || "").toLowerCase().includes(q) || String(b.desc || "").toLowerCase().includes(q));
+/** 弹框列表：AI 生成池在前 + 已购图纸在后（已购标记 source=bought，不显示【卖出】） */
+const allBlueprints = computed(() => {
+  const bought: VehicleBlueprint[] = blueprints.value.map((b) => ({ ...b, source: b.source || "bought" }));
+  return [...poolItems.value, ...bought];
 });
-const poolPicked = computed(() => poolItems.value.find((b) => String(b.id) === poolPick.value) || null);
+const poolBusy = computed(() => props.bpPoolStatus === "pending");
 const COST = VEHICLE_COST;
+
+/** 打开图纸弹框：确保池子是最新的；若有「生成中」的条目则开轮询看逐条推进 */
+async function openPoolModal(): Promise<void> {
+  poolOpen.value = true;
+  await loadBpPool();
+  if (poolItems.value.some((b) => bpStatusOf(b) === "generating")) startBpPoolWatch();
+}
 </script>
 
 <template>
@@ -233,44 +243,28 @@ const COST = VEHICLE_COST;
         <input v-model="bpName" class="vhp__input" placeholder="载具名称（如：沙暴突击车）" maxlength="12" />
         <textarea v-model="bpDesc" class="vhp__prompt" rows="2" placeholder="一句话描述（用途/外观倾向），AI 据此出图纸" maxlength="60"></textarea>
         <button class="vhp__btn" :disabled="gold < COST.blueprint || !bpName.trim()" @click="emit('buy-blueprint', bpName.trim(), bpDesc.trim())">📜 购买图纸 {{ COST.blueprint }} 金</button>
-        <button class="vhp__btn vhp__btn--pool" @click="poolOpen = !poolOpen">
-          📜 图纸打造（{{ poolItems.length }}）
+        <!-- ★ V3（2026-12-10）：图纸打造改为弹框（可拖动可全屏 + 分页 + 搜索） -->
+        <button class="vhp__btn vhp__btn--pool" @click="openPoolModal">
+          📜 图纸打造（{{ allBlueprints.length }}）
         </button>
-        <!-- ★ 图纸池抽屉：AI 生成多张图纸 → 搜索/下拉挑选 → 打造入车库 -->
-        <div v-if="poolOpen" class="vhp__pool">
-          <div class="vhp__cargorow">
-            <input v-model="poolQuery" class="vhp__input" placeholder="搜索图纸（名称/描述）…" maxlength="30" />
-            <button class="vhp__btn" :disabled="bpPoolStatus === 'pending'" @click="emit('gen-pool')">
-              {{ bpPoolStatus === 'pending' ? '生成中…' : '🎲 AI 生成图纸' }}
-            </button>
-          </div>
-          <div v-if="bpPoolError" class="vhp__poolerr">{{ bpPoolError }}</div>
-          <div v-if="!poolItems.length && bpPoolStatus !== 'pending'" class="vhp__empty">还没有图纸，点「🎲 AI 生成图纸」出一批</div>
-          <select v-if="poolItems.length" v-model="poolPick" class="vhp__select vhp__select--wide">
-            <option value="">— 选择图纸 —</option>
-            <option v-for="b in poolFiltered" :key="b.id" :value="b.id">{{ b.name }}｜{{ (b.params as any)?.kind || "载具" }}｜攻{{ (b.params as any)?.atk }} 防{{ (b.params as any)?.def }} 载{{ (b.params as any)?.cargoCap }}</option>
-          </select>
-          <div v-if="poolPicked" class="vhp__pooldetail">
-            <div class="vhp__poolname">{{ poolPicked.name }}</div>
-            <div class="vhp__kind">{{ poolPicked.desc || "—" }}</div>
-            <div class="vhp__kind">油{{ (poolPicked.params as any)?.fuel }} · 耐久{{ (poolPicked.params as any)?.durability }} · 载重{{ (poolPicked.params as any)?.cargoCap }} · HP{{ (poolPicked.params as any)?.hp }}</div>
-          </div>
-          <button class="vhp__btn" :disabled="!poolPicked || gold < COST.craft" @click="emit('craft-pool', poolPick)">
-            🔨 打造「{{ poolPicked?.name || "所选图纸" }}」 {{ COST.craft }} 金
-          </button>
-        </div>
-        <div v-if="blueprints.length" class="vhp__up">
-          <div class="vhp__upt">已购图纸</div>
-          <div v-for="b in blueprints" :key="b.id" class="vhp__mvrow">
-            <div class="vhp__title">
-              <div class="vhp__name">📜 {{ b.name }}</div>
-              <div class="vhp__kind">{{ b.desc || "—" }}</div>
-            </div>
-            <button class="vhp__btn" :disabled="gold < COST.craft" @click="emit('craft-blueprint', b.id)">🔨 打造 {{ COST.craft }} 金</button>
-          </div>
-        </div>
       </div>
     </template>
+
+    <!-- ★ V3（2026-12-10 用户需求 1）：图纸打造弹框（可拖动可全屏 / 分页 / 搜索 / 实体图 / 详细·打造·卖出） -->
+    <BlueprintModal
+      v-if="poolOpen"
+      :items="allBlueprints"
+      :gen-busy="poolBusy"
+      :error="bpPoolError || ''"
+      :gold="gold"
+      :craft-cost="COST.craft"
+      :sell-price="VEHICLE_BP_SELL_PRICE"
+      @close="poolOpen = false"
+      @gen="emit('gen-pool')"
+      @craft="(id: string) => emit('craft-pool', id)"
+      @sell="(id: string) => emit('sell-blueprint', id)"
+      @regen="(id: string) => emit('regen-blueprint', id)"
+    />
 
     <!-- ★ V2（2026-12-08 用户要求）：升级四件套改弹窗（带全屏切换），不再内联展开挤占列表 -->
     <div v-if="upgradeCard" class="vhp__modal" :class="{ 'vhp__modal--fs': upFs }">

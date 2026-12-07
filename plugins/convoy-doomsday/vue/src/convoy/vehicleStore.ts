@@ -65,6 +65,18 @@ export interface VehicleBlueprint {
   /** "asset:<id>"（AI 生图外置引用） */
   image: string;
   createdAt: number;
+  /**
+   * ★ V3（2026-12-10）生成状态：
+   *   generating = AI 还在出参数/实体图（**不可使用**，只显示「生成中」）
+   *   done      = 完成，可【详细】【打造】【卖出】
+   *   failed    = 失败，显示【重新生成】
+   *   缺省（老数据）视为 done。
+   */
+  status?: "generating" | "done" | "failed";
+  /** 失败原因（failed 时给玩家看） */
+  error?: string;
+  /** 来源：ai = AI 生成池（可卖）；bought = 花金买的已购图纸（不可卖） */
+  source?: "ai" | "bought";
 }
 
 export interface SquadState {
@@ -77,6 +89,13 @@ export interface SquadState {
 
 /** 设计定稿价目（金币，宿主 sys_vehicle_pay 权威扣款） */
 export const VEHICLE_COST = { blueprint: 20, craft: 20, upgrade: 20, reforge: 20, skill: 20 } as const;
+
+/**
+ * ★ V3（2026-12-10 用户需求 3）：AI 生成图纸的卖出价。
+ *   AI 图纸是免费生成的，卖 10 金 = 半价回收（不制造金币 faucet，也不亏太多）。
+ *   已购图纸（花 20 金买的）不可卖。
+ */
+export const VEHICLE_BP_SELL_PRICE = 10;
 
 /** 油耗口径复刻 convoy_vehicle.py（天气倍率 + 每段基础油耗） */
 export const WEATHER_FUEL_MULT: Record<string, number> = {
@@ -373,15 +392,28 @@ export function kickUid(uid: string): void {
 // ---------- 图纸 ----------
 
 export function addBlueprint(bp: VehicleBlueprint): void {
-  garage.blueprints.push(bp);
+  // ★ V3（2026-12-10）：已购图纸标记 source=bought（弹框里不显示【卖出】——它已花过钱）
+  garage.blueprints.push({ ...bp, source: bp.source || "bought", status: bp.status || "done" });
   saveBlueprints();
   bump();
 }
 export function getBlueprint(id: string): VehicleBlueprint | null {
   return garage.blueprints.find((b) => b.id === id) || null;
 }
+/**
+ * ★ V3（2026-12-10）：打造成功后消耗这张图纸（从已购图纸库移除）。
+ *   图纸是「组装说明书」——打造完即消耗，否则同一张图纸能无限打造（20 金/辆）。
+ */
+export function removeBlueprint(id: string): boolean {
+  const i = garage.blueprints.findIndex((b) => String(b.id) === String(id));
+  if (i < 0) return false;
+  garage.blueprints.splice(i, 1);
+  saveBlueprints();
+  bump();
+  return true;
+}
 
-// ---------- 图纸池（V2 2026-12-09：商店「图纸打造」抽屉，AI 批量生成多张图纸供挑选） ----------
+// ---------- 图纸池（V3 2026-12-10：商店「图纸打造」弹框，AI 批量生成多张图纸供挑选） ----------
 
 export const bpPool = reactive({
   items: [] as VehicleBlueprint[],
@@ -389,6 +421,13 @@ export const bpPool = reactive({
   error: "",
 });
 export const bpPoolRev = ref(0);
+
+/** 图纸状态归一：老数据（无 status）视为 done */
+export function bpStatusOf(bp: any): "generating" | "done" | "failed" {
+  const s = String(bp?.status || "");
+  if (s === "generating" || s === "failed") return s;
+  return "done";
+}
 
 /** 读图纸池（pluginData convoy_bp_pool） */
 export async function loadBpPool(): Promise<void> {
@@ -401,14 +440,79 @@ export async function loadBpPool(): Promise<void> {
 }
 /** 存图纸池（选定/编辑后的回写） */
 export function saveBpPool(): void {
-  void toonflowJsApi?.pluginData?.set?.("convoy_bp_pool", { version: 1, blueprints: JSON.parse(JSON.stringify(bpPool.items)) });
+  void toonflowJsApi?.pluginData?.set?.("convoy_bp_pool", { version: 2, blueprints: JSON.parse(JSON.stringify(bpPool.items)) });
 }
-/** 请求 AI 生成图纸池（宿主 ai_vehicle_blueprint_pool；回包由 watchVehicleAI 消费） */
+/** 请求 AI 生成图纸池（宿主 ai_vehicle_blueprint_pool；结果靠 startBpPoolWatch 轮询） */
 export function requestBpPool(count = 5): void {
   bpPool.status = "pending";
   bpPool.error = "";
   bpPoolRev.value++;
   sendTick("ai_vehicle_blueprint_pool", { count });
+  // ★ 立即开轮询（不等 state 回包——见 startBpPoolWatch 注释里的原因）
+  startBpPoolWatch();
+}
+
+/**
+ * ★ V3（2026-12-10）：图纸池轮询。
+ *   后端是「占位先入库 → 逐条补参数/实体图」，每条完成即回写 pluginData，
+ *   前端靠轮询看到逐条推进（generating → done / failed）。
+ *   只要还有条目处于 generating 就继续轮询，全部终结则停。
+ *
+ *   ★ 为什么必须轮询而不能只等 state 回包：
+ *     entry.ts 的 `void (async () => {...})()` 在 handle_action 返回**之后**才写
+ *     state，而每拍 tick 都会从 prev 重建 state → 迟到的写入会丢，前端收不到
+ *     done/failed 推送。pluginData 是权威且即时可读的，所以改为轮询它。
+ */
+let bpPoolTimer: number | null = null;
+/** 轮询最长兜底时长（后端整体挂住时不让定时器永远跑） */
+const BP_POOL_WATCH_MAX_MS = 180000;
+let bpPoolWatchStart = 0;
+
+export function startBpPoolWatch(): void {
+  if (bpPoolTimer != null) return;
+  bpPoolWatchStart = Date.now();
+  const tick = async (): Promise<void> => {
+    await loadBpPool();
+    const busy = bpPool.items.some((b) => bpStatusOf(b) === "generating");
+    if (!busy || Date.now() - bpPoolWatchStart > BP_POOL_WATCH_MAX_MS) {
+      stopBpPoolWatch();
+      // 轮询结束仍无任何条目 = 后端整体失败（如 LLM 额度耗尽）→ 明确报错
+      if (!bpPool.items.length && bpPool.status === "pending") {
+        bpPool.status = "failed";
+        bpPool.error = "AI 生成失败（可能是模型额度不足或超时），请稍后重试";
+        bpPoolRev.value++;
+      }
+      return;
+    }
+  };
+  bpPoolTimer = window.setInterval(() => { void tick(); }, 1200);
+  void tick();
+}
+export function stopBpPoolWatch(): void {
+  if (bpPoolTimer != null) { window.clearInterval(bpPoolTimer); bpPoolTimer = null; }
+}
+
+/** 卖出图纸：从池里移除（图纸池是 AI 生成池，卖出即销毁） */
+export function removeBpFromPool(id: string): boolean {
+  const i = bpPool.items.findIndex((b) => String(b.id) === String(id));
+  if (i < 0) return false;
+  bpPool.items.splice(i, 1);
+  saveBpPool();
+  bpPoolRev.value++;
+  return true;
+}
+
+/** 单条图纸重生成（宿主 ai_vehicle_blueprint_regen） */
+export function regenBp(id: string): void {
+  const b = bpPool.items.find((x) => String(x.id) === String(id));
+  if (b) {
+    b.status = "generating";
+    b.error = "";
+    bpPoolRev.value++;
+  }
+  sendTick("ai_vehicle_blueprint_regen", { id });
+  // ★ 立即开轮询等这条图纸的参数/实体图回写
+  startBpPoolWatch();
 }
 
 // ---------- 乘坐/驾驶 ----------
@@ -446,6 +550,8 @@ export function parseVehEntity(entityId: string): string | null {
 // ---------- AI 回包消费（图纸 / 形象图；consent 由 App 层消费） ----------
 
 let aiWatchOn = false;
+/** 已处理过的图纸池回包时间戳（state 里该字段常驻，需去重避免每拍重复拉池/开轮询） */
+let lastPoolSeenAt = 0;
 export function watchVehicleAI(): void {
   if (aiWatchOn) return;
   aiWatchOn = true;
@@ -475,17 +581,27 @@ export function watchVehicleAI(): void {
         })();
       }
     }
-    // 图纸池回包（V2 2026-12-09）：convoyVehicleBlueprintPool done → 拉全量图纸池
+    // 图纸池回包（V3 2026-12-10）：convoyVehicleBlueprintPool done → 拉全量图纸池
+    //   ★ done 只代表「占位记录已入库」；真正的逐条参数/实体图由轮询看（startBpPoolWatch）。
+    //   ★ state 里的这字段会**一直留在 state 里**（每拍都推），故用 at 时间戳去重：
+    //     否则每拍都会重复 loadBpPool + 重复开轮询。
     const pool = state?.convoyVehicleBlueprintPool;
     if (pool && typeof pool === "object") {
-      if (pool.status === "done") {
-        bpPool.status = "done";
-        bpPool.error = "";
-        void loadBpPool();
-      } else if (pool.status === "failed") {
-        bpPool.status = "failed";
-        bpPool.error = String(pool.error || "图纸池生成失败");
-        bpPoolRev.value++;
+      const at = Number(pool.at || 0);
+      // 同一份回包已处理过 → 跳过（不是 return：后面还有别的处理器）
+      if (!at || at !== lastPoolSeenAt) {
+        if (at) lastPoolSeenAt = at;
+        if (pool.status === "done") {
+          bpPool.status = "done";
+          bpPool.error = "";
+          bpPoolRev.value++;
+          void loadBpPool();
+          startBpPoolWatch();
+        } else if (pool.status === "failed") {
+          bpPool.status = "failed";
+          bpPool.error = String(pool.error || "图纸池生成失败");
+          bpPoolRev.value++;
+        }
       }
     }
   });

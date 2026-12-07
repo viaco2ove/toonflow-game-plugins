@@ -167,6 +167,33 @@ export function notifyLoaded(): void {
   }
 }
 
+/**
+ * ★ 2026-12-10 宿主回执序号。
+ *
+ * 为什么需要：回执（response）只在宿主推送的**那一瞬间**存在——下一个 tick 的
+ * 推送就会把它清空（dev-host `post(lastState)` 置空；真宿主同理）。前端若靠
+ * 轮询 `state.response` 文本变化来判定「收到回执了」，就有两个坑：
+ *   ① 回执存在的时间窗（约一个 tick 周期）短于轮询间隔 → 直接漏收；
+ *   ② 连续两条命令回执文案完全相同（如连打两辆车都回「支付 20 金」）→
+ *      文本前后相等，永远等不到「变化」。
+ * 实测：连打两辆车，第二次宿主已扣款但前端判为「支付失败（宿主无回执）」，
+ *      金币扣了、车没进车库。
+ *
+ * 修法：在**推送入口**（这里，每条推送必计一次）给非空回执累一个单调递增的
+ * 序号；调用方记录「发送时的序号」，等到序号变大即说明收到了新回执，
+ * 与文案是否相同无关，也不怕错过那瞬间的值。
+ */
+let hostResponseSeq = 0;
+/** 当前宿主回执序号（每收到一次非空 response 的推送 +1） */
+export function getHostResponseSeq(): number {
+  return hostResponseSeq;
+}
+/** 最近一次回执文本（配合 getHostResponseSeq 使用） */
+let lastHostResponse = "";
+export function getLastHostResponse(): string {
+  return lastHostResponse;
+}
+
 export function onHostState(handler: (data: HostState) => void): () => void {
   const listener = (event: MessageEvent) => {
     const d = event?.data;
@@ -190,6 +217,13 @@ export function onHostState(handler: (data: HostState) => void): () => void {
         actions: d.actions,
         response: d.response,
       };
+      // ★ 2026-12-10：回执序号累加（推送入口，每条推送必计一次）。
+      //   调用方用「发送时的序号」比对，判定收到新回执——不依赖回执文本，
+      //   也不依赖那瞬间的值还在不在 state 里（下一个 tick 就被清空）。
+      if (typeof d.response === "string" && d.response) {
+        hostResponseSeq++;
+        lastHostResponse = d.response;
+      }
       handler(data);
     }
   };

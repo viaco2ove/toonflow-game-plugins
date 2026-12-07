@@ -239,7 +239,16 @@ export async function runGroupOrchestrator(
     const r = await withLlmTimeout(
       llm.run(
         PLUGIN_LLM_AGENT_NAME,
-        { userPrompt, systemPrompt, maxSpeakers },
+        {
+          userPrompt, systemPrompt, maxSpeakers,
+          // ★ 剧情·路段·发言验证修复（2026-12-10）：必须显式 parseJson="object"。
+          //   PluginAiChannel text 通道缺省**原文直通**（output={text:LLM原文}），
+          //   只有 input.parseJson 声明了才解析 JSON 并把解析对象作为 output ——
+          //   不传的话 out.speakers 恒为 undefined → 编排永远返回空名单 →
+          //   弹幕/剧情链在「编排器只定名单」第一步就静默收尾（实测：旁白正常出、
+          //   编排器 3s 返回 ok:true 但 speakers=[]，plot_log 7 条全是 narration）。
+          parseJson: "object",
+        },
         GROUP_ORCHESTRATOR_MODEL_KEY,
       ),
       GROUP_LLM_TIMEOUT_MS,
@@ -249,13 +258,28 @@ export async function runGroupOrchestrator(
       return { ok: false, speakerIds: [], error: String(r?.error || "群聊编排调用失败") };
     }
     const out = (r?.output || {}) as Record<string, any>;
+    // ★ 兜底：通道未按 parseJson 契约返回解析对象（旧后端/降级直通 {text:原文}）时，
+    //   从 text 原文自行提取 {"speakers":[...]} JSON（LLM 已被 prompt 约束只输出这一个 JSON）。
+    let rawSpeakers = out.speakers;
+    let summary = String(out.summary || "");
+    if (!Array.isArray(rawSpeakers) && typeof out.text === "string" && out.text.trim()) {
+      try {
+        const s = out.text.indexOf("{");
+        const e = out.text.lastIndexOf("}");
+        if (s >= 0 && e > s) {
+          const j = JSON.parse(out.text.slice(s, e + 1));
+          if (Array.isArray(j?.speakers)) rawSpeakers = j.speakers;
+          if (!summary && typeof j?.summary === "string") summary = j.summary;
+        }
+      } catch { /* 原文不是 JSON → 维持空名单 */ }
+    }
     const speakerIds = normalizeSpeakerIds(
-      out.speakers,
+      rawSpeakers,
       members,
       params.mentionedRoleIds || [],
       maxSpeakers,
     );
-    return { ok: true, speakerIds, summary: String(out.summary || "").slice(0, 200) };
+    return { ok: true, speakerIds, summary: summary.slice(0, 200) };
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     return { ok: false, speakerIds: [], error: msg };

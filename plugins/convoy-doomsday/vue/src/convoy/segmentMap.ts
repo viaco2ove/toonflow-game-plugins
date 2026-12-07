@@ -282,6 +282,33 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
       }
     }
   }
+  // ★ 剧情.路段·发言（2026-12-10 用户定调「额外再加」）：扩充野怪实体——宿主 makeSeg
+  //   独立 50% 掷骰命中才有 spec.exEnemies；在基础野怪之外**追加**摆进路段
+  //   （图鉴名字/数值透传；pack 图鉴暂无 sprite 字段 → 无 sprite_img 时画图集 tile，
+  //   头顶图鉴名是辨识点；图鉴补 sprite 后自动走 npc_ex png 通路）。
+  const exGroups: any[] = Array.isArray((spec as any).exEnemies) ? (spec as any).exEnemies : [];
+  for (const g of exGroups) {
+    const n = Math.max(1, Number(g.count || 1));
+    for (let i = 0; i < n; i++) {
+      const col = 22 + Math.floor(r() * Math.max(4, W - 36));   // 中后段，不与基础组挤出生点
+      const name = String(g.name || "未知存在");
+      const lv = Number(g.lv || g.level || 3);
+      obj(col, roadRow(), {
+        name, gid: 7441,
+        properties: {
+          entity_type: ARCH_TYPE[String(g.id || "")] || "GOBLIN", camp: "hostile",
+          level: lv,
+          // ★ full_name=图鉴名：前端头顶渲染「哥布林(游荡变异体)」——扩充野怪没有
+          //   专属 png 时（pack 图鉴暂无 sprite 字段），头顶图鉴名是主要辨识点
+          full_name: name,
+          bounty: JSON.stringify(g.bounty || { exp: Math.round(12 + 8 * lv), money: Math.round(10 + 6 * lv) }),
+          ...(g.sprite ? { sprite_img: String(g.sprite), arch_id: String(g.id || ""), arch_name: name } : {}),
+          ...(g.is_boss ? { is_boss: true } : {}),
+          ...(Number(g.hp) > 0 ? { hp: Number(g.hp), atk: Number(g.atk || 8), def: Number(g.def || 3) } : {}),
+        },
+      });
+    }
+  }
 
   // 宝箱：危险段 0~1 个，安全段 1~2 个；安全段的宝箱可能伏击 1~2 只野怪（开箱刷怪由宿主执行）
   const chestDefs: BuiltSegment["chests"] = [];
@@ -310,10 +337,11 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   }
 
   // 路边 NPC：安全段 1~2 位，危险段 0~1 位
-  // ★ npc_ex（2026-12-07）：宿主 meta.npcPool（故事图鉴，带 sprite）优先；无则内置 NPC_POOL（图集 gid 形象）
-  const npcPoolSrc: Array<Record<string, any>> = Array.isArray((spec as any).npcPool) && (spec as any).npcPool.length
-    ? (spec as any).npcPool
-    : NPC_POOL;
+  // ★ 2026-12-10 用户定调「额外再加」：基础 NPC 恒用内置 NPC_POOL（旧口径「故事图鉴
+  //   100% 顶替内置」被否决——「非扩充的就不出？？？？」）；故事图鉴 NPC 改为宿主
+  //   50% 掷骰命中后的 spec.exNpcPool **追加**摆放（desc 进 description；图鉴补
+  //   sprite 字段后自动走 npc_ex png 通路）。
+  const npcPoolSrc: Array<Record<string, any>> = NPC_POOL;
   const npcN = danger ? (r() < 0.4 ? 1 : 0) : 1 + Math.floor(r() * 2);
   for (let i = 0; i < npcN; i++) {
     const p = npcPoolSrc[Math.floor(r() * npcPoolSrc.length)];
@@ -323,6 +351,20 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
       properties: {
         entity_type: "NPC", name: p.name, full_name: p.name, description: p.desc, wanders: false,
         ...(p.sprite ? { sprite_img: String(p.sprite), arch_id: String(p.id || "") } : {}),
+      },
+    });
+  }
+  // ★ 扩充 NPC 追加（50% 掷骰由宿主 makeSeg 决定，命中才有值）
+  const exNpcs: any[] = Array.isArray((spec as any).exNpcPool) ? (spec as any).exNpcPool : [];
+  for (const p of exNpcs) {
+    const col = pickCol(6, W - 6);
+    const name = String(p.name || p.id || "路人");
+    obj(col, r() < 0.5 ? ROAD_TOP - 1 : ROAD_BOT + 1, {
+      name,
+      properties: {
+        entity_type: "NPC", name, full_name: name,
+        description: String(p.desc || p.description || "路段上遇到的故事人物。"), wanders: false,
+        ...(p.sprite ? { sprite_img: String(p.sprite), arch_id: String(p.id || ""), arch_name: name } : {}),
       },
     });
   }

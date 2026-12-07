@@ -18,7 +18,7 @@ declare global {
  *   - zoom ∈ [10, 30]：zoom 越大 → 视野越小（放大看脚下）
  */
 import { ref, reactive, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from "vue";
-import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased } from "./bridge";
+import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased, getHostResponseSeq, getLastHostResponse } from "./bridge";
 // ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景 / 预生成与就绪闸门
 import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment,
   isSegmentReady, waitSegmentReady, pregenNextSegment, nextSegmentCandidates, parseSegmentLevel, segmentLevelName, nextSegmentLevel,
@@ -48,9 +48,10 @@ import { getStoryMapEntry } from "./storyMap";
 import {
   garage, vehicleRev, rideState, ensureVehicleStore, seedGarageIfEmpty, watchFleetImport, watchVehicleAI,
   getVehicle, updateVehicle, addVehicle, removeVehicle, makeCard, VEHICLE_PRESETS, VEHICLE_COST,
+  VEHICLE_BP_SELL_PRICE,
   vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake,
   enterRide, exitRide, setSquadLeader, recruitUid, kickUid, addBlueprint, getBlueprint,
-  bpPool, bpPoolRev, loadBpPool, requestBpPool,
+  bpPool, bpPoolRev, loadBpPool, requestBpPool, bpStatusOf, regenBp, removeBpFromPool,
 } from "./convoy/vehicleStore";
 // ★ 剧情·路段·发言（2026-12-07）：进段弹幕/剧情聊天框/boss 刷出
 import { runBarrageChain, BARRAGE_ROLL_P } from "./convoy/barrageStore";
@@ -918,7 +919,7 @@ async function onSysSegLoadList(): Promise<void> {
 //   金币扣款宿主权威（sys_vehicle_pay），等回执后才改车库。
 // ════════════════════════════════════════════════════════════════
 void ensureVehicleStore();
-void loadBpPool();   // ★ V2（2026-12-09）：图纸池（商店「图纸打造」抽屉）历史池读回
+void loadBpPool();   // ★ V3（2026-12-10）：图纸池（商店「图纸打造」弹框）历史池读回
 watchFleetImport();
 watchVehicleAI();
 
@@ -972,6 +973,23 @@ async function gainGold(amount: number, target: string | null): Promise<boolean>
 /** 载具卖价（设计未定价：品级/等级折算） */
 function vehicleSellPrice(c: { quality: number; level: number }): number {
   return 30 + c.quality * 10 + c.level * 5;
+}
+
+/**
+ * ★ 2026-12-10 用户定调：图纸**不是消耗品**，同一张图纸可重复打造多辆车。
+ *   那车辆的 id 就不能是 `v_<图纸id>`（第二次打造会和第一辆撞 id，
+ *   车库覆盖、召唤/收回/卖车全部指向同一辆）。这里按图纸 id 派生子 id：
+ *   `v_<图纸id>_1` / `_2` …，并对已存在的 id 继续往后找空位。
+ */
+function craftVehicleId(blueprintId: string): string {
+  const base = `v_${blueprintId}`;
+  const used = new Set(garage.vehicles.map((v) => v.id));
+  if (!used.has(base)) return base;
+  for (let i = 2; i < 999; i++) {
+    const cand = `${base}_${i}`;
+    if (!used.has(cand)) return cand;
+  }
+  return `${base}_${Date.now().toString(36)}`;
 }
 
 // ---------- 个人载具四按钮 ----------
@@ -1104,14 +1122,17 @@ async function onSysVehBuyBlueprint(name: string, desc: string): Promise<void> {
 async function onSysVehCraftBlueprint(bpId: string): Promise<void> {
   const bp = getBlueprint(bpId);
   if (!bp) return;
+  if (bpStatusOf(bp) !== "done") { showToast("图纸还在生成中，完成后才能打造"); return; }
   if (!(await payGold(VEHICLE_COST.craft))) return;
   const params = (bp.params || {}) as Record<string, any>;
   addVehicle(makeCard({
-    id: `v_${bpId}`, name: bp.name, desc: bp.desc, kind: String(params.kind || bp.name),
+    id: craftVehicleId(bp.id), name: bp.name, desc: bp.desc, kind: String(params.kind || bp.name),
     fuel: params.fuel, durability: params.durability, cargoCap: params.cargoCap,
     image: bp.image, blueprintId: bp.id,
   }));
-  showToast(`打造完成：「${bp.name}」已入个人车库`);
+  // ★ 2026-12-10 用户定调：**图纸不是消耗品**，打造后图纸保留、可重复打造
+  //   （AI 生成图纸本身已经花了真金白银的生图成本，不该再按消耗品扣）。
+  showToast(`打造完成：「${bp.name}」已入个人车库（图纸保留，可再次打造）`);
 }
 
 // ---------- 队伍 / 领队 / 答应流 ----------
@@ -1391,23 +1412,48 @@ function onSegmentEntered(levelName: string): void {
   if (Math.random() < BARRAGE_ROLL_P) void runBarrageChain(dep);
   if (Math.random() < PLOT_ROLL_P) void runPlotChain(dep);
 }
-/** ★ V2（2026-12-09）图纸池：请求 AI 生成一批图纸（宿主 ai_vehicle_blueprint_pool） */
+/** ★ V3（2026-12-10）图纸池：请求 AI 生成一批图纸（宿主 ai_vehicle_blueprint_pool） */
 function onSysVehGenPool(): void {
-  requestBpPool(5);
-  showToast("AI 正在生成图纸池，稍候…");
+  requestBpPool(5);   // 内部已开轮询（pluginData 权威）
+  showToast("AI 正在生成图纸，稍候…（生成完成后才能打造）");
 }
-/** ★ V2（2026-12-09）图纸池：选定图纸 → 付 20 金打造入个人车库 */
-async function onSysVehCraftPool(bpId: string): Promise<void> {
+/** ★ V3（2026-12-10）单条图纸重生成（失败的图纸点【重新生成】） */
+function onSysVehRegenBlueprint(bpId: string): void {
+  regenBp(bpId);      // 内部已开轮询
+  showToast("图纸重新生成中…");
+}
+/** ★ V3（2026-12-10 用户需求 3）：卖出 AI 生成的图纸（+10 金，图纸销毁） */
+async function onSysVehSellBlueprint(bpId: string): Promise<void> {
   const bp = bpPool.items.find((b) => String(b.id) === String(bpId));
   if (!bp) { showToast("图纸不存在"); return; }
+  if (bpStatusOf(bp) !== "done") { showToast("图纸还没生成完，不能卖"); return; }
+  const ok = await evConfirmOpen({ title: `卖出图纸「${bp.name}」？`, detail: `售价 ${VEHICLE_BP_SELL_PRICE} 金（卖出后图纸销毁）` });
+  if (!ok) return;
+  if (!(await gainGold(VEHICLE_BP_SELL_PRICE, null))) { showToast("入账失败"); return; }
+  removeBpFromPool(bpId);
+  showToast(`卖出图纸「${bp.name}」，+${VEHICLE_BP_SELL_PRICE} 金`);
+}
+/** ★ V3（2026-12-10）图纸打造（弹框）：AI 生成池 + 已购图纸统一入口。
+ *   付 20 金打造 → **图纸不是消耗品**（用户定调：AI 生图已花真钱成本，
+ *   图纸永久保留、可重复打造同一辆车）。 */
+async function onSysVehCraftPool(bpId: string): Promise<void> {
+  // 先找 AI 生成池，再找已购图纸库
+  const inPool = bpPool.items.find((b) => String(b.id) === String(bpId));
+  const inBought = inPool ? null : getBlueprint(bpId);
+  const bp = inPool || inBought;
+  if (!bp) { showToast("图纸不存在"); return; }
+  // ★ 生成中的图纸不可用（用户需求 2）
+  if (bpStatusOf(bp) !== "done") { showToast("图纸还在生成中，完成后才能打造"); return; }
   if (!(await payGold(VEHICLE_COST.craft))) return;
   const params = (bp.params || {}) as Record<string, any>;
   addVehicle(makeCard({
-    id: `v_${bp.id}`, name: bp.name, desc: bp.desc, kind: String(params.kind || bp.name),
+    id: craftVehicleId(bp.id), name: bp.name, desc: bp.desc, kind: String(params.kind || bp.name),
     fuel: params.fuel, durability: params.durability, cargoCap: params.cargoCap,
     image: bp.image, blueprintId: bp.id,
   }));
-  showToast(`🔨 打造完成：「${bp.name}」已入个人车库`);
+  // ★ 2026-12-10 用户定调：图纸不是消耗品——打造后图纸**保留**，可重复打造
+  //   （AI 生成图纸已付了生图的真实成本，不再按消耗品扣）。
+  showToast(`🔨 打造完成：「${bp.name}」已入个人车库（图纸保留，可再次打造）`);
 }
 
 /** 剧情页签继续聊天（PlotPanel 经 SystemPanel/App 事件调入） */
@@ -2357,18 +2403,30 @@ function runSysCmd(action: string, params: Record<string, any> = {}): void {
  *   runSysCmd 是「发射后不管」，锻造/购买需要知道后端到底成功没有
  *   （金钱不足、原物品不在背包…只有后端知道），所以这里要等。
  *
- *   判据：等 response 变非空。为了兼容「连续两次买同一件东西、response
- *   文本完全一样」的情况，中间出现过一次空 response（tick 会清空）也算
- *   新回执。
+ * ★ 2026-12-10 修「连续两条同文案命令收不到回执」：
+ *   原判据是「轮询 state.response，等它变非空/变样」。但回执只在宿主推送的
+ *   那一瞬间存在（下一个 tick 就被清空），且连续两条命令回执文案完全相同
+ *   （如连打两辆车都回「支付 20 金」）时文本前后相等 → 永远等不到。
+ *   实测：第二次宿主已扣款、前端判「支付失败（宿主无回执）」→ 金币扣了车没了。
+ *   现判据：**回执序号**（bridge 推送入口累加，每条推送必计一次）——
+ *   记下发送时的序号，序号变大即说明收到了新回执，与文案无关、也不会漏。
  */
 function sendSysCmdAwait(action: string, params: Record<string, any> = {}, timeoutMs = 8000): Promise<string> {
   return new Promise((resolve) => {
+    const seqAt = getHostResponseSeq();
     const before = String((state.value as any)?.response || "");
     let sawEmpty = false;
     pendingSys.value = action;
     sendTick(action, params);
     const t0 = Date.now();
     const timer = window.setInterval(() => {
+      // ★ 主判据：回执序号前进（可靠，不依赖文案/瞬时值）
+      if (getHostResponseSeq() > seqAt) {
+        window.clearInterval(timer);
+        resolve(getLastHostResponse() || String((state.value as any)?.response || "") || before);
+        return;
+      }
+      // 兜底：老口径（文本变化 / 中间出现过空 response）
       const resp = String((state.value as any)?.response || "");
       if (!resp) {
         sawEmpty = true;
@@ -2381,7 +2439,7 @@ function sendSysCmdAwait(action: string, params: Record<string, any> = {}, timeo
         window.clearInterval(timer);
         resolve("");
       }
-    }, 80);
+    }, 40);
   });
 }
 
@@ -4624,7 +4682,13 @@ function localEnemiesPayload(): { epoch: number; bounds: { lx: number; ly: numbe
       typeof e?.id === "string" &&
       ((e as any)?.trainingDummy === true ||
         (e?.side === "enemy" &&
-          (isCurrentMapMob(e.id) || e.id.startsWith("localmob_") || e.id.startsWith("zone_")))),
+          (isCurrentMapMob(e.id) || e.id.startsWith("localmob_") || e.id.startsWith("zone_")) ||
+        // ★ 剧情·路段·发言（2026-12-10 验证修复）：进段 30% 掷骰刷出的 boss
+        //   id=mapmob_boss_xxx（无 _<世代> 后缀）→ isCurrentMapMob=false → 从不
+        //   上报宿主 → 宿主下一拍回推权威 state 把它冲掉 →「boss 现身」toast
+        //   刚弹完 boss 就消失（实测 09:28 toast 有、entities 无 boss）。
+        //   boss 走 mapmob_ 前缀，宿主 isLocalEnemyId 本就认它，补上即可收编。
+        (e as any)?.is_boss === true)),
   );
   // ★ 修复（bounds 恒为 0）：此前写的是 clampToMapBounds(0, 0) —— 那是把「点 (0,0)」
   //   夹进边界后返回的点，永远是 {x:0,y:0}，于是上报的 bounds 恒为 {lx:0,ly:0}，
@@ -4765,8 +4829,11 @@ function injectMapMobsToState(s: GameState | null | undefined, cfg: MapConfig | 
     // 头顶显示：类型中文名 + 可选姓名——「哥布林」/「哥布林(低阶湮物)」
     const zhName = entityTypeZh(mob.entity_type) || arch.name;
     // ★ npc_ex（2026-12-07）：专属实体头顶用自带名（arch_name/对象名），boss 加 ☠ 前缀
+    // ★ 2026-12-10：扩充野怪（exEnemies）对象 name/full_name/entityTypeZh 都可能是同一个
+    //   图鉴名 → 原拼接渲染成「X(X)(X)」三连重复（实测 seg7）——相同就不重复拼。
     const exName = (mob as any).sprite_img ? String(mob.name || zhName) : zhName;
-    const mobLabel = `${(mob as any).is_boss ? "☠ " : ""}${mob.full_name ? `${exName}(${mob.full_name})` : exName}`;
+    const fullName = String(mob.full_name || "");
+    const mobLabel = `${(mob as any).is_boss ? "☠ " : ""}${fullName && fullName !== exName && !exName.includes(fullName) ? `${exName}(${fullName})` : exName}`;
     // ★ 修复③（坐标系统一）：Tiled 对象坐标按"瓦片数"直接当作米使用，
     //   必须夹进当前地图范围（如森林 60×40 → ±29 m），否则实体落在图外。
     const mobPos = freeEnemySpot(mob.x, mob.y);
@@ -10804,15 +10871,24 @@ onMounted(async () => {
         (e: any) =>
           e?.side === "enemy" &&
           typeof e?.id === "string" &&
-          (isCurrentMapMob(e.id) || e.id.startsWith("localmob_") || e.id.startsWith("zone_")),
+          (isCurrentMapMob(e.id) || e.id.startsWith("localmob_") || e.id.startsWith("zone_") ||
+          // ★ 进段 boss（2026-12-10）：宿主收编前的窗口内 boss 只在前端本地
+          //   （trySpawnSegmentBoss push → epoch+1 上报 → 宿主重建），不在基准里
+          //   的话这个窗口内整份替换会把本地 boss 抹掉 → 上报从此没有它。
+          (e as any)?.is_boss === true),
       );
       // ★ fix⑧：incoming 里混进的宿主回流旧世代怪直接剔除（切图在途窗口的残留），
       //   否则它们与后端重建表叠加，反复切图越积越多（城镇出现森林怪）。
+      //   ★ 剧情·路段·发言（2026-12-10 验证修复）：进段 boss（mapmob_boss_xxx，无
+      //   _<世代> 后缀）被宿主 applyLocalEnemies 正当收编后随推送回来，若按
+      //   isCurrentMapMob 判定会被误当「在途残留」剔掉 → 宿主明明有 boss、前端
+      //   永远看不见（实测 hostAll 有 boss、feAll 无）。boss 带 is_boss 标记放行。
       const staleBackflow = incoming.entities.filter(
         (e: any) =>
           e?.side === "enemy" &&
           typeof e?.id === "string" &&
-          e.id.startsWith("mapmob_") && !isCurrentMapMob(e.id),
+          e.id.startsWith("mapmob_") && !isCurrentMapMob(e.id) &&
+          (e as any)?.is_boss !== true,
       );
       if (staleBackflow.length) {
         const staleIds = new Set(staleBackflow.map((e: any) => e.id));
@@ -12024,6 +12100,8 @@ watch(() => state.value?.phase, (p) => {
         @veh-craft-blueprint="onSysVehCraftBlueprint"
         @veh-gen-pool="onSysVehGenPool"
         @veh-craft-pool="onSysVehCraftPool"
+        @veh-sell-blueprint="onSysVehSellBlueprint"
+        @veh-regen-blueprint="onSysVehRegenBlueprint"
         @veh-set-leader="onSysVehSetLeader"
         @veh-kick="onSysVehKick"
         @veh-member-op="onSysVehMemberOp"

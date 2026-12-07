@@ -1091,6 +1091,24 @@ async function generateVehicleConsentAI(
   }
 }
 
+/** 从 agent 回包里抽 JSON（容忍 <think> 块 / markdown 围栏 / 前后废话）。
+ *  ★ 多个 agent 链路共用同一套解析口径，避免每处各写一遍围栏剥离。 */
+function parseAgentJson(output: any): any {
+  let raw = "";
+  const out = output ?? {};
+  if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+  else if (typeof out === "string") raw = out;
+  raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+    .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { /* 落到围栏内截取 */ }
+  const s = raw.indexOf("{"), e = raw.lastIndexOf("}");
+  if (s >= 0 && e > s) {
+    try { return JSON.parse(raw.slice(s, e + 1)); } catch { /* 放弃 */ }
+  }
+  return null;
+}
+
 /** 载具形象图（图纸图/重铸共用）：image 通道 + 品红底提示词；refImages ≤2（重铸参考旧形象/角色形象） */
 async function generateVehicleImageAI(
   context: PluginGameContext | undefined,
@@ -3005,6 +3023,22 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
       ex.dropTable = (raw as any).dropTable.map((d: any) => ({ name: str(d?.name, ""), w: num(d?.w, 1) }))
         .filter((d: any) => d.name);
     }
+    // ★ 剧情·路段·发言（2026-12-10 验证修复）：进段 boss 重建必须透传 boss 三件套 ——
+    //   makeEntity 只造普通怪，不显式带过去的话：
+    //   ① is_boss/bossScale 丢 → 前端「场上已有活 boss 不再刷」判重失效（连掷会刷出
+    //      第二个 boss），头顶 ☠ 与 1.4x 放大也全失效；
+    //   ② exSprite/customSprite 丢 → npc_ex boss 形象 png 画不出，退化成图集 tile。
+    if ((raw as any).is_boss === true) {
+      ex.is_boss = true;
+      ex.bossScale = Math.max(1, num((raw as any).bossScale, 1.4));
+      const img = str((raw as any).exSprite, "");
+      if (img) {
+        ex.exSprite = img;
+        ex.customSprite = (raw as any).customSprite && typeof (raw as any).customSprite === "object"
+          ? { ...(raw as any).customSprite }
+          : { image: img, source: "npc_ex" };
+      }
+    }
     s.entities.push(e);
     built += 1;
   }
@@ -3611,6 +3645,16 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       const keep = e.headBadges.filter((b) => b.expireTick == null || b.expireTick > s.tick);
       if (keep.length !== e.headBadges.length) e.headBadges = keep;
     }
+    // ★ 2026-12-10 修复「载具召唤后不出现」：积分前把 x/y/vx/vy 收成有限数。
+    //   历史 bug：载具实体（side="vehicle"）由 convoy_vehicle_summon 新建时**没有 vx/vy**，
+    //   走到这里 `e.x + e.vx * TICK_DT_S` → `undefined * dt = NaN` → 坐标永久变 NaN：
+    //   画不出来（drawX/drawY=NaN），走近扫描 Math.hypot 也恒为 NaN，
+    //   表现为「召唤后场上没有载具、也走不近、点不出驾驶/乘坐」。
+    //   这里做兜底：任何来源（含旧存档）造成的非有限值都归零/保持原位，不再扩散。
+    if (!Number.isFinite(num(e.vx, NaN))) e.vx = 0;
+    if (!Number.isFinite(num(e.vy, NaN))) e.vy = 0;
+    if (!Number.isFinite(num(e.x, NaN))) e.x = 0;
+    if (!Number.isFinite(num(e.y, NaN))) e.y = 0;
     const nx = e.x + e.vx * TICK_DT_S;
     const ny = e.y + e.vy * TICK_DT_S;
     if (e.side === "enemy" && (e as any).isLocal) {
@@ -9566,10 +9610,14 @@ export async function handle_action(
       return okResp("图纸生成中…");
     }
 
-    // ★ V2（2026-12-09 用户需求）：载具商店「图纸打造」——AI 批量生成图纸池（多张方案供挑选）
+    // ★ V3（2026-12-10 用户需求）：载具商店「图纸打造」弹框——AI 批量生成图纸池。
+    //   ★ 分阶段入库（用户需求 2）：先把「生成中」的占位记录写进池子 → 再逐条补参数/形象图
+    //   → 生成完成的才允许「打造/卖出」。失败的那条带 error，前端显示【重新生成】。
+    //   ★ 逐条推进（不整批等）：每条独立跑参数+生图，一条挂了不影响其它条。
     case "ai_vehicle_blueprint_pool": {
       const count = Math.max(2, Math.min(8, Math.round(num(params?.count, 5))));
-      (s as any).convoyVehicleBlueprintPool = { status: "pending", at: Date.now() };
+      const ref = "convoy_bp_pool";
+      const api = context?.tsApi?.pluginData;
       void (async () => {
         try {
           const run = context?.tsApi?.agent?.run;
@@ -9584,44 +9632,107 @@ export async function handle_action(
             "图纸池生成超时",
           );
           if (!r || r.ok === false) throw new Error(str(r?.error || "图纸池生成失败"));
-          const out: any = r?.output ?? {};
-          let raw = "";
-          if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
-          else if (typeof out === "string") raw = out;
-          raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
-            .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
-          const doc = JSON.parse(raw || "{}");
+          const doc = parseAgentJson(r?.output);
           const arr = Array.isArray(doc?.blueprints) ? doc.blueprints : [];
           if (!arr.length) throw new Error("图纸池为空");
-          const clampN = (v: any, lo: number, hi: number, dft: number) => {
-            const n = Number(v);
-            return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : dft;
-          };
-          const pool = arr.slice(0, count).map((b: any, i: number) => ({
-            id: `bpp_${Date.now().toString(36)}_${i}`,
+          // ── 阶段①：占位记录先入库（status=generating）→ 前端立刻看到「生成中」──
+          const stamp = Date.now().toString(36);
+          const pool: any[] = arr.slice(0, count).map((b: any, i: number) => ({
+            id: `bpp_${stamp}_${i}`,
             name: str(b?.name, `图纸${i + 1}`).slice(0, 16),
             desc: str(b?.desc, "").slice(0, 80),
-            params: {
-              kind: str(b?.kind, "皮卡"),
-              fuel: clampN(b?.fuel, 40, 130, 100),
-              durability: clampN(b?.durability, 40, 130, 100),
-              cargoCap: clampN(b?.cargoCap, 2, 12, 6),
-              atk: clampN(b?.atk, 8, 30, 16),
-              def: clampN(b?.def, 4, 26, 12),
-              hp: clampN(b?.hp, 60, 240, 120),
-              skillHint: str(b?.skillHint, "").slice(0, 12),
-            },
-            image: "",     // 形象图按需生成（打造时或前端触发）
+            params: {},
+            image: "",
+            status: "generating",   // generating | done | failed
+            error: "",
+            source: "ai",
             createdAt: Date.now(),
           }));
-          const ref = `convoy_bp_pool`;
-          await context?.tsApi?.pluginData?.set?.(ref, { version: 1, blueprints: pool });
+          await api?.set?.(ref, { version: 2, blueprints: pool });
           (s as any).convoyVehicleBlueprintPool = { status: "done", ref, count: pool.length, at: Date.now() };
+
+          // ── 阶段②：逐条补参数 + 实体图 → 单条完成即回写（前端刷新即见）──
+          for (let i = 0; i < pool.length; i++) {
+            const item = pool[i];
+            try {
+              const bp = await generateVehicleBlueprintAI(context, item.name, item.desc);
+              if (!bp.ok || !bp.params) throw new Error(bp.error || "图纸参数失败");
+              item.params = bp.params;
+              // 实体图：按参数拼提示词走生图；失败不废掉图纸（前端用预设车型图兜底）
+              const img = await generateVehicleImageAI(
+                context,
+                `末世废土载具：${item.name}（${bp.params.kind}）。${bp.params.desc || item.desc}`,
+                [],
+              );
+              if (img.ok && img.image) {
+                const aid = `sp_veh_${item.id}`;
+                if (await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() })) {
+                  item.image = `asset:${aid}`;
+                }
+              }
+              item.status = "done";
+              item.error = "";
+            } catch (e: any) {
+              item.status = "failed";
+              item.error = String(e?.message || e);
+            }
+            // 每条完成即落库（前端轮询 pluginData 能看到逐条推进）
+            await api?.set?.(ref, { version: 2, blueprints: pool });
+          }
         } catch (e: any) {
           (s as any).convoyVehicleBlueprintPool = { status: "failed", error: String(e?.message || e), at: Date.now() };
         }
       })();
       return okResp("图纸池生成中…");
+    }
+
+    // ★ V3（2026-12-10）：单条图纸重生成（失败的图纸点【重新生成】）。
+    //   只重跑这一条：参数 + 实体图，成功后 status=done，前端即可打造/卖出。
+    case "ai_vehicle_blueprint_regen": {
+      const id = str(params?.id || "");
+      if (!id) return okResp("重生成失败：缺图纸 id");
+      const ref = "convoy_bp_pool";
+      const api = context?.tsApi?.pluginData;
+      void (async () => {
+        try {
+          const cur: any = await api?.get?.(ref);
+          const pool: any[] = Array.isArray(cur?.blueprints) ? cur.blueprints : [];
+          const item = pool.find((b: any) => String(b?.id) === id);
+          if (!item) throw new Error("图纸不存在");
+          item.status = "generating";
+          item.error = "";
+          await api?.set?.(ref, { version: 2, blueprints: pool });
+          const bp = await generateVehicleBlueprintAI(context, str(item.name), str(item.desc));
+          if (!bp.ok || !bp.params) throw new Error(bp.error || "图纸参数失败");
+          item.params = bp.params;
+          const img = await generateVehicleImageAI(
+            context,
+            `末世废土载具：${item.name}（${bp.params.kind}）。${bp.params.desc || item.desc}`,
+            [],
+          );
+          if (img.ok && img.image) {
+            const aid = `sp_veh_${item.id}`;
+            if (await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() })) {
+              item.image = `asset:${aid}`;
+            }
+          }
+          item.status = "done";
+          item.error = "";
+        } catch (e: any) {
+          // 重生成失败：把该条标回 failed（池子可能还没读进来 → 尽力写回）
+          try {
+            const cur: any = await api?.get?.(ref);
+            const pool: any[] = Array.isArray(cur?.blueprints) ? cur.blueprints : [];
+            const item = pool.find((b: any) => String(b?.id) === id);
+            if (item) {
+              item.status = "failed";
+              item.error = String(e?.message || e);
+              await api?.set?.(ref, { version: 2, blueprints: pool });
+            }
+          } catch { /* 读不到就靠前端已有的 error 提示 */ }
+        }
+      })();
+      return okResp("图纸重新生成中…");
     }
 
     // ★ 载具功能（2026-12-07）：载具形象图（重铸 i2i / 图纸补图共用）

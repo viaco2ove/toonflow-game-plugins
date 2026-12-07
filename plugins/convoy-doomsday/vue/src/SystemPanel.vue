@@ -346,6 +346,8 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @craft-blueprint="(bid: string) => emit('veh-craft-blueprint', bid)"
         @gen-pool="() => emit('veh-gen-pool')"
         @craft-pool="(bid: string) => emit('veh-craft-pool', bid)"
+        @sell-blueprint="(bid: string) => emit('veh-sell-blueprint', bid)"
+        @regen-blueprint="(bid: string) => emit('veh-regen-blueprint', bid)"
         @set-leader="(u: string | null) => emit('veh-set-leader', u)"
         @kick="(u: string) => emit('veh-kick', u)"
         @member-op="(u: string, op: string, vid: string) => emit('veh-member-op', u, op, vid)"
