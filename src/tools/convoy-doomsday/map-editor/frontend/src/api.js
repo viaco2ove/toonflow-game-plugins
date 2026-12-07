@@ -61,6 +61,8 @@ export const api = {
   npcExList: (coll) => req(`/collections/${encodeURIComponent(coll)}/npc-ex`),
   npcExUrl: (coll, relPath) =>
     `${BASE}/collections/${encodeURIComponent(coll)}/npc-ex/${String(relPath || '').replace(/^npc_ex\//, '')}?_=${Date.now()}`,
+  // ★ V2（2026-12-09）：载具预设形象（插件 ui/images/vehicle_sprites/，plugin-ui 静态路由）
+  pluginUiUrl: (path) => `${BASE}/plugin-ui/${String(path || '').replace(/^\/+/, '')}?_=${Date.now()}`,
   // ★ 人物/怪物动画帧清单（换实体形象用；/dawnlike 不含无 description 的人物帧）
   sprites: (coll) => req(`/collections/${encodeURIComponent(coll)}/sprites?_=${Date.now()}`),
   dataSheets: (coll) => req(`/collections/${encodeURIComponent(coll)}/data-sheets?_=${Date.now()}`),

@@ -41,6 +41,7 @@ import {
   PROMPT_CONVOY_VEHICLE_CONSENT,
   PROMPT_CONVOY_VEHICLE_IMAGE,
   PROMPT_CONVOY_PROTO_IMG,
+  PROMPT_CONVOY_VEHICLE_BLUEPRINT_POOL,
   getAgentSystemPrompt,
 } from "./src/agents/plugins.prompts";
 /** ★ 2026-11-22：群聊编排器（插件业务：提示词/编排规则/输出校验都在插件仓） */
@@ -9563,6 +9564,64 @@ export async function handle_action(
         }
       })();
       return okResp("图纸生成中…");
+    }
+
+    // ★ V2（2026-12-09 用户需求）：载具商店「图纸打造」——AI 批量生成图纸池（多张方案供挑选）
+    case "ai_vehicle_blueprint_pool": {
+      const count = Math.max(2, Math.min(8, Math.round(num(params?.count, 5))));
+      (s as any).convoyVehicleBlueprintPool = { status: "pending", at: Date.now() };
+      void (async () => {
+        try {
+          const run = context?.tsApi?.agent?.run;
+          if (!run) throw new Error("宿主未接入 AI");
+          const r = await withTimeout(
+            run(VEHICLE_BLUEPRINT_AGENT + "-pool", {
+              systemPrompt: PROMPT_CONVOY_VEHICLE_BLUEPRINT_POOL,
+              userPrompt: `请生成 ${count} 条载具图纸方案。`,
+              channel: "text", timeoutMs: VEHICLE_BLUEPRINT_TIMEOUT_MS,
+            }),
+            VEHICLE_BLUEPRINT_TIMEOUT_MS,
+            "图纸池生成超时",
+          );
+          if (!r || r.ok === false) throw new Error(str(r?.error || "图纸池生成失败"));
+          const out: any = r?.output ?? {};
+          let raw = "";
+          if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+          else if (typeof out === "string") raw = out;
+          raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+            .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+          const doc = JSON.parse(raw || "{}");
+          const arr = Array.isArray(doc?.blueprints) ? doc.blueprints : [];
+          if (!arr.length) throw new Error("图纸池为空");
+          const clampN = (v: any, lo: number, hi: number, dft: number) => {
+            const n = Number(v);
+            return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : dft;
+          };
+          const pool = arr.slice(0, count).map((b: any, i: number) => ({
+            id: `bpp_${Date.now().toString(36)}_${i}`,
+            name: str(b?.name, `图纸${i + 1}`).slice(0, 16),
+            desc: str(b?.desc, "").slice(0, 80),
+            params: {
+              kind: str(b?.kind, "皮卡"),
+              fuel: clampN(b?.fuel, 40, 130, 100),
+              durability: clampN(b?.durability, 40, 130, 100),
+              cargoCap: clampN(b?.cargoCap, 2, 12, 6),
+              atk: clampN(b?.atk, 8, 30, 16),
+              def: clampN(b?.def, 4, 26, 12),
+              hp: clampN(b?.hp, 60, 240, 120),
+              skillHint: str(b?.skillHint, "").slice(0, 12),
+            },
+            image: "",     // 形象图按需生成（打造时或前端触发）
+            createdAt: Date.now(),
+          }));
+          const ref = `convoy_bp_pool`;
+          await context?.tsApi?.pluginData?.set?.(ref, { version: 1, blueprints: pool });
+          (s as any).convoyVehicleBlueprintPool = { status: "done", ref, count: pool.length, at: Date.now() };
+        } catch (e: any) {
+          (s as any).convoyVehicleBlueprintPool = { status: "failed", error: String(e?.message || e), at: Date.now() };
+        }
+      })();
+      return okResp("图纸池生成中…");
     }
 
     // ★ 载具功能（2026-12-07）：载具形象图（重铸 i2i / 图纸补图共用）

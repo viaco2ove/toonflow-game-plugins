@@ -13,6 +13,12 @@ const props = defineProps<{
   vehicles?: VehicleCard[];
   /** 已购图纸 */
   blueprints?: VehicleBlueprint[];
+  /** ★ V2（2026-12-09）AI 图纸池（商店「图纸打造」抽屉的数据源） */
+  bpPool?: VehicleBlueprint[];
+  /** 图纸池生成状态（pending/done/failed） */
+  bpPoolStatus?: string;
+  /** 图纸池生成错误 */
+  bpPoolError?: string;
   /** 队伍（领队+招募名单） */
   squad?: SquadState | null;
   /** 角色列表（含 user 行）：{uid,name,isUser,ridingName,role} */
@@ -42,6 +48,9 @@ const emit = defineEmits<{
   (e: "craft", presetId: string): void;
   (e: "buy-blueprint", name: string, desc: string): void;
   (e: "craft-blueprint", bpId: string): void;
+  // ★ V2（2026-12-09）图纸池：请求 AI 生成 / 选定图纸打造
+  (e: "gen-pool"): void;
+  (e: "craft-pool", bpId: string): void;
   (e: "set-leader", uid: string | null): void;
   (e: "kick", uid: string): void;
   (e: "member-op", uid: string, op: string, vehicleId: string): void;
@@ -87,8 +96,10 @@ function thumbOf(v: VehicleCard): string { return thumbCache.value[String(v.imag
 // ---------- 升级四件套内联模态 ----------
 const upgradeFor = ref<string | null>(null);
 const reforgePrompt = ref("");
+const upFs = ref(false);   // 升级弹窗全屏态
 function openUpgrade(id: string): void {
   upgradeFor.value = upgradeFor.value === id ? null : id;
+  upFs.value = false;       // 每次打开回到常规尺寸
   const v = list.value.find((x) => x.id === id);
   reforgePrompt.value = v ? defaultReforgePrompt(v) : "";
 }
@@ -111,6 +122,16 @@ const presets = computed(() => VEHICLE_PRESETS);
 const bpName = ref("");
 const bpDesc = ref("");
 const blueprints = computed(() => (Array.isArray(props.blueprints) ? props.blueprints : []));
+// ★ V2（2026-12-09 用户需求）：图纸打造抽屉——AI 生成图纸池 → 搜索/下拉挑选 → 打造
+const poolOpen = ref(false);
+const poolQuery = ref("");
+const poolPick = ref("");
+const poolItems = computed(() => (Array.isArray(props.bpPool) ? props.bpPool : []));
+const poolFiltered = computed(() => {
+  const q = poolQuery.value.trim().toLowerCase();
+  return poolItems.value.filter((b) => !q || String(b.name || "").toLowerCase().includes(q) || String(b.desc || "").toLowerCase().includes(q));
+});
+const poolPicked = computed(() => poolItems.value.find((b) => String(b.id) === poolPick.value) || null);
 const COST = VEHICLE_COST;
 </script>
 
@@ -155,61 +176,6 @@ const COST = VEHICLE_COST;
           <button class="vhp__btn" @click="emit('sell', v.id)">💰 卖出</button>
           <button class="vhp__btn" :class="{ 'vhp__btn--on': upgradeFor === v.id }" @click="openUpgrade(v.id)">🔧 升级</button>
           <button class="vhp__btn" @click="emit('gift', v.id)">🎁 赠送</button>
-        </div>
-
-        <!-- 升级四件套 -->
-        <div v-if="upgradeFor === v.id" class="vhp__up">
-          <div class="vhp__upsec">
-            <span class="vhp__upt">升品</span>
-            <span class="vhp__upd">品级+1、等级+1、属性成长（载具等级 ≤ 用户等级 {{ userLevel || "—" }}）</span>
-            <button class="vhp__btn" :disabled="gold < COST.upgrade" @click="emit('do-upgrade', v.id)">升品 {{ COST.upgrade }} 金</button>
-          </div>
-          <div class="vhp__upsec">
-            <span class="vhp__upt">重铸</span>
-            <textarea v-model="reforgePrompt" class="vhp__prompt" rows="3"></textarea>
-            <button class="vhp__btn" :disabled="gold < COST.reforge" @click="emit('reforge', v.id, reforgePrompt)">🎨 重铸形象 {{ COST.reforge }} 金</button>
-          </div>
-          <div class="vhp__upsec">
-            <span class="vhp__upt">技能</span>
-            <span class="vhp__upd">{{ v.skills.length ? v.skills.map((s) => `${s.name}（${s.desc}）`).join("；") : "尚无技能" }}</span>
-            <button class="vhp__btn" :disabled="gold < COST.skill" @click="emit('reroll', v.id)">🎲 随机技能 {{ COST.skill }} 金</button>
-          </div>
-          <div class="vhp__upsec">
-            <span class="vhp__upt">物品</span>
-            <div v-if="v.cargo.length" class="vhp__cargo">
-              <span v-for="it in v.cargo" :key="it.key" class="vhp__cargoitem">{{ it.icon || "📦" }} {{ it.name }}×{{ it.count }}
-                <button class="vhp__mini" @click="emit('take-item', v.id, it.key)">取出</button>
-              </span>
-            </div>
-            <span v-else class="vhp__upd">载具里还没有物品</span>
-            <div class="vhp__cargorow">
-              <select v-model="storePick" class="vhp__select">
-                <option value="">选择背包物品…</option>
-                <option v-for="it in (userItems || [])" :key="it.key" :value="it.key">{{ it.name }}×{{ it.count }}</option>
-              </select>
-              <button class="vhp__btn" :disabled="!storePick" @click="emit('store-item', v.id, storePick)">存入（免费）</button>
-            </div>
-          </div>
-          <div class="vhp__upsec">
-            <span class="vhp__upt">编制</span>
-            <div class="vhp__cargorow">
-              <span class="vhp__upd">常态驾驶员</span>
-              <select class="vhp__select" :value="v.driverPerm || ''" @change="emit('set-driver', v.id, ($event.target as HTMLSelectElement).value || null)">
-                <option value="">无</option>
-                <option v-for="m in members" :key="m.uid" :value="m.uid" :disabled="m.isUser">{{ m.name }}</option>
-              </select>
-            </div>
-            <div class="vhp__cargorow">
-              <span class="vhp__upd">常态乘客</span>
-              <label v-for="m in members.filter((x) => !x.isUser)" :key="m.uid" class="vhp__chk">
-                <input
-                  type="checkbox"
-                  :checked="v.passengersPerm.includes(m.uid)"
-                  @change="emit('set-passengers', v.id, (v.passengersPerm.includes(m.uid) ? v.passengersPerm.filter((x) => x !== m.uid) : [...v.passengersPerm, m.uid]))"
-                />{{ m.name }}
-              </label>
-            </div>
-          </div>
         </div>
       </div>
     </template>
@@ -267,6 +233,32 @@ const COST = VEHICLE_COST;
         <input v-model="bpName" class="vhp__input" placeholder="载具名称（如：沙暴突击车）" maxlength="12" />
         <textarea v-model="bpDesc" class="vhp__prompt" rows="2" placeholder="一句话描述（用途/外观倾向），AI 据此出图纸" maxlength="60"></textarea>
         <button class="vhp__btn" :disabled="gold < COST.blueprint || !bpName.trim()" @click="emit('buy-blueprint', bpName.trim(), bpDesc.trim())">📜 购买图纸 {{ COST.blueprint }} 金</button>
+        <button class="vhp__btn vhp__btn--pool" @click="poolOpen = !poolOpen">
+          📜 图纸打造（{{ poolItems.length }}）
+        </button>
+        <!-- ★ 图纸池抽屉：AI 生成多张图纸 → 搜索/下拉挑选 → 打造入车库 -->
+        <div v-if="poolOpen" class="vhp__pool">
+          <div class="vhp__cargorow">
+            <input v-model="poolQuery" class="vhp__input" placeholder="搜索图纸（名称/描述）…" maxlength="30" />
+            <button class="vhp__btn" :disabled="bpPoolStatus === 'pending'" @click="emit('gen-pool')">
+              {{ bpPoolStatus === 'pending' ? '生成中…' : '🎲 AI 生成图纸' }}
+            </button>
+          </div>
+          <div v-if="bpPoolError" class="vhp__poolerr">{{ bpPoolError }}</div>
+          <div v-if="!poolItems.length && bpPoolStatus !== 'pending'" class="vhp__empty">还没有图纸，点「🎲 AI 生成图纸」出一批</div>
+          <select v-if="poolItems.length" v-model="poolPick" class="vhp__select vhp__select--wide">
+            <option value="">— 选择图纸 —</option>
+            <option v-for="b in poolFiltered" :key="b.id" :value="b.id">{{ b.name }}｜{{ (b.params as any)?.kind || "载具" }}｜攻{{ (b.params as any)?.atk }} 防{{ (b.params as any)?.def }} 载{{ (b.params as any)?.cargoCap }}</option>
+          </select>
+          <div v-if="poolPicked" class="vhp__pooldetail">
+            <div class="vhp__poolname">{{ poolPicked.name }}</div>
+            <div class="vhp__kind">{{ poolPicked.desc || "—" }}</div>
+            <div class="vhp__kind">油{{ (poolPicked.params as any)?.fuel }} · 耐久{{ (poolPicked.params as any)?.durability }} · 载重{{ (poolPicked.params as any)?.cargoCap }} · HP{{ (poolPicked.params as any)?.hp }}</div>
+          </div>
+          <button class="vhp__btn" :disabled="!poolPicked || gold < COST.craft" @click="emit('craft-pool', poolPick)">
+            🔨 打造「{{ poolPicked?.name || "所选图纸" }}」 {{ COST.craft }} 金
+          </button>
+        </div>
         <div v-if="blueprints.length" class="vhp__up">
           <div class="vhp__upt">已购图纸</div>
           <div v-for="b in blueprints" :key="b.id" class="vhp__mvrow">
@@ -279,6 +271,68 @@ const COST = VEHICLE_COST;
         </div>
       </div>
     </template>
+
+    <!-- ★ V2（2026-12-08 用户要求）：升级四件套改弹窗（带全屏切换），不再内联展开挤占列表 -->
+    <div v-if="upgradeCard" class="vhp__modal" :class="{ 'vhp__modal--fs': upFs }">
+      <div class="vhp__modal__head">
+        <span class="vhp__modal__t">🔧 升级 · {{ upgradeCard.name }}（{{ qualityStars(upgradeCard.quality) }} Lv.{{ upgradeCard.level }}）</span>
+        <button class="vhp__mini" :title="upFs ? '退出全屏' : '全屏查看'" @click="upFs = !upFs">{{ upFs ? '⤡ 退出全屏' : '⛶ 全屏' }}</button>
+        <button class="vhp__mini" @click="upgradeFor = null">✕ 关闭</button>
+      </div>
+      <div class="vhp__modal__body">
+        <div class="vhp__upsec">
+          <span class="vhp__upt">升品</span>
+          <span class="vhp__upd">品级+1、等级+1、属性成长（载具等级 ≤ 用户等级 {{ userLevel || "—" }}）</span>
+          <button class="vhp__btn" :disabled="gold < COST.upgrade" @click="emit('do-upgrade', upgradeCard.id)">升品 {{ COST.upgrade }} 金</button>
+        </div>
+        <div class="vhp__upsec">
+          <span class="vhp__upt">重铸</span>
+          <textarea v-model="reforgePrompt" class="vhp__prompt" rows="3"></textarea>
+          <button class="vhp__btn" :disabled="gold < COST.reforge" @click="emit('reforge', upgradeCard.id, reforgePrompt)">🎨 重铸形象 {{ COST.reforge }} 金</button>
+        </div>
+        <div class="vhp__upsec">
+          <span class="vhp__upt">技能</span>
+          <span class="vhp__upd">{{ upgradeCard.skills.length ? upgradeCard.skills.map((s) => `${s.name}（${s.desc}）`).join("；") : "尚无技能" }}</span>
+          <button class="vhp__btn" :disabled="gold < COST.skill" @click="emit('reroll', upgradeCard.id)">🎲 随机技能 {{ COST.skill }} 金</button>
+        </div>
+        <div class="vhp__upsec">
+          <span class="vhp__upt">物品</span>
+          <div v-if="upgradeCard.cargo.length" class="vhp__cargo">
+            <span v-for="it in upgradeCard.cargo" :key="it.key" class="vhp__cargoitem">{{ it.icon || "📦" }} {{ it.name }}×{{ it.count }}
+              <button class="vhp__mini" @click="emit('take-item', upgradeCard.id, it.key)">取出</button>
+            </span>
+          </div>
+          <span v-else class="vhp__upd">载具里还没有物品</span>
+          <div class="vhp__cargorow">
+            <select v-model="storePick" class="vhp__select">
+              <option value="">选择背包物品…</option>
+              <option v-for="it in (userItems || [])" :key="it.key" :value="it.key">{{ it.name }}×{{ it.count }}</option>
+            </select>
+            <button class="vhp__btn" :disabled="!storePick" @click="emit('store-item', upgradeCard.id, storePick)">存入（免费）</button>
+          </div>
+        </div>
+        <div class="vhp__upsec">
+          <span class="vhp__upt">编制</span>
+          <div class="vhp__cargorow">
+            <span class="vhp__upd">常态驾驶员</span>
+            <select class="vhp__select" :value="upgradeCard.driverPerm || ''" @change="emit('set-driver', upgradeCard.id, ($event.target as HTMLSelectElement).value || null)">
+              <option value="">无</option>
+              <option v-for="m in members" :key="m.uid" :value="m.uid" :disabled="m.isUser">{{ m.name }}</option>
+            </select>
+          </div>
+          <div class="vhp__cargorow">
+            <span class="vhp__upd">常态乘客</span>
+            <label v-for="m in members.filter((x) => !x.isUser)" :key="m.uid" class="vhp__chk">
+              <input
+                type="checkbox"
+                :checked="upgradeCard.passengersPerm.includes(m.uid)"
+                @change="emit('set-passengers', upgradeCard.id, (upgradeCard.passengersPerm.includes(m.uid) ? upgradeCard.passengersPerm.filter((x) => x !== m.uid) : [...upgradeCard.passengersPerm, m.uid]))"
+              />{{ m.name }}
+            </label>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -331,4 +385,19 @@ const COST = VEHICLE_COST;
 .vhp__chk { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: #cfd8e3; }
 .vhp__mvrow { display: flex; align-items: center; gap: 8px; padding: 4px 2px; }
 .vhp__mvname { flex: 1 1 auto; font-size: 11px; color: #cfd8e3; }
+
+/* ★ V2（2026-12-08 用户要求）：升级四件套弹窗（fixed 居中；--fs 全屏铺满视口，可切换） */
+.vhp__modal { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 480px; max-height: 86vh; display: flex; flex-direction: column; background: #141a24; border: 1px solid #5a9bff; border-radius: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.6); z-index: 4000; }
+.vhp__modal--fs { left: 0; top: 0; transform: none; width: 100vw; height: 100vh; max-height: none; border-radius: 0; }
+.vhp__modal__head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.1); }
+.vhp__modal__t { flex: 1 1 auto; color: #cfe3ff; font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vhp__modal__body { flex: 1 1 auto; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+
+/* ★ V2（2026-12-09）图纸打造抽屉 */
+.vhp__btn--pool { border-color: #d4a13e; background: rgba(212, 161, 62, 0.18); color: #ffe79e; }
+.vhp__pool { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px; border: 1px dashed rgba(212, 161, 62, 0.45); border-radius: 8px; background: rgba(0, 0, 0, 0.22); }
+.vhp__poolerr { color: #ff9a9a; font-size: 11px; }
+.vhp__select--wide { width: 100%; max-width: none; }
+.vhp__pooldetail { background: rgba(255, 255, 255, 0.04); border-radius: 6px; padding: 5px 7px; }
+.vhp__poolname { color: #ffe79e; font-size: 12px; font-weight: 700; }
 </style>

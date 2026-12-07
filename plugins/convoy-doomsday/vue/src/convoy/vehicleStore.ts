@@ -5,7 +5,7 @@
 // 之后车库为唯一权威（NPC rescue 赠「随行」车由 watchFleetImport 监听导入）。
 // 金币扣款不在本模块：宿主 sys_vehicle_pay 权威扣 playerCard.money，App 层等回执后才调本模块改卡。
 import { reactive, ref } from "vue";
-import { onHostState } from "../bridge";
+import { onHostState, sendTick } from "../bridge";
 import { toonflowJsApi } from "../toonflowJsApi";
 
 // ---------- 数据模型 ----------
@@ -381,6 +381,36 @@ export function getBlueprint(id: string): VehicleBlueprint | null {
   return garage.blueprints.find((b) => b.id === id) || null;
 }
 
+// ---------- 图纸池（V2 2026-12-09：商店「图纸打造」抽屉，AI 批量生成多张图纸供挑选） ----------
+
+export const bpPool = reactive({
+  items: [] as VehicleBlueprint[],
+  status: "" as "" | "pending" | "done" | "failed",
+  error: "",
+});
+export const bpPoolRev = ref(0);
+
+/** 读图纸池（pluginData convoy_bp_pool） */
+export async function loadBpPool(): Promise<void> {
+  try {
+    const v = await toonflowJsApi?.pluginData?.get?.("convoy_bp_pool");
+    const arr = Array.isArray(v?.blueprints) ? v.blueprints : Array.isArray(v) ? v : [];
+    bpPool.items = arr.filter((b: any) => b && b.id && b.name);
+  } catch { /* 无池照常空态 */ }
+  bpPoolRev.value++;
+}
+/** 存图纸池（选定/编辑后的回写） */
+export function saveBpPool(): void {
+  void toonflowJsApi?.pluginData?.set?.("convoy_bp_pool", { version: 1, blueprints: JSON.parse(JSON.stringify(bpPool.items)) });
+}
+/** 请求 AI 生成图纸池（宿主 ai_vehicle_blueprint_pool；回包由 watchVehicleAI 消费） */
+export function requestBpPool(count = 5): void {
+  bpPool.status = "pending";
+  bpPool.error = "";
+  bpPoolRev.value++;
+  sendTick("ai_vehicle_blueprint_pool", { count });
+}
+
 // ---------- 乘坐/驾驶 ----------
 
 export function enterRide(vehicleId: string, mode: "drive" | "ride", who: string): void {
@@ -443,6 +473,19 @@ export function watchVehicleAI(): void {
             }
           } catch { /* 拉取失败：图纸库缺这条，商店可重买 */ }
         })();
+      }
+    }
+    // 图纸池回包（V2 2026-12-09）：convoyVehicleBlueprintPool done → 拉全量图纸池
+    const pool = state?.convoyVehicleBlueprintPool;
+    if (pool && typeof pool === "object") {
+      if (pool.status === "done") {
+        bpPool.status = "done";
+        bpPool.error = "";
+        void loadBpPool();
+      } else if (pool.status === "failed") {
+        bpPool.status = "failed";
+        bpPool.error = String(pool.error || "图纸池生成失败");
+        bpPoolRev.value++;
       }
     }
   });

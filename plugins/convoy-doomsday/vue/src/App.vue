@@ -50,6 +50,7 @@ import {
   getVehicle, updateVehicle, addVehicle, removeVehicle, makeCard, VEHICLE_PRESETS, VEHICLE_COST,
   vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake,
   enterRide, exitRide, setSquadLeader, recruitUid, kickUid, addBlueprint, getBlueprint,
+  bpPool, bpPoolRev, loadBpPool, requestBpPool,
 } from "./convoy/vehicleStore";
 // ★ 剧情·路段·发言（2026-12-07）：进段弹幕/剧情聊天框/boss 刷出
 import { runBarrageChain, BARRAGE_ROLL_P } from "./convoy/barrageStore";
@@ -917,11 +918,16 @@ async function onSysSegLoadList(): Promise<void> {
 //   金币扣款宿主权威（sys_vehicle_pay），等回执后才改车库。
 // ════════════════════════════════════════════════════════════════
 void ensureVehicleStore();
+void loadBpPool();   // ★ V2（2026-12-09）：图纸池（商店「图纸打造」抽屉）历史池读回
 watchFleetImport();
 watchVehicleAI();
 
 const sysVehicles = computed(() => { void vehicleRev.value; return garage.vehicles; });
 const sysBlueprints = computed(() => { void vehicleRev.value; return garage.blueprints; });
+/** ★ V2（2026-12-09）图纸池（商店「图纸打造」抽屉） */
+const sysBpPool = computed(() => { void bpPoolRev.value; return bpPool.items; });
+const sysBpPoolStatus = computed(() => { void bpPoolRev.value; return bpPool.status; });
+const sysBpPoolError = computed(() => { void bpPoolRev.value; return bpPool.error; });
 const sysSquad = computed(() => { void vehicleRev.value; return { leader: garage.squad.leader, recruited: garage.squad.recruited }; });
 const sysRide = computed(() => { void vehicleRev.value; return { vehicleId: rideState.vehicleId, mode: rideState.mode }; });
 const sysUserLevel = computed(() => Math.max(1, Math.round(Number(sysCard.value?.level ?? 1) || 1)));
@@ -974,12 +980,25 @@ function onSysVehSummon(id: string): void {
   if (!c) return;
   if (vehicleStateOf(c) === "broken") { showToast("载具瘫痪（油尽或耐久归零），无法召唤"); return; }
   if (c.summoned) { showToast("已在场上"); return; }
+  // ★ V2（2026-12-08 用户要求）：召唤像角色一样出现在玩家角色旁——落点由前端权威位姿算好随包传
+  //   （宿主镜像坐标可能滞后；宿主 spawn 用 params.x/y 优先）
+  //   ★ 2026-12-09 修复「召唤后看不见载具」：落点经 freeEnemySpot 吸附到最近可走格——
+  //   直接 +1.6/+1.1 偏移在建筑/树旁会落进墙格，迷雾判定不可见 → 实体画不出来
+  const pose = lastLocalPose || undefined;
+  const spawnBase = pose ? { x: pose.x, y: pose.y } : { x: 0, y: 0 };
+  const spot = freeEnemySpot(spawnBase.x + 1.6, spawnBase.y + 1.1);
   sendTick("convoy_vehicle_summon", {
     vehicleId: id, name: c.name, image: c.image,
     hp: c.hp, hpMax: c.hpMax, mp: c.mp, mpMax: c.mpMax, atk: c.atk, def: c.def, level: c.level,
+    x: spot.x, y: spot.y,
   });
   updateVehicle(id, { summoned: true });
-  showToast(`已召唤「${c.name}」`);
+  showToast(`已召唤「${c.name}」到身边`);
+  // ★ 自检：2.5s 后场上还没有 veh_ 实体 → 明确提示（多为宿主跑旧 entry.js 未含召唤动作）
+  window.setTimeout(() => {
+    const ok = ((state.value?.entities || []) as any[]).some((e) => String(e.id) === `veh_${id}` && e.alive !== false);
+    if (!ok) showToast("⚠ 载具未出现在场上：宿主可能未响应召唤（请确认 dev-host 已重启并加载最新 entry.js）");
+  }, 2500);
 }
 function onSysVehDesummon(id: string): void {
   const c = getVehicle(id);
@@ -1184,9 +1203,12 @@ async function onSysVehMemberOp(uid: string, op: string, vehicleId: string): Pro
   if (!r.agree) { await evNoticeOpen(`${member.name} 不答应`, r.reply || "对方拒绝了。"); return; }
   if (r.reply) showToast(`${member.name}：${r.reply}`);
   if (op === "summon") {
+    const pose2 = lastLocalPose || undefined;
+    const spot2 = freeEnemySpot((pose2?.x ?? 0) + 1.6, (pose2?.y ?? 0) + 1.1);
     sendTick("convoy_vehicle_summon", {
       vehicleId: card.id, name: card.name, image: card.image,
       hp: card.hp, hpMax: card.hpMax, mp: card.mp, mpMax: card.mpMax, atk: card.atk, def: card.def, level: card.level,
+      x: spot2.x, y: spot2.y,
     });
     updateVehicle(card.id, { summoned: true });
   } else if (op === "sell") {
@@ -1283,6 +1305,33 @@ function onNearVehicleExit(): void {
   exitRide();
   showToast("已下车");
 }
+/** ★ V2（2026-12-08 用户要求）：走近中立角色 2.5m 出「🚩 招募」按钮，点击即招募入队（不再藏进聊天面板） */
+const nearRecruit = ref<{ id: string; name: string } | null>(null);
+function updateNearRecruit(): void {
+  const s = state.value;
+  if (!s || s.phase !== "playing" || !isSegmentLevel(currentLevelName.value)) { nearRecruit.value = null; return; }
+  const me = (s.entities || []).find((e: any) => e.side === "player");
+  if (!me) { nearRecruit.value = null; return; }
+  let best: { d: number; e: any } | null = null;
+  for (const e of (s.entities || []) as any[]) {
+    if (e.side !== "neutral" || e.alive === false) continue;
+    if (e.unnamed === true || (e as any).pickupItem) continue;               // 无名占位/拾取物不招
+    if (String((e as any).dialog || "") === "BOARD") continue;              // 任务板不招
+    if (String((e as any).entity_type || "") === "QUEST_CARGO") continue;   // 护送货物不招
+    if (garage.squad.recruited.includes(String(e.id))) continue;            // 已招募
+    const d = Math.hypot(e.x - me.x, e.y - me.y);
+    if (d <= 2.5 && (!best || d < best.d)) best = { d, e };
+  }
+  nearRecruit.value = best ? { id: String(best.e.id), name: String(best.e.name || "路人") } : null;
+}
+function onNearRecruit(): void {
+  const nv = nearRecruit.value;
+  if (!nv) return;
+  recruitUid(nv.id);
+  sendTick("convoy_recruit", { uid: nv.id, name: nv.name });
+  nearRecruit.value = null;
+  showToast(`🚩 ${nv.name} 已加入队伍（队伍载具页签可管理）`);
+}
 
 // ---------- 剧情·路段·发言（2026-12-07）：进段三掷骰 ----------
 /** boss 刷出（30%）：池=pack boss_archetypes（npc_ex）+选人界面地方故事角色；场上已有活 boss 不刷 */
@@ -1342,6 +1391,25 @@ function onSegmentEntered(levelName: string): void {
   if (Math.random() < BARRAGE_ROLL_P) void runBarrageChain(dep);
   if (Math.random() < PLOT_ROLL_P) void runPlotChain(dep);
 }
+/** ★ V2（2026-12-09）图纸池：请求 AI 生成一批图纸（宿主 ai_vehicle_blueprint_pool） */
+function onSysVehGenPool(): void {
+  requestBpPool(5);
+  showToast("AI 正在生成图纸池，稍候…");
+}
+/** ★ V2（2026-12-09）图纸池：选定图纸 → 付 20 金打造入个人车库 */
+async function onSysVehCraftPool(bpId: string): Promise<void> {
+  const bp = bpPool.items.find((b) => String(b.id) === String(bpId));
+  if (!bp) { showToast("图纸不存在"); return; }
+  if (!(await payGold(VEHICLE_COST.craft))) return;
+  const params = (bp.params || {}) as Record<string, any>;
+  addVehicle(makeCard({
+    id: `v_${bp.id}`, name: bp.name, desc: bp.desc, kind: String(params.kind || bp.name),
+    fuel: params.fuel, durability: params.durability, cargoCap: params.cargoCap,
+    image: bp.image, blueprintId: bp.id,
+  }));
+  showToast(`🔨 打造完成：「${bp.name}」已入个人车库`);
+}
+
 /** 剧情页签继续聊天（PlotPanel 经 SystemPanel/App 事件调入） */
 function onSysPlotSend(text: string): void {
   const ref = parseSegmentLevel(currentLevelName.value);
@@ -7963,9 +8031,10 @@ function render() {
   Array.from(displayPos.keys()).forEach((id) => { if (!aliveIds.has(id)) displayPos.delete(id); });
   [...s.entities]
     .filter((e) => e.alive !== false || (e as any).deathMs > 0)   // deathMs>0 时 alive=false 也渲染（死亡淡出）
-    // ★ 迷雾过滤：玩家永远可见；其余单位只在"当前可见格"上才画
+    // ★ 迷雾过滤：玩家永远可见；载具永远可见（V2 2026-12-09 修复「召唤后看不见载具」：
+    //   落点即使被 snap 进不可见格，载具作为玩家召唤物也不该被迷雾吞）；其余单位只在"当前可见格"上才画
     //   （躲进墙后 / 视野外的怪不应该被看到，否则迷雾只是装饰）
-    .filter((e) => e.side === "player" || isVisibleAt(e.x, e.y))
+    .filter((e) => e.side === "player" || e.side === "vehicle" || isVisibleAt(e.x, e.y))
     .map((e) => {
       const d = e.side === "player" ? { x: e.x, y: e.y } : entityDisplayPos(e, dtSec);
       return { e, drawX: d.x, drawY: d.y };
@@ -9866,6 +9935,8 @@ function loop(ts: number) {
     updateNearPickup();
     // ★ 载具（2026-12-07）：10Hz 刷新附近载具实体（走近 → 出「驾驶/乘坐」按钮）
     updateNearVehicle();
+    // ★ V2（2026-12-08）：走近中立角色出「🚩 招募」按钮
+    updateNearRecruit();
     // ★ 靠近弹交互按钮：10Hz 刷新（走近锻造大师/炼丹炉/假人 → 出「锻造」「炼丹」「对打」按钮）
     updateNearInteraction();
     // ★ 任务目的地：10Hz 刷新「到达」浮动按钮的显隐
@@ -11400,6 +11471,8 @@ watch(() => state.value?.phase, (p) => {
         <button v-if="nearChat" class="btn btn--chat" title="与角色对话" @click="onChatStart">💬 聊天</button>
         <!-- ★ 任务板：靠近任务板触发出任务按钮 -->
         <button v-if="nearBoard" class="btn btn--quest" title="打开任务板：接取 / 交还 / 放弃委托" @click="onQuestOpen">📜 任务</button>
+        <!-- ★ V2（2026-12-08 用户要求）：走近角色/中立 NPC 出「🚩 招募」按钮，点击直接入队 -->
+        <button v-if="nearRecruit" class="btn btn--quest" title="招募该角色入队（队伍载具页签可管理）" @click="onNearRecruit">🚩 招募 {{ nearRecruit.name }}</button>
         <!-- ★ 靠近弹交互按钮：走进锻造大师/炼丹炉/练习假人 → 直接出「锻造」「炼丹」「对打」 -->
         <button
           v-if="nearInteraction && !interactionDismissed"
@@ -11877,6 +11950,9 @@ watch(() => state.value?.phase, (p) => {
         :cache-max="sysSegCacheMax"
         :veh-vehicles="sysVehicles"
         :veh-blueprints="sysBlueprints"
+        :veh-bp-pool="sysBpPool"
+        :veh-bp-pool-status="sysBpPoolStatus"
+        :veh-bp-pool-error="sysBpPoolError"
         :veh-squad="sysSquad"
         :veh-members="sysSquadMembers"
         :veh-user-items="sysUserItemsSimple"
@@ -11946,6 +12022,8 @@ watch(() => state.value?.phase, (p) => {
         @veh-craft="onSysVehCraft"
         @veh-buy-blueprint="onSysVehBuyBlueprint"
         @veh-craft-blueprint="onSysVehCraftBlueprint"
+        @veh-gen-pool="onSysVehGenPool"
+        @veh-craft-pool="onSysVehCraftPool"
         @veh-set-leader="onSysVehSetLeader"
         @veh-kick="onSysVehKick"
         @veh-member-op="onSysVehMemberOp"

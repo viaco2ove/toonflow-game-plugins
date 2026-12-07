@@ -97,6 +97,56 @@ async function loadNpcEx(name) {
   } catch { npcExEntities.value = [] }
 }
 
+// ── 载具（V2 2026-12-09 用户要求）：可摆进路段样例的载具实体 ──
+//   游戏/编辑器画图走 sprite_img（./images/vehicle_sprites/<veh>.png）；
+//   编辑器预览图 = 插件 ui/images/vehicle_sprites/（plugin-ui 静态路由）。
+const VEHICLE_SPRITES = [
+  { veh: 'pickup', label: '载具·皮卡' },
+  { veh: 'jeep', label: '载具·吉普' },
+  { veh: 'bus', label: '载具·巴士' },
+  { veh: 'motorbike', label: '载具·摩托' },
+]
+for (const v of VEHICLE_SPRITES) {
+  OBJ_META[`VEH_${v.veh.toUpperCase()}`] = {
+    label: `🚗 ${v.label}`,
+    color: '#e0b24a',
+    icon: '🚗',
+    sprite: 0,
+    img: `images/vehicle_sprites/${v.veh}.png`,   // plugin-ui 静态路径（经 pluginUiUrl 取）
+    veh: v.veh,
+  }
+}
+const urlImgs = new Map()
+function urlImg(url) {
+  let im = urlImgs.get(url)
+  if (!im) {
+    im = new Image()
+    im.src = url
+    im.onload = () => render()
+    urlImgs.set(url, im)
+  }
+  return im
+}
+/** ★ 形象图统一解析：插件相对路径（vehicle_sprites）→ plugin-ui；npc_ex 相对路径 → npc-ex 路由 */
+function resolveObjImg(coll, rel) {
+  const r = String(rel || '').replace(/^\.\//, '')
+  if (!r) return null
+  // ★ 缓存 key 用归一化相对路径（URL 里的时间戳会破坏缓存 → Image 每帧重建 → 永远画不出）
+  if (r.startsWith('images/')) return urlImgByKey('vui:' + r, api.pluginUiUrl(r))
+  if (/^https?:/i.test(r)) return urlImgByKey('url:' + r, r)
+  return npcExImg(coll, r)
+}
+function urlImgByKey(key, url) {
+  let im = urlImgs.get(key)
+  if (!im) {
+    im = new Image()
+    im.src = url
+    im.onload = () => render()
+    urlImgs.set(key, im)
+  }
+  return im
+}
+
 const PALETTE_CATS = [
   { key: 'all', label: '全部' },
   { key: 'ground', label: '地面' },
@@ -966,8 +1016,9 @@ function renderGameView(ctx, W, H) {
     spriteFor: terrainSpriteFor,
     // ★ npc_ex（2026-12-07）：故事专属实体 png 形象（对象带 sprite_img 或类型命中 npc_ex 图鉴）
     imgFor: (obj, props) => {
-      const rel = props.sprite_img || OBJ_META[props.entity_type]?.npcEx?.sprite
-      return rel && currentColl.value ? npcExImg(currentColl.value.name, rel) : null
+      const metaM = OBJ_META[props.entity_type]
+      const rel = props.sprite_img || metaM?.npcEx?.sprite || metaM?.img
+      return rel && currentColl.value ? resolveObjImg(currentColl.value.name, rel) : null
     },
     showBackground: showBg,
     sampleImg: showBg ? null : (sampleMode
@@ -1700,11 +1751,10 @@ function render() {
       }
       // ★ sprite 优先：obj.gid（Tiled 对象指向图集）> OBJ_META.sprite（按类型映射）
       const spriteId = obj.gid ? (obj.gid - (map.tilesets?.[0]?.firstgid ?? 1)) : (meta.sprite || 0)
-      // ★ npc_ex（2026-12-07）：故事专属 png 形象优先于图集 tile（boss 放大 1.4 倍+名字标签）
-      const exRel = props.sprite_img || meta.npcEx?.sprite
-      if (exRel && currentColl.value) {
-        const im = npcExImg(currentColl.value.name, exRel)
-        if (im.complete && im.naturalWidth > 0) {
+      // ★ npc_ex / 载具（2026-12-09）：故事专属 png 形象优先于图集 tile（boss 放大 1.4 倍+名字标签）
+      const exRel = props.sprite_img || meta.npcEx?.sprite || meta.img
+      const exIm = exRel && currentColl.value ? resolveObjImg(currentColl.value.name, exRel) : null
+      if (exIm && exIm.complete && exIm.naturalWidth > 0) {
           const bk = (props.is_boss === true || props.is_boss === 'true') ? 1.4 : 1
           const w = sz * bk, h = sz * bk
           ctx.drawImage(im, sx + sz / 2 - w / 2, sy + sz - h, w, h)
@@ -1718,7 +1768,6 @@ function render() {
           }
           continue
         }
-      }
       // ★ 任务板：不画 gid 贴图（gid 58 指向的图块其实是宝箱），画公告板样式（游戏端 drawQuestBoard 同风格）
       if (props.dialog === 'BOARD' || props.entity_type === 'QUEST_BOARD') {
         const k = Math.max(0.6, Math.min(2.4, zoom.value))
@@ -2114,6 +2163,19 @@ function handleClick(tx, ty) {
             entity_type: placingType.value,
             full_name: placingText.value.trim() || '文字',
           }
+        : OBJ_META[placingType.value]?.veh
+        ? // ★ V2 载具（2026-12-09）：可摆进路段样例的载具实体——entity_type=NPC + sprite_img
+          //   （游戏侧注入 neutral 实体画成载具 png；走近走乘坐/驾驶链路）
+          (() => {
+            const m = OBJ_META[placingType.value]
+            const v = m.veh
+            return {
+              entity_type: 'NPC', sprite_img: `./images/vehicle_sprites/${v}.png`,
+              vehicle_kind: v, arch_id: placingType.value,
+              name: (m.label || '').replace('🚗 ', ''), full_name: (m.label || '').replace('🚗 ', ''),
+              camp: 'neutral', wanders: false,
+            }
+          })()
         : OBJ_META[placingType.value]?.npcEx
         ? // ★ npc_ex（2026-12-07）：故事专属实体——默认参数写进 properties（游戏侧按这些字段消费：
           //   common→entity_type=NPC 进 npcs[]；monster/boss→camp=hostile 进 mobs[]，sprite_img 画 png）

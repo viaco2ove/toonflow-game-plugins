@@ -307,9 +307,12 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
       state.entities = Array.isArray(state.entities) ? state.entities : [];
       if (!vid || state.entities.some((e: any) => e.id === `veh_${vid}`)) break;
       const me0 = state.entities.find((e: any) => e.side === "player");
+      // ★ V2（2026-12-08 用户要求）：召唤像角色一样出现在玩家角色旁——前端权威位姿随包传（滞后镜像只兜底）
+      const px = Number(params.x ?? Number(me0?.x || 0) + 1.6);
+      const py = Number(params.y ?? Number(me0?.y || 0) + 1.2);
       state.entities.push({
         id: `veh_${vid}`, side: "vehicle", name: String(params.name || "载具"),
-        x: Number(me0?.x || 0) + 1.6, y: Number(me0?.y || 0) + 1.2,
+        x: px, y: py,
         hp: Number(params.hp || 100), maxHp: Number(params.hpMax || params.hp || 100),
         mp: Number(params.mp || 0), maxMp: Number(params.mpMax || params.mp || 0),
         atk: Number(params.atk || 15), def: Number(params.def || 10), level: Number(params.level || 1),

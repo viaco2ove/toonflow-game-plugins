@@ -87,6 +87,10 @@ const props = defineProps<{
   /** ★ 载具页（设计：载具功能设计.md）：车库/图纸/队伍/角色列表/背包物品/金币/用户等级/乘坐态 */
   vehVehicles?: any[];
   vehBlueprints?: any[];
+  /** ★ V2（2026-12-09）图纸池（商店「图纸打造」抽屉） */
+  vehBpPool?: any[];
+  vehBpPoolStatus?: string;
+  vehBpPoolError?: string;
   vehSquad?: any;
   vehMembers?: Array<{ uid: string; name: string; isUser: boolean; ridingName: string; role: string }>;
   vehUserItems?: Array<{ key: string; name: string; icon?: string; count: number }>;
@@ -317,6 +321,9 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         v-else-if="activeTab === 'vehicle'"
         :vehicles="vehVehicles || []"
         :blueprints="vehBlueprints || []"
+        :bp-pool="vehBpPool || []"
+        :bp-pool-status="vehBpPoolStatus || ''"
+        :bp-pool-error="vehBpPoolError || ''"
         :squad="vehSquad || null"
         :members="vehMembers || []"
         :user-items="vehUserItems || []"
@@ -337,6 +344,8 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @craft="(pid: string) => emit('veh-craft', pid)"
         @buy-blueprint="(n: string, d: string) => emit('veh-buy-blueprint', n, d)"
         @craft-blueprint="(bid: string) => emit('veh-craft-blueprint', bid)"
+        @gen-pool="() => emit('veh-gen-pool')"
+        @craft-pool="(bid: string) => emit('veh-craft-pool', bid)"
         @set-leader="(u: string | null) => emit('veh-set-leader', u)"
         @kick="(u: string) => emit('veh-kick', u)"
         @member-op="(u: string, op: string, vid: string) => emit('veh-member-op', u, op, vid)"
