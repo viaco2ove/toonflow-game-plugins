@@ -1,7 +1,7 @@
 {
   "id": "com.toonflow.convoy-doomsday",
   "name": "末日车队",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "author": "Toonflow Team",
   "toonflow-game-app-ver": "1.0.37",
   "description": "末世公路生存：带队沿双向无限公路行进，动态生成路段背景，搜刮物资、招募幸存者、抵御伏击。",
