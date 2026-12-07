@@ -940,8 +940,14 @@ const sysUserItemsSimple = computed(() =>
 /** 队伍角色列表（user 行 + 招募名单；正在乘坐/身份从载具临时编制反查） */
 const sysSquadMembers = computed(() => {
   void vehicleRev.value;
+  // ★ 2026-12-10：state.npcs 在 convoy 链路恒空（TOWN_NPCS 为空表）→ 招募的故事角色
+  //   在队伍页签显示成裸 uid（如 npc_x / role id）。改用 npcCards（宿主 ensureNpcCards
+  //   每拍维护的角色卡，id=role.id=实体 id）优先解析真名，state.npcs 兜底。
+  const cards: any[] = Array.isArray((state.value as any)?.npcCards) ? (state.value as any).npcCards : [];
   const npcs: any[] = Array.isArray((state.value as any)?.npcs) ? (state.value as any).npcs : [];
-  const byUid = new Map(npcs.map((n: any) => [String(n?.uid || n?.id || ""), n]));
+  const byUid = new Map<string, any>();
+  for (const n of npcs) byUid.set(String(n?.uid || n?.id || ""), n);
+  for (const c of cards) { const k = String(c?.id || ""); if (k && !byUid.has(k)) byUid.set(k, c); }
   const roleOf = (uid: string): { ridingName: string; role: string } => {
     for (const c of garage.vehicles) {
       if (c.driverTemp === uid) return { ridingName: c.name, role: "驾驶员" };
@@ -1327,28 +1333,49 @@ function onNearVehicleExit(): void {
   exitRide();
   showToast("已下车");
 }
-/** ★ V2（2026-12-08 用户要求）：走近中立角色 2.5m 出「🚩 招募」按钮，点击即招募入队（不再藏进聊天面板） */
-const nearRecruit = ref<{ id: string; name: string } | null>(null);
+/** ★ V2（2026-12-08 用户要求）：走近中立角色 2.5m 出「🚩 招募」按钮，点击即招募入队（不再藏进聊天面板）
+ *  ★ 2026-12-10 用户反馈「招募按钮呢？」：原阈值 2.5m 太严——画面有 2.5D 纵向压缩，
+ *    NPC 看着就在旁边、实际却在 6m 外，按钮永远不出现。改两档：
+ *    · d ≤ RECRUIT_RANGE（3.5m）→ 按钮可点；
+ *    · 3.5m < d ≤ RECRUIT_SHOW_RANGE（9m）→ 仍显示按钮，但灰化并告知「还差 X m」；
+ *      这样玩家永远看得见「这个人可以招」以及怎么走过去。 */
+const RECRUIT_RANGE = 3.5;
+const RECRUIT_SHOW_RANGE = 9;
+const nearRecruit = ref<{ id: string; name: string; d: number } | null>(null);
 function updateNearRecruit(): void {
   const s = state.value;
   if (!s || s.phase !== "playing" || !isSegmentLevel(currentLevelName.value)) { nearRecruit.value = null; return; }
   const me = (s.entities || []).find((e: any) => e.side === "player");
   if (!me) { nearRecruit.value = null; return; }
   let best: { d: number; e: any } | null = null;
+  const partyIds: string[] = Array.isArray((s as any).partyIds) ? (s as any).partyIds.map(String) : [];
   for (const e of (s.entities || []) as any[]) {
-    if (e.side !== "neutral" || e.alive === false) continue;
+    // ★ 2026-12-10 用户反馈「召唤出来的故事角色无法招募」：故事角色经 spawnRoleEntity
+    //   生成时阵营是 **ally**（roleType=npc/system/general → ally，entry.ts:6893），
+    //   观战席角色是 spectator——只扫 neutral 会把他们全部漏掉。改三阵营都扫：
+    //   neutral（路边 NPC）/ ally（召唤到身边但未入队的故事角色）/ spectator（观战席）。
+    const side = String(e.side || "");
+    if (side !== "neutral" && side !== "ally" && side !== "spectator") continue;
+    if (e.alive === false) continue;
+    if (side === "ally" && partyIds.includes(String(e.id))) continue;       // 已组队跟随 = 已入队
     if (e.unnamed === true || (e as any).pickupItem) continue;               // 无名占位/拾取物不招
     if (String((e as any).dialog || "") === "BOARD") continue;              // 任务板不招
     if (String((e as any).entity_type || "") === "QUEST_CARGO") continue;   // 护送货物不招
     if (garage.squad.recruited.includes(String(e.id))) continue;            // 已招募
     const d = Math.hypot(e.x - me.x, e.y - me.y);
-    if (d <= 2.5 && (!best || d < best.d)) best = { d, e };
+    if (d <= RECRUIT_SHOW_RANGE && (!best || d < best.d)) best = { d, e };
   }
-  nearRecruit.value = best ? { id: String(best.e.id), name: String(best.e.name || "路人") } : null;
+  nearRecruit.value = best
+    ? { id: String(best.e.id), name: String(best.e.name || "路人"), d: Math.round(best.d * 10) / 10 }
+    : null;
 }
 function onNearRecruit(): void {
   const nv = nearRecruit.value;
   if (!nv) return;
+  if (nv.d > RECRUIT_RANGE) {
+    showToast(`🚩 ${nv.name} 还在 ${(nv.d - RECRUIT_RANGE).toFixed(1)} 米外，走近些再招募`);
+    return;
+  }
   recruitUid(nv.id);
   sendTick("convoy_recruit", { uid: nv.id, name: nv.name });
   nearRecruit.value = null;
@@ -4864,7 +4891,7 @@ function injectMapMobsToState(s: GameState | null | undefined, cfg: MapConfig | 
       homeY: mobPos.y,
       // ★ npc_ex（2026-12-07）：故事专属 png 形象（drawMonster 优先画它）+ boss 放大
       ...((mob as any).sprite_img ? { exSprite: String((mob as any).sprite_img), customSprite: { image: String((mob as any).sprite_img), source: "npc_ex" } } : {}),
-      ...((mob as any).is_boss ? { bossScale: 1.4 } : {}),
+      ...((mob as any).is_boss ? { is_boss: true, bossScale: 1.4 } : {}),
       // ★ 击杀奖励数据透传（Tiled 对象属性 bounty / dropTable(JSON)）
       bounty: mob.bounty,
       dropTable: mob.dropTable,
@@ -6845,13 +6872,17 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
   // ★ 头顶名字 + 等级（game.md：「哥布林(低阶湮物)」+ Lv.X，画在血条上方）
   //   带姓名的野怪放宽截断（14 字），其余维持 6 字短标签
   const mobLabel = e.name.slice(0, e.full_name ? 14 : 6);
+  // ★ boss 判定（2026-12-10 用户需求「头上标识 boss，不然不知道谁是 boss」）：
+  //   口径与 trySpawnSegmentBoss 判重一致——is_boss 显式标记或 bossScale>1（放大即 boss）。
+  //   Tiled 摆放的 boss（App.vue:4880）只带 bossScale 不带 is_boss，所以两个条件都要看。
+  const isBossEnt = (e as any).is_boss === true || exScale > 1;
   ctx.save();
   ctx.textAlign = "center";
-  // 名字（血条上方）
+  // 名字（血条上方；boss 用金色更醒目）
   ctx.font = "bold 11px 'Microsoft YaHei', sans-serif";
   ctx.fillStyle = "rgba(0,0,0,.85)";
   ctx.fillText(mobLabel, px + 1, dy - 25);
-  ctx.fillStyle = "#ffd4d4";
+  ctx.fillStyle = isBossEnt ? "#ffd24d" : "#ffd4d4";
   ctx.fillText(mobLabel, px, dy - 26);
   // 等级（名字下方、血条上方）
   if (e.level) {
@@ -6863,6 +6894,20 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
     ctx.fillText(lvlText, px, dy - 12);
   }
   ctx.restore();
+  // ★ boss 浮标：名字上沿之上浮动「☠ BOSS」描边字（红字黑晕，轻微上下浮动，远看也能认出）
+  if (isBossEnt) {
+    const bob = Math.sin(performance.now() / 280) * 2.2;
+    const by = dy - 26 - 9 - 15 + bob;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.font = "bold 13px 'Microsoft YaHei', sans-serif";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(50,0,0,.95)";
+    ctx.strokeText("☠ BOSS", px, by);
+    ctx.fillStyle = "#ff5a3d";
+    ctx.fillText("☠ BOSS", px, by);
+    ctx.restore();
+  }
 
   // 血条
   //   ★ 血条实际绘制被挪到 drawHpBarsOverlay()（VFX 层之后），这里只记录位置。
@@ -11691,8 +11736,15 @@ watch(() => state.value?.phase, (p) => {
         <button v-if="nearChat" class="btn btn--chat" title="与角色对话" @click="onChatStart">💬 聊天</button>
         <!-- ★ 任务板：靠近任务板触发出任务按钮 -->
         <button v-if="nearBoard" class="btn btn--quest" title="打开任务板：接取 / 交还 / 放弃委托" @click="onQuestOpen">📜 任务</button>
-        <!-- ★ V2（2026-12-08 用户要求）：走近角色/中立 NPC 出「🚩 招募」按钮，点击直接入队 -->
-        <button v-if="nearRecruit" class="btn btn--quest" title="招募该角色入队（队伍载具页签可管理）" @click="onNearRecruit">🚩 招募 {{ nearRecruit.name }}</button>
+        <!-- ★ V2（2026-12-08 用户要求）：走近角色/中立 NPC 出「🚩 招募」按钮，点击直接入队
+             ★ 2026-12-10：远处也显示（灰化 + 告知还差几米），走近 3.5m 内才可点 -->
+        <button
+          v-if="nearRecruit"
+          class="btn btn--quest"
+          :class="{ 'btn--ghosted': nearRecruit.d > 3.5 }"
+          :title="nearRecruit.d > 3.5 ? `还差 ${(nearRecruit.d - 3.5).toFixed(1)} 米，走近才能招募` : '招募该角色入队（队伍载具页签可管理）'"
+          @click="onNearRecruit"
+        >🚩 招募 {{ nearRecruit.name }}{{ nearRecruit.d > 3.5 ? `（还差 ${(nearRecruit.d - 3.5).toFixed(1)}m）` : "" }}</button>
         <!-- ★ 靠近弹交互按钮：走进锻造大师/炼丹炉/练习假人 → 直接出「锻造」「炼丹」「对打」 -->
         <button
           v-if="nearInteraction && !interactionDismissed"
@@ -13358,6 +13410,12 @@ body {
 .btn--quest:active {
   transform: translateY(2px);
   box-shadow: 0 0 0 #3a2a0a;
+}
+/* ★ 招募按钮「还没走近」态：灰化 + 半透明，提示还差多少米 */
+.btn--ghosted {
+  opacity: 0.72;
+  filter: grayscale(0.55);
+  box-shadow: 0 2px 0 #3a2a0a;
 }
 
 /* ★ 任务板面板 */

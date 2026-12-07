@@ -16,6 +16,7 @@
 
 import { reactive, computed } from "vue";
 import { toonflowJsApi } from "../toonflowJsApi";
+import { speakVoice } from "../audio/voiceTts";
 import {
   Conversation,
   Message,
@@ -542,6 +543,12 @@ function appendMessage(
   };
   conv.messages.push(msg);
   conv.updatedAt = msg.timestamp;
+
+  // ★ 语音朗读（2026-12-10）：短信来源的语音开关打开时朗读对方消息（玩家自己的不读，
+  //   系统行如「沉默：…」也不读）。roleId 传 from → 不同角色音色有细微差异。
+  if (msg.from !== PLAYER_ID && msg.type !== "system" && msg.text) {
+    speakVoice(msg.text, "sms", { roleId: String(msg.from) });
+  }
 
   // ★ 玩家发消息 → 自动清零该会话未读（lastReadMsgId 推到该条）
   if (msg.from === PLAYER_ID) {

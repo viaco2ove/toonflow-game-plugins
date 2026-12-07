@@ -8,6 +8,7 @@ import { sendTick } from "../bridge";
 import { buildSegCast, roleCardText, segmentInfoText, formatHistory, castSummary } from "./segCast";
 import type { SegLogEntry } from "./segCast";
 import { runOrchestrate, speakOne, waitForGroupResult, sleep } from "./segSpeech";
+import { speakVoice } from "../audio/voiceTts";
 
 const KEY = "convoy_plot_log";
 const CAP = 100;
@@ -151,6 +152,8 @@ async function runPlotRound(dep: {
     if (!line) continue;
     const mid = pushMsg(id, card.name, "", true, "speak");
     openPlotBox();
+    // ★ 语音朗读（2026-12-10）：剧情来源开关打开时朗读这句台词（旁白不读，走独立 kind）
+    speakVoice(line, "plot", { roleId: id });
     await typeInto(mid, line);
     await appendPlot({ seg: dep.segKey, roleId: id, name: card.name, text: line, at: Date.now(), kind: "speak" });
     hist += `\n- [路段#${dep.segKey}] ${card.name}：${line}`;

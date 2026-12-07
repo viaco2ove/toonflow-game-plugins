@@ -21,9 +21,24 @@ import {
   unlockAudio,
   play as playSound,
   audioContextState,
+  audioStorageFailed,
   recipeCount,
 } from "../audio/audioEngine";
 import { GROUP_SAMPLE, SOUND_GROUPS, type SoundGroup } from "../audio/recipes";
+import {
+  VOICE_KINDS,
+  VOICE_KIND_LABEL,
+  getVoiceVolume,
+  hydrateVoicePrefsFromStore,
+  isVoiceEnabled,
+  previewVoice,
+  setAllVoiceEnabled,
+  setVoiceEnabled,
+  setVoiceVolume,
+  voiceStorageFailed,
+  voiceSupported,
+  type VoiceKind,
+} from "../audio/voiceTts";
 
 /** 总开关（与引擎内状态同步） */
 const on = ref(isSoundEnabled());
@@ -43,6 +58,40 @@ const ctxState = ref(audioContextState());
 /** 已注册配方数（内置 + 地图集自定义） */
 const recipeNum = ref(recipeCount());
 
+/* ---------------- 语音朗读（短信/剧情/弹幕）---------------- */
+const voiceOn = reactive<Record<string, boolean>>(
+  Object.fromEntries(VOICE_KINDS.map((k) => [k, isVoiceEnabled(k)])),
+);
+/** 语音音量 */
+const voiceVol = ref(getVoiceVolume());
+const voiceOk = voiceSupported();
+/** ★ 本机存储写不进去（localStorage 配额满）→ 设置可能不保存，面板要提示 */
+const storageBroken = ref(audioStorageFailed() || voiceStorageFailed());
+
+/** 单个来源开关 */
+function onVoiceToggle(kind: VoiceKind, v: boolean) {
+  voiceOn[kind] = v;
+  setVoiceEnabled(kind, v);
+  storageBroken.value = audioStorageFailed() || voiceStorageFailed();
+}
+/** 全开/全关 */
+function onVoiceAll(v: boolean) {
+  for (const k of VOICE_KINDS) voiceOn[k] = v;
+  setAllVoiceEnabled(v);
+  storageBroken.value = audioStorageFailed() || voiceStorageFailed();
+}
+/** 语音音量 */
+function onVoiceVol(v: number) {
+  voiceVol.value = v;
+  setVoiceVolume(v);
+  storageBroken.value = audioStorageFailed() || voiceStorageFailed();
+}
+/** 试听一句 */
+function previewTTS() {
+  if (!voiceOk) return;
+  previewVoice();
+}
+
 /** 状态文案 */
 const stateText = computed(() => {
   switch (ctxState.value) {
@@ -56,6 +105,7 @@ const stateText = computed(() => {
 function refresh() {
   ctxState.value = audioContextState();
   recipeNum.value = recipeCount();
+  storageBroken.value = audioStorageFailed() || voiceStorageFailed();
 }
 
 /** 总开关 */
@@ -102,7 +152,13 @@ function previewAll() {
   refresh();
 }
 
-onMounted(refresh);
+onMounted(async () => {
+  // ★ 语音开关若上次是降级存到会话数据的（localStorage 写满时），这里回填一次
+  await hydrateVoicePrefsFromStore();
+  for (const k of VOICE_KINDS) voiceOn[k] = isVoiceEnabled(k);
+  voiceVol.value = getVoiceVolume();
+  refresh();
+});
 </script>
 
 <template>
@@ -163,6 +219,57 @@ onMounted(refresh);
       />
     </div>
 
+    <!-- ★ 本机存储告警：localStorage 写满时设置不保存（此前完全无感知） -->
+    <div v-if="storageBroken" class="sd-warn">
+      ⚠ 本机浏览器存储空间已满，音效/语音设置<b>可能无法长期保存</b>（语音开关会自动降级保存到会话数据）。
+      可清理本机站点的调试缓存后重试。
+    </div>
+
+    <!-- ★ 语音朗读（2026-12-10）：短信/剧情/弹幕三处消息的语音开关 + 语音音量 -->
+    <div class="sd-sec">语音朗读</div>
+    <div class="sd-row">
+      <div class="sd-row__head">
+        <label class="sd-row__label">语音来源</label>
+        <div class="sd-row__ctrl">
+          <button
+            class="sd-btn sd-btn--ghost"
+            :disabled="!voiceOk"
+            @click="onVoiceAll(!VOICE_KINDS.every((k) => voiceOn[k]))"
+          >{{ VOICE_KINDS.every((k) => voiceOn[k]) ? "全关" : "全开" }}</button>
+          <button class="sd-btn" :disabled="!voiceOk" @click="previewTTS">试听</button>
+        </div>
+      </div>
+      <div class="sd-row__hint">
+        勾选后，<b>短信群聊</b> / <b>剧情聊天框</b> / <b>进段弹幕</b> 里的角色台词会朗读出来
+        （系统提示行不读）。使用浏览器内置语音合成，无需下载素材。
+        <template v-if="!voiceOk">当前环境不支持语音合成。</template>
+      </div>
+      <label v-for="k in VOICE_KINDS" :key="k" class="sd-check">
+        <input
+          type="checkbox"
+          :checked="voiceOn[k]"
+          :disabled="!voiceOk"
+          @change="onVoiceToggle(k, ($event.target as HTMLInputElement).checked)"
+        />
+        <span>{{ VOICE_KIND_LABEL[k] }}</span>
+      </label>
+    </div>
+
+    <!-- 语音音量 -->
+    <div class="sd-row">
+      <div class="sd-row__head">
+        <label class="sd-row__label">语音音量</label>
+        <span class="sd-val">{{ Math.round(voiceVol * 100) }}%</span>
+      </div>
+      <input
+        type="range" class="sd-range" min="0" max="1" step="0.05"
+        :value="voiceVol"
+        :disabled="!voiceOk"
+        @input="onVoiceVol(Number(($event.target as HTMLInputElement).value))"
+        @change="previewTTS"
+      />
+    </div>
+
     <div class="sd-actions">
       <button class="sd-btn" @click="previewAll">试听全部</button>
       <button class="sd-btn sd-btn--ghost" @click="refresh">刷新状态</button>
@@ -197,6 +304,14 @@ onMounted(refresh);
 .sd-actions { display: flex; gap: 8px; margin: 12px 0 8px; }
 .sd-btn { padding: 6px 14px; border-radius: 5px; border: 1px solid #5a9bff; background: #2f6fd0; color: #fff; cursor: pointer; font-size: 12px; }
 .sd-btn--ghost { background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.22); color: #cfd8e3; }
+.sd-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+/* ★ 语音来源勾选行 */
+.sd-check { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: #d3dde8; font-size: 12px; cursor: pointer; user-select: none; }
+.sd-check input { accent-color: #4d8ef7; width: 14px; height: 14px; cursor: pointer; }
+.sd-check input:disabled { cursor: not-allowed; opacity: 0.5; }
+/* ★ 存储空间告警 */
+.sd-warn { margin: 10px 0 4px; padding: 8px 10px; border-radius: 6px; background: rgba(255, 170, 40, 0.12); border: 1px solid rgba(255, 170, 40, 0.45); color: #ffd9a0; font-size: 12px; line-height: 1.55; }
+.sd-warn b { color: #fff; }
 .sd-status { padding: 6px 10px; background: rgba(77,142,247,0.12); border-left: 3px solid #4d8ef7; border-radius: 3px; color: #b9d4ff; font-size: 12px; }
 .sd-status b { color: #fff; }
 </style>

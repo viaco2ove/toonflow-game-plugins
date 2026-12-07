@@ -7,6 +7,7 @@ import { toonflowJsApi } from "../toonflowJsApi";
 import { buildSegCast, roleCardText, segmentInfoText, formatHistory } from "./segCast";
 import type { SegLogEntry } from "./segCast";
 import { runOrchestrate, speakOne, sleep } from "./segSpeech";
+import { speakVoice } from "../audio/voiceTts";
 
 const KEY = "convoy_barrage_log";
 const CAP = 40;
@@ -83,6 +84,8 @@ export async function runBarrageChain(dep: {
       // 弹幕打字机上屏（2 字/50ms，与 sms 同节奏）
       const item = { id: `bg_${Date.now()}_${id}`, name: card.name, text: "", typing: true };
       barrageQueue.items.push(item);
+      // ★ 语音朗读（2026-12-10）：弹幕来源开关打开时朗读这句
+      speakVoice(line, "barrage", { roleId: id });
       for (let i = 0; i < line.length; i += 2) {
         item.text = line.slice(0, i + 2);
         await sleep(50);

@@ -32,11 +32,25 @@ function readNum(key: string, def: number): number {
     return def;
   }
 }
+/**
+ * ★ 写 localStorage。**写入失败会被记录**（QuotaExceededError 等）——
+ *   本机装了大地图集时 dev-host 桩把 pluginData 镜像进 localStorage，很容易顶满 5MB，
+ *   此前静默 catch → 用户改了音量刷新就没了，且完全无感知。
+ */
+let storageBroken = false;
+/** 本机存储是否写不进去（设置面板据此提示用户） */
+export function audioStorageFailed(): boolean {
+  return storageBroken;
+}
 function write(key: string, val: string) {
   try {
     localStorage.setItem(key, val);
-  } catch {
-    /* ignore */
+    storageBroken = false;
+  } catch (e) {
+    if (!storageBroken) {
+      storageBroken = true;
+      console.warn("[audio] 音效设置写入 localStorage 失败（本机存储空间已满？），设置可能无法保存：", e);
+    }
   }
 }
 
