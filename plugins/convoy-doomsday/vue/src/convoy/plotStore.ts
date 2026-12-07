@@ -16,10 +16,23 @@ export const PLOT_ROLL_P = 0.3;
 
 export const plotRev = ref(0);
 export const plotLog = reactive({ entries: [] as SegLogEntry[], loaded: false });
+/** 剧情聊天框消息（★ kind 扩展：silent=本轮沉默者行 / thinking=编排思考中占位） */
+export interface PlotMsg {
+  id: string;
+  from: string;
+  name: string;
+  text: string;
+  typing: boolean;
+  at: number;
+  /** 消息类别：speak=发言 / narration=旁白 / player=玩家 / silent=沉默者 / thinking=思考中 */
+  kind?: "speak" | "narration" | "player" | "silent" | "thinking";
+  /** 沉默行的成员（头像/名字列表） */
+  silent?: Array<{ roleId: string; roleName: string }>;
+}
 /** 剧情聊天框（浮层）开关与实时消息（含打字机态） */
 export const plotBox = reactive({
   open: false,
-  messages: [] as Array<{ id: string; from: string; name: string; text: string; typing: boolean; at: number }>,
+  messages: [] as PlotMsg[],
 });
 /** 当前段剧情线（最近一条旁白，继续聊天/发言器增参用） */
 export const plotLineNow = ref("");
@@ -50,9 +63,9 @@ export function plotHistory(n = 20): string {
 export function openPlotBox(): void { plotBox.open = true; }
 export function closePlotBox(): void { plotBox.open = false; }
 
-function pushMsg(from: string, name: string, text: string, typing = false): string {
+function pushMsg(from: string, name: string, text: string, typing = false, kind?: PlotMsg["kind"], silent?: PlotMsg["silent"]): string {
   const id = `pm_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
-  plotBox.messages.push({ id, from, name, text, typing, at: Date.now() });
+  plotBox.messages.push({ id, from, name, text, typing, at: Date.now(), kind, silent });
   while (plotBox.messages.length > 60) plotBox.messages.shift();
   return id;
 }
@@ -91,6 +104,10 @@ async function runPlotRound(dep: {
 }): Promise<void> {
   const members = buildSegCast(dep.getState(), dep.userCard);
   if (members.length < 2) return;
+  // ★ 2026-12-10（对齐 fs 短信群聊）：编排 LLM 期间先显示「思考中」占位行，
+  //   避免玩家对着空框等 10~25s。
+  const thinkId = pushMsg("system", "系统", "编排中…（角色正在决定谁开口）", false, "thinking");
+  openPlotBox();
   const orch = await runOrchestrate(dep.getState, {
     members,
     playerText: dep.playerText,
@@ -99,7 +116,25 @@ async function runPlotRound(dep: {
     segmentInfo: dep.info,
     plotLine: plotLineNow.value || "",
   });
+  // 移除思考中占位（无论成功失败都不留残影）
+  plotBox.messages = plotBox.messages.filter((m) => m.id !== thinkId);
   if (!orch.ok || !orch.speakerIds.length) return;
+  // ★ 沉默者先行（fs 同款铁律）：本轮没被编排到的人 → 先显示沉默行，再逐人发言。
+  //   沉默名单 = 在场名册 - 本轮发言名单（含玩家自己不算沉默）。
+  const spokeSet = new Set(orch.speakerIds);
+  const silentNow = members
+    .filter((m) => m.id !== "player" && !spokeSet.has(m.id))
+    .map((m) => ({ roleId: m.id, roleName: m.name }));
+  if (silentNow.length) {
+    const sid = pushMsg("system", "系统", `沉默：${silentNow.map((s) => s.roleName).join("、")}`, false, "silent", silentNow);
+    openPlotBox();
+    void appendPlot({
+      seg: dep.segKey, roleId: "silent", name: "沉默",
+      text: `沉默：${silentNow.map((s) => s.roleName).join("、")}`,
+      at: Date.now(), kind: "speak",
+    });
+    void sid;
+  }
   let hist = plotHistory(20);
   for (const id of orch.speakerIds) {
     const card = members.find((m) => m.id === id);
@@ -114,7 +149,7 @@ async function runPlotRound(dep: {
       plotLine: plotLineNow.value || "",
     });
     if (!line) continue;
-    const mid = pushMsg(id, card.name, "", true);
+    const mid = pushMsg(id, card.name, "", true, "speak");
     openPlotBox();
     await typeInto(mid, line);
     await appendPlot({ seg: dep.segKey, roleId: id, name: card.name, text: line, at: Date.now(), kind: "speak" });
