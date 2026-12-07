@@ -6,7 +6,7 @@ declare global {
   }
 }
 /**
- * 野外生存 —— 2.5D 动作生存（全屏）
+ * 末日车队 —— 2.5D 动作生存（全屏）
  *
  * 阶段：select（选人）→ playing（全屏战斗）→ over（结算）
  * 实时推进通过宿主代发 /plugin/tick（见 bridge.sendTick）。
@@ -11542,7 +11542,7 @@ watch(() => state.value?.phase, (p) => {
     <!-- ===== 选人阶段 ===== -->
     <section v-if="!state || state.phase === 'select'" class="select">
       <header class="select__head">
-        <h2>🌲 野外生存</h2>
+        <h2>🌲 末日车队</h2>
         <p>选择友方 / 观战 / 敌对角色，然后点击开始游戏</p>
         <!-- ★ 选人数据回填提示（t_plugin_session_data.role_selection 命中时亮） -->
         <p v-if="roleSelRestored" class="select__restored">
@@ -12041,7 +12041,7 @@ watch(() => state.value?.phase, (p) => {
 
     <!-- ===== 结算 ===== -->
     <section v-else class="over">
-      <h2>{{ state.result?.reason === 'death' ? '你倒下了……' : '野外生存结束' }}</h2>
+      <h2>{{ state.result?.reason === 'death' ? '你倒下了……' : '末日车队结束' }}</h2>
       <ul>
         <li>存活帧数：{{ state.result?.survivedTicks }}</li>
         <li>击杀：{{ state.result?.kills }}</li>

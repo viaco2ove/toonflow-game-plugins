@@ -1,5 +1,5 @@
 /**
- * 野外生存插件 — 入口文件（2.5D 动作生存）
+ * 末日车队插件 — 入口文件（2.5D 动作生存）
  *
  * 后端通过 PluginExecutor 动态 import 本模块，调用
  *   handle_action(action, params, state, context)
@@ -10545,8 +10545,8 @@ export async function handle_action(
         reason: "exit",
         exp: s.exp, money: s.money, drops: [...s.drops], kills: s.kills, survivedTicks: s.tick,
       };
-      pushEvent(s, "你主动结束了本次野外生存。");
-      return { code: 0, message: "exit", state: s, response: "野外生存结束" };
+      pushEvent(s, "你主动结束了本次末日车队。");
+      return { code: 0, message: "exit", state: s, response: "末日车队结束" };
     }
 
     case "sys_agent_run": {
@@ -10934,7 +10934,7 @@ export async function handle_action(
       // ★ 防御：用户聊天消息触发 handle_action 时，若仍处于选人阶段则提示用户先选人开始
       if (s.phase === "select") {
         return { code: 0, message: "select_phase", state: s,
-                 response: "请先在左侧面板选择角色并点击「开始」来启动野外生存。" };
+                 response: "请先在左侧面板选择角色并点击「开始」来启动末日车队。" };
       }
       return okResp("");
   }

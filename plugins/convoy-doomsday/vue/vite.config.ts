@@ -2440,7 +2440,7 @@ window.addEventListener("message", async (e) => {
         kills: lastState.kills || 0,
         survivedTicks: lastState.tick || 0,
       };
-      lastState.events.push("[mock] 玩家主动退出（野外生存结束）");
+      lastState.events.push("[mock] 玩家主动退出（末日车队结束）");
     }
     // 简化：skill/item 直接给个回包（同步，不走 setTimeout）
     if (d.action === "skill" && d.params) {

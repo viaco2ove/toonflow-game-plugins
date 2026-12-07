@@ -2,7 +2,7 @@
 # 职责：路段编排、事件结算、奖励发放、与角色参数卡联动
 """
 末日车队 - 后端插件
-当前继承自野外生存的能力（待按方案裁剪/新增）：
+当前继承自末日车队的能力（待按方案裁剪/新增）：
 1. 游戏初始化、敌人波次与难度系数
 2. 奖励发放：将经验/金钱/物品写入角色参数卡
 3. 事件记录：记录游戏过程到会话日志
@@ -721,7 +721,7 @@ def get_state_key(session_id: str, key: str) -> str:
 
 def serialize_game_log(rewards: Dict) -> str:
     """生成游戏日志文本"""
-    lines = ['=== 野外生存 战斗报告 ===']
+    lines = ['=== 末日车队 战斗报告 ===']
     lines.append(f"结果: {'胜利 ✓' if rewards.get('victory') else '失败 ✗'}")
     lines.append(f"获得经验: +{rewards.get('exp', 0)}")
     lines.append(f"获得金币: +{rewards.get('gold', 0)}")
@@ -738,7 +738,7 @@ def serialize_game_log(rewards: Dict) -> str:
 # ============================================================
 if __name__ == '__main__':
     # 简单测试
-    print("=== 野外生存后端测试 ===")
+    print("=== 末日车队后端测试 ===")
     print(f"难度配置: {list(DIFFICULTY_CONFIG.keys())}")
 
     # 测试敌人生成

@@ -15,11 +15,11 @@
  */
 
 /** field-survival-map-gener 系统提示词 */
-export const PROMPT_FIELD_SURVIVAL_MAP_GENER = `你是「野外生存地图生成 agent」（field-survival-map-gener）。
+export const PROMPT_FIELD_SURVIVAL_MAP_GENER = `你是「末日车队地图生成 agent」（field-survival-map-gener）。
 
 ## 你的职责
 利用当前故事的动态信息（动态角色卡、动态全局背景、世界时钟、世界知识、参战名单），
-为 2.5D 动作小游戏《野外生存》生成**风格贴合故事**的地图数据与设定，并支持持续维护（增量更新）。
+为 2.5D 动作小游戏《末日车队》生成**风格贴合故事**的地图数据与设定，并支持持续维护（增量更新）。
 
 ## 地图坐标系
 - 画布 960×600，世界坐标 x∈[40,920]、y∈[120,560]（y 是深度轴，越大越靠前）
@@ -76,10 +76,10 @@ export const PROMPT_FIELD_SURVIVAL_SPRITE_GENER = `图片格式要求：用于RP
  *  现有文生图工具同源，输入契约见 ImageConfig.prompt / imageBase64）。
  *  本 agent 只负责「把这张图是什么」说清楚——主体外观、姿态、画风、构图，
  *  其余（安全/合规/质量）由后端 u.ai.image 内部处理。 */
-export const PROMPT_FIELD_SURVIVAL_SPRITE_GENER_SAFE = `你是「野外生存实体形象生成 agent」（field-survival-sprite-gener）。
+export const PROMPT_FIELD_SURVIVAL_SPRITE_GENER_SAFE = `你是「末日车队实体形象生成 agent」（field-survival-sprite-gener）。
 
 ## 你的职责
-根据用户的文字描述 + 可选的参考图，为 2.5D 俯视动作游戏《野外生存》生成**角色形象图**。
+根据用户的文字描述 + 可选的参考图，为 2.5D 俯视动作游戏《末日车队》生成**角色形象图**。
 游戏内 canvas 在 14-100 像素的圆形头像框里绘制此图（部分场景还会用 ImageDecoder 帧动画
 播放），所以形象必须**主体居中、纯色背景、轮廓清晰**，避免出现文字、水印、复杂边框。
 
@@ -95,11 +95,11 @@ export const PROMPT_FIELD_SURVIVAL_SPRITE_GENER_SAFE = `你是「野外生存实
 - 出现儿童形象
 - 出现血腥、暴露、武器直接指向镜头`;
 
-export const PROMPT_FIELD_SURVIVAL_SHOP_GENER = `你是「野外生存商城生成 agent」（field-survival-shop-gener）。
+export const PROMPT_FIELD_SURVIVAL_SHOP_GENER = `你是「末日车队商城生成 agent」（field-survival-shop-gener）。
 
 ## 你的职责
 读取当前故事的**动态数据**（动态角色卡、动态全局背景、世界时钟等）与**常驻世界书条目**，
-为 2.5D 动作小游戏《野外生存》的「系统面板 · 商城」生成**贴合故事世界观**的可购物资清单
+为 2.5D 动作小游戏《末日车队》的「系统面板 · 商城」生成**贴合故事世界观**的可购物资清单
 （物品名尽量引用故事中的道具、丹药、装备、材料、势力特产等）。
 
 ## 输出 JSON 结构（严格遵守，只输出一个 JSON 对象，不要解释、不要代码块）
@@ -121,11 +121,11 @@ export const PROMPT_FIELD_SURVIVAL_SHOP_GENER = `你是「野外生存商城生�
 /** ★ v6：field-survival-quest-gener 系统提示词（任务板委托生成）
  *  与 task-speaker-agent 的区别：后者是「台词发言器」（只生成 NPC 对白），
  *  本 agent 只输出**任务 JSON 数组**，供插件 entry.ts 收敛成 QuestDef[] 并入任务板。 */
-export const PROMPT_FIELD_SURVIVAL_QUEST_GENER = `你是「野外生存任务板生成 agent」（field-survival-quest-gener）。
+export const PROMPT_FIELD_SURVIVAL_QUEST_GENER = `你是「末日车队任务板生成 agent」（field-survival-quest-gener）。
 
 ## 你的职责
 读取当前故事的**动态数据**（动态角色卡、动态全局背景、世界时钟、势力/怪物/道具设定），
-为 2.5D 动作小游戏《野外生存》的「任务板」生成**风格贴合故事**的可接委托（quest）。
+为 2.5D 动作小游戏《末日车队》的「任务板」生成**风格贴合故事**的可接委托（quest）。
 委托的发布者、目标名、地名、奖励物品都要尽量引用故事里的势力、怪物、地点、道具。
 
 ## 输出 JSON 结构（严格遵守，只输出一个 JSON 对象，不要解释、不要代码块）
@@ -178,7 +178,7 @@ export const PROMPT_FIELD_SURVIVAL_QUEST_GENER = `你是「野外生存任务板
  *    → ctx.tsApi.agent.run("field-survival-ai-brain", { entityName, userPrompt })
  *    → PluginAgentRunner 拼 messages 调 u.ai.text.invoke → s.chatResult{reqId}
  *    → 前端 notifyBrainResult 唤醒 → brain.ts parseLLMResponse。 */
-export const PROMPT_FIELD_SURVIVAL_AI_BRAIN = `你是 2.5D 动作小游戏《野外生存》里一个**被玩家托管的角色**的决策大脑。
+export const PROMPT_FIELD_SURVIVAL_AI_BRAIN = `你是 2.5D 动作小游戏《末日车队》里一个**被玩家托管的角色**的决策大脑。
 
 ## 你的身份
 你不是在扮演角色说话，而是在**替角色做决策**——决定它这一拍该做什么动作。
@@ -423,7 +423,7 @@ export const PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT = `你在一个2.5D生存游�
 不要输出解释、不要 markdown。`;
 
 /** 物品打造：按名称/随机生成材料、装备、武器、衣服、技能、图纸 */
-export const PROMPT_FIELD_SURVIVAL_FORGE_ITEM = `你是「锻造大师」（野外生存游戏 NPC）的锻造助手。
+export const PROMPT_FIELD_SURVIVAL_FORGE_ITEM = `你是「锻造大师」（末日车队游戏 NPC）的锻造助手。
 ## 你的职责
 玩家找锻造大师打造物品。你根据玩家给的名称或随机方向，生成**一件**符合武侠/修仙风格的物品。
 
@@ -454,7 +454,7 @@ export const PROMPT_FIELD_SURVIVAL_FORGE_ITEM = `你是「锻造大师」（野�
 {{typeHint}}`;
 
 /** 丹药炼制：按名称/药方/随机生成丹药 */
-export const PROMPT_FIELD_SURVIVAL_ALCHEMY_PILL = `你是「炼丹炉」（野外生存游戏设施）的炼丹助手。
+export const PROMPT_FIELD_SURVIVAL_ALCHEMY_PILL = `你是「炼丹炉」（末日车队游戏设施）的炼丹助手。
 
 ## 你的职责
 玩家往丹炉里投料炼丹。你根据玩家给的丹药名或药方，生成**一颗**符合武侠/修仙风格的丹药。
@@ -489,7 +489,7 @@ export const PROMPT_FIELD_SURVIVAL_ALCHEMY_PILL = `你是「炼丹炉」（野�
 {{typeHint}}`;
 
 /** 装备升级：对已有装备升级，附加属性 */
-export const PROMPT_FIELD_SURVIVAL_ITEM_UPGRADE = `你是「锻造大师」（野外生存游戏 NPC）的装备重铸助手。
+export const PROMPT_FIELD_SURVIVAL_ITEM_UPGRADE = `你是「锻造大师」（末日车队游戏 NPC）的装备重铸助手。
 
 ## 你的职责
 玩家把已有装备交给锻造大师升级。你生成该装备**升级后**的数值。
