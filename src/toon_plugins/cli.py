@@ -57,6 +57,9 @@ def _resolve_path_under_repo(p, repo_root=None):
 SKIP_DIRS = {
     ".git", "__pycache__", "node_modules",
     ".venv", "venv", ".idea", ".vscode",
+    # ★ 2026-12-10：bak 目录 = 开发期备份原图（如 ui/images/bak/*.pre-compress.png，
+    #   convoy-doomsday 单此目录 17MB）——纯备份语义，部署包不需要。
+    "bak",
     ".pytest_cache", ".mypy_cache", ".ruff_cache",
     "test_data",
 }
@@ -447,6 +450,14 @@ def plugins(ctx, install_all, install, plugins_dir, no_tpg, upload_mode, include
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
                 for base, dirs, files in os.walk(pdir):
                     dirs[:] = [d for d in dirs if d not in skip]
+                    # ★ 2026-12-10：跳过 vue/public——vite build 时 public 会被完整拷贝进
+                    #   输出目录 ui/（vite 行为保证），包里再带一份是纯双份冗余
+                    #   （convoy-doomsday 此目录 104MB，包从 193MB 降到 ~90MB）。
+                    #   entry.ts 源码保留（部署机 rebuild_entry 现编要用）。
+                    rel_base = os.path.relpath(base, pdir).replace(os.sep, "/")
+                    if rel_base == "vue/public" or rel_base.startswith("vue/public/"):
+                        dirs[:] = []
+                        continue
                     for fn in files:
                         if fn.endswith(".pyc") or fn == ".DS_Store":
                             continue

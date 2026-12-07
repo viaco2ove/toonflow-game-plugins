@@ -1,0 +1,238 @@
+// freshStore.ts - 「新鲜的 npc,野怪与boss」（2026-12-10 新鲜npc,野怪与boss.md）
+//
+// 进新路段 30% 概率触发（与扩充 boss trySpawnSegmentBoss 相互独立，都触发即双 boss）：
+// 概率器定数量（npc/mob 各 ≤3、boss 0/1）→ 宿主 ai_fresh_entities（AI 现编参数，不吃预制图鉴）
+// → 当场 spawn 实体 → 逐个 ai_fresh_sprite 出品红底形象 → 前端抠透明 → 异步补 exSprite。
+// 目的（设计原文）：不要全都是预制菜。失败全程静默兜底（形象失败=图集 tile 形象，玩法零阻断）。
+import { reactive } from "vue";
+import { sendTick, onHostState } from "../bridge";
+import { loadSpriteAssetData } from "../assets";
+import { waitForGroupResult } from "./segSpeech";
+
+/** 进段「新鲜存在」触发概率（设计定稿 30%） */
+export const FRESH_ROLL_P = 0.3;
+
+export const freshState = reactive({
+  running: false,
+  /** 本会话累计生成数（HUD 调试用） */
+  spawned: 0,
+});
+
+let reqSeq = 0;
+function nextFreshReqId(): string {
+  reqSeq += 1;
+  return `fresh_${Date.now().toString(36)}_${reqSeq}`;
+}
+
+/** 形象回包等待表：reqId → 实体 id */
+const spriteWaiters = new Map<string, string>();
+let watchOn = false;
+/** App.vue 注入的 state 读取器（watchFreshSprite 时传入） */
+let getStateFn: (() => any) | null = null;
+
+/** 等级 → 数值公式（对齐基础怪/头目口径：AI 只出名字/描述/等级，数值前端钳制保平衡） */
+function mobStats(lv: number, isBoss: boolean, segDepth: number): { hp: number; atk: number; def: number } {
+  if (isBoss) {
+    const scale = 1 + Math.max(0, segDepth) * 0.05;
+    return { hp: Math.round(380 * scale), atk: Math.round(24 * scale), def: Math.round(11 * scale) };
+  }
+  return { hp: 26 + lv * 12, atk: 5 + lv * 3, def: 1 + Math.round(lv * 1.2) };
+}
+
+/** 品红键控抠图：#FF00FF 底 → 透明 + 裁切实体包围盒 → dataURL（128 内） */
+function keyOutMagenta(dataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = im.naturalWidth || 512;
+        c.height = im.naturalHeight || 512;
+        const ctx = c.getContext("2d");
+        if (!ctx) { resolve(dataUrl); return; }
+        ctx.drawImage(im, 0, 0);
+        const data = ctx.getImageData(0, 0, c.width, c.height);
+        const px = data.data;
+        let minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i], g = px[i + 1], b = px[i + 2];
+          // 品红判定（高红高蓝低绿）；边缘容差带半透明羽化
+          if (r > 150 && b > 150 && g < 130 && Math.abs(r - b) < 90) {
+            px[i + 3] = r > 200 && b > 200 && g < 90 ? 0 : 90;
+          }
+          if (px[i + 3] > 40) {
+            const p = i / 4;
+            const x = p % c.width, y = Math.floor(p / c.width);
+            if (x < minX) minX = x; if (x > maxX) maxX = x;
+            if (y < minY) minY = y; if (y > maxY) maxY = y;
+          }
+        }
+        ctx.putImageData(data, 0, 0);
+        if (maxX < 0) { resolve(dataUrl); return; }   // 全被抠光（坏图）→ 原样兜底
+        const bw = Math.min(maxX - minX + 1, c.width), bh = Math.min(maxY - minY + 1, c.height);
+        const out = document.createElement("canvas");
+        const scale = Math.min(1, 128 / Math.max(bw, bh));
+        out.width = Math.max(1, Math.round(bw * scale));
+        out.height = Math.max(1, Math.round(bh * scale));
+        const octx = out.getContext("2d");
+        if (!octx) { resolve(dataUrl); return; }
+        octx.imageSmoothingEnabled = true;
+        octx.drawImage(c, minX, minY, bw, bh, 0, 0, out.width, out.height);
+        resolve(out.toDataURL("image/png"));
+      } catch { resolve(dataUrl); }
+    };
+    im.onerror = () => resolve(dataUrl);
+    im.src = dataUrl;
+  });
+}
+
+/** 进段「新鲜存在」链（App.vue 进段钩子掷骰命中后调用；全程静默兜底） */
+export async function runFreshChain(dep: {
+  getState: () => any;
+  userCard: Record<string, any>;
+  segKey: string;
+  meta: any;
+  roadInfo: any;
+  /** 敌怪表世代 +1（App.vue bumpLocalMobsEpoch，spawn 后调一次上报宿主收编） */
+  bump?: () => void;
+}): Promise<void> {
+  if (freshState.running) return;
+  freshState.running = true;
+  try {
+    const s0 = dep.getState();
+    if (!s0) return;
+    const me = (s0.entities || []).find((e: any) => e.side === "player");
+    if (!me) return;
+    // ---- 概率器（设计：是否触发 → 生成多少 npc/野怪（≤3）→ 是否生成 boss）----
+    const roll = (p: number) => Math.random() < p;
+    const pickN = (): number => { const r = Math.random(); return r < 0.45 ? 1 : r < 0.8 ? 2 : 3; };
+    const counts = { npc: roll(0.55) ? pickN() : 0, mob: roll(0.7) ? pickN() : 0, boss: roll(0.4) };
+    if (!counts.npc && !counts.mob && !counts.boss) return;
+    const info = `${dep.segKey}｜类型：${dep.meta?.type || "—"}｜天气/时段：${dep.meta?.weather || "—"}·${dep.meta?.time || "—"}｜风险：${dep.meta?.risk === "danger" ? "危险段" : "安全段"}`;
+    // ---- 信息生成 agent（宿主 ai_fresh_entities，groupResult 槽对账）----
+    const reqId = nextFreshReqId();
+    const existing = (s0.entities || [])
+      .map((e: any) => String(e?.name || ""))
+      .filter(Boolean).slice(0, 24);
+    sendTick("ai_fresh_entities", {
+      reqId,
+      npcCount: counts.npc,
+      mobCount: counts.mob,
+      bossFlag: counts.boss,
+      segmentInfo: info,
+      existingNames: existing,
+    });
+    const res = await waitForGroupResult(dep.getState, reqId, 40000);
+    if (!res?.ok || !res.entities) return;
+    const ent = res.entities as { npcs?: any[]; mobs?: any[]; boss?: any };
+    const spawned: Array<{ id: string; prompt: string; desc: string }> = [];
+    const segDepth = Number(String(dep.segKey).split("#")[0]) || 1;
+    const total = counts.npc + counts.mob + (counts.boss ? 1 : 0);
+    const placeNear = (i: number) => {
+      const ang = (i / Math.max(1, total)) * Math.PI * 2 + Math.random() * 0.8;
+      const dist = 4 + Math.random() * 5;
+      return { x: me.x + Math.cos(ang) * dist, y: me.y + Math.sin(ang) * dist * 0.6 };
+    };
+    const s = dep.getState();
+    const ts = Date.now().toString(36);
+    let i = 0;
+    for (const m of (ent.mobs || []).slice(0, 3)) {
+      const st = mobStats(Number(m.lv) || 2, false, segDepth);
+      const pos = placeNear(i++);
+      const id = `localmob_fresh_${ts}_${i}`;
+      (s.entities as any[]).push({
+        id, side: "enemy", name: String(m.name),
+        x: pos.x, y: pos.y, vx: 0, vy: 0,
+        hp: st.hp, maxHp: st.hp, mp: 0, maxMp: 0,
+        exp: Math.round(st.hp * 0.5), level: Number(m.lv) || 2,
+        atk: st.atk, def: st.def, facing: 180, cooldown: 0, alive: true,
+        homeX: pos.x, homeY: pos.y,
+        description: String(m.desc || ""),
+        camp: "hostile", entity_type: "GOBLIN", full_name: String(m.name),
+        bounty: { exp: 10 + (Number(m.lv) || 2) * 7, money: 8 + (Number(m.lv) || 2) * 5 },
+      } as any);
+      spawned.push({ id, desc: String(m.desc || ""), prompt: `末世废土风格敌意活物「${m.name}」：${m.desc || ""}。2.5D 俯视角像素风单实体。` });
+    }
+    for (const n of (ent.npcs || []).slice(0, 3)) {
+      const pos = placeNear(i++);
+      const id = `mapnpc_fresh_${ts}_${i}`;
+      (s.entities as any[]).push({
+        id, side: "neutral", name: String(n.name),
+        x: pos.x, y: pos.y, vx: 0, vy: 0,
+        hp: 40, maxHp: 40, mp: 0, maxMp: 0,
+        level: Number(n.lv) || 1, atk: 3, def: 1, facing: 180, cooldown: 0, alive: true,
+        homeX: pos.x, homeY: pos.y, wanderTimer: 0,
+        description: String(n.desc || ""),
+        camp: "neutral", entity_type: "NPC", full_name: String(n.name),
+        wanders: false, freshNpc: true,
+      } as any);
+      spawned.push({ id, desc: String(n.desc || ""), prompt: `末世废土风格人物「${n.name}」：${n.desc || ""}。2.5D 俯视角像素风单人全身像。` });
+    }
+    if (ent.boss && ent.boss.name) {
+      const b = ent.boss;
+      const st = mobStats(Number(b.lv) || 8, true, segDepth);
+      const id = `mapmob_boss_fresh_${ts}`;
+      (s.entities as any[]).push({
+        id, side: "enemy", name: String(b.name),
+        x: me.x + 7, y: me.y + 2, vx: 0, vy: 0,
+        hp: st.hp, maxHp: st.hp, mp: 0, maxMp: 0,
+        level: Number(b.lv) || 8,
+        atk: st.atk, def: st.def, facing: 180, cooldown: 0, alive: true,
+        homeX: me.x + 7, homeY: me.y + 2,
+        description: String(b.desc || ""),
+        is_boss: true, bossScale: 1.4, camp: "hostile", entity_type: "GOBLIN", full_name: String(b.name),
+        bounty: { exp: 180, money: 130 },
+      } as any);
+      spawned.push({ id, desc: String(b.desc || ""), prompt: `末世废土风格头目「${b.name}」：${b.desc || ""}。2.5D 俯视角像素风单实体，体型比常人大，有压迫感。` });
+    }
+    if (!spawned.length) return;
+    freshState.spawned += spawned.length;
+    // 敌怪接战斗（localmob_ 前缀/带 is_boss 的 boss 均在 localEnemiesPayload 放行链内）
+    if (typeof dep.bump === "function") dep.bump();
+    // ---- 实体形象生成（逐个异步；失败=图集 tile 兜底，玩法不受阻断）----
+    for (const sp of spawned) {
+      const rid = nextFreshReqId();
+      spriteWaiters.set(rid, sp.id);
+      sendTick("ai_fresh_sprite", { reqId: rid, target: sp.id, prompt: `${sp.prompt} 描述：${sp.desc}` });
+      // ★ 超时兜底（2026-12-10 实测：后端 storyImageModel 偶发长时间无回包，槽位永远
+      //   pending）——150s（对齐后端 image 超时上限）仍无回包就放弃这张形象，
+      //   实体保持图集兜底；晚到的回包因 reqId 已移出 waiters 被安全忽略。
+      window.setTimeout(() => {
+        if (spriteWaiters.has(rid)) spriteWaiters.delete(rid);
+      }, 150000);
+    }
+  } catch (e) {
+    console.warn("[convoy][新鲜] 链异常（静默）:", e);
+  } finally {
+    freshState.running = false;
+  }
+}
+
+/** 形象回包消费（App.vue onMounted 调一次；done → 拉外置资产 → 抠品红 → 实体补 exSprite） */
+export function watchFreshSprite(getState: () => any): void {
+  getStateFn = getState;
+  if (watchOn) return;
+  watchOn = true;
+  onHostState(({ state }) => {
+    const sp = (state as any)?.convoyFreshSprite;
+    if (!sp || typeof sp !== "object") return;
+    const rid = String(sp.reqId || "");
+    const entityId = spriteWaiters.get(rid);
+    if (!entityId) return;
+    spriteWaiters.delete(rid);
+    if (sp.status !== "done" || !sp.ref) return;
+    void (async () => {
+      try {
+        const raw = await loadSpriteAssetData(String(sp.ref).slice("asset:".length));
+        const dataUrl = String(raw || "");
+        if (!dataUrl.startsWith("data:")) return;
+        const cut = await keyOutMagenta(dataUrl);
+        const s = typeof getStateFn === "function" ? getStateFn() : null;
+        const ent = (s?.entities || []).find((e: any) => String(e?.id) === entityId);
+        if (!ent) return;
+        ent.exSprite = cut;
+        ent.customSprite = { image: cut, source: "fresh" };
+      } catch { /* 形象失败=图集 tile 兜底 */ }
+    })();
+  });
+}
