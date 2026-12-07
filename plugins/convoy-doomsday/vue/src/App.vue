@@ -56,6 +56,7 @@ import {
 // ★ 剧情·路段·发言（2026-12-07）：进段弹幕/剧情聊天框/boss 刷出
 import { runBarrageChain, BARRAGE_ROLL_P } from "./convoy/barrageStore";
 import { runPlotChain, continuePlotChat, PLOT_ROLL_P, plotBox, plotLog, plotRev, closePlotBox, openPlotBox, plotLineNow } from "./convoy/plotStore";
+import { runFreshChain, watchFreshSprite, FRESH_ROLL_P } from "./convoy/freshStore";
 import { loadConvoyPack } from "./convoy/tbgPack";
 // ★ 任务栏（2026-12-08 任务栏.md）：进段刷任务板 + 任务目标当场生成
 import { rollSegmentBoard } from "./convoy/questBoardSpawn";
@@ -1411,6 +1412,9 @@ function onSegmentEntered(levelName: string): void {
   if (Math.random() < 0.3) void trySpawnSegmentBoss(segKey);
   if (Math.random() < BARRAGE_ROLL_P) void runBarrageChain(dep);
   if (Math.random() < PLOT_ROLL_P) void runPlotChain(dep);
+  // ★ 新鲜 npc,野怪与boss（2026-12-10）：30% 独立掷骰（与扩充 boss 相互独立，都触发即双 boss）。
+  //   概率器在 freshStore.runFreshChain 内（npc/mob 各 ≤3、boss 0/1）。
+  if (Math.random() < FRESH_ROLL_P) void runFreshChain({ ...dep, bump: bumpLocalMobsEpoch });
 }
 /** ★ V3（2026-12-10）图纸池：请求 AI 生成一批图纸（宿主 ai_vehicle_blueprint_pool） */
 function onSysVehGenPool(): void {
@@ -6742,7 +6746,8 @@ function exSpriteOf(path: string): HTMLImageElement | null {
   let im = exSpriteCache.get(key);
   if (!im) {
     im = new Image();
-    im.src = resolveAssetPath(key.startsWith("./") ? key : `./${key}`);
+    // ★ 新鲜实体（2026-12-10）：抠好品红的 data:URL 直接可用（不走 resolveAssetPath）
+    im.src = key.startsWith("data:") ? key : resolveAssetPath(key.startsWith("./") ? key : `./${key}`);
     exSpriteCache.set(key, im);
   }
   return im;
@@ -7649,6 +7654,141 @@ function drawSegmentSky(ctx: CanvasRenderingContext2D, W: number, H: number, SPL
   ctx.fillRect(0, SPLIT_Y - 8, W, 8);
 }
 
+/* ---------------- 地形复杂化·背景动感层（2026-12-10 地形复杂化.md）----------------
+   程序给背景图增加动感：云雾/下雨/飘雪/沙暴/光影 + 蝙蝠/小鸟（按路段天气时段自动选效果）。
+   纯前端渲染层粒子（不进宿主 state），样例图开着时同样叠加。 */
+interface AmbientPart { x: number; y: number; vx: number; vy: number; kind: string; seed: number; phase: number; }
+let ambientParts: AmbientPart[] = [];
+let ambientFlock: AmbientPart[] = [];
+let ambientFlockNextAt = 0;
+let ambientLastAt = 0;
+
+function drawSegmentAmbient(ctx: CanvasRenderingContext2D, W: number, H: number, now: number): void {
+  const dt = Math.min(50, Math.max(8, now - (ambientLastAt || now)));
+  ambientLastAt = now;
+  const ref = parseSegmentLevel(currentLevelName.value);
+  const meta = ref ? getSegMeta(state.value, ref.seg, ref.variant) : null;
+  const weather = String(meta?.weather || "");
+  const time = String(meta?.time || "");
+  const isRain = weather.indexOf("雨") >= 0;
+  const isSnow = weather.indexOf("雪") >= 0 || weather.indexOf("暴雪") >= 0;
+  const isSand = weather.indexOf("沙暴") >= 0;
+  const isNight = time.indexOf("夜") >= 0;
+  const isDusk = time.indexOf("昏") >= 0 || time.indexOf("暮") >= 0;
+  const spawn = (kind: string, n: number, mk: () => AmbientPart) => {
+    const cur = ambientParts.filter((p) => p.kind === kind).length;
+    for (let i = cur; i < n; i++) ambientParts.push(mk());
+  };
+
+  // ---- 天气粒子 ----
+  if (isRain) {
+    spawn("rain", 70, () => ({ x: Math.random() * (W + 120) - 60, y: Math.random() * H, vx: -140, vy: 620, kind: "rain", seed: Math.random(), phase: 0 }));
+    for (const p of ambientParts) {
+      if (p.kind !== "rain") continue;
+      p.x += (p.vx * dt) / 1000; p.y += (p.vy * dt) / 1000;
+      if (p.y > H || p.x < -80) { p.x = Math.random() * (W + 120) - 30; p.y = -20; }
+      ctx.strokeStyle = "rgba(170,200,230,0.38)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - 4, p.y - 13); ctx.stroke();
+    }
+  } else if (isSnow) {
+    spawn("snow", 60, () => ({ x: Math.random() * W, y: Math.random() * H, vx: 12 + Math.random() * 18, vy: 40 + Math.random() * 50, kind: "snow", seed: Math.random(), phase: Math.random() * 6.28 }));
+    for (const p of ambientParts) {
+      if (p.kind !== "snow") continue;
+      p.phase += dt / 900;
+      p.x += ((p.vx + Math.sin(p.phase) * 16) * dt) / 1000; p.y += (p.vy * dt) / 1000;
+      if (p.y > H) { p.y = -6; p.x = Math.random() * W; }
+      if (p.x > W) p.x = 0;
+      ctx.fillStyle = p.seed > 0.5 ? "rgba(235,240,248,0.85)" : "rgba(235,240,248,0.5)";
+      const r2 = 0.8 + p.seed * 1.4;
+      ctx.fillRect(p.x, p.y, r2, r2);
+    }
+  } else if (isSand) {
+    // 沙暴：3 条横扫沙带 + 黄尘色温
+    spawn("sand", 3, () => ({ x: Math.random() * W, y: Math.random() * H, vx: 260 + Math.random() * 160, vy: 0, kind: "sand", seed: Math.random(), phase: 0 }));
+    for (const p of ambientParts) {
+      if (p.kind !== "sand") continue;
+      p.x += (p.vx * dt) / 1000;
+      if (p.x > W + 160) { p.x = -160; p.y = Math.random() * H; }
+      const g2 = ctx.createLinearGradient(p.x, 0, p.x + 150, 0);
+      g2.addColorStop(0, "rgba(205,170,96,0)");
+      g2.addColorStop(0.5, `rgba(205,170,96,${0.10 + p.seed * 0.08})`);
+      g2.addColorStop(1, "rgba(205,170,96,0)");
+      ctx.fillStyle = g2;
+      ctx.fillRect(p.x, p.y, 150, 26 + p.seed * 30);
+    }
+  } else {
+    // 晴/阴：2 朵缓移云影（柔和大椭圆，略压地面亮度）
+    spawn("cloud", 2, () => ({ x: Math.random() * W, y: Math.random() * H * 0.5, vx: 7 + Math.random() * 6, vy: 0, kind: "cloud", seed: Math.random(), phase: 0 }));
+    for (const p of ambientParts) {
+      if (p.kind !== "cloud") continue;
+      p.x += (p.vx * dt) / 1000;
+      if (p.x > W + 180) { p.x = -180; p.y = Math.random() * H * 0.5; }
+      ctx.fillStyle = "rgba(10,14,10,0.07)";
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 90 + p.seed * 60, 22 + p.seed * 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // ---- 时段光影/色温 ----
+  if (isDusk) { ctx.fillStyle = "rgba(255,150,60,0.08)"; ctx.fillRect(0, 0, W, H); }
+  else if (isNight) { ctx.fillStyle = "rgba(20,30,70,0.16)"; ctx.fillRect(0, 0, W, H); }
+  if (isNight || isDusk) {
+    // 萤火
+    spawn("fly", isNight ? 12 : 6, () => ({ x: Math.random() * W, y: H * 0.35 + Math.random() * H * 0.6, vx: (Math.random() - 0.5) * 14, vy: (Math.random() - 0.5) * 10, kind: "fly", seed: Math.random(), phase: Math.random() * 6.28 }));
+    for (const p of ambientParts) {
+      if (p.kind !== "fly") continue;
+      p.phase += dt / 700;
+      p.x += (p.vx * dt) / 1000; p.y += (p.vy * dt) / 1000;
+      if (p.x < 0 || p.x > W) p.vx = -p.vx;
+      if (p.y < H * 0.3 || p.y > H) p.vy = -p.vy;
+      const a = 0.25 + Math.abs(Math.sin(p.phase)) * 0.55;
+      ctx.fillStyle = `rgba(255,220,110,${a})`;
+      ctx.fillRect(p.x, p.y, 1.6, 1.6);
+    }
+  }
+
+  // ---- 小动物：夜/昏蝙蝠（乱轨迹）+ 白天鸟群编队横穿 ----
+  if (isNight || isDusk) {
+    spawn("bat", 3, () => ({ x: Math.random() * W, y: 40 + Math.random() * H * 0.4, vx: 40 + Math.random() * 50, vy: 0, kind: "bat", seed: Math.random(), phase: Math.random() * 6.28 }));
+    for (const p of ambientParts) {
+      if (p.kind !== "bat") continue;
+      p.phase += dt / 220;
+      p.x += (p.vx * dt) / 1000;
+      p.y += (Math.sin(p.phase) * 26 * dt) / 1000;
+      if (p.x > W + 20) { p.x = -20; p.y = 40 + Math.random() * H * 0.4; }
+      const flap = Math.sin(p.phase * 3) * 3;
+      ctx.strokeStyle = "rgba(15,12,16,0.8)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(p.x - 4, p.y - flap); ctx.lineTo(p.x, p.y); ctx.lineTo(p.x + 4, p.y - flap);
+      ctx.stroke();
+    }
+  } else if (!isSand && !isRain) {
+    if (now > ambientFlockNextAt) {
+      ambientFlockNextAt = now + 18000 + Math.random() * 22000;
+      const fy = 30 + Math.random() * H * 0.3;
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      ambientFlock = Array.from({ length: 4 }, (_, i) => ({ x: dir > 0 ? -20 - i * 14 : W + 20 + i * 14, y: fy + (i % 2) * 7, vx: dir * (55 + Math.random() * 15), vy: 0, kind: "bird", seed: Math.random(), phase: Math.random() * 6.28 }));
+    }
+    for (const p of ambientFlock) {
+      p.x += (p.vx * dt) / 1000;
+      p.y += (Math.sin(now / 500 + p.phase) * 8 * dt) / 1000;
+      const flap = Math.sin(now / 110 + p.phase * 5) * 2.4;
+      ctx.strokeStyle = "rgba(28,26,30,0.7)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(p.x - 3.4, p.y - flap); ctx.lineTo(p.x, p.y); ctx.lineTo(p.x + 3.4, p.y - flap);
+      ctx.stroke();
+    }
+    ambientFlock = ambientFlock.filter((p) => p.x > -60 && p.x < W + 60);
+  }
+
+  // 粒子池上限（性能护栏）
+  if (ambientParts.length > 220) ambientParts = ambientParts.slice(-160);
+}
+
 function render() {
   const c = canvasEl.value;
   const s = state.value;
@@ -7771,6 +7911,8 @@ function render() {
 
   // ★ 车队路段：先画上半屏背景图（地平线以上），下半屏由下方烘焙图块路径接管
   if (segMode) drawSegmentSky(ctx, W, H, SPLIT_Y, pp?.x ?? 0, sx);
+  // ★ 地形复杂化·背景动感层（2026-12-10）：云雾/雨雪/沙暴/光影/萤火/蝙蝠/小鸟（按天气时段）
+  if (segMode) drawSegmentAmbient(ctx, W, H, performance.now());
 
   // ★ M2（2026-12-06）：覆盖切换交叉淡化——淡化窗口内旧烘焙图满 alpha 垫底、新烘焙图按进度叠上
   const drawSegBaked = (bk: any, alpha: number) => {
@@ -11267,6 +11409,8 @@ onMounted(async () => {
   // ★ fix④：按持久化的像素风开关初始化画布采样方式
   applyCanvasSmoothing();
   raf = requestAnimationFrame(loop);
+  // ★ 新鲜实体形象回包消费（onHostState 注册一次）
+  watchFreshSprite(() => state.value);
   notifyLoaded();
   // 兜底：宿主未推送状态时也要显示，避免白屏
   setTimeout(() => { if (!state.value) ready.value = true; }, 1200);

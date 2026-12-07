@@ -32,6 +32,23 @@ sys.path.insert(0, CLI_ROOT)
 from toon_plugins.toon_client import ToonClient
 
 
+def _resolve_path_under_repo(p, repo_root=None):
+    """路径解析：cwd 命中优先；未命中且显式传了 --root 时按仓库根解析。
+
+    ★ 不做任何自动向上翻目录的猜测——仓库根必须由 --root/-r 显式给出。
+    找到返回绝对路径，否则 None。
+    """
+    if not p:
+        return p
+    if os.path.exists(p):
+        return os.path.abspath(p)
+    if repo_root:
+        cand = os.path.join(repo_root, p)
+        if os.path.exists(cand):
+            return cand
+    return None
+
+
 # ── 打包跳过目录（默认瘦身）────────────────────────────────────────────────
 # 在原 {".git","__pycache__","node_modules"} 基础上追加 虚拟环境 / 编辑器 /
 # 各类缓存 以及体积占比最大的 test_data（现场测试数据，默认无需随包分发）。
@@ -251,7 +268,7 @@ def _mapset_story_json(story):
     return cand if os.path.isfile(cand) else None
 
 
-def _resolve_plugin_id(raw: str) -> str:
+def _resolve_plugin_id(raw: str, repo_root=None) -> str:
     """把「插件文件夹名」解析为运行时真正使用的 pluginId（manifest.id）。
 
     -i 常传 toonflow-field-survival（文件夹），但运行时按 manifest.id
@@ -263,7 +280,12 @@ def _resolve_plugin_id(raw: str) -> str:
     # 已是完整 id（含点号，形如 com.toonflow...）通常无需解析
     if "." in raw and not os.path.isdir(raw):
         return raw
-    candidates = [raw, os.path.join("plugins", raw), os.path.join(os.path.dirname(CLI_ROOT), "plugins", raw)]
+    candidates = [raw, os.path.join("plugins", raw)]
+    # ★ 2026-12-10：显式 --root/-r 传了仓库根时补两个候选（支持 -i convoy-doomsday
+    #   与 -i plugins\convoy-doomsday 两种写法；不传 --root 就维持 cwd 现行为，不猜路径）
+    if repo_root:
+        candidates += [os.path.join(repo_root, raw), os.path.join(repo_root, "plugins", raw)]
+    candidates += [os.path.join(os.path.dirname(CLI_ROOT), "plugins", raw)]
     for cand in candidates:
         if os.path.isdir(cand):
             mpath = os.path.join(cand, "manifest.json")
@@ -281,10 +303,15 @@ def _resolve_plugin_id(raw: str) -> str:
 
 @click.group()
 @click.option("--env", "-e", type=click.Path(exists=True), help=".env path")
+@click.option("--root", "-r", "repo_root", default=None, type=click.Path(file_okay=False),
+              help="插件仓库根（plugins/ 与 workshops/ 的父目录）。★ 在仓库子目录里跑 CLI 时显式传它，"
+                   "相对路径参数（-i/-u/-build/--value-file/--plugins-dir）按 cwd 找不到时会回退到仓库根解析。"
+                   "不传则维持 cwd 行为，不做任何自动猜测。")
 @click.pass_context
-def main(ctx, env):
+def main(ctx, env, repo_root):
     ctx.ensure_object(dict)
     ctx.obj["env_path"] = env
+    ctx.obj["repo_root"] = os.path.abspath(repo_root) if repo_root else None
 
 
 @main.command()
@@ -306,6 +333,18 @@ def plugins(ctx, install_all, install, plugins_dir, no_tpg, upload_mode, include
     # ── Install mode ──────────────────────────────────────────────
     if install_all or install:
         import zipfile, io
+
+        # ★ 2026-12-10：plugins_dir（默认 "plugins"）是 cwd 相对——在仓库子目录跑会
+        #   全部 [SKIP] no manifest.json。cwd 找不到且显式传了 --root/-r 时按仓库根解析
+        #   （不做自动向上翻目录的猜测，仓库根必须显式给出）。
+        if not os.path.isdir(plugins_dir):
+            root = ctx.obj.get("repo_root")
+            if root and os.path.isdir(os.path.join(root, "plugins")):
+                plugins_dir = os.path.join(root, "plugins")
+                click.echo(f"[INFO] plugins/ 不在当前目录，按 --root 解析: {plugins_dir}")
+            elif root:
+                click.secho(f"[ERR] --root 下没有 plugins/ 目录: {root}", fg="red")
+                return
 
         if install_all:
             targets = sorted(p for p in os.listdir(plugins_dir)
@@ -1099,13 +1138,13 @@ def story_info(ctx, story, world_id, roles, state, bind, session_id):
 @click.option("--list", "op_list", is_flag=True, help="列出该插件在 sessionId 下的全部 dataKey")
 @click.option("--remove", "op_remove", is_flag=True, help="删除一个 dataKey")
 @click.option("--value", "value_inline", default=None, help="--set 时直接给值（JSON 字符串）")
-@click.option("--value-file", "value_file", default=None, type=click.Path(exists=True), help="--set 时从文件读值（自动 JSON.parse）")
-@click.option("-u", "--upload-tbg", "upload_tbg", default=None, type=click.Path(exists=True, file_okay=True, dir_okay=True),
+@click.option("--value-file", "value_file", default=None, type=click.Path(file_okay=True), help="--set 时从文件读值（自动 JSON.parse）")
+@click.option("-u", "--upload-tbg", "upload_tbg", default=None, type=click.Path(file_okay=True, dir_okay=True),
               help="上传地图：传 .tbg/.json 文件（直接写 map_visual）或地图目录（自动 zip 打包成 .tbg 写 map_visual）。"
               "★ 传目录时会自动播种主线任务链（chain_defs:<故事>）与任务表（quest_defs），"
               "取自 <目录>/events/任务事件/{main-quests,quests}.json —— 不然部署版主线页为空。"
               "等价 --set -k map_visual --value-file <file>")
-@click.option("-build", "build_tbg", default=None, type=click.Path(exists=True, file_okay=True, dir_okay=True),
+@click.option("-build", "build_tbg", default=None, type=click.Path(file_okay=True, dir_okay=True),
               help="只构建 .tbg 文件到目录同级（不写 t_plugin_session_data），等价把 -u 的打包步骤单独跑。")
 @click.option("-role", "op_role", is_flag=True, help="读取并展示 AI 故事角色位置（dataKey=ai_story_roles）")
 @click.option("-position", "op_position", is_flag=True, help="配合 -role 使用，按 x/y 排序展示角色位置")
@@ -1139,13 +1178,30 @@ def plugin_session_data(ctx, plugin_id, story, session_id, data_key,
     _export_manifest.json 记录本次导出来源（服务器 / 故事 / 会话清单 / 字段 / 文件）。
     """
     client = resolve_client(ctx.obj["env_path"])
+    repo_root = ctx.obj.get("repo_root")
+
+    # ★ 2026-12-10：路径参数解析（cwd 命中优先；未命中且显式传了 --root/-r 时按仓库根）。
+    #   原实现用 click.Path(exists=True) 在参数解析期就报错退出，CLI 代码层没机会兜底。
+    def _pre(p, label):
+        if not p:
+            return p
+        r = _resolve_path_under_repo(p, repo_root)
+        if not r:
+            hint = "（当前目录与 --root 均未找到；在仓库子目录跑时请加 --root <仓库根>）" if repo_root \
+                else "（当前目录未找到；在仓库子目录跑时请加 --root <仓库根>）"
+            click.secho(f"[ERR] {label} 路径不存在{hint}: {p}", fg="red")
+            raise SystemExit(2)
+        return r
+    upload_tbg = _pre(upload_tbg, "-u/--upload-tbg")
+    build_tbg = _pre(build_tbg, "-build")
+    value_file = _pre(value_file, "--value-file")
 
     # ★ 命名空间对齐：用户常传插件「文件夹名」（如 toonflow-field-survival），但运行时
     #   entry.ensureStoryVisualMap 按 manifest.id（如 com.toonflow.minigame-field-survival）
     #   读 t_plugin_session_data。若 -i 指向含 manifest.json 的目录，则解析为真实 id，
     #   保证模板读写命名空间一致（否则写库在 toonflow-field-survival、运行时读 com.toonflow...
     #   永远读不到 → 故事视觉地图失效）。
-    resolved = _resolve_plugin_id(plugin_id)
+    resolved = _resolve_plugin_id(plugin_id, repo_root)
     if resolved != plugin_id:
         click.echo(f"[plugin_data] -i {plugin_id!r} → manifest.id {resolved!r}")
     plugin_id = resolved

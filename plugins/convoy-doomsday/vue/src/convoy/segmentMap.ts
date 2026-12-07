@@ -377,6 +377,52 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     obj(col, roadRow(), { name: item, gid: G.chest, properties: { entity_type: "PICKUP", pickup_item: item, full_name: item } });
   }
 
+  // ★ 地形复杂化（2026-12-10 地形复杂化.md）：程序二次加工——样例/agent 拼的路段太规则。
+  //   硬约束（设计原文）：不能挡住前进的路（路面行 9~12 不放 blocked），
+  //   也不能挡住路口感应圈（左右 portal 列 ±3、出生列 ±2 不放障碍）。
+  {
+    const portalCols = new Set<number>([BACK_PORTAL_COL, W - 3]);
+    const nearProtected = (col: number): boolean => {
+      for (const pc of portalCols) if (Math.abs(col - pc) <= 3) return true;
+      if (Math.abs(col - SPAWN_COL) <= 2) return true;
+      return false;
+    };
+    // ① 破坏原图障碍：树墙带（行 4~6 / 15~18 / 底边）随机挖出豁口（~12%）——
+    //    树墙全封闭太假；挖掉的格子 props 置 0，blockedCells 自然少一格。
+    for (let col = 0; col < W; col++) {
+      for (const row of [4, 5, 6, 15, 16, 17, 18, H - 1]) {
+        if (props[row * W + col] === G.tree && r() < 0.12) put(props, col, row, 0);
+      }
+    }
+    // ② 路肩散落障碍（行 7~8 / 13~14 可走带路肩）：少量树/石（每段 2~4 个）——
+    //    直线冲刺被打破，但不碰路面行带（前进的路不挡）。避开门点/出生/已占用列。
+    const shoulderRows = [7, 8, 13, 14];
+    const jamN = 2 + Math.floor(r() * 3);
+    for (let i = 0; i < jamN; i++) {
+      const col = 8 + Math.floor(r() * Math.max(2, W - 14));
+      if (nearProtected(col) || usedCols.has(col) || usedCols.has(col - 1) || usedCols.has(col + 1)) continue;
+      const row = shoulderRows[Math.floor(r() * shoulderRows.length)];
+      if (props[row * W + col] !== 0) continue;
+      put(props, col, row, r() < 0.7 ? G.tree : G.wall);
+    }
+    // ③ 路面装饰点缀（行 9~12，非阻挡草/碎石——walking 层不产生碰撞）：破规则感。
+    for (let col = 4; col < W - 2; col++) {
+      for (let row = ROAD_TOP; row <= ROAD_BOT; row++) {
+        if (props[row * W + col] !== 0) continue;
+        const roll = r();
+        if (roll < 0.045) put(props, col, row, G.grassAlt);
+        else if (roll < 0.075) put(props, col, row, G.grassEdge);
+      }
+    }
+    // ④ 外围草纵深零散树（行 2~3 / 19 前景带）：稀疏化外围，不再一整排墙。
+    for (let i = 0; i < 6; i++) {
+      const col = 2 + Math.floor(r() * Math.max(2, W - 4));
+      const row = r() < 0.5 ? 2 + Math.floor(r() * 2) : 19;
+      if (props[row * W + col] !== 0) continue;
+      if (r() < 0.5) put(props, col, row, G.tree);
+    }
+  }
+
   const tiled: any = {
     type: "map", version: 1, tiledversion: "1.10.2", orientation: "orthogonal", renderorder: "right-down",
     width: W, height: H, tilewidth: 32, tileheight: 32, infinite: false, compressionlevel: -1, nextobjectid: oid,

@@ -46,6 +46,7 @@ import {
 } from "./src/agents/plugins.prompts";
 /** ★ 2026-11-22：群聊编排器（插件业务：提示词/编排规则/输出校验都在插件仓） */
 import { runGroupOrchestrator, speakAsCharacter, narratePlotLine } from "./src/agents/groupOrchestrator";
+import { runFreshEntitiesAI, generateFreshSpriteAI } from "./src/agents/freshAgents";
 import { pluginAgentRun } from "./src/agents/pluginAgentClient";
 // ★ convoy_* 玩法层后端镜像（M1/M4/M5）：与 entry.py convoy_* action 同参同构的 TS 实现。
 //   此前 --conn 真宿主侧没有 convoy_* 处理器，前端发的 convoy_init/assemble/drive 全部
@@ -10636,6 +10637,69 @@ export async function handle_action(
       } catch (e: any) {
         return gFail(String(e?.message || e));
       }
+    }
+
+    // ★ 新鲜 npc,野怪与boss（2026-12-10 新鲜npc,野怪与boss.md）：
+    //   进段 30% 触发（前端掷骰）→ 概率器数量 → 本 handler 出「新鲜存在」参数（AI 现编，
+    //   不吃预制图鉴）。走通用 plugin-llm 文本通道（parseJson 契约），groupResult 槽对账。
+    case "ai_fresh_entities": {
+      const fReqId = str(params?.reqId, "");
+      const fFail = async (err: string) => {
+        s.groupResult = { reqId: fReqId, ok: false, error: err };
+        await persistSys(context, s);
+        return okResp(JSON.stringify({ error: err }));
+      };
+      if (!fReqId) return fFail("缺少 reqId");
+      if (!context?.tsApi?.agent?.run) return fFail("tsApi.agent 不可用");
+      try {
+        const counts = {
+          npc: Math.max(0, Math.min(3, Math.round(num(params?.npcCount, 0)))),
+          mob: Math.max(0, Math.min(3, Math.round(num(params?.mobCount, 0)))),
+          boss: params?.bossFlag === true,
+        };
+        const fr = await runFreshEntitiesAI(
+          context.tsApi.agent,
+          {
+            segmentInfo: str(params?.segmentInfo, ""),
+            counts,
+            existingNames: Array.isArray(params?.existingNames) ? params.existingNames.map((x: any) => String(x)).filter(Boolean) : [],
+          },
+          {
+            globalBackground: str(context?.globalBackground, ""),
+            worldBookDigest: str(context?.worldBookDigest, ""),
+          },
+        );
+        if (!fr.ok || !fr.result) return fFail(String(fr.error || "新鲜存在生成失败"));
+        s.groupResult = { reqId: fReqId, ok: true, entities: fr.result as any };
+        await persistSys(context, s);
+        return okResp(JSON.stringify({ npcs: fr.result.npcs.length, mobs: fr.result.mobs.length, boss: fr.result.boss ? 1 : 0 }));
+      } catch (e: any) {
+        return fFail(String(e?.message || e));
+      }
+    }
+
+    // ★ 新鲜实体形象生图：ai_vehicle_image 同构（async → putSpriteAsset 外置 →
+    //   convoyFreshSprite 回包；state 只留轻量标记，防 9.7MB 膨胀历史坑）。
+    case "ai_fresh_sprite": {
+      const spTarget = str(params?.target, "");
+      const spPrompt = str(params?.prompt, "");
+      const spReqId = str(params?.reqId, "");
+      if (!spTarget || !spPrompt) return okResp("形象生成失败：缺参数");
+      (s as any).convoyFreshSprite = { reqId: spReqId, target: spTarget, status: "pending", at: Date.now() };
+      void (async () => {
+        try {
+          const img = await generateFreshSpriteAI(context?.tsApi?.agent, spPrompt);
+          if (!img.ok || !img.image) throw new Error(img.error || "形象生图失败");
+          const aid = `sp_fresh_${Date.now().toString(36)}`;
+          if (!(await putSpriteAsset(context?.tsApi, aid, img.image, { source: "fresh", createdAt: Date.now() }))) {
+            throw new Error("sprite 资产落库失败");
+          }
+          (s as any).convoyFreshSprite = { reqId: spReqId, target: spTarget, status: "done", ref: `asset:${aid}`, at: Date.now() };
+        } catch {
+          (s as any).convoyFreshSprite = { reqId: spReqId, target: spTarget, status: "failed", at: Date.now() };
+        }
+      })();
+      return okResp("新鲜实体形象生图已发起…");
     }
 
     // ★ 剧情·路段·发言（2026-12-07）：剧情旁白（进段命中剧情概率时先出一次旁白引导发言）
