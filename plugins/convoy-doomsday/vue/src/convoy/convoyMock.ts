@@ -436,8 +436,16 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
           const joined = params.choice === "rescue";
           if (joined) state.__convoyDb.party = state.__convoyDb.party || [];
           db.npc = { ...db.npc, outcome: joined ? "rescue" : "neutral", joined };
-          // id 用时间戳：按数组长度编会撞已卖墓碑（卖出后 length 变短，新赠车顶掉旧 id 被墓碑误杀）
-          if (joined) db.fleet.push({ id: `v${Date.now().toString(36)}`, name: db.npc.name, kind: "随行", fuel: 80, durability: 80, cargoCap: 4 });
+          // id 唯一性：按数组长度编会撞已卖墓碑（卖出后 length 变短，新赠车顶掉旧 id 被墓碑误杀）；
+          // 纯时间戳同毫秒也会撞 → 时间戳+随机位（Math.random 即可，id 是唯一性令牌不需要种子确定性），
+          // 再对现存 fleet 查重兜底
+          if (joined) {
+            let gid = `v${Date.now().toString(36)}${Math.floor(Math.random() * 1679616).toString(36)}`;
+            while (db.fleet.some((f: Seg) => String(f?.id || "") === gid)) {
+              gid = `v${Date.now().toString(36)}${Math.floor(Math.random() * 1679616).toString(36)}`;
+            }
+            db.fleet.push({ id: gid, name: db.npc.name, kind: "随行", fuel: 80, durability: 80, cargoCap: 4 });
+          }
         } else if (att === "hostile") {
           db.npc = { ...db.npc, outcome: params.choice === "fight" ? "fight" : "extorted", joined: false };
         } else {
