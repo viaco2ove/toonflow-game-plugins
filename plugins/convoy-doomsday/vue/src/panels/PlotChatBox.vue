@@ -20,7 +20,7 @@ const props = defineProps<{
   avatarMap?: Record<string, string>;
   /** ★ 玩家自己的头像 URL（玩家消息气泡用；空串回退首字） */
   playerAvatar?: string;
-  /** ★ 聊天记录（plot_log 全量；App.vue 传 sysPlotLog）—— 标题栏「📜 记录」展开 */
+  /** ★ 聊天记录（plot_log 全量；App.vue 传 sysPlotLog）—— 并入主滚动区瀑布式加载 */
   history?: Array<{ id?: string; seg?: string; roleId?: string; name: string; text: string; at?: number; kind?: string }>;
 }>();
 const emit = defineEmits<{ (e: "close"): void; (e: "send", text: string): void }>();
@@ -113,12 +113,41 @@ function msgAvatar(m: PlotMsg): { url: string; text: string } {
   return { url, text: avatarText(m.name) };
 }
 
-/* ---------- ★ 聊天记录抽屉（标题栏「📜 记录」） ---------- */
-const showHistory = ref(false);
-/** 记录按时间倒序（新的在上），与剧情页签回看同源数据 */
-const historyRows = computed(() => {
-  const list = Array.isArray(props.history) ? props.history : [];
-  return list.slice().reverse();
+/* ---------- ★ 聊天记录：瀑布式滚动加载（2026-12-12 用户要求删掉「📜 记录」按钮） ----------
+ *   历史记录直接并入主滚动区（时间正序：旧在上、最新在下，与实时消息衔接），
+ *   初始只渲染最近 HIST_STEP 条；滚动到顶部附近自动再加载一批更早的，
+ *   并**保住滚动位置**（加载后把 scrollTop 下移到新内容的底边，避免画面跳）。 */
+const HIST_STEP = 20;
+/** 当前渲染的历史条数（从最新往回取 window 条） */
+const histShown = ref(HIST_STEP);
+/** 历史全量（时间正序；plot_log 本身就是正序追加） */
+const historyAll = computed(() => (Array.isArray(props.history) ? props.history : []));
+/** 实际渲染的历史窗口：最后 histShown 条 */
+const historyRows = computed(() => historyAll.value.slice(-histShown.value));
+/** 还有更早的没渲染 */
+const histHasMore = computed(() => histShown.value < historyAll.value.length);
+/** 加载中提示（避免连续触发） */
+const histLoading = ref(false);
+
+function onBodyScroll(): void {
+  const el = boxRef.value;
+  if (!el || histLoading.value || !histHasMore.value) return;
+  if (el.scrollTop > 60) return;                      // 离顶部还远，不加载
+  histLoading.value = true;
+  const before = el.scrollHeight;
+  histShown.value += HIST_STEP;
+  void nextTick(() => {
+    // 保住滚动位置：新内容插在上方，把 scrollTop 下移到「原可视内容」处
+    if (boxRef.value) boxRef.value.scrollTop = boxRef.value.scrollHeight - before + el.scrollTop;
+    histLoading.value = false;
+  });
+}
+/** 新历史到来时保持窗口不缩小（否则回滚会突然少一大截） */
+watch(() => props.history?.length, (n) => {
+  const total = Number(n || 0);
+  if (histShown.value < HIST_STEP) histShown.value = HIST_STEP;
+  // 窗口跟随总量：只增不减，保证「更早的」还能往上滚出来
+  if (histShown.value > total + HIST_STEP) histShown.value = total + HIST_STEP;
 });
 function fmtTime(at?: number): string {
   const t = Number(at || 0);
@@ -230,21 +259,20 @@ function onKeydown(e: KeyboardEvent): void {
       <span class="pcb__title">📖 剧情</span>
       <span class="pcb__line" :title="plotLine || ''">{{ (plotLine || "").slice(0, 26) }}{{ (plotLine || "").length > 26 ? "…" : "" }}</span>
       <button class="pcb__btn" title="复位位置" @click.stop="resetPos">⌖</button>
-      <button class="pcb__btn" :class="{ 'pcb__btn--on': showHistory }" title="聊天记录（旁白/发言/玩家）" @click.stop="showHistory = !showHistory">📜</button>
       <button class="pcb__btn" :title="full ? '退出全屏' : '全屏'" @click.stop="toggleFull">{{ full ? "⤡" : "⛶" }}</button>
       <button class="pcb__x" title="收起（系统面板-剧情可继续）" @click.stop="emit('close')">✕</button>
     </div>
-    <!-- ★ 聊天记录抽屉（标题栏 📜）：按时间倒序列出本段/历史剧情发言 -->
-    <div v-if="showHistory" class="pcb__history">
-      <div class="pcb__history-hint">聊天记录（{{ historyRows.length }} 条）</div>
-      <div v-if="!historyRows.length" class="pcb__empty">还没有聊天记录</div>
-      <div v-for="(h, i) in historyRows" :key="'h' + i" class="pcb__hrow">
+    <div ref="boxRef" class="pcb__body" @scroll.passive="onBodyScroll">
+      <!-- ★ 瀑布式历史（2026-12-12）：滚到顶部自动加载更早一批 -->
+      <div v-if="histHasMore" class="pcb__hmore" @click="histShown += HIST_STEP">
+        {{ histLoading ? "加载更早的记录…" : `↑ 上滑加载更早的记录（还有 ${historyAll.length - histShown} 条）` }}
+      </div>
+      <div v-for="(h, i) in historyRows" :key="'h' + (h.id || i)" class="pcb__hrow">
         <span class="pcb__hname">{{ h.name }}</span>
-        <span class="pcb__htext">{{ (h.text || "").slice(0, 80) }}</span>
+        <span class="pcb__htext">{{ h.text }}</span>
         <span class="pcb__htime">{{ fmtTime(h.at) }}</span>
       </div>
-    </div>
-    <div ref="boxRef" class="pcb__body">
+      <div v-if="historyRows.length" class="pcb__hdiv">以上是历史记录 · 以下是本次对话</div>
       <!-- ★ 在场成员卡行（短信群聊同款）：头像卡片一行，点击即 @ 该角色 -->
       <div v-if="mentionCandidates.length" class="pcb__roster">
         <button
@@ -378,8 +406,12 @@ function onKeydown(e: KeyboardEvent): void {
 .pcb__ravatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pcb__rname { font-size: 9px; color: #9fb0c2; max-width: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* ★ 聊天记录抽屉 */
-.pcb__history { max-height: 34%; overflow-y: auto; border-bottom: 1px solid rgba(255,255,255,0.08); padding: 5px 10px; background: rgba(0,0,0,0.25); }
-.pcb__history-hint { font-size: 10px; color: #ffe79e; margin-bottom: 3px; }
+/* ★ 瀑布式历史（2026-12-12）：顶部加载提示 / 历史行 / 与实时消息的分隔 */
+.pcb__hmore { font-size: 11px; color: #ffe79e; text-align: center; padding: 5px 0; cursor: pointer; opacity: 0.75; }
+.pcb__hmore:hover { opacity: 1; }
+.pcb__hdiv { font-size: 10px; color: #8b98a8; text-align: center; margin: 6px 0 4px; position: relative; }
+.pcb__hdiv::before, .pcb__hdiv::after { content: ""; position: absolute; top: 50%; width: 28%; height: 1px; background: rgba(255,255,255,0.12); }
+.pcb__hdiv::before { left: 0; } .pcb__hdiv::after { right: 0; }
 .pcb__hrow { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; border-bottom: 1px dotted rgba(255,255,255,0.05); }
 .pcb__hname { color: #9fc4ff; font-size: 10px; flex: 0 0 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcb__htext { color: #cfd9e4; font-size: 11px; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
