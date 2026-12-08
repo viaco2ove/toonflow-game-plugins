@@ -21,6 +21,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, onUnmounted, watch
 import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased, getHostResponseSeq, getLastHostResponse } from "./bridge";
 // ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景 / 预生成与就绪闸门
 import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment,
+  ensureBackPortalDoor,
   isSegmentReady, waitSegmentReady, pregenNextSegment, nextSegmentCandidates, parseSegmentLevel, segmentLevelName, nextSegmentLevel,
   segmentImageInfo, segmentBackgroundUrl, regenerateSegmentBackground, getSegMeta,
   regenerateSegmentMap, listSavedSegmentMaps, onSegmentAtlasMissing,
@@ -6334,7 +6335,9 @@ function localTick(): void {
         const exit = portals.slice().sort((a: any, b: any) => distTo(a) - distTo(b))[0];
         const target = levelKeyOf(String(exit?.name || "")) || nextSegmentLevel(currentLevelName.value);
         portalLatchPending = true;
-        void switchLevel(target).then((ok) => { if (!ok) portalLatchPending = false; });
+        // ★ 玩家走到门口=明确意图：背景图没生成完也放行（存档图/拼装图可玩，程序化天空兜底），
+        //   否则快速折返时被图闸门卡死（实测 seg0 踩左门回 seg1 进不去）。
+        void switchLevel(target, { skipImageGate: true }).then((ok) => { if (!ok) portalLatchPending = false; });
       } else if (meNow && meNow.x <= -(segExitX)) {
         // ★ 修正2（2026-12-06）：左端「← 返回上一段路」——掉头向后走。
         //   之前只有右端出口判定，左 portal 只有箭头文字、踩上去毫无反应（实测）。
@@ -6344,7 +6347,9 @@ function localTick(): void {
         if (back) {
           const target = levelKeyOf(String(back?.name || "")) || String(back?.name || "");
           portalLatchPending = true;
-          void switchLevel(target).then((ok) => { if (!ok) portalLatchPending = false; });
+          // ★ 玩家走到门口=明确意图：背景图没生成完也放行（存档图/拼装图可玩，程序化天空兜底），
+        //   否则快速折返时被图闸门卡死（实测 seg0 踩左门回 seg1 进不去）。
+        void switchLevel(target, { skipImageGate: true }).then((ok) => { if (!ok) portalLatchPending = false; });
         }
       }
     } else if (portalLatchPending) {
