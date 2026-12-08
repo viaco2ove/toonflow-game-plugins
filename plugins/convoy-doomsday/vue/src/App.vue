@@ -5111,7 +5111,7 @@ function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | 
  * ★ 关卡切换（Rotten-Soup changeLevels 等价）：
  *   加载目标地图 → 重建 chunk 索引 → 玩家挪到新图中心
  */
-async function switchLevel(levelName: string): Promise<boolean> {
+async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }): Promise<boolean> {
   if (levelSwitching.value) return false;
   levelSwitching.value = true;
   switchingLevel.value = true;
@@ -5127,7 +5127,10 @@ async function switchLevel(levelName: string): Promise<boolean> {
       // ★ 就绪闸门：meta+图没就绪不许进（"路段生成中，请稍后再通过"）
       //   修正2：向后走（目标段号 < 当前段号）放宽为不等背景图——拼装图已可玩，
       //   上半屏程序化天空兜底；pregenPrevSegment 通常已把上一段备好，这里只兜底。
-      const backward = !!(ref && curRef && ref.seg < curRef.seg);
+      //   ★ 刷新恢复（2026-12-10）：恢复路径同样放宽——存档图已在数据库，背景图
+      //   缓存刷新后必空，等 AI 生图会把恢复卡死在城镇（实测 watch 已到 switchLevel
+      //   却被闸门弹回）。opts.skipImageGate 由恢复 watch 传入。
+      const backward = !!(ref && curRef && ref.seg < curRef.seg) || !!opts?.skipImageGate;
       if (!isSegmentReady(levelName, () => state.value, !backward)) {
         void prepareConvoySegment(levelName, () => state.value).then(() => requestSegmentBackground(levelName));
         showToast("路段生成中，请稍后再通过");
@@ -10888,6 +10891,33 @@ function localReviveIfStillOver() {
 /* ---------------- 生命周期 ---------------- */
 let stopHost: (() => void) | null = null;
 
+// ★ 刷新恢复去重标记 + 兜底 watch（2026-12-10）：--conn 下刷新后先 phase=select，
+//   点「开始游戏」后宿主才把 convoy 恢复推来——若只 watch convoy.current，可能
+//   current 在 select 期就绪（值不再变）而进 playing 后 watch 永不再触发（实测
+//   两次刷新一次恢复一次落城镇）。这里双源监听 [current, phase]：任一变化都重判。
+let convoyRestoreDone = false;
+watch(
+  [
+    () => (state.value as any)?.convoy?.current,
+    () => (state.value as any)?.phase,
+  ] as any,
+  async (vals) => {
+    if (convoyRestoreDone) return;
+    const s: any = state.value;
+    if (!s || s.phase !== "playing") return;
+    const no = Number(vals?.[0]);
+    if (!Number.isFinite(no) || no < 0) return;
+    const visitedN = Object.keys(s.convoy?.visited || {}).length;
+    if (!(no > 0 || visitedN > 0)) return;
+    convoyRestoreDone = true;
+    const target = segmentLevelName(no);
+    if (sameLevel(currentLevelName.value, target)) return;
+    try { await prepareConvoySegment(target, () => state.value); } catch { /* 闸门兜底 */ }
+    console.info("[convoy] 刷新恢复：convoy.current 就绪 → 回到上次路段", target);
+    await switchLevel(levelKeyOf(target) || target, { skipImageGate: true });
+  },
+);
+
 /** 应用启动：加载地图 → 初始化 chunk / 装饰 → 开启渲染循环 */
 onMounted(async () => {
   // ★ 音效手势解锁：插件 UI 跑在宿主 iframe 里，宿主外层的手势**不传递**到 iframe，
@@ -11608,6 +11638,8 @@ onMounted(async () => {
           //   宿主 state.convoy.current 记着上次所在段号——只要车队已经上路
           //   （current>0 或 visited 有痕迹），刷新重开后直接回该段，
           //   不再落故事首图（大罗宗外门）让玩家重新走传送门。
+          //   ⚠ --conn 下 state.convoy 由宿主异步恢复，此处可能还没就绪——
+          //   就绪时走立即恢复并标记；没就绪则由 convoyRestoreWatch 兜底。
           const sNow: any = state.value;
           const curSegNo = Number(sNow?.convoy?.current);
           const visitedN = Object.keys(sNow?.convoy?.visited || {}).length;
@@ -11615,6 +11647,7 @@ onMounted(async () => {
           const restored = onRoad && curSegNo >= 0 ? segmentLevelName(curSegNo) : "";
           if (restored) {
             lv = restored;
+            convoyRestoreDone = true;
             // 先备好该段（命中数据库存档则零等待），否则 switchLevel 的就绪闸门
             // 会弹「路段生成中，请稍后再通过」直接失败。
             try { await prepareConvoySegment(lv, () => state.value); } catch { /* 闸门兜底 */ }
@@ -11627,7 +11660,8 @@ onMounted(async () => {
             }
           }
           if (lv && !sameLevel(lv, currentLevelName.value)) {
-            await switchLevel(levelKeyOf(lv) || lv);
+            // ★ 恢复段放宽背景图闸门（存档图可直接玩，程序化天空兜底；见 switchLevel 注释）
+            await switchLevel(levelKeyOf(lv) || lv, restored ? { skipImageGate: true } : undefined);
           } else {
             // ★ 同名关卡"内容替换"（默认 ui/maps → 故事视觉包）：不能只换 mapCfg——
             //   渲染层有三处按关卡名/旧数据缓存的脏状态，不清掉屏幕永远显示旧图：
