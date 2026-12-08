@@ -5151,64 +5151,6 @@ function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | 
 }
 
 /**
- * ★ 向后穿门后，在目标段**路头（左端）补一个「← 返回上一段路」门**（2026-12-10）：
- *   生成器只给 seg≥1 的段放左端返回门，且 portalID 固定指向「段号-1」——往后走链条
- *   在 seg0 断头、且从 seg2 退回 seg1 的玩家踩门会去 seg0（不是他来的 seg2）。
- *   这里在每次**真实向后穿门**落地后：把目标段左门的 portalID 改写为**来时段**，
- *   目标段没有左门（seg0）就现场插一个 → 「← 返回上一段路」永远=「回你来时的段」，
- *   每段路头都有门，往后走不再断头。改动直接写 built.tiled 并重新注册（segmentRev++
- *   触发 mapCfg/装饰/碰撞重建，常显层立即画出）。
- */
-function ensureBackPortal(levelName: string, fromSeg: number): void {
-  try {
-    const b = built.get(levelName);
-    if (!b) return;
-    const tiled: any = b.tiled;
-    const W = Number(tiled.width) || b.width;
-    const actors = (tiled.layers || []).find((l: any) => l.type === "objectgroup");
-    if (!actors || !Array.isArray(actors.objects)) return;
-    const read = (o: any) => Object.fromEntries(((o.properties || []) as any[]).map((p) => [p.name, p.value]));
-    const want = segmentLevelName(fromSeg);
-    // 左半（x < 0）的 LEVEL_TRANSITION = 左端返回门
-    const leftDoors = actors.objects.filter(
-      (o: any) => read(o).entity_type === "LEVEL_TRANSITION" && Number(o.x) / 32 - W / 2 < 0,
-    );
-    if (leftDoors.length) {
-      for (const o of leftDoors) {
-        const pr = (o.properties || []).find((p: any) => p.name === "portalID");
-        if (pr) pr.value = want;
-        else (o.properties || []).push({ name: "portalID", type: "string", value: want });
-        const fn = (o.properties || []).find((p: any) => p.name === "full_name");
-        if (fn) fn.value = "← 返回上一段路";
-      }
-    } else {
-      // 无左门（seg0 / 旧档）→ 现场插一个：col1、row10（路面带内）
-      const maxId = actors.objects.reduce((m, o) => Math.max(m, Number(o?.id || 0)), 0) + 1;
-      actors.objects.push({
-        id: maxId, name: "Level Transition", gid: 7905,
-        x: 32, y: 11 * 32, width: 32, height: 32, rotation: 0, visible: true,
-        properties: [
-          { name: "entity_type", type: "string", value: "LEVEL_TRANSITION" },
-          { name: "portalID", type: "string", value: want },
-          { name: "full_name", type: "string", value: "← 返回上一段路" },
-        ],
-      });
-    }
-    // 门旁 3 列 × 路面带（行 8~13）强制可走：老档掩码可能把路头封死
-    const mask: any = tiled.blockedCells;
-    if (Array.isArray(mask) && mask.length === W * (Number(tiled.height) || 20)) {
-      const H = Number(tiled.height) || 20;
-      for (let c = 0; c < 3; c++) for (let r = 8; r <= Math.min(13, H - 1); r++) mask[r * W + c] = 0;
-    }
-    registerStoryMapFile(levelName, tiled);
-    segmentRev.value++;
-    console.info(`[convoy] 路头返回门就绪：${levelName} 左端 → ${want}（来向）`);
-  } catch (e) {
-    console.warn("[convoy] ensureBackPortal 异常:", e);
-  }
-}
-
-/**
  * ★ 关卡切换（Rotten-Soup changeLevels 等价）：
  *   加载目标地图 → 重建 chunk 索引 → 玩家挪到新图中心
  */
@@ -5314,7 +5256,7 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
       }
     }
     // ★ 向后穿门落地 → 目标段路头补/改写「← 返回上一段路」门（指向来时段，见函数注释）
-    if (segBackward && fromSeg != null) ensureBackPortal(levelName, fromSeg);
+    if (segBackward && fromSeg != null) ensureBackPortalDoor(levelName, fromSeg);
     portalLatchPending = true;
     // ★ 任务寻路（跨图）：若是为了任务目的地而传送过来的，落地后立刻接着 A* 走过去
     if (pendingQuestWalk && sameLevel(pendingQuestWalk.map, levelName)) {

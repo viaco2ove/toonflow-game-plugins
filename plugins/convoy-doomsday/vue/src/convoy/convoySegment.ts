@@ -863,6 +863,64 @@ function levelNameOfSegKey(segKey: string): string {
   return segmentLevelName(Number(m[1]), Number(m[2] || 0));
 }
 
+/**
+ * ★ 向后穿门后，在目标段**路头（左端）补一个「← 返回上一段路」门**（2026-12-10）：
+ *   生成器只给 seg≥1 的段放左端返回门，且 portalID 固定指向「段号-1」——往后走链条
+ *   在 seg0 断头、且从 seg2 退回 seg1 的玩家踩门会去 seg0（不是他来的 seg2）。
+ *   每次真实向后穿门落地后（App.vue switchLevel 调用）：把目标段左门的 portalID 改写
+ *   为**来时段**，目标段没有左门（seg0）就现场插一个 → 「← 返回上一段路」永远=
+ *   「回你来时的段」，每段路头都有门，往后走不再断头。改动直接写 built.tiled 并重新
+ *   注册（segmentRev++ 触发 mapCfg/装饰/碰撞重建，常显层立即画出）。
+ */
+export function ensureBackPortalDoor(levelName: string, fromSeg: number): void {
+  try {
+    const b = built.get(levelName);
+    if (!b) return;
+    const tiled: any = b.tiled;
+    const W = Number(tiled.width) || b.width;
+    const actors = (tiled.layers || []).find((l: any) => l.type === "objectgroup");
+    if (!actors || !Array.isArray(actors.objects)) return;
+    const read = (o: any) => Object.fromEntries(((o.properties || []) as any[]).map((p) => [p.name, p.value]));
+    const want = segmentLevelName(fromSeg);
+    // 左半（x < 0）的 LEVEL_TRANSITION = 左端返回门
+    const leftDoors = actors.objects.filter(
+      (o: any) => read(o).entity_type === "LEVEL_TRANSITION" && Number(o.x) / 32 - W / 2 < 0,
+    );
+    if (leftDoors.length) {
+      for (const o of leftDoors) {
+        const pr = (o.properties || []).find((p: any) => p.name === "portalID");
+        if (pr) pr.value = want;
+        else (o.properties || []).push({ name: "portalID", type: "string", value: want });
+        const fn = (o.properties || []).find((p: any) => p.name === "full_name");
+        if (fn) fn.value = "← 返回上一段路";
+      }
+    } else {
+      // 无左门（seg0 / 旧档）→ 现场插一个：col1、row10（路面带内）
+      const maxId = actors.objects.reduce((m, o) => Math.max(m, Number(o?.id || 0)), 0) + 1;
+      actors.objects.push({
+        id: maxId, name: "Level Transition", gid: 7905,
+        x: 32, y: 11 * 32, width: 32, height: 32, rotation: 0, visible: true,
+        properties: [
+          { name: "entity_type", type: "string", value: "LEVEL_TRANSITION" },
+          { name: "portalID", type: "string", value: want },
+          { name: "full_name", type: "string", value: "← 返回上一段路" },
+        ],
+      });
+    }
+    // 门旁 3 列 × 路面带（行 8~13）强制可走：老档掩码可能把路头封死
+    const mask: any = tiled.blockedCells;
+    const H = Number(tiled.height) || b.height || 20;
+    if (Array.isArray(mask) && mask.length === W * H) {
+      for (let c = 0; c < 3; c++) for (let r = 8; r <= Math.min(13, H - 1); r++) mask[r * W + c] = 0;
+    }
+    registerStoryMapFile(levelName, tiled);
+    segmentRev.value++;
+    console.info(`[convoy] 路头返回门就绪：${levelName} 左端 → ${want}（来向）`);
+  } catch (e) {
+    console.warn("[convoy] ensureBackPortalDoor 异常:", e);
+  }
+}
+
 
 const ALLOWED_GIDS = new Set<number>([0, 7865, 7985, 7866, 9298, 9305, 7858, 7356, 8298]);
 
