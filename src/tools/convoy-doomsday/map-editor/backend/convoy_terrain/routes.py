@@ -304,6 +304,8 @@ def agent_terrain(req: AgentReq) -> dict:
         tiled["tilesets"] = [out["tileset"]]
     if out.get("blockedCells"):
         tiled["blockedCells"] = out["blockedCells"]
+    if out.get("layout"):
+        tiled["layout"] = out["layout"]        # ★ 本段采样布局随图携带（2026-12-09 配置化）
     out["fallbackTiled"] = built["tiled"]
     out["tiled"] = tiled
     out["replaced"] = replaced
@@ -349,6 +351,8 @@ def compose_route(req: ComposeReq) -> dict:
     tiled, replaced = agent.merge_layers(built["tiled"], layers, width, height,
                                          allowed="ALL")     # B 包自带图集：gid 就是图集编号，白名单不适用
     tiled["blockedCells"] = comp["blocked"]    # 编译器掩码比按图块回算更准（含实体地标）
+    if comp.get("layout"):
+        tiled["layout"] = comp["layout"]       # ★ 本段采样布局随图携带（2026-12-09 配置化）
     if comp.get("tileset"):
         tiled["tilesets"] = [comp["tileset"]]
     out = {

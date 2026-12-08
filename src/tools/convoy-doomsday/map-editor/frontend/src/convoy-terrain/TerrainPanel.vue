@@ -221,7 +221,7 @@
           :title="agent && agent._proto ? '原型插画切片的专属图集图块层' : '还没跑「🖼 原型生图」'"
           @click="publish('proto')"
         >原型</button>
-        <label v-if="mode === 'game'" class="tp-radio tp-guides" title="按地形清单的行带划分画参考线（行 4 地平线 / 行 7-14 可走带…）">
+        <label v-if="mode === 'game'" class="tp-radio tp-guides" title="按地形清单的行带划分画参考线（行带随地图 tiled.layout 采样走，旧图 7-14 可走带…）">
           <input type="checkbox" :checked="showGuides" @change="$emit('patch-view', { showGuides: !showGuides })" />行带线
         </label>
         <label v-if="mode === 'game'" class="tp-radio tp-guides" title="上半屏画背景图（预置天空 / 生图）；关掉后整幅只显示该地形的样例插画（maps/terrain-sample，无样例时提示）">

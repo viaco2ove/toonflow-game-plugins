@@ -52,7 +52,7 @@ try {
     const mats = composeLayers(res, spec, String(bpr.road?.surface || "dirt"), seed, matMode);
     process.stdout.write(JSON.stringify({
       bad: [], ground: mats.ground, props: mats.props,
-      blocked: res.blocked, anchors: res.anchors, landmarks: res.landmarks,
+      blocked: res.blocked, layout: res.layout, anchors: res.anchors, landmarks: res.landmarks,
       tileset: mats.tilesetB ?? null,
     }));
     process.exit(0);

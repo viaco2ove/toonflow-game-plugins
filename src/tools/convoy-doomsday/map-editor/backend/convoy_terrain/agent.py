@@ -271,6 +271,7 @@ def generate(*, plugin_root: Path, config: dict, terrain_ref: dict, meta: dict, 
         return {
             "layers": layers,
             "blockedCells": comp.get("blocked"),
+            "layout": comp.get("layout"),
             "anchors": comp.get("anchors"),
             "tileset": comp.get("tileset"),
             "blueprint": doc,
@@ -378,19 +379,35 @@ def validate_layers(tiled, width: int, height: int = SEG_HEIGHT) -> Tuple[Option
 
 
 # ───────────────────────── 碰撞掩码（= segmentMap.ts segmentBlockedCells）─────────────────────────
-# 与插件 vue/src/convoy/segmentMap.ts 两侧同口径：可走带行 7~14，其外不可通行；
+# 与插件 vue/src/convoy/segmentMap.ts 两侧同口径（2026-12-09 配置化）：
+#   行带不再硬编码 —— 每段采样布局随 tiled["layout"] 落盘（walkTop/walkBot），
+#   本模块优先读 tiled["layout"]；缺块的旧图回退 LEGACY 口径（行 7~14）。
+#   区间定义的唯一源 = 插件 vue/src/convoy/segmentLayout.ts（可走带 8~16 行 / 50% 弯路）。
 # 公共图集里只有 tree 7356 / water 8298 阻挡（wall 7858 实为石地板 blocked=false），
 # 树墙带的密封由行带掩码保证，图集标志一律作废（ignoreTileFlags）。
-SEG_WALK_TOP = 7
-SEG_WALK_BOT = 14
+LEGACY_WALK_TOP = 7
+LEGACY_WALK_BOT = 14
 BLOCKING_GIDS = frozenset({7356, 8298})
 
 
-def segment_band_mask(width: int, height: int = 20) -> List[int]:
+def _walk_band(tiled: dict) -> tuple:
+    """读 tiled["layout"].walkTop/walkBot；缺块/非法回退 legacy 7~14。"""
+    layout = tiled.get("layout") or {}
+    try:
+        top = int(layout.get("walkTop"))
+        bot = int(layout.get("walkBot"))
+        if bot >= top:
+            return top, bot
+    except (TypeError, ValueError):
+        pass
+    return LEGACY_WALK_TOP, LEGACY_WALK_BOT
+
+
+def segment_band_mask(width: int, height: int = 20, walk_top: int = LEGACY_WALK_TOP, walk_bot: int = LEGACY_WALK_BOT) -> List[int]:
     """行带掩码：可走带置 0，其外的行置 1。row-major，长度 width*height。"""
     mask = [0] * (width * height)
     for r in range(height):
-        if SEG_WALK_TOP <= r <= SEG_WALK_BOT:
+        if walk_top <= r <= walk_bot:
             continue
         for c in range(width):
             mask[r * width + c] = 1
@@ -398,23 +415,24 @@ def segment_band_mask(width: int, height: int = 20) -> List[int]:
 
 
 def segment_blocked_cells(tiled: dict, blocking: Optional[frozenset] = None) -> List[int]:
-    """段地图碰撞掩码（唯一真相源）：行带掩码 ∪ 可走带内的阻挡图块（任一图块层命中即阻挡）。
+    """段地图碰撞掩码（唯一真相源）：行带掩码（tiled.layout 采样结果）∪ 可走带内的阻挡图块。
     blocking=None 用公共图集口径；空集 = 样例专属图集（无语义标志，只留行带掩码）。"""
     if blocking is None:
         blocking = BLOCKING_GIDS
     width = int(js_number(tiled.get("width")) or 0)
     height = int(js_number(tiled.get("height")) or 0)
-    mask = segment_band_mask(width, height)
+    walk_top, walk_bot = _walk_band(tiled)
+    mask = segment_band_mask(width, height, walk_top, walk_bot)
     if not blocking:
         return mask
-    walk_bot = min(SEG_WALK_BOT, height - 1)
+    walk_bot = min(walk_bot, height - 1)
     for layer in tiled.get("layers") or []:
         if not isinstance(layer, dict) or layer.get("type") != "tilelayer":
             continue
         data = layer.get("data")
         if not isinstance(data, list):
             continue
-        for r in range(SEG_WALK_TOP, walk_bot + 1):
+        for r in range(walk_top, walk_bot + 1):
             base = r * width
             for c in range(width):
                 if base + c < len(data) and js_number(data[base + c]) in blocking:

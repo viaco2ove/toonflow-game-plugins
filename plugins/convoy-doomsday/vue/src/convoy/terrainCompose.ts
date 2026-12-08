@@ -8,16 +8,17 @@
  * 材质上色在 terrainMaterials.ts（材质包可替换），本文件不出现任何 gid。
  *
  * 不变量（compose 内建断言，违反抛 ComposeError → 调用方回落默认设计单）：
- *   1. 行 4~19 每格都有语义；行 0~3 全是 SKY；
- *   2. 每一列在可走带（行 7~14）内都有路面格（左右贯通的前提）；
+ *   1. 行 skyRows~height-1 每格都有语义；天空行全 SKY；
+ *   2. 每一列在可走带（tiled.layout 采样区间）内都有路面格（左右贯通的前提）；
  *   3. 从出生列洪泛可走格能到出口列（连通）；
  *   4. 出生点 / 出口 / 每个对象锚点所在格可走；
- *   5. 边界密封由行带掩码构造性保证（segmentMap.segmentBandMask）。
+ *   5. 边界密封由行带掩码构造性保证（segmentMap.segmentBandMask，行带随本段 layout）。
  *
  * 纯函数、确定性：同 (blueprint, terrain, width, seed) 必同输出。无 DOM 依赖，
  * 游戏前端直接 import；编辑器经 esbuild→node 桥执行同一文件（两侧零漂移）。
  */
-import { SEG_WALK_BOT, SEG_WALK_TOP, segmentBandMask } from "./segmentMap";
+import { segmentBandMask } from "./segmentMap";
+import { SEGMENT_LAYOUT_CFG, layoutCenterCurve, sampleSegmentLayout, type SegmentLayout } from "./segmentLayout";
 
 // ---------- 语义 id ----------
 export const SEM = {
@@ -75,6 +76,8 @@ export interface ComposeResult {
   anchors: ComposeAnchor[];
   /** 每列路面中心行（对象层沿同一条曲线放，保证路与对象对齐） */
   roadCenter: number[];
+  /** ★ 2026-12-09 本段采样布局（随 tiled.layout 落盘，掩码/编辑器/测试读它） */
+  layout: SegmentLayout;
   width: number;
   height: number;
 }
@@ -93,9 +96,8 @@ export function mulberry(seed: number): () => number {
   };
 }
 
-const H = 20;
-const ROAD_CORE_TOP = 9;     // 路面核心行（与 segmentMap 的 ROAD_TOP/BOT 同口径）
-const ROAD_CORE_BOT = 12;
+const H = SEGMENT_LAYOUT_CFG.height;
+const SKY_ROWS = SEGMENT_LAYOUT_CFG.skyRows;
 
 // ---------- schema 校验 / 归一 ----------
 
@@ -444,20 +446,24 @@ function zoneAt(zones: BlueprintZone[], t: number): BlueprintZone {
   return zones[zones.length - 1];
 }
 
-/** 路面中心行曲线：始终穿过可走带中心（行 10~11），振幅 ≤1 行 ——
- *  出生点/出口固定在行 10，路面必须与对象对齐。 */
-function roadCenterCurve(shape: string, width: number, rng: () => number): number[] {
-  const phase = rng() * Math.PI * 2;
+/** 路面中心行曲线：由 sampleSegmentLayout 采样（50% 弯路、振幅逐段不同），
+ *  再叠加设计单 shape 的形态；中心与振幅夹进可走带（路面两侧各留 ≥1 行路肩）。 */
+function roadCenterCurve(shape: string, layout: SegmentLayout, width: number, roadHalf: number): number[] {
+  const base = layoutCenterCurve(layout, width);
+  const mid = (layout.walkTop + layout.walkBot) / 2;
   const out: number[] = [];
   for (let c = 0; c < width; c++) {
-    const t = c / Math.max(1, width - 1);
+    const t = width <= 1 ? 0 : c / (width - 1);
     let off = 0;
-    if (shape === "gentle") off = Math.sin(t * Math.PI + phase) * 0.7;
-    else if (shape === "winding") off = Math.sin(t * Math.PI * 2.2 + phase) * 1.0 + Math.sin(t * Math.PI * 5.1 + phase * 2) * 0.3;
+    if (shape === "gentle") off = Math.sin(t * Math.PI + layout.curvePhase) * 0.7;
+    else if (shape === "winding") off = Math.sin(t * Math.PI * 2.2 + layout.curvePhase) * 1.0 + Math.sin(t * Math.PI * 5.1 + layout.curvePhase * 2) * 0.3;
     else if (shape === "dip") off = Math.exp(-((t - 0.5) ** 2) / 0.02) * 1.2;
-    out.push(Math.max(ROAD_CORE_TOP - 1, Math.min(ROAD_CORE_BOT + 1, Math.round(10.5 + off))));
+    const hi = layout.walkBot - roadHalf - 1, lo = layout.walkTop + roadHalf + 1;
+    const clampLo = lo <= hi ? lo : Math.round(mid), clampHi = lo <= hi ? hi : Math.round(mid);
+    out.push(Math.max(clampLo, Math.min(clampHi, Math.round(mid + off))));
   }
-  return out;
+  // 直路（无形态摆动）时退回纯采样曲线，保证 50% 弯路口径在两条产线上一致
+  return shape === "straight" ? base : out;
 }
 
 const PATH_HALF: Record<string, number> = { narrow: 1, normal: 2, wide: 3 };   // 中心 ±半宽 → 3/5/7 行？取核心行夹断
@@ -467,7 +473,7 @@ const LM_LEN: Record<string, [number, number]> = { small: [1, 2], medium: [2, 4]
 
 /** 编译设计单 → 语义图 + 掩码 + 地标槽 + 锚点。违反不变量抛 ComposeError。 */
 export function compose(bp: Blueprint, ctx: ComposeCtx): ComposeResult {
-  const W = Math.max(20, ctx.width | 0);
+  const W = Math.max(SEGMENT_LAYOUT_CFG.widthCols.min, Math.min(SEGMENT_LAYOUT_CFG.widthCols.max, ctx.width | 0));
   const Hh = ctx.height || H;
   const rng = mulberry(ctx.seed || 1);
   const solid = ctx.solidKinds || SOLID_LANDMARKS;
@@ -477,15 +483,21 @@ export function compose(bp: Blueprint, ctx: ComposeCtx): ComposeResult {
   };
   const at = (c: number, r: number) => sem[r * W + c];
 
-  const center = roadCenterCurve(bp.road.shape, W, rng);
-  const half = PATH_HALF[bp.road.path] ?? 2;
+  // ★ 2026-12-09 配置化：每段独立采样行带布局（可走带 8~16 行 / 50% 弯路 / 振幅逐段不同），
+  //   独立种子不扰动主 rng 序列 —— 同 (blueprint, terrain, width, seed) 依旧必同输出
+  const layout = sampleSegmentLayout(mulberry((ctx.seed || 1) ^ 0x51eed), W);
+  const { walkTop, walkBot } = layout;
+  const curvedShape = layout.curved ? (bp.road.shape === "straight" ? "gentle" : bp.road.shape) : "straight";
+  const center = roadCenterCurve(curvedShape, layout, W, Math.min(PATH_HALF[bp.road.path] ?? 2, Math.max(1, Math.floor((walkBot - walkTop - 1) / 2))));
+  const half = Math.min(PATH_HALF[bp.road.path] ?? 2, Math.max(1, Math.floor((walkBot - walkTop - 1) / 2)));
   const wearP = WEAR_P[bp.road.condition] ?? 0.15;
 
-  // 1) 行带骨架 + 区段密带
+  // 1) 行带骨架 + 区段密带：可走带之外的地面带（skyTop..walkTop-1 / walkBot+1..Hh-2）
+  //    按 zone 密度铺墙带（采样到 16 行满宽时自然消失），底行恒为 WALL
   for (let c = 0; c < W; c++) {
     const t = c / Math.max(1, W - 1);
     const z = zoneAt(bp.zones, t);
-    put(c, 4, SEM.HORIZON);
+    put(c, SKY_ROWS, SEM.HORIZON);
     const band = (r: number, density: string, scatter: string) => {
       let s: string;
       if (density === "dense") s = SEM.WALL;
@@ -495,12 +507,11 @@ export function compose(bp: Blueprint, ctx: ComposeCtx): ComposeResult {
       if (s === SEM.WALL_GAP) s = rng() < SCATTER_P[scatter] ? SEM.GRASS_ALT : SEM.GRASS;
       put(c, r, s);
     };
-    band(5, z.north, z.scatter); band(6, z.north, z.scatter);
-    band(15, z.south, z.scatter); band(16, z.south, z.scatter);
-    band(17, z.south, z.scatter); band(18, z.south, z.scatter);
+    for (let r = SKY_ROWS + 1; r < walkTop; r++) band(r, z.north, z.scatter);
+    for (let r = walkBot + 1; r < Hh - 1; r++) band(r, z.south, z.scatter);
     put(c, Hh - 1, SEM.WALL);
   }
-  // 2) 可走带：草基调 + 路面 + 破损（破损按列成团：2~5 列一段，避免椒盐碎斑）
+  // 2) 可走带：草基调 + 路面（沿曲线） + 破损（破损按列成团：2~5 列一段，避免椒盐碎斑）
   const wearSeed = mulberry((ctx.seed || 1) ^ 0xbeef);
   const wearRun = new Array<boolean>(W).fill(false);
   {
@@ -516,7 +527,7 @@ export function compose(bp: Blueprint, ctx: ComposeCtx): ComposeResult {
     const t = c / Math.max(1, W - 1);
     const z = zoneAt(bp.zones, t);
     const c0 = center[c];
-    for (let r = SEG_WALK_TOP; r <= Math.min(SEG_WALK_BOT, Hh - 2); r++) {
+    for (let r = walkTop; r <= Math.min(walkBot, Hh - 2); r++) {
       const onRoad = Math.abs(r - c0) <= half;
       if (onRoad) {
         const edge = Math.abs(r - c0) === half;              // 路缘行：少量啃边碎块
@@ -564,11 +575,11 @@ export function compose(bp: Blueprint, ctx: ComposeCtx): ComposeResult {
     } else if (bt.where === "dead_end") row = c0 + half;
     anchors.push({ who: bt.who, where: bt.where, col, row: clampRow(row), near: bt.near });
   }
-  function clampRow(r: number) { return Math.max(SEG_WALK_TOP, Math.min(SEG_WALK_BOT, r)); }
+  function clampRow(r: number) { return Math.max(walkTop, Math.min(walkBot, r)); }
 
-  // 5) 碰撞掩码：行带掩码 ∪ 可走带内的阻挡语义（实体地标 + 水）
-  const blocked = segmentBandMask(W, Hh);
-  for (let r = SEG_WALK_TOP; r <= Math.min(SEG_WALK_BOT, Hh - 1); r++) {
+  // 5) 碰撞掩码：行带掩码（随本段 layout）∪ 可走带内的阻挡语义（实体地标 + 水）
+  const blocked = segmentBandMask(W, Hh, walkTop, walkBot);
+  for (let r = walkTop; r <= Math.min(walkBot, Hh - 1); r++) {
     for (let c = 0; c < W; c++) {
       const s = at(c, r);
       if (s === SEM.WATER) blocked[r * W + c] = 1;
@@ -580,22 +591,22 @@ export function compose(bp: Blueprint, ctx: ComposeCtx): ComposeResult {
   }
 
   // ── 不变量 ──
-  for (let r = 4; r < Hh; r++) {
+  for (let r = SKY_ROWS; r < Hh; r++) {
     for (let c = 0; c < W; c++) if (!at(c, r)) throw new ComposeError(`行 ${r} 列 ${c} 无语义`);
   }
   for (let c = 0; c < W; c++) {
     let road = false;
-    for (let r = SEG_WALK_TOP; r <= SEG_WALK_BOT; r++) {
+    for (let r = walkTop; r <= walkBot; r++) {
       const s = at(c, r);
       if (s === SEM.ROAD || s === SEM.ROAD_WORN) { road = true; break; }
     }
     if (!road) throw new ComposeError(`列 ${c} 可走带内无路面`);
   }
   // 连通：出生列 → 出口列（可走格 = 可走带内非阻挡）
-  const free = (c: number, r: number) => r >= SEG_WALK_TOP && r <= SEG_WALK_BOT && !blocked[r * W + c];
+  const free = (c: number, r: number) => r >= walkTop && r <= walkBot && !blocked[r * W + c];
   const seen = new Uint8Array(W * Hh);
   const q: number[] = [];
-  for (let r = SEG_WALK_TOP; r <= SEG_WALK_BOT; r++) if (free(2, r)) { seen[r * W + 2] = 1; q.push(r * W + 2); }
+  for (let r = walkTop; r <= walkBot; r++) if (free(2, r)) { seen[r * W + 2] = 1; q.push(r * W + 2); }
   for (let k = 0; k < q.length; k++) {
     const i = q[k], r = (i / W) | 0, c = i % W;
     for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -605,10 +616,10 @@ export function compose(bp: Blueprint, ctx: ComposeCtx): ComposeResult {
     }
   }
   let reachExit = false;
-  for (let r = SEG_WALK_TOP; r <= SEG_WALK_BOT; r++) if (seen[r * W + (W - 3)]) reachExit = true;
+  for (let r = walkTop; r <= walkBot; r++) if (seen[r * W + (W - 3)]) reachExit = true;
   if (!reachExit) throw new ComposeError("出生列到出口列不连通");
   for (const a of anchors) {
     if (blocked[a.row * W + a.col]) throw new ComposeError(`锚点 ${a.who}@${a.col},${a.row} 落在阻挡格`);
   }
-  return { sem, base, blocked, landmarks, anchors, roadCenter: center, width: W, height: Hh };
+  return { sem, base, blocked, landmarks, anchors, roadCenter: center, layout, width: W, height: Hh };
 }

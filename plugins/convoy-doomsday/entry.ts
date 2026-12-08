@@ -770,7 +770,7 @@ async function generateSegmentTerrainAI(
   width: number,
   height = 20,
   segKey = "",
-): Promise<{ ok: boolean; layers?: any[]; blocked?: number[]; anchors?: any[]; error?: string; note?: string }> {
+): Promise<{ ok: boolean; layers?: any[]; blocked?: number[]; layout?: unknown; anchors?: any[]; error?: string; note?: string }> {
   const pal = (terrainRef as any)?.palette as Palette | undefined;
   // ★ M3：白名单单源 = palette ∪ tiles（terrain.<id>.json）；缺失时门闸回退旧集合
   const allowedFromRef = allowedGids(terrainRef as any);
@@ -790,6 +790,7 @@ async function generateSegmentTerrainAI(
           { name: "Props", width, height, data: mats.props },
         ],
         blocked: res.blocked,
+        layout: (res as any).layout,   // ★ 布局随结果携带（2026-12-09 配置化）
         anchors: res.anchors,
         tilesetB: (mats as any).tilesetB,
       };
@@ -7728,12 +7729,12 @@ export async function handle_action(
           await api.set(`convoy_terrain:${segKey}`, { layers: r.layers, width, height: 20, at: Date.now() });
           (s as any).convoyTerrain = {
             seg: segKey, status: "done", ref: `convoy_terrain:${segKey}`,
-            blockedCells: r.blocked, anchors: r.anchors, tilesetB: (r as any).tilesetB, note: r.note, at: Date.now(),
+            blockedCells: r.blocked, layout: r.layout, anchors: r.anchors, tilesetB: (r as any).tilesetB, note: r.note, at: Date.now(),
           };
         } else {
           (s as any).convoyTerrain = {
             seg: segKey, status: "done", layers: r.layers,
-            blockedCells: r.blocked, anchors: r.anchors, tilesetB: (r as any).tilesetB, note: r.note, at: Date.now(),
+            blockedCells: r.blocked, layout: r.layout, anchors: r.anchors, tilesetB: (r as any).tilesetB, note: r.note, at: Date.now(),
           };
         }
       } catch (e: any) {

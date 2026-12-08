@@ -412,7 +412,8 @@ class TestMergeLayersEquivalence(unittest.TestCase):
 @unittest.skipUnless(HAS_ORACLE, "需要 Node + 插件 vue/node_modules/esbuild")
 class TestSegmentSeal(unittest.TestCase):
     """★ M0 密封不变量（2026-12-06）：真实 buildSegmentTiled 的 blockedCells 上洪泛——
-    可走带（行 7~14）不得连通天空带（行 0~3）与底边界（行 19）；出生点/出口必须可走。
+    可走带（tiled.layout 采样区间，旧口径行 7~14）不得连通天空带与底边界（行 19）；
+    出生点/出口必须可走。
     背景：图集里 wall 7858 实为石地板（blocked=false），旧实现靠图集标志判碰撞，
     实测 40 段全部能从路面走出可走带。"""
 
@@ -478,7 +479,13 @@ class TestSampleMask(unittest.TestCase):
             self.assertIsInstance(mask, list, f"{c['terrainId']} 缺 blockedCells")
             self.assertEqual(w * h, len(mask))
             for row in range(h):
-                expect = 0 if 7 <= row <= 14 else 1
+                # 行带随本段 tiled.layout 采样走；缺 layout 块的旧图回退 7~14
+                layout = tiled.get("layout") or {}
+                try:
+                    wt, wb = int(layout["walkTop"]), int(layout["walkBot"])
+                except (KeyError, TypeError, ValueError):
+                    wt, wb = 7, 14
+                expect = 0 if wt <= row <= wb else 1
                 got = set(mask[row * w:(row + 1) * w])
                 self.assertEqual({expect}, got, f"{c['terrainId']} 行 {row} 掩码不符（隐形墙/漏封）")
             # ★ 错乱修复回归锁（2026-12-06）：样例 gid 指向专属图集，注册地图必须把样例

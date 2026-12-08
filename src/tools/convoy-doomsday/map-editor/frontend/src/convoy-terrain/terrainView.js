@@ -247,7 +247,7 @@ function drawObjects(ctx, tiled, tilesetImg, firstGid, camXm, H, SPLIT_Y, sprite
   }
 }
 
-/** 行带参考线：地形模板的 rules 都是按行号写的（行 7-14 可走带…），对着线看才直观。
+/** 行带参考线：行带划分随地图采样布局走（新图读 tiled.layout，旧图 7-14），对着线看才直观。
  *  画在编辑器画布上、贴着可视区域的左缘 —— 放大后画面左右超出画布，参考线也不会被裁掉。 */
 export function drawBandGuides(ctx, bands, tiled, vp, zoom, canvasW) {
   if (!bands || !bands.length) return
@@ -272,7 +272,7 @@ export function drawBandGuides(ctx, bands, tiled, vp, zoom, canvasW) {
       ctx.setLineDash([])
     }
     const text = `行${b.key} ${b.label}`
-    // 标签贴在行带顶部（细带居中）：可走带有 8 行高，居中会正好压住出生点 / NPC 的标签
+    // 标签贴在行带顶部（细带居中）：可走带有 8~16 行高（逐段采样），居中会正好压住出生点 / NPC 的标签
     const yMid = Math.min(rowY(b.from) + 9, rowY(b.to + 1) - 8)
     const w = ctx.measureText(text).width
     ctx.fillStyle = 'rgba(0,0,0,0.55)'
