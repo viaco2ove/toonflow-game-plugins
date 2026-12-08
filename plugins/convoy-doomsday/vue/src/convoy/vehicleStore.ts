@@ -563,8 +563,15 @@ export function watchVehicleAI(): void {
       const targetId = String(img.target || "");
       const bp = garage.blueprints.find((b) => b.id === targetId);
       if (bp) { bp.image = refStr; saveBlueprints(); bump(); }
-      const card = getVehicle(targetId);
-      if (card) { card.image = refStr; saveGarage(); bump(); }
+      // ★ 2026-12-10 用户报「载具的图片没有根据实体形象显示」：车 id 是按图纸派生的
+      //   （craftVehicleId → v_<bpId>_1/_2…，V3 图纸非消耗品改造），原 getVehicle(targetId)
+      //   用图纸 id 找车**永远找不到** → AI 实体图生成完后车库卡停在预设兜底图。
+      //   改按 blueprintId 反查该图纸的**所有**车一起回填（同一图纸可打造多辆）。
+      let touched = false;
+      for (const c of garage.vehicles) {
+        if (c.blueprintId === targetId && c.image !== refStr) { c.image = refStr; touched = true; }
+      }
+      if (touched) { saveGarage(); bump(); }
     }
     // 图纸购买回包：ref = pluginData key（convoy_vblueprint:<id>），拉全量图纸入图纸库
     const bpr = state?.convoyVehicleBlueprint;

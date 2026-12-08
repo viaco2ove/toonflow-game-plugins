@@ -62,6 +62,15 @@
         <div class="bpm__acts">
           <template v-if="st(b) === 'generating'">
             <button class="bpm__btn bpm__btn--mute" type="button" disabled>⏳ 生成中</button>
+            <!-- ★ 2026-12-10 用户定调：生成中的也可以卖（生成卡住/不想要了能止损回收） -->
+            <button
+              v-if="b.source !== 'bought'"
+              class="bpm__btn bpm__btn--sell"
+              type="button"
+              @click="emit('sell', b.id)"
+            >
+              💰 卖出 {{ sellPrice }} 金
+            </button>
           </template>
           <template v-else-if="st(b) === 'failed'">
             <button class="bpm__btn bpm__btn--warn" type="button" @click="emit('regen', b.id)">🔄 重新生成</button>

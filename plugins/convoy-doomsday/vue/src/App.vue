@@ -1472,11 +1472,12 @@ function onSysVehRegenBlueprint(bpId: string): void {
   regenBp(bpId);      // 内部已开轮询
   showToast("图纸重新生成中…");
 }
-/** ★ V3（2026-12-10 用户需求 3）：卖出 AI 生成的图纸（+10 金，图纸销毁） */
+/** ★ V3（2026-12-10 用户需求 3）：卖出 AI 生成的图纸（+10 金，图纸销毁）
+ *  ★ 2026-12-10 用户定调：**生成中的也可以卖**（生成卡住/不想要了能止损回收）——
+ *    去掉「生成中不能卖」限制；生成中卖出的语义 = 取消这次生成并回收半价。 */
 async function onSysVehSellBlueprint(bpId: string): Promise<void> {
   const bp = bpPool.items.find((b) => String(b.id) === String(bpId));
   if (!bp) { showToast("图纸不存在"); return; }
-  if (bpStatusOf(bp) !== "done") { showToast("图纸还没生成完，不能卖"); return; }
   const ok = await evConfirmOpen({ title: `卖出图纸「${bp.name}」？`, detail: `售价 ${VEHICLE_BP_SELL_PRICE} 金（卖出后图纸销毁）` });
   if (!ok) return;
   if (!(await gainGold(VEHICLE_BP_SELL_PRICE, null))) { showToast("入账失败"); return; }
@@ -6715,15 +6716,23 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
   // ★ 受击闪烁：hitFlash 期间透明度高频闪（1↔0.45），与下方红闪叠加强化「被打中」反馈
   const flashA = hitFlashAlpha(e);
   if (flashA < 1) { ctx.save(); ctx.globalAlpha *= flashA; }
-  if (customSprite && customSprite.image) {
-    // ★ 载具实体（2026-12-10 用户反馈「车的实体形象不对」）：载具图是横版卡车 png，
-    //   上面的 dw/dh 按 side→key 映射算（vehicle 落 default → "enemy_char" 1 格竖版框），
-    //   直接把卡车图拉伸进竖框会压扁变形。改按图片宽高比等比绘制（宽 ≈2.4m）。
-    if ((e.side as string) === "vehicle") {
-      drawVehicleSprite(ctx, customSprite.image, px, py, pixelsPerMeter, facingLeft, flashA);
-    } else {
-      drawAvatarCustomSprite(ctx, customSprite.image, dx, dy, dw, dh, !facingLeft, _animTick);
+  if ((e.side as string) === "vehicle") {
+    // ★ 载具实体（2026-12-10 用户两次反馈「车的实体形象是个人」）：载具图是横版卡车 png，
+    //   不能走 1 格竖版角色框（压扁变形），也不能退化成图集小人。
+    //   ★ 形象来源三级兜底：实体 customSprite → **车库卡 image（按 veh_<cardId> 反查，
+    //     永远存在）** → 图集 tile。customSprite 在多层合并/回推链中可能被剥
+    //     （实测：场上 veh_fleet_pickup 16 字段无 customSprite），但 id 永远携带卡片
+    //     信息——从车库卡反查 image 是最终兜底，保证车永远画成车。
+    const cardId = String(e.id || "").replace(/^veh_/, "");
+    const vCard = getVehicle(cardId);
+    const vImg = (customSprite && customSprite.image) || vCard?.image || "";
+    if (vImg) {
+      drawVehicleSprite(ctx, vImg, px, py, pixelsPerMeter, facingLeft, flashA);
+    } else if (SHEET_TILESET.ready) {
+      drawTile(ctx, tileId, dx, dy, dw, dh, !facingLeft);
     }
+  } else if (customSprite && customSprite.image) {
+    drawAvatarCustomSprite(ctx, customSprite.image, dx, dy, dw, dh, !facingLeft, _animTick);
   } else if (SHEET_TILESET.ready) {
     drawTile(ctx, tileId, dx, dy, dw, dh, !facingLeft);
   } else {
