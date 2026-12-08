@@ -1,0 +1,95 @@
+{
+  "$comment": "地形样例地图 JSON 结构模板（slice_terrain_sample.py / gen_terrain_sample_v2.py 的产物契约）。{{...}} 为占位符。插画切片工艺：tilesets 内嵌专属图集；白名单拼贴工艺：tilesets 用公共图集 source、gid 限于 terrain.<id>.json palette。",
+  "type": "map",
+  "version": "1.10",
+  "tiledversion": "1.10.2",
+  "orientation": "orthogonal",
+  "renderorder": "right-down",
+  "infinite": false,
+  "width": "{{cols}}",
+  "height": "{{rows}}",
+  "tilewidth": 32,
+  "tileheight": 32,
+  "nextlayerid": 3,
+  "nextobjectid": "{{nextObjectId}}",
+  "name": "{{地形名}}样例",
+  "theme": "convoy",
+  "narration": "{{terrain.<id>.json 的 desc}}",
+  "notes": "地形样例图（terrain-sample）：对应地形说明 terrain/terrain.{{terrainId}}.json（{{地形名}}）。{{生成工艺与来源说明}}",
+  "tilesets": [
+    {
+      "firstgid": 1,
+      "$variant": "插画切片工艺（专属图集）：",
+      "image": "../images/terrain-sample/{{terrainId}}.png",
+      "imagewidth": "{{cols*32}}",
+      "imageheight": "{{rows*32}}",
+      "columns": "{{cols}}"
+    },
+    {
+      "$variant": "白名单拼贴工艺（公共图集）：",
+      "firstgid": 1,
+      "source": "../compiled_dawnlike.json"
+    }
+  ],
+  "layers": [
+    {
+      "type": "tilelayer",
+      "name": "Ground",
+      "id": 1,
+      "width": "{{cols}}",
+      "height": "{{rows}}",
+      "data": "{{长度 cols*rows 的 gid 数组；插画切片：gid=1+r*cols+c；拼贴：palette gid，行 0-3 天空带全 0}}"
+    },
+    {
+      "type": "tilelayer",
+      "name": "Props",
+      "id": 2,
+      "width": "{{cols}}",
+      "height": "{{rows}}",
+      "data": "{{插画切片全 0；拼贴为稀疏装饰层}}"
+    },
+    {
+      "type": "objectgroup",
+      "name": "Actors",
+      "id": 3,
+      "objects": [
+        {
+          "name": "出生点",
+          "rotation": 0,
+          "x": 64,
+          "y": "{{(mid+1)*32}}",
+          "width": 32,
+          "height": 32,
+          "properties": [{ "name": "entity_type", "type": "string", "value": "SPAWN_POINT" }],
+          "id": 2
+        },
+        {
+          "name": "出口",
+          "rotation": 0,
+          "x": "{{(cols-2)*32}}",
+          "y": "{{(mid+1)*32}}",
+          "width": 32,
+          "height": 32,
+          "gid": "{{palette.portal 或 7905}}",
+          "properties": [
+            { "name": "entity_type", "type": "string", "value": "LEVEL_TRANSITION" },
+            { "name": "portalID", "type": "string", "value": "convoySeg1" }
+          ],
+          "id": 3
+        },
+        {
+          "$comment": "宝箱 / 拾荒物按需追加：gid=palette.chest(58)，entity_type=CHEST / PICKUP（PICKUP 带 pickup_item）",
+          "name": "{{宝箱N/拾荒物N}}",
+          "rotation": 0,
+          "x": "{{col*32}}",
+          "y": "{{(row+1)*32}}",
+          "width": 32,
+          "height": 32,
+          "gid": "{{palette.chest 或 58}}",
+          "properties": [{ "name": "entity_type", "type": "string", "value": "CHEST" }],
+          "id": 4
+        }
+      ]
+    }
+  ]
+}

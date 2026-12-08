@@ -102,12 +102,17 @@
 - 旧做法是在插件 `questGatherMap.ts` 里维护一张静态硬编码表（物品名→区名），换故事就得改插件源码，且会把故事业务漏进通用代码——已废弃。
 - 通用契约：采集区与产出物由故事包事件定义声明，插件只读不写：
   - 事件触发器 `trigger.type = "area_enter"`、`trigger.zone`（与地图 `eventZones[].name` 逐字一致）、`trigger.ai.gather`（herb/fish/wood/ore/other）、`trigger.ai.items`（该采集区实际产出的物品名清单）。
-  - 插件侧 `gatherZonesFromEvents(target, events, mapKey?)` 从已加载事件里反查：目标物品与 `ai.items` 精确相等或双向包含即命中该区；未声明 `items` 的区不臆测产出物。
+  - 插件侧 `gatherZonesFromEvents(target, events, mapKey?)` 两级匹配：① 目标物品与 `ai.items` 精确相等或双向包含；② 上位词未命中具体物名时，按通用关键字归到 herb/wood/fish/ore（药/草→herb、木/柴/树→wood、鱼/钓→fish、矿/铁→ore），再匹配同类型已声明采集区。关键字归类是引擎通用规则，不含具体物名/区名；未声明 `gather` 类型的区不臆测。
   - AI 地图知识（`mapKnowledge.ts`）同样读 `ai.items`，在采集区摘要里带上产出清单，不写死物品名。
 - 本故事三张采集事件的 `ai.items`（故事包 `events/maps/*.events.json`）：
   - mulberryTown `食堂补给区` herb：药草、止血草药、当归草、药品（SY_E02）
   - mulberryTown `木料堆` wood：木料、加固木料（SY_E08；朽木仅 toast 不入包，不登记）
   - mulberryForest `废墟药草` herb：止血草药、药草（SY_E18）
+- 同口径回填的其他故事集（产出物取自各自脚本 `bag.give`，toast 不入包的不登记）：
+  - 赦夜人：夜采药圃 herb `[夜合花,血参,当归,药瓶]`、林中药丛 herb `[血参,夜合花]`、木材堆 wood `[松木,沉香木]`（朽木 toast 不入包）。
+  - 通天传授：农田 herb `[黄芪,灵芝,当归]`、木材堆 wood `[松木,沉香,朽木]`、喷水池 fish `[鲫鱼,鲤鱼]`。
+  - 黑塔 4 个 `other` 事件是 toast/flag/对话收集节拍，脚本不 give 资源，保持不登记；其采集目标（花名册/铁矿石/药材）不走资源采集寻路。
+  - 回归实测（esbuild 打包真实解析器喂各集事件）：药草→食堂补给区/废墟药草；夜合花→夜采药圃/林中药丛；药材→农田；木材→木材堆；鲫鱼→喷水池，全部 PASS。
 - 配套：宿主构造前端任务视图时必须透传 objective 的 `uid`（`questView`/`chainView` 两处映射），对话寻路才能按 uid 精确命中，退化到名字匹配只是兜底。
 - 边界：当前只解析当前图已加载事件；跨图采集区寻路需落地新图后事件重载再解析，v1 不做跨图预取。
 
@@ -142,6 +147,28 @@
 - 后端 `entry.ts` 的 `QUEST_GATHER_ALIAS` 仍是旧故事「上位词→具体物名」硬编码别名表（木材/药材/草药 → 松木/夜合花/血参…）。本故事 MCQ101「药草」与脚本产出精确相等，不依赖该表；但按「故事业务不入插件」口径，后续应把别名展开也改为运行时从事件 `ai.items` 推导（后端需先能读到已加载事件）。保留期间旧关卡采集任务仍依赖它，删除前先确认无旧关引用。
 - 碰撞开关已在 :3000 调试宿主实况确认：日志「43×56 阻挡 538（22.3%）、主连通域 1870 / 共 1 连通域」=掩码-only 计数（叠加旧图集标志应为并集 574），证明 `ignoreTileFlags` 运行时生效、旧图集标志未再压路面；dev 通道 `mulberryTown.events.json` 实测下发 `ai.items`（E02 药草/止血草药/当归草/药品，E08 木料/加固木料）。
 - 采集寻路推导、`uid` 透传已在源码/数据/打包/resolver 单测层校验通过；**仅剩宿主点击实测**：玩家出生点距任务板(768,1504) 约 11 格，需走近任务板出「📜 任务」按钮、接 MCQ101「药草×3」后，观察采集寻路「前往」按钮是否命中食堂补给区；跨图采集区待进图后事件重载再解析。
+- 赦夜人、通天两集事件 `ai.items` 已按脚本产出回填（见 §3.8）。解析器的类型兜底只认事件已声明的 `ai.gather`，不替故事区臆测产出物。
+- **2026-11-19 已 CLI 部署到后端**：插件 `com.toonflow.minigame-field-survival` v1.0.32 安装上传；四份故事地图包（末世/赦夜人/通天/黑塔）`-u` 打包写入 `map_visual:<故事>` + 兼容 `map_data:<故事>`，并自动播种 `chain_defs:<故事>` 与全局 `quest_defs`；服务端 `--list` 复核四份模板与链定义均在。通天无 `quests.json`，只播链定义、任务表跳过（符合预期）。
+- CLI 部署注意：① `plugins -i` / `plugin_session_data -i` 传**绝对路径**；传相对路径时 `ensure_entry_js` 子进程 `cwd=插件目录` 会二次拼接相对 esbuild 路径，报「系统找不到指定的路径」。② 本机无 `yarn`，安装命令内的 vue 构建步骤会 WinError2 告警并跳过；前端需先在 `vue/` 目录 `npm run build` 预生成 `ui/game.html`，告警不影响上传。③ 插件打包 `node_modules`/`test_data` 自动排除；地图 `.tbg` 打包排除 `.cache/bak/previews/test_data/*.original.png/*.tbg/*.devcache/*.pre-*/data.xlsx`。
+- **2026-11-19 二次部署 v1.0.33 — 后端采集对账修复（类别目标 ↔ 具体产出物）**：实测主线「药草 0/3」，脚本已把「止血草药」两次入包但计数不涨。根因：`questGatherMatch` 只做精确相等 + 双向子串包含 + 旧别名表展开；上位词「药草」与下位词「止血草药/当归草」三者都不命中（「止血草药」不含子串「药草」），别名表也无「药草」词条。
+  - 修复口径（**全通用，插件源码不写任何故事物名/区名**）：① 新增 `classifyGatherKind(name)` 按通用关键字归 `fish/wood/ore/herb`，归类不出返回 null；② `questGatherMatch` 顺序 = 精确相等/双向 includes → 旧别名表展开 → 同类兜底（目标与入包物同类即命中）；③ 新增 `removeMatchedGatherFromCard(s,target,count)`，交付采集任务时按匹配规则**跨同类物品扣减**，不再要求背包里存在与目标同名的格子；两条交付路径（链节点 `chainTurninNode`、支线 `sys_quest_turnin`）缺省无 `consume` 清单时都走它，显式 `consume` 清单仍按同名扣。
+  - herb 归类正则刻意**去掉裸「花」**：`/药|草|参|芝/`；裸「花」会把「花名册」误判成 herb（探针实测 false positive）。夜合花这类带花名称由物品名精确/包含命中或旧别名表兜底，不受影响。
+  - 前端 `vue/src/questGatherMap.ts` 的 `classifyTargetKind` 同步去掉「花」，与后端口径一致；寻路类型兜底只认事件已声明的 `ai.gather`/`ai.items`，不替故事区臆测产出物。
+  - 验证分层：纯匹配矩阵 10 例全 PASS（止血草药~药草、当归草~药草、药草~药草、药品~药草、加固木料~木料、松木~木材、夜合花~药材 true；鲫鱼~木材、光尘~药草、花名册~药草 false）；真实 `import` 编译后 `entry.js` 的集成探针（种一条药草×3 任务，入包止血草药/当归草/药草 → `gather["药草"]=3`、status=done；`sys_quest_turnin` 后背包匹配草药被跨同类扣减）EXIT=0。既有 `smoke-entry.mjs` 个别断言（属性被动 atk、治疗特效、背包数量、商城金钱）为长单跑状态漂移，不在本次改动路径，未回改。
+  - 部署：后端 `entry.ts` 改完 esbuild 重编 `entry.js`；前端改完必须在 `vue/` 跑 `npm run build` 重生成 `ui/game.html`（CLI 内 yarn 步骤本机缺失会跳过，**不会**自动重打前端）；再 `plugins -i` 重打包，`plugin_session_data -u <目录> -story <故事>` 重传地图包并补种链定义/任务表。
+  - 残留：类型兜底是宽松归类（同关键字即同类）；旧 `QUEST_GATHER_ALIAS` 硬编码别名表后续应改为运行时从事件 `ai.items` 推导，删除前先确认保留旧关卡无引用。
+
+- **2026-11-19 三次部署 v1.0.34 — 前端任务板采集寻路按钮 + 真机复测**：
+  - 背景：侧边栏 QuestLogPanel 的采集寻路已走通，但世界内主任务板 QuestPanel 此前对 gather 节点只认 arrive/explore 坐标，采集类不显示寻路按钮；早期真机还出现 toast「采集点所在地图无法识别」。
+  - 改动（`vue/src/panels/QuestPanel.vue`，与 QuestLogPanel/App.vue 同口径）：新增 `gatherNavable(x)`——`type==="gather"` 且存在未完成 objective，用 `gatherZonesFromEvents(target, getLoadedEvents())` 能解析出采集区即视为可寻路；`questCanNav`/`nodeCanNav` 接入该分支。链节点数据由 `buildChainView` 透传 `type=qdef.type` 与 `objectives[]`（含 kind/target/have/need），委托行同源，按钮在两类行上都能取到目标。
+  - 真机复测（后端 `192.168.31.66:60002`，前端壳 `:8088`，worldId 48，session 恢复末世会话）：
+    - 侧边栏点「🧭寻路」→ toast「自动寻路中：补给」→ A* 黄虚线路径生成，玩家走到食堂补给区 (-15.0,-15.5)，触发采集对话「是否就地取一份？」；取一份入包 herb，任务计数 0/3→1/3。
+    - 整页刷新重进后再次采集，得当归草×1，计数 1/3→**2/3**；止血草药、当归草两类 herb 下位词都命中上位词「药草」，后端同类兜底对账真机生效。
+    - 事件区为末世 5 区；碰撞网格 43×56 阻挡 538(22.3%) 主连通域 1870/1；服务端 tbg 包与本地源码一致。
+  - 口径澄清（排查 #57）：体检日志 `logStateHealth` 在 `bridge.ts:181` 对**原始 incoming** 打，发生在 App.vue 实体合并回补之前；`entities=1` 只反映服务端实体清单（仅玩家），**不等于**本地合并后实体被清空。关战争迷雾后食堂内陈阿姨/甄选使/老雷等 NPC 正常渲染；tick 持续推进未冻结；本地移动/寻路链路可用。
+  - 采集脚本概率分布：35% 药草 / 23% 止血草药 / 20% 当归草 / 12% 药品 / 10% 空手；`repeat:true`、冷却 3s、`area_enter` 触发——站在区内不会自动再弹，需走出区边界再走回才再次触发。
+  - **残留未闭环**：主任务板 QuestPanel 内的采集寻路按钮真机点击未走到现场验证——任务板实体在世界 (2.5,19.5)（瓦片 24,47，距食堂约 40m 东南），只能在 nearBoard(2.8m) 内由浮动「📜 任务」按钮打开；WASD 步行约 0.3m/s 且穿碰撞，盲走成本高。源码与构建产物（`ui/game.html` 709158B）均在位、服务端 `plugins` 列表确为 v1.0.34；该分支与已验证可用的侧边栏同口径，风险低。另：采集尚未凑满 3/3（当前 2/3），凑满后任务转「待交」、奖励 exp60/money40 结算与 `MC1_2` 衔接尚未观察。
+
 
 ## 7. 可复用脚本（位于地图集 `.cache/slice/`）
 

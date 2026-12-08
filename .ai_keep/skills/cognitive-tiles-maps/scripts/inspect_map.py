@@ -18,7 +18,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tilemap import MapFile, TileSet, default_out_dir, find_font, mapset_dir_for, resolve_tileset  # noqa: E402
+from tilemap import MapFile, TileSet, default_out_dir, find_font, resolve_tileset  # noqa: E402
 
 from PIL import Image, ImageDraw  # noqa: E402
 
