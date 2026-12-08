@@ -206,9 +206,29 @@ export function ensureVehicleStore(): Promise<void> {
       garage.squad = { leader: sq.leader ?? null, recruited: Array.isArray(sq.recruited) ? sq.recruited : [] };
     }
     garage.loaded = true;
+    normalizeVehicleImages();
     bump();
   })();
   return loading;
+}
+
+/**
+ * ★ 2026-12-08：车库卡形象图**存量校正**。
+ *   背景：早期 makeCard 的兜底按「车 id」查预设表，而按图纸打造的车 id 是派生的
+ *   `v_<bpId>_N`，必然查不到 → 硬编码回落 pickup.png → 巴士/摩托/单车全画成皮卡。
+ *   已造的存量卡字段已写死旧值，不会因修 makeCard 而自愈，必须在加载后主动校正。
+ *   规则：AI 形象图（asset: 引用）与空值之外的「预设图路径」都按车型 kind 重算；
+ *   asset: 是 AI 出图（用户花钱生成），必须保留，不覆盖。
+ */
+function normalizeVehicleImages(): void {
+  let touched = false;
+  for (const c of garage.vehicles) {
+    const img = String(c.image || "");
+    if (img.startsWith("asset:")) continue;   // AI 形象图：保留
+    const want = presetImageFor(c.kind);
+    if (img !== want) { c.image = want; touched = true; }
+  }
+  if (touched) { saveGarage(); }
 }
 
 // ---------- 播种与导入 ----------
@@ -216,6 +236,20 @@ export function ensureVehicleStore(): Promise<void> {
 function presetImageOf(idOrKind: string): string {
   const hit = VEHICLE_PRESETS.find((p) => p.id === idOrKind || p.kind === idOrKind || p.name === idOrKind);
   return `./images/vehicle_sprites/${hit?.id || "pickup"}.png`;
+}
+
+/**
+ * ★ 2026-12-08：车卡形象图兜底必须**按车型 kind** 匹配，不能拿车 id 去匹配。
+ *   背景：按图纸打造的车 id 是派生的 `v_<bpId>_N`（V3 图纸非消耗品可重复打造），
+ *   用车 id 查 VEHICLE_PRESETS 必然落空 → 硬编码回落 pickup.png →
+ *   「单车（车型摩托）」的车库卡/实体画成了皮卡。
+ *   正确口径：图纸的 AI 形象图（bp.image / asset: 引用）优先 → 没有则按 kind 取预设图。
+ */
+function presetImageFor(kind: string, fallbackId?: string): string {
+  const byKind = VEHICLE_PRESETS.find((p) => p.kind === kind || p.name === kind || p.id === kind);
+  if (byKind) return `./images/vehicle_sprites/${byKind.id}.png`;
+  if (fallbackId) return presetImageOf(fallbackId);
+  return `./images/vehicle_sprites/pickup.png`;
 }
 
 /** 由预设/图纸参数造卡（打造、播种共用） */
@@ -238,7 +272,7 @@ export function makeCard(src: Record<string, any>, ownerId = "user"): VehicleCar
     cargoCap: Number(src.cargoCap ?? 6),
     cargo: [],
     skills: [],
-    image: String(src.image || presetImageOf(id)),
+    image: String(src.image || presetImageFor(kind, id)),
     imagePrompt: src.imagePrompt ? String(src.imagePrompt) : undefined,
     ownerId,
     summoned: false,
