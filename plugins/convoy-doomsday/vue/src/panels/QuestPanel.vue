@@ -218,9 +218,14 @@ function nodeHasDest(n: any): boolean {
   if (typeof n.destX === "number" && typeof n.destY === "number") {
     return !!(n.destMapRaw || n.destMap);
   }
-  return (n.objectives || []).some((o: any) =>
-    (o.kind === "arrive" || o.kind === "explore")
-    && typeof o.x === "number" && typeof o.y === "number");
+  const hasArrive = (n.objectives || []).some(
+    (o: any) => o.kind === "arrive" || o.kind === "explore",
+  );
+  if (!hasArrive) return false;
+  if ((n.objectives || []).some((o: any) => typeof o.x === "number" && typeof o.y === "number")) return true;
+  // ★ 2026-12-12 车队路段：arrive/explore 目标没有写死坐标（坐标随段生成）→
+  //   目标由任务引擎在本段生成虚拟目的地（segTargetMark），照样可寻路。
+  return /^convoySeg/i.test(String(props.currentMap || ""));
 }
 /** ★ 采集任务是否可寻路：目标物品在已加载事件里能解析出采集区（含跨图，落地后再解析坐标）。
  *  与 QuestLogPanel.hasNavigableDest 同口径；规则通用，不写故事名 / 区名。 */

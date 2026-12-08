@@ -1582,7 +1582,8 @@ function handleConvoyMock(action, params, state) {
       cv.recruited = Array.isArray(cv.recruited) ? cv.recruited : [];
       if (!cv.recruited.includes(uid)) cv.recruited.push(uid);
       state.entities = Array.isArray(state.entities) ? state.entities : [];
-      if (!state.entities.some((e) => String(e?.uid || e?.id || "") === uid)) {
+      const existing = state.entities.find((e) => String(e?.uid || e?.id || "") === uid);
+      if (!existing) {
         const card = (state.npcs || []).find((n) => String(n?.uid || n?.id || "") === uid);
         const me1 = state.entities.find((e) => e.side === "player");
         state.entities.push({
@@ -1600,8 +1601,12 @@ function handleConvoyMock(action, params, state) {
           def: Number(card?.def || 8),
           level: Number(card?.level || 1),
           alive: true,
-          facing: 270
+          facing: 270,
+          // ★ 招募 = 进队伍但不跟随
+          noFollow: true
         });
+      } else {
+        existing.noFollow = true;
       }
       state.partyIds = Array.isArray(state.partyIds) ? state.partyIds : [];
       if (!state.partyIds.includes(uid)) state.partyIds.push(uid);
@@ -3040,7 +3045,7 @@ function tickDeltaMs(s) {
   if (!(dt > 0)) return TICK_MS_MS;
   return Math.min(1e4, Math.max(TICK_MS_MS, dt));
 }
-var MOB_ATK_M = 1;
+var MOB_ATK_M = 2;
 var ALLY_ATK_M = 0.5;
 var ALLY_ENGAGE_M = 4;
 var ALLY_FOLLOW_GAP_M = 2.5;
@@ -3093,8 +3098,8 @@ var QUEST_GATHER_ALIAS = {
 };
 var REGION_RESPAWN_SEC = 45;
 var REGION_RESPAWN_TICKS = REGION_RESPAWN_SEC * 10;
-var MOB_DETECT_M = 4;
-var MOB_DISENGAGE_M = 4;
+var MOB_DETECT_M = 6;
+var MOB_DISENGAGE_M = 6;
 var MOB_LEASH_R_M = 4;
 var MOB_WANDER_R_M = 3;
 var TOWN_SPAWN_BUFFER_M = 20;
@@ -4241,6 +4246,10 @@ function step(s, input, poseHint) {
   }
   const partyIds = Array.isArray(s.partyIds) ? s.partyIds : [];
   const _managedIds = Array.isArray(s.aiManagedIds) ? s.aiManagedIds.map(String) : [];
+  const _recruitedIds = new Set(
+    (Array.isArray(s.recruited) ? s.recruited : []).map((x) => String(x))
+  );
+  const isNoFollow = (a) => a?.noFollow === true || _recruitedIds.has(String(a?.id || ""));
   const allies = s.entities.filter((e) => e.side === "ally" && e.alive && (partyIds.indexOf(e.id) >= 0 || _managedIds.indexOf(String(e.id)) >= 0 || e._aiManaged));
   const neutrals = s.entities.filter(
     (e) => e.side === "neutral" && e.alive && !(e.trainingDummy === true)
@@ -4264,7 +4273,11 @@ function step(s, input, poseHint) {
     let target = aiTarget;
     if (!target) {
       if (partyIds.indexOf(a.id) >= 0) {
-        target = enemies.filter((e) => dist(player, e) < ALLY_ENGAGE_M).reduce((best, e) => !best || dist(player, e) < dist(player, best) ? e : best, null);
+        if (isNoFollow(a)) {
+          target = enemies.filter((e) => dist(a, e) < AI_MANAGED_ENGAGE_M).reduce((best, e) => !best || dist(a, e) < dist(a, best) ? e : best, null);
+        } else {
+          target = enemies.filter((e) => dist(player, e) < ALLY_ENGAGE_M).reduce((best, e) => !best || dist(player, e) < dist(player, best) ? e : best, null);
+        }
       } else if (isAIManaged) {
         target = enemies.filter((e) => dist(a, e) < AI_MANAGED_ENGAGE_M).reduce((best, e) => !best || dist(a, e) < dist(best, e) ? e : best, null);
       }
@@ -4278,12 +4291,18 @@ function step(s, input, poseHint) {
         delete a._aiMoveToTick;
       }
     } else if (partyIds.indexOf(a.id) >= 0) {
-      const anchor = {
-        x: player.x + Math.cos(i / Math.max(1, allies.length) * Math.PI * 2) * ALLY_FOLLOW_GAP_M,
-        y: player.y + Math.sin(i / Math.max(1, allies.length) * Math.PI * 2) * ALLY_FOLLOW_GAP_M
-      };
-      moveX = anchor.x;
-      moveY = anchor.y;
+      if (isNoFollow(a)) {
+        doMove = false;
+        moveX = a.x;
+        moveY = a.y;
+      } else {
+        const anchor = {
+          x: player.x + Math.cos(i / Math.max(1, allies.length) * Math.PI * 2) * ALLY_FOLLOW_GAP_M,
+          y: player.y + Math.sin(i / Math.max(1, allies.length) * Math.PI * 2) * ALLY_FOLLOW_GAP_M
+        };
+        moveX = anchor.x;
+        moveY = anchor.y;
+      }
     } else {
       doMove = false;
       moveX = a.x;
@@ -4304,7 +4323,7 @@ function step(s, input, poseHint) {
     } else if (doMove) {
       moveTowards(a, moveX, moveY, speed * 0.8);
     }
-    if (partyIds.indexOf(a.id) >= 0) {
+    if (partyIds.indexOf(a.id) >= 0 && !isNoFollow(a)) {
       const gap = Math.hypot(a.x - player.x, a.y - player.y);
       if (gap > ALLY_FOLLOW_GAP_M + 2) {
         const t = s.tick;

@@ -15,6 +15,21 @@ const CAP = 100;
 /** 进段剧情触发概率（设计定稿 30%） */
 export const PLOT_ROLL_P = 0.3;
 
+/**
+ * ★ 剧情聊天的**追加发言**参数（对齐短信群聊 GROUP_SPEAK，见 src/sms/types.ts）：
+ *   短信群聊每轮结束后掷骰 <EXTRA_ROUND_P → 追加一轮「有谁要接话吗？」，
+ *   最多 MAX_ROUNDS 轮。剧情聊天此前是**单轮**（编排→沉默行→逐人发言→结束），
+ *   玩家在剧情页签继续聊天时也只回一轮，观感上「话没接完就停了」。
+ */
+export const PLOT_SPEAK = {
+  /** 追加发言概率（与短信群聊同值 0.35 = 小于 40%） */
+  EXTRA_ROUND_P: 0.35,
+  /** 总轮数（1 + 最多 2 轮追加） */
+  MAX_ROUNDS: 3,
+  /** 一人说完到下一人开始的最短间隔 */
+  SPEAK_GAP_MS: 3000,
+};
+
 export const plotRev = ref(0);
 export const plotLog = reactive({ entries: [] as SegLogEntry[], loaded: false });
 /** 剧情聊天框消息（★ kind 扩展：silent=本轮沉默者行 / thinking=编排思考中占位） */
@@ -122,7 +137,27 @@ function parseMentionIds(state: any, userCard: Record<string, any>, text: string
   return ids;
 }
 
-/** 编排+逐人发言（剧情链与继续聊天共用） */
+/**
+ * ★ 公平点名：在场友方队友按**剧情发言次数升序**取 roleId（最久没说的排第一）。
+ *   编排器保证被点名者排第一发言——治「某角色整局不发言」的路径依赖
+ *   （真机实测苏晚晴 13 条、陈阿姨 0 条）。追加轮也用它轮换。
+ */
+function fairMentionIds(state: any, userCard: Record<string, any>): string[] {
+  const members = buildSegCast(state, userCard);
+  const speakCount = new Map<string, number>();
+  for (const e of plotLog.entries) speakCount.set(String(e.roleId), (speakCount.get(String(e.roleId)) || 0) + 1);
+  return members
+    .filter((m) => m.id !== "player" && m.id.startsWith("npc_"))
+    .map((m) => m.id)
+    .sort((a, b) => (speakCount.get(a) || 0) - (speakCount.get(b) || 0));
+}
+
+/**
+ * ★ 编排+逐人发言，**含追加发言轮**（对齐短信群聊 GROUP_SPEAK）：
+ *   第 1 轮按玩家消息/剧情线编排 → 逐人发言（间隔 ≥3s）→ 掷骰 <EXTRA_ROUND_P(0.35)
+ *   则追加一轮「（继续刚才的话题，有谁要接话吗？）」，最多 MAX_ROUNDS(3) 轮。
+ *   追加轮用公平点名轮换（久未发言者优先），@点名在第 1 轮照旧生效。
+ */
 async function runPlotRound(dep: {
   getState: () => any;
   userCard: Record<string, any>;
@@ -132,6 +167,30 @@ async function runPlotRound(dep: {
   /** ★ 2026-12-08 剧情框 @ 点名：候选名册与发言链同源（buildFullCast），继续聊天解析
    *  玩家消息里的 @名字 → ids 传入，编排器保证被点名者排第一发言（此前候选 UI 有了
    *  但点名没接进编排，@苏晚晴 后她是否发言全凭 AI 自由心证）。 */
+  mentionedRoleIds?: string[];
+}): Promise<void> {
+  let round = 0;
+  let playerText = dep.playerText;
+  let mentioned = dep.mentionedRoleIds || [];
+  while (round < PLOT_SPEAK.MAX_ROUNDS) {
+    round++;
+    await runPlotRoundOnce({ ...dep, playerText, mentionedRoleIds: mentioned });
+    if (round >= PLOT_SPEAK.MAX_ROUNDS) break;
+    if (Math.random() >= PLOT_SPEAK.EXTRA_ROUND_P) break;
+    console.info(`[convoy][剧情] 第 ${round} 轮结束 → 触发追加发言（第 ${round + 1} 轮）`);
+    // 追加轮：换引导语（让 AI 以为「刚才的话还没接完」）+ 公平点名轮换
+    playerText = "（继续刚才的话题，有谁要接话吗？）";
+    mentioned = fairMentionIds(dep.getState(), dep.userCard);
+  }
+}
+
+/** 单轮：编排器定名单 → 沉默者先行 → 逐人独立发言（剧情链与继续聊天共用） */
+async function runPlotRoundOnce(dep: {
+  getState: () => any;
+  userCard: Record<string, any>;
+  segKey: string;
+  info: string;
+  playerText: string;
   mentionedRoleIds?: string[];
 }): Promise<void> {
   // ★ 2026-12-10 用户要求「剧情聊天框要有宿主的故事角色」：编排名册改 buildFullCast
@@ -200,7 +259,7 @@ async function runPlotRound(dep: {
     await appendPlot({ seg: dep.segKey, roleId: id, name: card.name, text: line, at: Date.now(), kind: "speak" });
     hist += `\n- [路段#${dep.segKey}] ${card.name}：${line}`;
     void typeInto(mid, line);
-    await sleep(3000);
+    await sleep(PLOT_SPEAK.SPEAK_GAP_MS);
   }
 }
 
@@ -236,12 +295,7 @@ export async function runPlotChain(dep: {
     // ★ 2026-12-08 剧情链公平点名（同弹幕链）：在场的友方队友按**剧情发言次数升序**
     //   点名——编排器保证被点名者第一发言。真机实测苏晚晴 13 条、陈阿姨 0 条（AI 自由
     //   挑选+历史路径依赖会让某些角色整局不发言），最久没说话的队友排第一轮流开口。
-    const speakCount = new Map<string, number>();
-    for (const e of plotLog.entries) speakCount.set(String(e.roleId), (speakCount.get(String(e.roleId)) || 0) + 1);
-    const fairIds = members
-      .filter((m) => m.id !== "player" && m.id.startsWith("npc_"))
-      .map((m) => m.id)
-      .sort((a, b) => (speakCount.get(a) || 0) - (speakCount.get(b) || 0));
+    const fairIds = fairMentionIds(dep.getState(), dep.userCard);
     await runPlotRound({ ...dep, info, playerText: `（剧情）${narration}\n路段情况：${info}`, mentionedRoleIds: fairIds });
   } catch (e) {
     console.warn("[convoy][剧情] 链异常（静默）:", e);

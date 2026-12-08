@@ -376,14 +376,21 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
       state.driverMoveTo = null;
       break;
     }
-    // ★ 车队招募（2026-12-07）：名单 + 跟随实体化 + 入队（step() 编队跟随自动生效）
+    // ★ 车队招募（2026-12-07）：名单 + 实体化 + 入队。
+    // ★ 2026-12-12 用户要求「招募进车队不要自动跟随用户」：
+    //   之前招募即把 uid 塞进 partyIds → 宿主 ally AI 走「队伍 anchor」分支 →
+    //   角色一路贴着玩家走（截图：林悦跟着林羽）。
+    //   现在：仍在队伍名单（cv.recruited，队伍载具页签可管理/可指派驾驶乘车），
+    //   但实体打 **noFollow=true** → 宿主 ally AI 对它「原地待命 + 自身感知索敌」，
+    //   既不跟随阵位，也不做「跟随脱困 TP」。
     case "convoy_recruit": {
       const uid = String(params.uid || "");
       if (!uid) break;
       cv.recruited = Array.isArray(cv.recruited) ? cv.recruited : [];
       if (!cv.recruited.includes(uid)) cv.recruited.push(uid);
       state.entities = Array.isArray(state.entities) ? state.entities : [];
-      if (!state.entities.some((e: any) => String(e?.uid || e?.id || "") === uid)) {
+      const existing = state.entities.find((e: any) => String(e?.uid || e?.id || "") === uid);
+      if (!existing) {
         const card = (state.npcs || []).find((n: any) => String(n?.uid || n?.id || "") === uid);
         const me1 = state.entities.find((e: any) => e.side === "player");
         state.entities.push({
@@ -393,7 +400,12 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
           mp: Number(card?.mpCur || card?.mp || 20), maxMp: Number(card?.mpMax || 20),
           atk: Number(card?.atk || 10), def: Number(card?.def || 8), level: Number(card?.level || 1),
           alive: true, facing: 270,
+          // ★ 招募 = 进队伍但不跟随
+          noFollow: true,
         } as any);
+      } else {
+        // 场上已有该角色（多半是 mapnpc_*/npc_* 中立或友方角色）→ 只打跟随标记
+        (existing as any).noFollow = true;
       }
       state.partyIds = Array.isArray(state.partyIds) ? state.partyIds : [];
       if (!state.partyIds.includes(uid)) state.partyIds.push(uid);

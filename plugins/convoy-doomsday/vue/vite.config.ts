@@ -1111,19 +1111,29 @@ async function seedChainDefs() {
           added += arr.length;
           continue;
         }
-        // 按 chain id 合并：已存在的链保留（可能已被手工改过），只补缺失的链
+        // ★ 2026-12-12 改口径：**同 id 覆盖**（dev 下本地 main-quests.json 就是唯一真相源）。
+        //   旧口径「同 id 保留既有」会让改完 main-quests.json 里的任务目标后，
+        //   dev 仍跑旧链（实测：主线仍是别的故事的「拜师大罗宗」链，目标根本不存在）。
+        //   跨故事串链的问题早已由「按故事隔离 key」解决，这里覆盖不会串。
         const seen = new Set(oldArr.map(function (x) { return String((x && x.id) || ""); }));
         const merged = oldArr.slice();
+        let replaced = 0;
         for (const c of arr) {
           const cid = String((c && c.id) || "");
-          if (!cid || seen.has(cid)) continue;
+          if (!cid) continue;
+          if (seen.has(cid)) {
+            const idx = merged.findIndex(function (x) { return String((x && x.id) || "") === cid; });
+            if (idx >= 0) { merged[idx] = c; replaced++; }
+            continue;
+          }
           seen.add(cid);
           merged.push(c);
           added++;
         }
-        if (merged.length !== oldArr.length) {
+        if (merged.length !== oldArr.length || replaced > 0) {
           window.__pdSet(key, { version: (j && j.version) || 1, chains: merged });
         }
+        if (replaced > 0) log("  ↻ 覆盖同 id 旧链 " + replaced + " 条（dev 以本地 main-quests.json 为准）");
       }
       log("✓ 主线任务链已播种：" + u + "（故事 " + arr.length + " 条链，新增 " + added + "，key: " + dataKey + "，scope: " + [...scopes].join(",") + "）");
       return;

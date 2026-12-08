@@ -56,10 +56,12 @@ export const MOB_WEIGHTS = {
 
 /** 硬阈值（不参与权重调节的硬规则） */
 export const MOB_THRESHOLDS = {
-  /** 探测半径（米）——与 entry.ts MOB_DETECT_M 同值，保持口径一致 */
-  detectM: 4,
-  /** 近战攻击距离（米）——与 entry.ts MOB_ATK_M 同值 */
-  atkM: 1.0,
+  /** 探测半径（米）——与 entry.ts MOB_DETECT_M 同值，保持口径一致
+   *  ★ 2026-12-12：4 → 6（路段视野大，4m 时玩家在 5~8m 外怪都没反应） */
+  detectM: 6,
+  /** 近战攻击距离（米）——与 entry.ts MOB_ATK_M 同值
+   *  ★ 2026-12-12：1.0 → 2.0（路面有阻挡树，怪被挡在 1.2~1.8m 就够不到 1m 出手线） */
+  atkM: 2.0,
   /** 血量危急线（百分比） */
   criticalHpPct: 30,
   /** 被围判定：可打目标数 ≥ 该值视为被包围 */

@@ -153,6 +153,11 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
   //   玩家在本段走路的时间足够备好，到左端「← 返回上一段路」门口即就绪
   pregenPrevSegment(levelName, getS);
   // 宝箱（含安全段伏击标记）落宿主账本：开箱由宿主结算 / 刷怪
+  // ★ 存档权威时序（2026-12-10）：先等存档判定再发账本——存档命中时 b.chests 已被
+  //   存档坐标替换，宝箱不会按新 spec 的宽度错位。segSaveKnown 记忆「确认无存档」
+  //   的段，首玩不重复白等（读库 race 上限 2.5s，命中通常 <300ms）。
+  const saveKey0 = imgKey(levelName);
+  if (saveKey0 && segSaveKnown.get(saveKey0) !== false) await loadSavedSegmentMap(levelName, saveKey0);
   sendTick("convoy_seg_enter", { seg, chests: b.chests });
   return b;
 }
@@ -663,6 +668,38 @@ function fitSampleLayer(src: any, segW: number, rows: number): number[] | null {
   return out;
 }
 
+/**
+ * ★ 样例/原型图路段的碰撞掩码（2026-12-12 修「路边空气墙」）
+ *   根因：样例路径原来用 `segmentBlockedCells(tiled, NO_BLOCKING)` = **通用横向行带掩码**
+ *   （行 7~14 可走、其余阻挡）。但插画切片的路面是**斜向/弯曲**的（异空间样例那条蓝色
+ *   发光路面斜穿画面）→ 横向行带与视觉路面错位 → 玩家沿弯道走会撞上一堵**看不见的墙**
+ *   （你反馈的「路边有空气墙」）。编辑器里看不到，是因为编辑器画的是**样例自带的
+ *   blockedCells**（只有荒草甸有，异空间/营地/密林都没有 → 编辑器不画阻挡层）。
+ *   修法：
+ *     ① 样例自带 blockedCells（长度 = sw*sh）→ 按 fitSampleLayer 的裁剪/平铺规则映射到段网格；
+ *     ② 样例没有 → 整幅可走，只挡地平线以上（行 0~1），**绝不再套横向行带**。
+ */
+function sampleBlockedMask(sample: any, segW: number, segH: number): number[] {
+  const sw = Number(sample?.width) | 0;
+  const sh = Number(sample?.height) | 0;
+  const src = Array.isArray(sample?.blockedCells) ? (sample as any).blockedCells : null;
+  const mask = new Array<number>(segW * segH).fill(0);
+  if (src && sw > 0 && sh > 0 && src.length === sw * sh) {
+    const top = Math.max(0, Math.min(sh - segH, Math.floor((sh - segH) / 2)));
+    for (let r = 0; r < segH; r++) {
+      const sr = top + r;
+      for (let c = 0; c < segW; c++) mask[r * segW + c] = Number(src[sr * sw + (c % sw)]) ? 1 : 0;
+    }
+    return mask;
+  }
+  // 无自带掩码 → 只挡地平线（最上 2 行），其余全可走（插画切片本就没有碰撞语义）
+  for (let c = 0; c < segW; c++) {
+    mask[c] = 1;
+    if (segW > 1) mask[segW + c] = 1;
+  }
+  return mask;
+}
+
 /** 用样例图块层覆盖路段：Ground/Props 裁行+循环平铺到段宽（插画切片 gid 不过白名单——
  *  它们指向地图自带图集，渲染层按 tilesets[0].image 加载），对象层保留拼装产物 → 重新注册。 */
 async function applySampleTerrain(levelName: string, b: { width: number; height: number; tiled: any }, key: string, terrainId: string): Promise<boolean> {
@@ -722,9 +759,11 @@ async function applySampleTerrain(levelName: string, b: { width: number; height:
       });
     }
   }
-  // ★ 碰撞以地图级掩码为唯一真相源：样例专属图集不带语义标志，只留行带掩码
+  // ★ 碰撞以地图级掩码为唯一真相源：样例专属图集不带语义标志 →
+  //   掩码用**样例自带的 blockedCells**（没有则整幅可走，只挡地平线），
+  //   不再用通用横向行带（那会在斜向/弯曲路面上留下空气墙，见 sampleBlockedMask 注释）。
   tiled.ignoreTileFlags = true;
-  tiled.blockedCells = segmentBlockedCells(tiled, NO_BLOCKING);
+  tiled.blockedCells = sampleBlockedMask(sample, b.width, segH);
   // ★ 2026-12-08 样例路径**不改**：样例是插画切片（专属图集编号体系，gid 7355 不通用，
   //   硬塞会画成别的贴图 → 隐形墙）；样例路段的阻挡由样例自身语义与编译器掩码表达。
   b.tiled = tiled;
@@ -760,7 +799,8 @@ function applyProtoTerrain(levelName: string, b: BuiltSegment, key: string, slic
     columns: slice.cols,
   }];
   tiled.ignoreTileFlags = true;
-  tiled.blockedCells = segmentBlockedCells(tiled, NO_BLOCKING);
+  // ★ 原型图同款修正：插画没有碰撞语义 → 整幅可走（只挡地平线），不套横向行带
+  tiled.blockedCells = sampleBlockedMask(null, b.width, segH);
   b.tiled = tiled;
   registerStoryMapFile(levelName, tiled);
   segmentRev.value++;
@@ -962,7 +1002,15 @@ function persistSegmentMap(levelName: string, source: string): void {
         const ok = Number(tiled?.width) > 0 && Number(tiled?.height) > 0
           && layers.some((l: any) => l?.type === "tilelayer" && Array.isArray(l.data));
         if (!ok) return;                       // 结构不完整不落档（坏档会顶掉好档）
-        await pd.set(segSaveKey(key), { ver: 2, key, source, savedAt: Date.now(), tiled: JSON.parse(JSON.stringify(tiled)) });
+        await pd.set(segSaveKey(key), {
+          ver: 2, key, source, savedAt: Date.now(),
+          tiled: JSON.parse(JSON.stringify(tiled)),
+          // ★ 2026-12-10 存档权威配套：spec/chests 随图存——刷新载入时回填 b.spec /
+          //   b.chests 并回写宿主窗口 meta，spec 重算（seedBase 变化）不再导致 HUD
+          //   类型与图对不上、宝箱错位。
+          spec: b.spec ? JSON.parse(JSON.stringify(b.spec)) : undefined,
+          chests: Array.isArray(b.chests) ? JSON.parse(JSON.stringify(b.chests)) : undefined,
+        });
         const ref = parseSegmentLevel(levelName)!;
         const spec: any = b.spec || {};
         let list = await segIndex();
@@ -982,7 +1030,17 @@ function persistSegmentMap(levelName: string, source: string): void {
 }
 const segSaveWriteTimers = new Map<string, number>();
 
-/** 读某段存档并直接生效（成功返回 true）；宽度不匹配（重开局 seed 变）视为坏档丢弃 */
+/** segKey → 是否有可用存档（进程内记忆：无档段进段时不再白等 2.5s 读库 race） */
+const segSaveKnown = new Map<string, boolean>();
+
+/**
+ * 读某段存档并直接生效（成功返回 true）。
+ * ★ 存档权威（2026-12-10 修「刷新后不是上一次的路段图」）：只要记录结构完整就采纳——
+ *   宿主窗口 spec 由 seedBase 派生，convoy_init 注入故事名/会话维度变化都会让 spec
+ *   重算 → 新拼装宽度与存档不同；旧逻辑「宽度不等即丢」会把上次的图作废，且随后
+ *   生成的新图经 persistSegmentMap **覆盖写回同一 key** → 存档形同虚设、刷新必变图。
+ *   存档就是「上一次那张图」的快照：宽高 / 宝箱坐标 / 段 spec 一并采纳回填。
+ */
 async function loadSavedSegmentMap(levelName: string, key: string): Promise<boolean> {
   try {
     const b = built.get(levelName);
@@ -992,14 +1050,28 @@ async function loadSavedSegmentMap(levelName: string, key: string): Promise<bool
       pd.get(segSaveKey(key)),
       new Promise((r) => setTimeout(() => r(null), 2500)),   // 存档读取不挡进段
     ]);
+    segSaveKnown.set(key, !!v);                               // 无档/坏档记忆，进段账本不再白等
     const tiled = v?.tiled;
     if (!tiled || Number(v?.ver) !== 2 || v?.key !== key) return false;
-    if (Number(tiled.width) !== b.width || Number(tiled.height) !== b.height) return false;
     const layers = Array.isArray(tiled.layers) ? tiled.layers : [];
     if (!layers.some((l: any) => l?.type === "tilelayer" && Array.isArray(l.data))) return false;
+    const w = Number(tiled.width) || 0, h = Number(tiled.height) || 0;
+    if (w <= 0 || h <= 0) return false;
+    // 采纳存档尺寸/宝箱/spec（宿主账本与渲染都吃 b 的这几样）
+    b.width = w;
+    b.height = h;
+    if (Array.isArray(v.chests) && v.chests.length) b.chests = JSON.parse(JSON.stringify(v.chests));
+    if (v.spec && typeof v.spec === "object") {
+      b.spec = { ...(v.spec as any), seed: Number((v.spec as any).seed || b.spec?.seed || 0) };
+      // ★ 回写宿主窗口 meta（HUD 类型/天气与存档图一致；宿主下拍回推可能覆盖，尽力而为）
+      try {
+        const s: any = (window as any).__FS_DEBUG__?.state;
+        if (s?.convoy?.window) s.convoy.window[key] = JSON.parse(JSON.stringify(v.spec));
+      } catch { /* 镜像不可写就算了 */ }
+    }
     const clone: any = JSON.parse(JSON.stringify(tiled));
     clone.ignoreTileFlags = true;
-    if (!Array.isArray(clone.blockedCells) || clone.blockedCells.length !== b.width * b.height) {
+    if (!Array.isArray(clone.blockedCells) || clone.blockedCells.length !== w * h) {
       clone.blockedCells = segmentBlockedCells(clone);
     }
     b.tiled = clone;

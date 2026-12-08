@@ -2217,7 +2217,10 @@ const questDestinations = computed<any[]>(() => {
         x: mk.x,
         y: mk.y,
         r: 3,
-        needConfirm: false,
+        // ★ 2026-12-12：段内虚拟目的地必须能「完成」——needConfirm=true 才会弹「到达」按钮
+        //   （没有坐标的 arrive/explore 目标，宿主 syncQuestArriveAuto 不会自动判定，
+        //    只能靠 sys_quest_arrive 到达回执 → 按钮 + 自动到达双通道）。
+        needConfirm: true,
         atDest: false,
         met: false,
         type: q.type || "arrive",
@@ -2423,6 +2426,39 @@ function updateQuestArriveBtn(): void {
   if (!same) questArriveBtn.value = best;
 }
 
+
+/**
+ * ★ 2026-12-12：车队路段内「无坐标 arrive/explore 目标」自动完成。
+ *   背景：任务目标由 ensureQuestTargetsInSegment 在本段生成虚拟目的地（segTargetMark），
+ *   宿主 syncQuestArriveAuto 只认**带坐标**的目标（x/y 缺省就跳过）→ 这类目标永远
+ *   「可寻路但完成不了」。这里在玩家走到虚拟目的地 3m 内时补发 sys_quest_arrive
+ *   （宿主 questArriveOk 对无坐标目标直接判过）→ 走到即完成，随后可提交。
+ */
+const segmentArriveSent = new Set<string>();
+function checkSegmentQuestArrive(): void {
+  if (!isSegmentLevel(currentLevelName.value)) return;
+  const segRef = parseSegmentLevel(currentLevelName.value);
+  if (!segRef) return;
+  const segKey = windowKeyOf(segRef);
+  const me = (state.value?.entities ?? []).find((e) => e.side === "player");
+  if (!me) return;
+  const actives = ((state.value as any)?.questView?.active || []) as any[];
+  for (const q of actives) {
+    if (!q || q.status !== "active") continue;
+    const objs = (q.objectives || []) as any[];
+    const hasCoordLess = objs.some(
+      (o) => (o.kind === "arrive" || o.kind === "explore") && (o.x === undefined || o.y === undefined),
+    );
+    if (!hasCoordLess) continue;
+    const mk = segTargetMark(segKey, String(q.id));
+    if (!mk) continue;
+    if (Math.hypot(mk.x - me.x, mk.y - me.y) > 3) continue;
+    const key = `${segKey}::${q.id}`;
+    if (segmentArriveSent.has(key)) continue;
+    segmentArriveSent.add(key);
+    runSysCmd("sys_quest_arrive", { id: String(q.id) });
+  }
+}
 
 function reportLevels(): void {
   let items: { id: string; display: string }[] = [];
@@ -6652,6 +6688,37 @@ function drawPickupAxe(ctx: CanvasRenderingContext2D, px: number, py: number, pp
   ctx.restore();
 }
 
+/**
+ * ★ 近身敌人显形阈值（米）——2026-12-12 用户报「路上有隐形怪，没有血条却在打人」。
+ *   机制：渲染前有一层迷雾/FOV 过滤，视野外的敌人**整个实体被跳过**（没形象、没血条），
+ *   但宿主 AI 不看视线，照样近身攻击 → 玩家只看到「伤」飘字，不知道是谁在打。
+ *   这里把「攻击距离内的敌人」一律显形（半透明），保留迷雾大设计但不让近身威胁隐身。
+ */
+const NEAR_ENEMY_REVEAL_M = 6;
+/** 是否是「够得着玩家」的敌人（用于显形判定） */
+function isNearPlayerEnemy(e: any, ents: any[]): boolean {
+  if (!e || e.side !== "enemy" || e.alive === false) return false;
+  let me: any = null;
+  for (const p of ents || []) {
+    if (p && p.side === "player" && p.alive !== false) { me = p; break; }
+  }
+  if (!me) return false;
+  return Math.hypot(Number(e.x || 0) - Number(me.x || 0), Number(e.y || 0) - Number(me.y || 0)) <= NEAR_ENEMY_REVEAL_M;
+}
+
+/**
+ * ★ 入侵种形象生成状态符号（2026-12-12 用户要求）：? = 生成中、x = 生成失败、。 = 生成成功。
+ *   状态字段 freshSpriteState 由 convoy/freshStore 维护：spawn 时 pending；宿主回包
+ *   convoyFreshSprite.status=done 且贴图落地 → ok；failed 或 150s 超时 → fail。
+ *   旧实体没有该字段时按「生成中」处理（形象还没到位）。
+ */
+function freshSpriteMarkOf(e: any): string {
+  const st = String((e as any)?.freshSpriteState || "");
+  if (st === "ok") return "。";
+  if (st === "fail") return "x";
+  return "?";
+}
+
 function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLImageElement, sx?: number, sy?: number, ppm?: number) {
   // ★ v3：sx/sy 是外部算好的屏幕像素位置（不参与 ctx.scale）
   // 缺省时回退到 e.x / e.y（米），保证非世界变换下的旧调用仍能工作
@@ -6861,12 +6928,16 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
   const _badgeAnchorY = headY - 19;
   recordHeadBadge(e, px, _badgeAnchorY, Number((state.value as any)?.tick) || 0, pixelsPerMeter);
 
+  // ★ 入侵种形象生成状态符号（2026-12-12 用户要求浮标显示）：? = 生成中、x = 生成失败、。 = 生成成功。
+  //   实体上的 freshSpriteState 由 freshStore 维护（spawn=pending / 回包 done=ok / failed 或 150s 超时=fail）。
+  const freshMark = freshSpriteMarkOf(e);
   // ★ 头顶浮标（2026-12-10 设计原文《新鲜npc,野怪与boss.md》）：fresh npc「入侵种」/
   //   扩充 npc「扩充」——锚在名字上沿（badge 锚点）再上 15px，与野怪浮标同款描边浮动样式。
   const npcFresh = (e as any).fresh === true;
   const npcExPack = (e as any).ex_pack === true;
   if (npcFresh || npcExPack) {
-    const npcBadge = npcFresh ? "入侵种" : "扩充";
+    // ★ 入侵种追加生成状态符号（?/x/。）；扩充实体不涉及生图，不加符号
+    const npcBadge = npcFresh ? "入侵种" + freshMark : "扩充";
     const nbColor = npcFresh ? "#c9f24d" : "#ffd24d";
     const nbBob = Math.sin(performance.now() / 280) * 2.2;
     const nbY = _badgeAnchorY - 15 + nbBob;
@@ -7028,8 +7099,10 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
   const isExPackEnt = (e as any).ex_pack === true;
   let mobBadge = "";
   let badgeColor = "#ff5a3d";
-  if (isFreshEnt && isBossEnt) { mobBadge = "boss.入侵种"; badgeColor = "#ff5a3d"; }
-  else if (isFreshEnt) { mobBadge = "入侵种"; badgeColor = "#c9f24d"; }
+  // ★ 入侵种追加生成状态符号（?/x/。）
+  const freshMarkM = freshSpriteMarkOf(e);
+  if (isFreshEnt && isBossEnt) { mobBadge = "boss.入侵种" + freshMarkM; badgeColor = "#ff5a3d"; }
+  else if (isFreshEnt) { mobBadge = "入侵种" + freshMarkM; badgeColor = "#c9f24d"; }
   else if (isExPackEnt) { mobBadge = "扩充"; badgeColor = "#ffd24d"; }
   else if (isBossEnt) { mobBadge = "☠ BOSS"; badgeColor = "#ff5a3d"; }
   if (mobBadge) {
@@ -8425,7 +8498,14 @@ function render() {
     // ★ 迷雾过滤：玩家永远可见；载具永远可见（V2 2026-12-09 修复「召唤后看不见载具」：
     //   落点即使被 snap 进不可见格，载具作为玩家召唤物也不该被迷雾吞）；其余单位只在"当前可见格"上才画
     //   （躲进墙后 / 视野外的怪不应该被看到，否则迷雾只是装饰）
-    .filter((e) => e.side === "player" || (e.side as string) === "vehicle" || isVisibleAt(e.x, e.y))
+    // ★ 2026-12-12：近身敌人一律显形（迷雾外但够得着玩家的敌人不能隐身打人）
+    .filter(
+      (e) =>
+        e.side === "player" ||
+        (e.side as string) === "vehicle" ||
+        isVisibleAt(e.x, e.y) ||
+        isNearPlayerEnemy(e, s.entities as any[]),
+    )
     .map((e) => {
       const d = e.side === "player" ? { x: e.x, y: e.y } : entityDisplayPos(e, dtSec);
       return { e, drawX: d.x, drawY: d.y };
@@ -8434,6 +8514,9 @@ function render() {
     .forEach(({ e, drawX, drawY }) => {
       const ex = wx2px(drawX);
       const ey = wz2py(drawY);
+      // ★ 迷雾外但近身的敌人：半透明显形（保留迷雾观感，同时让玩家看清是谁在打）
+      const fogHidden = !(e.side === "player" || (e.side as string) === "vehicle" || isVisibleAt(e.x, e.y));
+      if (fogHidden) { ctx.save(); ctx.globalAlpha = 0.55; }
       if (e.side === "enemy" && !roleIds.has(e.id)) {
         drawMonster(ctx, e, ex, ey, segMode ? Math.max(sx, 26) : sx);
         // ★ 方案一：攻击范围提示环——怪物脚下画射程圆（红=玩家够得着，灰=太远）
@@ -8455,6 +8538,7 @@ function render() {
         //   实体按 ≥26px/米 出图，保证 1 格精灵 ≥26px、清楚可见（阴影/血条随 dw 同步变大）。
         drawEntity(ctx, e, getEntityAvatar(e), ex, ey, isSegmentLevel(currentLevelName.value) ? Math.max(sx, 26) : sx);
       }
+      if (fogHidden) ctx.restore();
     });
 
   // —— VFX 粒子层（在飘字之前、实体之后）——
@@ -10332,6 +10416,8 @@ function loop(ts: number) {
     updateNearInteraction();
     // ★ 任务目的地：10Hz 刷新「到达」浮动按钮的显隐
     updateQuestArriveBtn();
+    // ★ 2026-12-12：走到段内虚拟目的地 → 自动记到达（无坐标 arrive/explore 目标可完成）
+    checkSegmentQuestArrive();
     // ★ fix①（性能）：上报单独限频（移动端 5Hz），宿主只镜像玩家位姿，不影响判定
     // ★ O3 动态降频：活跃档 SEND_MS / 挂机档 1000ms（见 currentSendMs 注释）
     // ★ P2 协议分流：回合/指令型（interaction=turn-based）**不发 tick**——
@@ -11518,10 +11604,27 @@ onMounted(async () => {
             return;
           }
           let lv = currentLevelName.value;
-          const fm = getStoryFirstMap();
-          if (fm) {
-            const sm = String((fm as any)?.start_map?.value ?? (fm as any)?.start_map ?? "").trim();
-            if (sm) lv = sm;
+          // ★ 刷新恢复（2026-12-10 修「刷新后回到城镇而不是上次的路段」）：
+          //   宿主 state.convoy.current 记着上次所在段号——只要车队已经上路
+          //   （current>0 或 visited 有痕迹），刷新重开后直接回该段，
+          //   不再落故事首图（大罗宗外门）让玩家重新走传送门。
+          const sNow: any = state.value;
+          const curSegNo = Number(sNow?.convoy?.current);
+          const visitedN = Object.keys(sNow?.convoy?.visited || {}).length;
+          const onRoad = sNow?.convoy && Number.isFinite(curSegNo) && (curSegNo > 0 || visitedN > 0);
+          const restored = onRoad && curSegNo >= 0 ? segmentLevelName(curSegNo) : "";
+          if (restored) {
+            lv = restored;
+            // 先备好该段（命中数据库存档则零等待），否则 switchLevel 的就绪闸门
+            // 会弹「路段生成中，请稍后再通过」直接失败。
+            try { await prepareConvoySegment(lv, () => state.value); } catch { /* 闸门兜底 */ }
+          }
+          if (!restored) {
+            const fm = getStoryFirstMap();
+            if (fm) {
+              const sm = String((fm as any)?.start_map?.value ?? (fm as any)?.start_map ?? "").trim();
+              if (sm) lv = sm;
+            }
           }
           if (lv && !sameLevel(lv, currentLevelName.value)) {
             await switchLevel(levelKeyOf(lv) || lv);
@@ -12078,6 +12181,9 @@ watch(() => state.value?.phase, (p) => {
         :messages="sysPlotMessages"
         :plot-line="sysPlotLine"
         :members="sysPlotMembers"
+        :avatar-map="sysSmsAvatarMap"
+        :player-avatar="sysPlayerAvatar"
+        :history="sysPlotLog"
         @close="closePlotBox"
         @send="onSysPlotSend"
       />

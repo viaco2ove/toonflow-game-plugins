@@ -1508,10 +1508,13 @@ function tickDeltaMs(s: FieldSurvivalState): number {
   return Math.min(10000, Math.max(TICK_MS_MS, dt));
 }
 const MOB_VIEW_M   = 80;       // ★ v4：仅盟友 AI 追击射程兜底用（敌人改用 MOB_DETECT_M）
-/** ★ game.md《野怪和攻击机制》：近战距离 1.0 米（从 0.5m 调大，消除视觉死区——
- *  0.5m 时怪停在玩家身边但模型体积导致实际距离 0.8~1m，看起来"呆着不打"；
- *  1.0m 让怪继续逼近直到真正贴身，攻击环同步告知玩家何时可打） */
-const MOB_ATK_M    = 1.0;
+/** ★ game.md《野怪和攻击机制》：近战攻击距离 = **2.0 米**（2026-12-12 由 1.0 调大）
+ *  · 1.0m 太紧：路段里撒了**真阻挡树**（路面行 9~12），怪被树挡在 1.2~1.8m 外就永远
+ *    够不到 1.0m 的出手线 → 「站在怪面前它也不打我」（用户 2026-12-12 反馈的「很长反应期」）。
+ *  · 2.0m 与**玩家近战射程一致**（entry.ts 攻击范围判定 attackRangeOf 近战 2m），
+ *    双方口径统一：怪进到玩家技能圈就能出手，不会出现「你打得到它、它打不到你」。
+ *  · 视觉上 2m 内已是贴身（怪半径 0.38 + 玩家 0.4 ≈ 0.8m），不构成"隔空打"。 */
+const MOB_ATK_M    = 2.0;
 const ALLY_ATK_M   = 0.5;
 /** ★ game.md：野怪发起攻击的距离 = 4 米 —— 怪不打进玩家身边 4m 内，友军（护卫）不动手，
  *  且友军索敌锚点是「玩家」而不是友军自身（此前锚在友军身上，友军阵位散开 12m 后
@@ -1612,10 +1615,13 @@ const QUEST_GATHER_ALIAS: Record<string, string[]> = {
 /** 区域刷新间隔：玩家离开该区域 45 秒后刷新一次（45s / 0.1s = 450 tick） */
 const REGION_RESPAWN_SEC = 45;
 const REGION_RESPAWN_TICKS = REGION_RESPAWN_SEC * 10;    // TICK_DT_S = 0.1
-/** ★ game.md：野怪发起攻击的距离 = 4 米（探测=进入战斗） */
-const MOB_DETECT_M = 4;
-/** ★ game.md：超过 4 米野怪自己回到出生点（脱战归位；与探测同值，无迟滞带） */
-const MOB_DISENGAGE_M = 4;
+/** ★ 野怪探测半径（进入战斗）= **6 米**（2026-12-12 由 4 调大）
+ *  · 4m 太短：路段视野大（镜头 52m 宽），玩家常常在 5~8m 外看到怪，怪却毫无反应 →
+ *    「进路段后有一段很长反应期，站在怪面前都不打我」。
+ *  · 6m 与脱战半径同值（无迟滞带，避免"探测到又立刻脱战"的抖动）。 */
+const MOB_DETECT_M = 6;
+/** ★ 超过 6 米野怪自己回到出生点（脱战归位；与探测同值，无迟滞带） */
+const MOB_DISENGAGE_M = 6;
 /** 离出生点超过此距离 → 归位（game.md：超过 4 米回出生点） */
 const MOB_LEASH_R_M = 4;
 /** 巢点周围游荡半径（必须在 MOB_LEASH_R_M 之内，否则游荡本身就触发归位抖动） */
@@ -3292,6 +3298,12 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
   //   ★ 2026-11-15：改读**角色级名单 s.aiManagedIds**（权威）——实体级 _aiManaged 只是镜像，
   //     召唤/上场时实体是新建的（没有 _aiManaged）→ 托管状态丢失。
   const _managedIds: string[] = Array.isArray(s.aiManagedIds) ? s.aiManagedIds.map(String) : [];
+  // ★ 2026-12-12「招募进车队不自动跟随」：车队招募名单（state.recruited， convoyMock 镜像）
+  //   里的角色一律**不跟随**——实体级 noFollow 标记可能在切图重生成时丢失，这里用名单兜底。
+  const _recruitedIds: Set<string> = new Set(
+    (Array.isArray((s as any).recruited) ? (s as any).recruited : []).map((x: any) => String(x)),
+  );
+  const isNoFollow = (a: any): boolean => (a?.noFollow === true) || _recruitedIds.has(String(a?.id || ""));
   const allies = s.entities.filter((e) => e.side === "ally" && e.alive && (partyIds.indexOf(e.id) >= 0 || _managedIds.indexOf(String(e.id)) >= 0 || (e as any)._aiManaged));
   // ★ 2026-12-02 敌对互斗：中立 NPC（side=neutral，村民/中立单位）纳入敌怪猎物名单。
   //   注意不卷入 spectator（观战角色在选人战斗模式里是旁观席，不该挨打）。
@@ -3327,11 +3339,20 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     let target: Entity | null = aiTarget;
     if (!target) {
       if (partyIds.indexOf(a.id) >= 0) {
-        // 入队角色：保持 entry.ts 既有修正——锚定玩家身边 4m 的敌人，避免「打远的」
-        target = enemies
-          .filter((e: any) => dist(player, e) < ALLY_ENGAGE_M)
-          .reduce<Entity | null>((best, e) =>
-            !best || dist(player, e) < dist(player, best) ? e : best, null);
+        if (isNoFollow(a)) {
+          // ★ 2026-12-12 招募入队「不跟随」：不锚玩家身边 4m，改为**自身感知**，
+          //   否则它会一路朝玩家跑（视觉上仍是跟随）。
+          target = enemies
+            .filter((e: any) => dist(a, e) < AI_MANAGED_ENGAGE_M)
+            .reduce<Entity | null>((best, e) =>
+              !best || dist(a, e) < dist(a, best) ? e : best, null);
+        } else {
+          // 入队角色：保持 entry.ts 既有修正——锚定玩家身边 4m 的敌人，避免「打远的」
+          target = enemies
+            .filter((e: any) => dist(player, e) < ALLY_ENGAGE_M)
+            .reduce<Entity | null>((best, e) =>
+              !best || dist(player, e) < dist(player, best) ? e : best, null);
+        }
       } else if (isAIManaged) {
         // AI 托管（未入队）：独立感知 13m 内最近敌人
         target = enemies
@@ -3351,12 +3372,19 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
         delete (a as any)._aiMoveToTick;
       }
     } else if (partyIds.indexOf(a.id) >= 0) {
-      const anchor = {
-        x: player.x + Math.cos((i / Math.max(1, allies.length)) * Math.PI * 2) * ALLY_FOLLOW_GAP_M,
-        y: player.y + Math.sin((i / Math.max(1, allies.length)) * Math.PI * 2) * ALLY_FOLLOW_GAP_M,
-      };
-      moveX = anchor.x;
-      moveY = anchor.y;
+      if (isNoFollow(a)) {
+        // ★ 2026-12-12 招募入队「不跟随」：不进队伍阵位，原地待命（仍可打身边的怪）
+        doMove = false;
+        moveX = a.x;
+        moveY = a.y;
+      } else {
+        const anchor = {
+          x: player.x + Math.cos((i / Math.max(1, allies.length)) * Math.PI * 2) * ALLY_FOLLOW_GAP_M,
+          y: player.y + Math.sin((i / Math.max(1, allies.length)) * Math.PI * 2) * ALLY_FOLLOW_GAP_M,
+        };
+        moveX = anchor.x;
+        moveY = anchor.y;
+      }
     } else {
       // AI 托管但不在队伍：原地待命（不主动移动，等大脑 ai_command）
       doMove = false;
@@ -3393,7 +3421,8 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
      *   抖动，故用「无接近」检测：每 15 tick（1.5s）采样一次，未贴身(>4.5m)且到玩家
      *   的距离没有缩短 ≥0.8m（真绕行 1.5s 必接近更多）→ 连续 2 次（3s）→ tpAllyNear
      *   贴身 TP（与组队/召唤同款落点）。TP 后贴身 → away 不成立 → 计数自然清零。 */
-    if (partyIds.indexOf(a.id) >= 0) {
+    // ★ 2026-12-12：noFollow 的招募角色不做跟随脱困 TP（TP 到玩家身边 = 变相跟随）
+    if (partyIds.indexOf(a.id) >= 0 && !isNoFollow(a)) {
       const gap = Math.hypot(a.x - player.x, a.y - player.y);
       if (gap > ALLY_FOLLOW_GAP_M + 2) {
         const t = s.tick as number;

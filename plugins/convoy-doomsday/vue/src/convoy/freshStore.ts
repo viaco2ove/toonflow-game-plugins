@@ -151,6 +151,9 @@ export async function runFreshChain(dep: {
         camp: "hostile", entity_type: "GOBLIN", full_name: String(m.name),
         // ★ fresh 标记（2026-12-10 设计原文「浮标：入侵种」）——drawMonster 头顶浮标判定用
         fresh: true,
+        // ★ 形象生成状态（2026-12-12 用户要求浮标显示 ?/x/。）：pending=生成中 / ok=生成成功 /
+        //   fail=生成失败（宿主回包 failed 或 150s 超时）。浮标据此追加符号。
+        freshSpriteState: "pending" as const,
         bounty: { exp: 10 + (Number(m.lv) || 2) * 7, money: 8 + (Number(m.lv) || 2) * 5 },
       } as any);
       spawned.push({ id, desc: String(m.desc || ""), prompt: `末世废土风格敌意活物「${m.name}」：${m.desc || ""}。2.5D 俯视角像素风单实体。` });
@@ -169,6 +172,8 @@ export async function runFreshChain(dep: {
         wanders: false, freshNpc: true,
         // ★ fresh 标记（2026-12-10 设计原文「浮标：入侵种」）——drawEntity 头顶浮标判定用
         fresh: true,
+        // ★ 形象生成状态（pending=生成中 / ok=成功 / fail=失败）——浮标符号用
+        freshSpriteState: "pending" as const,
       } as any);
       spawned.push({ id, desc: String(n.desc || ""), prompt: `末世废土风格人物「${n.name}」：${n.desc || ""}。2.5D 俯视角像素风单人全身像。` });
     }
@@ -187,6 +192,8 @@ export async function runFreshChain(dep: {
         is_boss: true, bossScale: 1.4, camp: "hostile", entity_type: "GOBLIN", full_name: String(b.name),
         // ★ fresh boss 浮标（设计原文「boss.入侵种」）——drawMonster 浮标判定用
         fresh: true,
+        // ★ 形象生成状态（pending/ok/fail）——浮标符号用
+        freshSpriteState: "pending" as const,
         bounty: { exp: 180, money: 130 },
       } as any);
       spawned.push({ id, desc: String(b.desc || ""), prompt: `末世废土风格头目「${b.name}」：${b.desc || ""}。2.5D 俯视角像素风单实体，体型比常人大，有压迫感。` });
@@ -204,7 +211,16 @@ export async function runFreshChain(dep: {
       //   pending）——150s（对齐后端 image 超时上限）仍无回包就放弃这张形象，
       //   实体保持图集兜底；晚到的回包因 reqId 已移出 waiters 被安全忽略。
       window.setTimeout(() => {
-        if (spriteWaiters.has(rid)) spriteWaiters.delete(rid);
+        if (spriteWaiters.has(rid)) {
+          spriteWaiters.delete(rid);
+          // ★ 超时 = 生成失败（浮标打「x」），不再默默卡在「生成中」
+          const s = typeof getStateFn === "function" ? getStateFn() : null;
+          const ent = (s?.entities || []).find((e: any) => String(e?.id) === sp.id);
+          if (ent) {
+            ent.freshSpriteState = "fail";
+            ent.freshSpriteError = "形象生成超时（150s 无回包）";
+          }
+        }
       }, 150000);
     }
   } catch (e) {
@@ -226,19 +242,39 @@ export function watchFreshSprite(getState: () => any): void {
     const entityId = spriteWaiters.get(rid);
     if (!entityId) return;
     spriteWaiters.delete(rid);
-    if (sp.status !== "done" || !sp.ref) return;
+    const s0 = typeof getStateFn === "function" ? getStateFn() : null;
+    const ent0 = (s0?.entities || []).find((e: any) => String(e?.id) === entityId);
+    // ★ 2026-12-12：生成失败要**可见**——浮标打「x」，不再静默吞掉。
+    if (sp.status !== "done" || !sp.ref) {
+      if (ent0) {
+        ent0.freshSpriteState = "fail";
+        ent0.freshSpriteError = String((sp as any).error || sp.status || "形象生成失败");
+      }
+      console.warn("[convoy][新鲜] 形象生成失败：", entityId, sp);
+      return;
+    }
     void (async () => {
       try {
         const raw = await loadSpriteAssetData(String(sp.ref).slice("asset:".length));
         const dataUrl = String(raw || "");
-        if (!dataUrl.startsWith("data:")) return;
+        if (!dataUrl.startsWith("data:")) throw new Error("资产数据非 dataURL");
         const cut = await keyOutMagenta(dataUrl);
         const s = typeof getStateFn === "function" ? getStateFn() : null;
         const ent = (s?.entities || []).find((e: any) => String(e?.id) === entityId);
         if (!ent) return;
         ent.exSprite = cut;
         ent.customSprite = { image: cut, source: "fresh" };
-      } catch { /* 形象失败=图集 tile 兜底 */ }
+        // ★ 生成成功 → 浮标打「。」
+        ent.freshSpriteState = "ok";
+      } catch (e: any) {
+        const s = typeof getStateFn === "function" ? getStateFn() : null;
+        const ent = (s?.entities || []).find((x: any) => String(x?.id) === entityId);
+        if (ent) {
+          ent.freshSpriteState = "fail";
+          ent.freshSpriteError = String(e?.message || e);
+        }
+        console.warn("[convoy][新鲜] 形象贴图落地失败：", entityId, e);
+      }
     })();
   });
 }
