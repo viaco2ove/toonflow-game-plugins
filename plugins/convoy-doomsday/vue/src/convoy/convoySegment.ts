@@ -703,11 +703,32 @@ function sampleBlockedMask(sample: any, segW: number, segH: number): number[] {
   return mask;
 }
 
+/** ★ 多样例索引（2026-12-12）：maps/terrain-sample/index.json（编辑器「另存为样例图」维护，
+ *  terrainId → [样例名...]）。缺索引/缺条目回退单文件 <terrainId>.json（存量样例零破坏）。 */
+async function sampleCandidates(terrainId: string): Promise<string[]> {
+  try {
+    const idx: any = await readTerrainFile("terrain-sample/index.json");
+    const list = idx?.samples?.[terrainId];
+    const names = Array.isArray(list) ? list.filter((x: unknown) => typeof x === "string" && x) : [];
+    if (names.length) return names as string[];
+  } catch { /* 索引缺失 → 回退旧单文件 */ }
+  return [terrainId];
+}
+
 /** 用样例图块层覆盖路段：Ground/Props 裁行+循环平铺到段宽（插画切片 gid 不过白名单——
- *  它们指向地图自带图集，渲染层按 tilesets[0].image 加载），对象层保留拼装产物 → 重新注册。 */
+ *  它们指向地图自带图集，渲染层按 tilesets[0].image 加载），对象层保留拼装产物 → 重新注册。
+ *  ★ 多样例（2026-12-12）：同地形存多个样例（地形id-时间戳命名，永不互相覆盖），
+ *  命中样例图概率时从索引里**随机抽一个**——每段观感不再千篇一律。 */
 async function applySampleTerrain(levelName: string, b: { width: number; height: number; tiled: any }, key: string, terrainId: string): Promise<boolean> {
   if (!terrainId) return false;
-  const sample = await readTerrainFile(`terrain-sample/${terrainId}.json`);
+  const candidates = await sampleCandidates(terrainId);
+  const start = Math.floor(Math.random() * candidates.length);   // 随机起点 → 多样例均匀抽取
+  let sample: any = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const nm = candidates[(start + i) % candidates.length];
+    const s = await readTerrainFile(`terrain-sample/${nm}.json`);
+    if (s && Array.isArray(s.layers)) { sample = s; break; }
+  }
   if (!sample || !Array.isArray(sample.layers)) return false;
   const segH = b.height || 20;
   const fitted: any[] = [];

@@ -93,7 +93,7 @@ export const api = {
     method: 'POST',
     body: JSON.stringify(spec),
   }),
-  // 把 agent 生成的测试图另存为样例地图（maps/terrain-sample/<地形id>.json，旧版进 bak）
+  // 把 agent 生成的测试图另存为样例地图（多样例：默认「地形-时间戳」，永不覆盖；登记 index.json）
   saveSample: (coll, terrainId, tiled, note = '', name = '') => req('/convoy-terrain/save-sample', {
     method: 'POST',
     body: JSON.stringify({ coll, terrainId, tiled, note, name }),

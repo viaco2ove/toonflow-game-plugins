@@ -873,7 +873,7 @@ function regenSample() {
 
 /** TerrainPanel「另存为样例图」成功：画布内容就此绑定到样例文件（可继续编辑 + Ctrl+S 覆盖保存） */
 async function onSampleSaved(resp) {
-  toast(`已保存样例：maps/${resp.name}（${resp.terrainName}）${resp.overwritten ? '，旧版进 bak' : ''}`)
+  toast(`已保存样例：maps/${resp.name}（${resp.terrainName}，该地形现有 ${resp.samplesCount ?? '?'} 个样例，游戏内随机抽取）`)
   try {
     const detail = await api.getCollection(currentColl.value.name)
     currentColl.value = detail
@@ -2665,7 +2665,7 @@ function onPropApply() {
         <div style="font-size:11px;line-height:1.6">
           这是 <b style="color:#f0c987">{{ sampleInfo.terrainName || sampleInfo.terrainId }}</b>
           <span class="info-key">（terrain/terrain.{{ sampleInfo.terrainId }}.json）</span> 的样例图。
-          右侧「🤖 Agent 测试图」可按该说明重新生成测试图（先看效果，不落盘），满意后「💾 另存为样例图」覆盖本文件（旧版进 bak）。
+          右侧「🤖 Agent 测试图」可按该说明重新生成测试图（先看效果，不落盘），满意后「💾 另存为样例图」存成新样例（多样例：默认「地形-时间戳」命名，不覆盖旧样例）。
         </div>
         <div style="margin-top:6px;display:flex;gap:4px;align-items:center;flex-wrap:wrap">
           <button

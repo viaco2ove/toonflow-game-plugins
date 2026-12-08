@@ -174,8 +174,8 @@
           v-model="sampleName"
           class="tp-grow"
           style="flex:1"
-          :placeholder="`另存新名（空=覆盖 ${terrainId || ''}.json）`"
-          title="★ 临时图另存：输入新名字存成新样例（不覆盖旧样例）；留空则覆盖 terrain-sample/<地形id>.json（旧版进 bak）"
+          :placeholder="`另存新名（空=默认 ${terrainId || ''}-时间戳，不覆盖）`"
+          title="★ 临时图另存（多样例）：空名=默认「地形id-时间戳」新样例，永不覆盖；输入新名=按你起的名字存（撞名自动加时间戳）。样例登记进 index.json，游戏内同地形随机抽取"
           maxlength="40"
         />
         <button
@@ -184,7 +184,8 @@
           title="把当前临时测试图保存为地形样例地图：maps/terrain-sample/<名字或地形id>.json。之后左侧列表点「🎨」即可查看这张样例"
         >{{ savingSample ? '保存中…' : '💾 另存为样例图' }}</button>
       </div>
-      <div class="tp-dim">临时预览图：不落盘直到「另存为样例图」；输入新名=存成新样例（不覆盖旧样例图），留空=覆盖本地形同名样例（旧版进 bak）。</div>
+      <div class="tp-dim">临时预览图：不落盘直到「另存为样例图」。多样例模式（2026-12-12）：空名=默认「地形-时间戳」新样例，**永不覆盖**旧样例；同地形可存任意多个，游戏内按 index.json 随机抽取生效。</div>
+      <div v-if="info" class="tp-dim" style="color:#9fd48a">{{ info }}</div>
       <details class="tp-more">
         <summary>模型原始输出（{{ agent.raw?.length ?? 0 }} 字符）</summary>
         <pre class="tp-raw">{{ agent.raw }}</pre>
@@ -283,6 +284,7 @@ const sheetText = ref('')       // ★ M4：设计单编辑文本（agent 返回
 const gamePick = ref(null)      // 游戏对「当前路段号」实际命中的地形（metaSource=game）
 const gamePickHow = ref('')
 const error = ref('')
+const info = ref('')   // 保存成功等非错误提示
 const savingSample = ref(false) // 另存样例图请求进行中
 
 const busy = ref('')            // '' | 'fallback' | 'agent'
@@ -484,7 +486,7 @@ function compileEditedSheet() {
   compileSheet(bp)
 }
 
-/** 把 agent 临时测试图另存为地形样例地图（可输入新名存成新样例；空名=覆盖 terrainId 同名） */
+/** 把 agent 临时测试图另存为地形样例地图（多样例：空名=默认「地形id-时间戳」，永不覆盖旧样例） */
 const sampleName = ref('')
 async function saveAsSample() {
   const a = agent.value
@@ -495,7 +497,8 @@ async function saveAsSample() {
     const resp = await api.saveSample(props.coll, props.terrainId, a.tiled,
       `由 ${a.model?.model || 'agent'} 生成（${(a.elapsedMs / 1000).toFixed(1)}s），路段 ${a.levelName || ''}`,
       sampleName.value.trim())
-    if (resp?.newName) sampleName.value = ''   // 新名用完即清，避免下次误覆盖同名
+    if (resp?.newName) sampleName.value = ''   // 保存成功即清空输入框，下次再用默认名
+    if (resp?.samplesCount) info.value = `样例已保存：${resp.name}（该地形现有 ${resp.samplesCount} 个样例，游戏内随机抽取）`
     emit('sample-saved', resp)
   } catch (e) {
     error.value = e.message

@@ -123,7 +123,7 @@ npm run dev
 
 真 Tiled 地图（可编辑、可保存、可删除），是「地形说明」的视觉展示：左侧 🎨 条目点开即看，
 右侧面板标注对应的地形说明；「🤖 Agent 测试图」按说明生成测试图（不落盘），
-满意后「💾 另存为样例图」保存（`POST /api/convoy-terrain/save-sample`，旧版进 bak）。
+满意后「💾 另存为样例图」保存（`POST /api/convoy-terrain/save-sample`，多样例：默认「地形-时间戳」命名，永不覆盖，登记 index.json 供游戏随机抽取）。
 
 插画级样例走「插画切片」工艺（与 field-survival 的 mulberryForest 同源）：
 一张横向插画（32 的倍数尺寸、高 ≥640px）切成专属图集 `maps/images/terrain-sample/<id>.png`，

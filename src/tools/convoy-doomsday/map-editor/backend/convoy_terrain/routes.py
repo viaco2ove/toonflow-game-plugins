@@ -11,10 +11,12 @@
 返回的 tiled 只是「预览」：不落盘、不写回地图集。
 """
 import copy
+import datetime
 import hashlib
 import json
 import re
 import shutil
+import time
 import sys
 import threading
 import base64
@@ -505,9 +507,10 @@ class SaveSampleReq(BaseModel):
 def save_sample(req: SaveSampleReq) -> dict:
     """把 agent 生成的**临时测试图**另存为地形样例地图。
 
-    ★ 2026-12-08：支持输入新名字另存为新样例（maps/terrain-sample/<name>.json），
-    不覆盖旧样例；name 缺省才覆盖 terrainId 同名文件（旧版进 bak）。
-    样例地图 = 与 mulberryForest 同构的真 Tiled 地图：编辑器列表直接显示、点击渲染；
+    ★ 2026-12-12 多样例版：默认名 = 「地形id-时间戳」（如 forest-1796752960），
+    **永不覆盖已有样例**——同名冲突自动追加时间戳后缀；名字随便起，样例互相独立，
+    每个地形可积累任意多个样例。样例名同步登记进 maps/terrain-sample/index.json
+    （terrainId → [样例名...]），游戏插件按该索引**随机抽一个**样例生效。
     terrainId 必须是当前清单里的地形。"""
     srv = _server()
     coll_dir = srv.ensure_collection(req.coll)
@@ -519,21 +522,18 @@ def save_sample(req: SaveSampleReq) -> dict:
     if not isinstance(tiled, dict) or not isinstance(tiled.get("layers"), list):
         raise HTTPException(400, "tiled 不是合法的 Tiled 地图（缺 layers）")
 
-    # ★ 新名 slug 化（只留字母数字-_，防路径逃逸/空名）；缺省回落地形 id（旧行为）
+    # ★ 新名 slug 化（只留字母数字-_，防路径逃逸/空名）；缺省 = 地形id-时间戳（多样例默认名）
     want = re.sub(r"[^0-9A-Za-z_\-]+", "-", req.name.strip())[:40].strip("-")
-    fname = want or str(t["id"])
     sample_dir = coll_dir / "maps" / "terrain-sample"
     sample_dir.mkdir(exist_ok=True)
+    fname = want or f"{t['id']}-{int(time.time())}"
+    # ★ 永不覆盖：同名冲突自动加时间戳后缀（旧样例图一律保留）
+    while (sample_dir / f"{fname}.json").exists():
+        fname = f"{fname}-{int(time.time())}"
     sample_file = sample_dir / f"{fname}.json"
-    bak = None
-    if sample_file.exists():
-        bak_dir = coll_dir / "maps" / "bak" / "terrain-sample"
-        bak_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(sample_file, bak_dir / (sample_file.name + ".bak"))
-        bak = str(bak_dir / (sample_file.name + ".bak"))
 
     doc = dict(tiled)
-    doc["name"] = f"{t.get('name') or t['id']}样例" if not want else f"{want}"
+    doc["name"] = want or f"{t.get('name') or t['id']}样例{int(time.time())}"
     notes = (f"地形样例图（terrain-sample）：对应地形说明 terrain/terrain.{t['id']}.json"
              f"（{t.get('name') or t['id']}）。")
     if req.note.strip():
@@ -543,14 +543,39 @@ def save_sample(req: SaveSampleReq) -> dict:
     doc.setdefault("type", "map")
     with open(sample_file, "w", encoding="utf-8") as fp:
         json.dump(doc, fp, ensure_ascii=False, indent=2)
+
+    # ★ 多样例索引（maps/terrain-sample/index.json）：terrainId → [样例名...]，
+    #   游戏插件抽样例图时按它随机选；旧的单文件 <id>.json 也登记进去（兼容存量）。
+    index_file = sample_dir / "index.json"
+    index: dict = {"version": 1, "updated": "", "samples": {}}
+    if index_file.exists():
+        try:
+            loaded = json.loads(index_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("samples"), dict):
+                index = loaded
+        except ValueError:
+            pass  # 索引损坏 → 重建
+    samples: dict = index.setdefault("samples", {})
+    legacy_id = str(t["id"])
+    if (sample_dir / f"{legacy_id}.json").exists():
+        names = samples.setdefault(legacy_id, [])
+        if legacy_id not in names:
+            names.insert(0, legacy_id)
+    names = samples.setdefault(legacy_id, [])
+    if fname not in names:
+        names.append(fname)
+    index["updated"] = datetime.datetime.now().isoformat(timespec="seconds")
+    with open(index_file, "w", encoding="utf-8") as fp:
+        json.dump(index, fp, ensure_ascii=False, indent=2)
     return {
         "ok": True,
         "name": f"terrain-sample/{fname}",
         "file": str(sample_file),
         "terrainId": t["id"],
         "terrainName": t.get("name") or t["id"],
-        "overwritten": bak is not None,
-        "newName": bool(want),
+        "overwritten": False,   # ★ 多样例版永不覆盖（字段保留兼容前端）
+        "newName": True,
+        "samplesCount": len(names),   # 该地形现有样例数
     }
 
 

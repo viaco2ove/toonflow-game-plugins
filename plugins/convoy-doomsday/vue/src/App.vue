@@ -223,6 +223,7 @@ import {
   buildWalkIndex,
   pickSpawn,
   resolveMove as resolveGridMove,
+  isFreeAround,
   gridStats,
   // ★ 点击寻路（A*）
   findPath,
@@ -5150,6 +5151,64 @@ function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | 
 }
 
 /**
+ * ★ 向后穿门后，在目标段**路头（左端）补一个「← 返回上一段路」门**（2026-12-10）：
+ *   生成器只给 seg≥1 的段放左端返回门，且 portalID 固定指向「段号-1」——往后走链条
+ *   在 seg0 断头、且从 seg2 退回 seg1 的玩家踩门会去 seg0（不是他来的 seg2）。
+ *   这里在每次**真实向后穿门**落地后：把目标段左门的 portalID 改写为**来时段**，
+ *   目标段没有左门（seg0）就现场插一个 → 「← 返回上一段路」永远=「回你来时的段」，
+ *   每段路头都有门，往后走不再断头。改动直接写 built.tiled 并重新注册（segmentRev++
+ *   触发 mapCfg/装饰/碰撞重建，常显层立即画出）。
+ */
+function ensureBackPortal(levelName: string, fromSeg: number): void {
+  try {
+    const b = built.get(levelName);
+    if (!b) return;
+    const tiled: any = b.tiled;
+    const W = Number(tiled.width) || b.width;
+    const actors = (tiled.layers || []).find((l: any) => l.type === "objectgroup");
+    if (!actors || !Array.isArray(actors.objects)) return;
+    const read = (o: any) => Object.fromEntries(((o.properties || []) as any[]).map((p) => [p.name, p.value]));
+    const want = segmentLevelName(fromSeg);
+    // 左半（x < 0）的 LEVEL_TRANSITION = 左端返回门
+    const leftDoors = actors.objects.filter(
+      (o: any) => read(o).entity_type === "LEVEL_TRANSITION" && Number(o.x) / 32 - W / 2 < 0,
+    );
+    if (leftDoors.length) {
+      for (const o of leftDoors) {
+        const pr = (o.properties || []).find((p: any) => p.name === "portalID");
+        if (pr) pr.value = want;
+        else (o.properties || []).push({ name: "portalID", type: "string", value: want });
+        const fn = (o.properties || []).find((p: any) => p.name === "full_name");
+        if (fn) fn.value = "← 返回上一段路";
+      }
+    } else {
+      // 无左门（seg0 / 旧档）→ 现场插一个：col1、row10（路面带内）
+      const maxId = actors.objects.reduce((m, o) => Math.max(m, Number(o?.id || 0)), 0) + 1;
+      actors.objects.push({
+        id: maxId, name: "Level Transition", gid: 7905,
+        x: 32, y: 11 * 32, width: 32, height: 32, rotation: 0, visible: true,
+        properties: [
+          { name: "entity_type", type: "string", value: "LEVEL_TRANSITION" },
+          { name: "portalID", type: "string", value: want },
+          { name: "full_name", type: "string", value: "← 返回上一段路" },
+        ],
+      });
+    }
+    // 门旁 3 列 × 路面带（行 8~13）强制可走：老档掩码可能把路头封死
+    const mask: any = tiled.blockedCells;
+    if (Array.isArray(mask) && mask.length === W * (Number(tiled.height) || 20)) {
+      const H = Number(tiled.height) || 20;
+      for (let c = 0; c < 3; c++) for (let r = 8; r <= Math.min(13, H - 1); r++) mask[r * W + c] = 0;
+    }
+    registerStoryMapFile(levelName, tiled);
+    segmentRev.value++;
+    console.info(`[convoy] 路头返回门就绪：${levelName} 左端 → ${want}（来向）`);
+  } catch (e) {
+    console.warn("[convoy] ensureBackPortal 异常:", e);
+  }
+}
+
+/**
  * ★ 关卡切换（Rotten-Soup changeLevels 等价）：
  *   加载目标地图 → 重建 chunk 索引 → 玩家挪到新图中心
  */
@@ -5161,6 +5220,8 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
   //   而不是瞬移到它的左端出生点（空间断裂，见下方落点代码注释）。
   //   仅真实向后穿门（目标段号 < 当前段号）才置位；刷新恢复（skipImageGate）落出生点。
   let segBackward = false;
+  // ★ 来向段号（切图前的段）：向后穿门落地后路头补「← 返回上一段路」门用
+  const fromSeg = parseSegmentLevel(currentLevelName.value)?.seg ?? null;
   try {
     // ★ 车队模式：任何非路段关卡 → 重定向到当前路段；路段切图前先把该段地图生成并注册进地图包
     const redirect = convoyRedirectLevel(levelName, state.value);
@@ -5252,6 +5313,8 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
         console.info(`[convoy] 向后穿门落点：${levelName} 右端 (${spawn.x.toFixed(1)}, ${spawn.z.toFixed(1)})`);
       }
     }
+    // ★ 向后穿门落地 → 目标段路头补/改写「← 返回上一段路」门（指向来时段，见函数注释）
+    if (segBackward && fromSeg != null) ensureBackPortal(levelName, fromSeg);
     portalLatchPending = true;
     // ★ 任务寻路（跨图）：若是为了任务目的地而传送过来的，落地后立刻接着 A* 走过去
     if (pendingQuestWalk && sameLevel(pendingQuestWalk.map, levelName)) {
@@ -6229,6 +6292,19 @@ function localTick(): void {
       const res = resolveGridMove(walkGrid, beforeX, beforeZ, me.x, me.y, PLAYER_COLLIDE_R);
       me.x = res.x;
       me.y = res.z;
+      // ★ 单格障碍自动绕行（2026-12-10 修「往左走卡死在路上」）：地形复杂化在路面撒了
+      //   真阻挡树，BFS 只保证「存在一条路径」，按住左右键直走撞树就停死（实测 seg0
+      //   row10 col45 树把玩家卡在 -9.6 半天不动）。X 被挡且玩家没按上下键 → 自动尝试
+      //   ±y 滑动：贴着树上下蹭，绕过单格障碍后继续横移（横向卷轴标准 wall-slide）。
+      if (res.hitX && Math.abs(dx) > 0 && Math.abs(dy) === 0) {
+        for (const sy of [-0.3, 0.3]) {
+          const tryZ = me.y + sy;
+          if (isFreeAround(walkGrid, me.x, tryZ, PLAYER_COLLIDE_R)) {
+            me.y = tryZ;
+            break;
+          }
+        }
+      }
       // ★ 只有"直线兜底"分支才需要 3-tick 放弃：
       //   有 A* 路径时（moveToUnreachable=false）撞墙只是暂时的，绕行逻辑会处理；
       //   无解时两轴都被挡说明真的过不去，贴着墙空推没意义 → 放弃。
@@ -8499,7 +8575,18 @@ function render() {
       const ex = toLeft ? 30 : W - 30;
       const ey = Math.max(96, Math.min(H - 60, pyp));
       const dist = Math.round(Math.hypot(p.x - (pp?.x ?? 0), p.y - (pp?.y ?? 0)));
-      const lb = String((p as any).label || p.name || "出口");
+      const rawLb = String((p as any).label || p.name || "出口");
+      const lbRef = parseSegmentLevel(String((p as any).name || ""));
+      const curLb = parseSegmentLevel(String(currentLevelName.value));
+      // ★ 向后进入的段（segBackwardSegs）：目标=当前段+1 的**主门**（variant 0）就是
+      //   玩家来时的路 → 显示「← 返回上一段路」（同左端返回门语义）；变体门仍显地名。
+      const isWayBackLb = segBackwardSegs.has(String(currentLevelName.value))
+        && !!lbRef && !!curLb && lbRef.seg === curLb.seg + 1 && !lbRef.variant;
+      const lb = isWayBackLb
+        ? "← 返回上一段路"
+        : (/返回|上一个|下一/.test(rawLb) || !lbRef
+          ? rawLb
+          : `通往路段${lbRef.seg}${lbRef.variant ? "·" + lbRef.variant : ""} · ${rawLb}`);
       ctx.save();
       ctx.globalAlpha = 0.9;
       ctx.fillStyle = "rgba(255,51,51,.26)";
@@ -8951,26 +9038,30 @@ function renderOneDecoration(
       ctx.restore();
     } else if ((dec as any).kind === "portal") {
       // ★ 地图连接处（入口）：红色半透明感知区域 + 脉冲箭头 + 目的地名
+      // ★ 2026-12-10 增强：①透明度/边框/箭头全面提亮（旧版 alpha 0.12 叠在路面上肉眼
+      //   几乎不可见，用户实测「路口没出来」）；②文字加黑底亮字牌；③岔路门 label 动态
+      //   拼「通往路段N」——向后走回上一段后，来时岔路口直接显示「通往路段1」，一眼认出
+      //   上一个路口（旧存档 label 是纯地名，只有显示层拼才对旧档生效）。
       ctx.save();
       // 1) 红色半透明感知区域色块（1.5 tile 半径范围）
       const pr = sx * PORTAL_TRIGGER_M_RADIUS;   // 感知区域半径
-      const pa = 0.12 + 0.08 * Math.sin(_animTick / 10);
+      const pa = 0.26 + 0.1 * Math.sin(_animTick / 10);
       ctx.globalAlpha = pa;
       ctx.fillStyle = "#ff3333";
       ctx.beginPath();
       ctx.arc(px, py, pr, 0, Math.PI * 2);
       ctx.fill();
       // 2) 红色边框
-      ctx.globalAlpha = 0.5 + 0.3 * Math.sin(_animTick / 10);
-      ctx.strokeStyle = "#ff3333";
-      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.85 + 0.15 * Math.sin(_animTick / 10);
+      ctx.strokeStyle = "#ff4444";
+      ctx.lineWidth = 3;
       ctx.stroke();
-      // 3) 脉冲箭头
-      ctx.globalAlpha = 0.75 + 0.25 * Math.sin(_animTick / 8);
-      ctx.fillStyle = "#ff4444";
-      ctx.strokeStyle = "rgba(0,0,0,.8)";
-      ctx.lineWidth = 2;
-      const aw = sx * 0.9, ah = sx * 0.55;
+      // 3) 脉冲箭头（放大 1.5 倍 + 描边加粗）
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = "#ff5555";
+      ctx.strokeStyle = "rgba(0,0,0,.9)";
+      ctx.lineWidth = 3;
+      const aw = sx * 1.4, ah = sx * 0.85;
       ctx.beginPath();
       ctx.moveTo(px + aw / 2, py - sx * 0.5);          // 右尖
       ctx.lineTo(px - aw / 2, py - sx * 0.5 - ah / 2); // 上角
@@ -8979,14 +9070,26 @@ function renderOneDecoration(
       ctx.closePath();
       ctx.fill(); ctx.stroke();
       ctx.globalAlpha = 1;
-      // 4) 目的地文字（full_name 优先，如"山门牌坊·往大罗宗外门"；无则回退 portalID）
-      const dest = (dec as any).label || (dec as any).name || "出口";
-      ctx.fillStyle = "rgba(0,0,0,.85)";
-      ctx.font = "bold " + Math.max(8, Math.round(sx * 0.28)) + "px 'Microsoft YaHei', sans-serif";
+      // 4) 目的地文字：岔路门拼「通往路段N」前缀（返回门 full_name 已含「返回」不重复）
+      const rawLabel = (dec as any).label || (dec as any).name || "出口";
+      const destRef = parseSegmentLevel(String((dec as any).name || ""));
+      const hasDirWord = /返回|上一个|下一/.test(rawLabel);
+      const dest = !hasDirWord && destRef
+        ? `通往路段${destRef.seg}${destRef.variant ? "·" + destRef.variant : ""} · ${rawLabel}`
+        : rawLabel;
+      const fsz = Math.max(12, Math.round(sx * 0.4));
+      ctx.font = "bold " + fsz + "px 'Microsoft YaHei', sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(dest, px + 1, py - sx * 1.1 + 1);
-      ctx.fillStyle = "#ff9999";
-      ctx.fillText(dest, px, py - sx * 1.1);
+      const tw = ctx.measureText(dest).width;
+      const ly = py - sx * 1.35;
+      ctx.fillStyle = "rgba(10,6,4,.85)";
+      rrPath(ctx, px - tw / 2 - 7, ly - fsz, tw + 14, fsz + 8, 5);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,80,80,.8)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = "#ffe0e0";
+      ctx.fillText(dest, px, ly - 2);
       ctx.restore();
     } else if (dec.kind === "npc" && SHEET_TILESET.ready) {
       // ★ NPC：真实精灵 tile + 2 帧走路动画 + 游走（Rotten-Soup 的 AnimatedSprite 等价）
@@ -11052,6 +11155,8 @@ onMounted(async () => {
   (window as any).__switchLevel = switchLevel;
   // ★ 调试句柄：hidden tab rAF 冻结时手动渲染一帧（取证 canvas 像素 / __portalProbe 用）
   (window as any).__forceRender = () => { try { render(); } catch (e) { console.warn("[convoy] __forceRender 异常:", e); } };
+  // ★ 调试句柄：hidden tab 手动推进 n 个真实 localTick（输入/移动/门口判定/切图全走真逻辑）
+  (window as any).__stepTick = (n: number) => { try { for (let i = 0; i < n; i++) localTick(); } catch (e) { console.warn("[convoy] __stepTick 异常:", e); } };
   // ★ 挂机兜底哨兵：hidden 时 rAF 停摆 → 1Hz 补偿 10 个 localTick（等速推进/切段）
   hiddenTickTimer = window.setInterval(() => {
     const stH = state.value;
