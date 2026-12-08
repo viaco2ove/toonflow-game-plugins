@@ -11,7 +11,7 @@
  */
 import { sendTick } from "../bridge";
 import { registerStoryMapFile } from "../storyMap";
-import { buildSegmentTiled, isSegmentLevel, parseSegmentLevel, segmentBlockedCells, segmentLevelName, type BuiltSegment, type SegmentSpec } from "./segmentMap";
+import { buildSegmentTiled, isSegmentLevel, parseSegmentLevel, segmentBlockedCells, segmentLevelName, baseBlockingTreeCells, type BuiltSegment, type SegmentSpec } from "./segmentMap";
 import { sliceProtoImage, type ProtoSliceResult } from "./protoSlice";
 import { compose, ComposeError, defaultBlueprint } from "./terrainCompose";
 import { allowedGids, applyMaterialA, composeLayers, type Palette } from "./terrainMaterials";
@@ -725,6 +725,8 @@ async function applySampleTerrain(levelName: string, b: { width: number; height:
   // ★ 碰撞以地图级掩码为唯一真相源：样例专属图集不带语义标志，只留行带掩码
   tiled.ignoreTileFlags = true;
   tiled.blockedCells = segmentBlockedCells(tiled, NO_BLOCKING);
+  // ★ 2026-12-08 样例路径**不改**：样例是插画切片（专属图集编号体系，gid 7355 不通用，
+  //   硬塞会画成别的贴图 → 隐形墙）；样例路段的阻挡由样例自身语义与编译器掩码表达。
   b.tiled = tiled;
   registerStoryMapFile(levelName, tiled);
   segmentRev.value++;
@@ -841,6 +843,17 @@ async function mergeAgentTerrain(segKey: string, layers: any[], extra?: { blocke
     }
   }
   const tiled: any = JSON.parse(JSON.stringify(b.tiled));
+  //   ★ 安全撒法保证（segmentMap.buildSegmentTiled）：避开路口感应圈 + BFS 连通兜底
+  //     → 挡人但不封路、不挡路口、不困住野怪（宿主 enemyNav 用同一掩码）。
+  // ★ 2026-12-08 保留基础阻挡树（agent 合并前先取基础拼装时记下的阻挡树格位）：
+  //   agent 图块用自己的图集编号，碰撞掩码按 BLOCKING_GIDS（7356/8298）判 → 全不认，
+  //   实机路面阻挡数恒为 0（障碍物画着却不挡人）。这里把基础那批树原样写回 Props 层
+  //   （视觉仍是公共图集的树，不是隐形墙），并并进掩码 → 挡人成立。
+  //   ★ 取 b.baseTreeCells（构建时快照）而不是现扫 b.tiled——合并过一次后 b.tiled 里
+  //     的树已经被 agent 编号盖掉，现扫会得到空集（合并二次生效即失效）。
+  const baseTreeCells = Array.isArray((b as any).baseTreeCells)
+    ? (b as any).baseTreeCells
+    : baseBlockingTreeCells(b.tiled as any);
   // ★ B 包：编译器下发的专属图集（tilesets[0].image）→ gid 就是图集编号，白名单过滤不适用
   if (extra?.tilesetB) tiled.tilesets = [extra.tilesetB];
   const ownAtlas = !!((tiled.tilesets || [])[0] as any)?.image;
@@ -859,11 +872,38 @@ async function mergeAgentTerrain(segKey: string, layers: any[], extra?: { blocke
       l.data = agent.data.map((g: any) => { const n = Number(g) | 0; return allow.has(n) ? n : 0; });
     }
   }
+  // ★ 2026-12-08 基础阻挡树写回 Props 层（视觉：公共图集的树；不是隐形墙）。
+  //   必须在 agent 图块覆盖之后做——否则 agent 的 decor 会把这批树格盖掉。
+  //   ⚠ 仅公共图集（A 包）可写回：gid 7356 = 公共图集的树；B 包/样例专属图集编号体系
+  //   不同，写 7356 会画成别的贴图（历史上「切片 gid 撞公共图集」就是这么错乱的）——
+  //   那两条路径靠编译器下发的 blockedCells（含地标阻挡）表达阻挡，不在这里塞 gid。
+  if (baseTreeCells.length && !ownAtlas) {
+    const propsLayer = tileLayers.find((l: any) => String(l.name).toLowerCase() === "props");
+    if (propsLayer && Array.isArray(propsLayer.data)) {
+      const W = b.width;
+      for (const cell of baseTreeCells) {
+        const [c0, r0] = cell.split(",").map(Number);
+        const idx = r0 * W + c0;
+        if (idx >= 0 && idx < propsLayer.data.length) propsLayer.data[idx] = 7356; // G.tree
+      }
+    }
+  }
   // ★ 碰撞以地图级掩码为唯一真相源：编译器下发的掩码优先（含实体地标阻挡），缺失才按图块重算
   tiled.ignoreTileFlags = true;
   tiled.blockedCells = Array.isArray(extra?.blockedCells) && extra!.blockedCells.length === b.width * b.height
     ? extra!.blockedCells
     : segmentBlockedCells(tiled);
+  // ★ 2026-12-08：基础阻挡树格位并进掩码（编译器掩码可能不含基础那批树）——
+  //   保证「障碍物挡人」在 agent 地形下同样成立。
+  if (baseTreeCells.length) {
+    const W = b.width;
+    const mask = tiled.blockedCells;
+    for (const cell of baseTreeCells) {
+      const [c0, r0] = cell.split(",").map(Number);
+      const idx = r0 * W + c0;
+      if (idx >= 0 && idx < mask.length) mask[idx] = 1;
+    }
+  }
   applyAnchors(tiled, extra?.anchors);
   b.tiled = tiled;
   registerStoryMapFile(b.levelName, tiled);

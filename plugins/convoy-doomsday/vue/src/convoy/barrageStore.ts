@@ -16,8 +16,15 @@ export const BARRAGE_ROLL_P = 0.5;
 
 export const barrageRev = ref(0);
 export const barrageLog = reactive({ entries: [] as SegLogEntry[], loaded: false });
-/** 屏幕上正在飘的弹幕（BarrageOverlay 消费） */
-export const barrageQueue = reactive({ items: [] as Array<{ id: string; name: string; text: string; typing: boolean }> });
+/**
+ * ★ 屏幕上正在飘的弹幕（BarrageOverlay 消费）——2026-12-08 改版：bilibili 视频弹幕风格。
+ *   - 横幅从屏幕右侧匀速飘到左侧（CSS 动画，BarrageOverlay 负责），不再顶部堆叠+打字机；
+ *   - 每条带 lane（0~3 轨道错开）与 dur（滚动时长秒，按文案长度微调）；
+ *   - 发言者**依次发言**节奏不变（编排名单逐人、条间 ≥3s）；语音朗读保留。
+ */
+export const barrageQueue = reactive({ items: [] as Array<{ id: string; name: string; text: string; typing: boolean; lane: number; dur: number; roleId: string }> });
+/** 轨道轮转指针（0~3 四条轨道，弹幕多时上下错开不叠影） */
+let laneIdx = 0;
 /** 本轮是否正在跑（防同段并发） */
 let running = false;
 /** ★ 2026-12-08：运行锁的取得时刻。AI 回包/插件数据通道一旦挂死，链里的 await 永不 settle，
@@ -107,28 +114,27 @@ export async function runBarrageChain(dep: {
         segmentInfo: info,
       });
       if (!line) continue;
-      // 弹幕打字机上屏（2 字/50ms，与 sms 同节奏）
-      const item = { id: `bg_${Date.now()}_${id}`, name: card.name, text: "", typing: true };
+      // ★ 2026-12-08 bilibili 弹幕化：整条上屏（不再打字机）——横幅从右匀速飘到左，
+      //   轨道轮转错开（0~3），滚动时长按文案长度微调（11~14s）；发言者依次发言节奏
+      //   不变（逐人回包→整条入场→语音朗读→条间 ≥3s）。
+      const item = {
+        id: `bg_${Date.now()}_${id}`,
+        name: card.name,
+        text: line,
+        typing: false,
+        lane: laneIdx++ % 4,
+        dur: 11 + Math.min(3, Math.floor(line.length / 24)),
+        roleId: String(id),
+      };
       barrageQueue.items.push(item);
       // ★ 语音朗读（2026-12-10）：弹幕来源开关打开时朗读这句
       speakVoice(line, "barrage", { roleId: id });
-      // ★ 2026-12-08 落库与打字机解耦：hidden tab 下 setTimeout 被节流到 ~1s/步，
-      //   一句 60 字的打字机要 30s+ 才走完——appendBarrage 排在它后面时，弹幕
-      //   迟迟不入账（验证「三人各≥1次」被拖死），用户切后台期间更是永远等不到。
-      //   改为**先落库**（语义：说过的话立即入账+进 history），打字机异步自走只管 UI。
+      // 滚动结束（dur 秒）后移除——与 CSS 动画时长一致
+      window.setTimeout(() => {
+        barrageQueue.items = barrageQueue.items.filter((x) => x.id !== item.id);
+      }, item.dur * 1000 + 500);
       await appendBarrage({ seg: dep.segKey, roleId: id, name: card.name, text: line, at: Date.now(), kind: "speak" });
       hist += `\n- [路段#${dep.segKey}] ${card.name}：${line}`;
-      void (async () => {
-        for (let i = 0; i < line.length; i += 2) {
-          item.text = line.slice(0, i + 2);
-          await sleep(50);
-        }
-        item.text = line;
-        item.typing = false;
-        window.setTimeout(() => {
-          barrageQueue.items = barrageQueue.items.filter((x) => x.id !== item.id);
-        }, 9000);
-      })();
       await sleep(3000);   // 一条说完 ≥3s 再到下一条
     }
   } catch (e) {

@@ -87,6 +87,12 @@ export interface BuiltSegment {
   height: number;
   /** 世界坐标（米，地图中心原点）的宝箱清单 —— 送宿主落 state.chests（ambush 开箱刷怪） */
   chests: Array<{ x: number; y: number; tier: number; loot?: { exp: number; money: number; item: string }; ambush: number }>;
+  /**
+   * ★ 2026-12-08 基础拼装撒下的**可走带阻挡树**格位（"col,row"）。
+   *   在 buildSegmentTiled 时就记下来：后续 agent / 样例地形合并会把 b.tiled 的图块
+   *   换成别的图集编号（树就没了），只能靠这份快照把「树的位置」与「碰撞」一起搬过去。
+   */
+  baseTreeCells?: string[];
   spec: SegmentSpec;
 }
 
@@ -139,6 +145,35 @@ export function segmentBlockedCells(
     }
   }
   return mask;
+}
+
+/**
+ * ★ 2026-12-08 基础障碍树位（可走带内的**真阻挡**树，gid = G.tree）。
+ *   背景：agent / 样例地形合并会把 Props 图块换成 agent 自己的图集编号，
+ *   而碰撞掩码按 BLOCKING_GIDS（tree=7356 / water=8298）判定 → agent 编号一概不认
+ *   → 实机所有路段的**路面阻挡数恒为 0**（障碍物画在画面上却不挡人）。
+ *   修法：合并时保留基础拼装撒的那批阻挡树（视觉仍是公共图集的树，不是隐形墙），
+ *   并把它们的格位并进碰撞掩码。
+ *   ★ 这批树是「安全撒法」：撒的时候避开路口感应圈（portal ±3 / 出生 ±2），
+ *     撒完还跑 BFS 连通性兜底（不连通整批回滚）→ 挡人但不封路、不挡路口。
+ *   返回 "col,row" 列表（按行优先）。
+ */
+export function baseBlockingTreeCells(tiled: { width?: unknown; height?: unknown; layers?: any[] }): string[] {
+  const w = Number(tiled.width) | 0;
+  const h = Number(tiled.height) | 0;
+  if (!w || !h) return [];
+  const walkBot = Math.min(SEG_WALK_BOT, h - 1);
+  const out: string[] = [];
+  for (const l of tiled.layers ?? []) {
+    if (l?.type !== "tilelayer" || !Array.isArray(l.data)) continue;
+    if (String(l.name).toLowerCase() !== "props") continue;
+    for (let r = SEG_WALK_TOP; r <= walkBot; r++) {
+      for (let c = 0; c < w; c++) {
+        if (Number(l.data[r * w + c]) === G.tree) out.push(c + "," + r);
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -524,7 +559,9 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     ],
   };
   tiled.blockedCells = segmentBlockedCells(tiled);
-  return { levelName: segmentLevelName(seg, variant), tiled, width: W, height: H, chests: chestDefs, spec };
+  // ★ 2026-12-08 记下基础撒的阻挡树格位（供 agent/样例合并时保留「树 + 阻挡」）
+  const baseTreeCells = baseBlockingTreeCells(tiled);
+  return { levelName: segmentLevelName(seg, variant), tiled, width: W, height: H, chests: chestDefs, baseTreeCells, spec };
 }
 
 /** 本段出口指向的关卡名 */
