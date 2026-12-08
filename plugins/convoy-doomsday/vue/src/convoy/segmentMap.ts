@@ -96,16 +96,25 @@ export interface BuiltSegment {
   spec: SegmentSpec;
 }
 
-const H = 20;          // 纵向 20 格：3 行天空 + 边界 + 草地纵深 + 4 行路面
-const ROAD_TOP = 9;    // 路面行 [9,12]
-const ROAD_BOT = 12;
+// ★ 2026-12-09 布局配置化重构：行带全部改为「每段采样 + 写进 tiled.layout」，
+//   本文件不再持有任何硬编码行号。下面两个常量只是**旧图回退口径**（无 layout 块时）。
+import {
+  SEGMENT_LAYOUT_CFG,
+  layoutCenterCurve,
+  layoutOfTiled,
+  sampleSegmentLayout,
+  sampleSegmentWidth,
+  type SegmentLayout,
+} from "./segmentLayout";
+
+const H = SEGMENT_LAYOUT_CFG.height;   // 纵向 20 格（画布固定），行带划分见 segmentLayout.ts
 /** 玩家出生列：原 3，左端加了「返回上一段」传送门（col 1）后挪到 5 —— 落点净距约束
  *  PORTAL_CLEARANCE_M=3（App.vue），col5 与 col1 差 4 格 ≥3，出生不触发回传送门 */
 const SPAWN_COL = 5;
 /** 左端「返回上一段路」传送门列（seg ≥ 1 才有；convoySeg0 是起点，不再往前） */
 const BACK_PORTAL_COL = 1;
 
-/** 可走带（行 7~14）：碰撞掩码的行带骨架，其外的行一律不可通行 */
+/** 旧图回退口径（仅 legacy 掩码 / 旧测试用；新图一律读 tiled.layout） */
 export const SEG_WALK_TOP = 7;
 export const SEG_WALK_BOT = 14;
 
@@ -115,30 +124,38 @@ export const SEG_WALK_BOT = 14;
  *  切片编号还会撞上公共图集的 blocked id，在路面上留下看不见的墙。 */
 const BLOCKING_GIDS = new Set<number>([G.tree, G.water]);
 
-/** 行带掩码：可走带置 0，其外的行置 1。row-major，长度 w*h。 */
-export function segmentBandMask(w: number, h: number = H): number[] {
+/** 行带掩码：可走带置 0，其外的行置 1。row-major，长度 w*h。
+ *  walkTop/walkBot 缺省 = 旧图回退口径（7~14）；新图由 tiled.layout 提供采样结果 */
+export function segmentBandMask(
+  w: number,
+  h: number = H,
+  walkTop: number = SEG_WALK_TOP,
+  walkBot: number = SEG_WALK_BOT,
+): number[] {
   const mask = new Array<number>(w * h).fill(0);
   for (let r = 0; r < h; r++) {
-    if (r >= SEG_WALK_TOP && r <= SEG_WALK_BOT) continue;
+    if (r >= walkTop && r <= walkBot) continue;
     mask.fill(1, r * w, r * w + w);
   }
   return mask;
 }
 
 /** 段地图的碰撞掩码（碰撞的唯一真相源）：行带掩码 ∪ 可走带内的阻挡图块（任一图块层命中即阻挡）。
+ *  行带从 tiled.layout 读取（2026-12-09 配置化），缺 layout 块回退旧口径 7~14。
  *  @param blocking 可走带内算作障碍的图块；样例专属图集没有语义，传空集只留行带掩码 */
 export function segmentBlockedCells(
-  tiled: { width?: unknown; height?: unknown; layers?: any[] },
+  tiled: { width?: unknown; height?: unknown; layout?: unknown; layers?: any[] },
   blocking: ReadonlySet<number> = BLOCKING_GIDS,
 ): number[] {
   const w = Number(tiled.width) | 0;
   const h = Number(tiled.height) | 0;
-  const mask = segmentBandMask(w, h);
+  const { walkTop, walkBot } = layoutOfTiled(tiled as any);
+  const mask = segmentBandMask(w, h, walkTop, walkBot);
   if (!blocking.size) return mask;
-  const walkBot = Math.min(SEG_WALK_BOT, h - 1);
+  const walkBotC = Math.min(walkBot, h - 1);
   for (const l of tiled.layers ?? []) {
     if (l?.type !== "tilelayer" || !Array.isArray(l.data)) continue;
-    for (let r = SEG_WALK_TOP; r <= walkBot; r++) {
+    for (let r = walkTop; r <= walkBotC; r++) {
       for (let c = 0; c < w; c++) {
         if (blocking.has(Number(l.data[r * w + c]))) mask[r * w + c] = 1;
       }
@@ -162,12 +179,13 @@ export function baseBlockingTreeCells(tiled: { width?: unknown; height?: unknown
   const w = Number(tiled.width) | 0;
   const h = Number(tiled.height) | 0;
   if (!w || !h) return [];
-  const walkBot = Math.min(SEG_WALK_BOT, h - 1);
+  const { walkTop, walkBot } = layoutOfTiled(tiled as any);
+  const walkBotC = Math.min(walkBot, h - 1);
   const out: string[] = [];
   for (const l of tiled.layers ?? []) {
     if (l?.type !== "tilelayer" || !Array.isArray(l.data)) continue;
     if (String(l.name).toLowerCase() !== "props") continue;
-    for (let r = SEG_WALK_TOP; r <= walkBot; r++) {
+    for (let r = walkTop; r <= walkBotC; r++) {
       for (let c = 0; c < w; c++) {
         if (Number(l.data[r * w + c]) === G.tree) out.push(c + "," + r);
       }
@@ -188,8 +206,21 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   //   变体号来源：宿主拼变体时 meta 带 forkVariant；显式 variant 字段兼容。
   const variant = Math.max(0, Math.round(Number((spec as any).variant ?? (spec as any).forkVariant ?? 0)));
   const r = rng(Number(spec.seed) || seg * 7919 + 17);
-  const W = 110 + Math.floor(r() * 40);           // 110~150 米长的路段
+  // ★ 2026-12-09 配置化：宽度 = 区间采样（spec.width 显式给定则夹进硬区间，上限 10000 米）
+  const W = sampleSegmentWidth(r, (spec as any).width);
   const danger = spec.risk === "danger";
+  // ★ 每段独立采样行带布局（可走带 / 路面 / 弯路全部逐段不同），结果写进 tiled.layout
+  const layout: SegmentLayout = sampleSegmentLayout(r, W);
+  const { walkTop, walkBot, roadHalf } = layout;
+  const center = layoutCenterCurve(layout, W);      // 每列路面中心行（弯路时沿曲线摆动）
+  const skyTop = SEGMENT_LAYOUT_CFG.skyRows;        // 天空带行 0..skyTop-1
+  const wallRow = H - 1;                            // 底部密墙行
+  /** 第 col 列的路肩行（紧贴路缘、仍在可走带内；上下路肩按种子挑一边） */
+  const shoulderRow = (col: number, upper: boolean) =>
+    Math.max(walkTop, Math.min(walkBot, upper ? center[col] - roadHalf - 1 : center[col] + roadHalf + 1));
+  /** 第 col 列的路面随机行 */
+  const roadRow = (col: number) =>
+    center[col] - roadHalf + Math.floor(r() * (roadHalf * 2 + 1));
 
   // ---------- 图块层 ----------
   const ground = new Array(W * H).fill(0);
@@ -215,37 +246,39 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     // 每个 patch 有 15% 概率被替换成随机主题，避免每段节奏完全一样
     patchThemes.push(r() < 0.15 ? PATCH_THEMES[Math.floor(r() * PATCH_THEMES.length)] : base);
   }
-  for (let row = 4; row < H; row++) {
+  // 地面铺满地面带（天空行不铺）：路面格按每列曲线中心 ± roadHalf 判定（直路 = 平直带，弯路 = 蜿蜒带）
+  for (let row = skyTop; row < H; row++) {
     for (let col = 0; col < W; col++) {
       const th = patchThemes[Math.floor(col / PATCH_W)] || PATCH_THEMES[0];
+      const onRoad = Math.abs(row - center[col]) <= roadHalf;
       let gid = G.grass;
-      if (row >= ROAD_TOP && row <= ROAD_BOT) gid = r() < (1 - th.brickP) ? G.dirt : G.brick;
+      if (onRoad) gid = r() < (1 - th.brickP) ? G.dirt : G.brick;
       else if (r() < th.grassAltP) gid = G.grassAlt;
       else if (r() < th.edgeP) gid = G.grassEdge;
       put(ground, col, row, gid);
     }
   }
-  // 纵深边界：密树带封住可走区域（路 ± 路肩 ≈ 8m 纵深），树/墙比例按 patch 主题变化
+  // 纵深边界：可走带之外的地面带（skyTop..walkTop-1 与 walkBot+1..wallRow-1）铺密树/墙封死
+  //   （可走带采样到 16 行满宽时这两条带自然消失 —— 宽窄由配置区间逐段决定）；底行恒为密墙
   for (let col = 0; col < W; col++) {
     const th = patchThemes[Math.floor(col / PATCH_W)] || PATCH_THEMES[0];
-    for (const row of [4, 5, 6]) put(props, col, row, r() < th.treeP ? G.tree : G.wall);
-    for (const row of [15, 16, 17, 18]) put(props, col, row, r() < (th.treeP - 0.1) ? G.tree : G.wall);
-    put(props, col, H - 1, r() < th.wallP ? G.wall : G.tree);
+    for (let row = skyTop; row < walkTop; row++) put(props, col, row, r() < th.treeP ? G.tree : G.wall);
+    for (let row = walkBot + 1; row < wallRow; row++) put(props, col, row, r() < (th.treeP - 0.1) ? G.tree : G.wall);
+    put(props, col, wallRow, r() < th.wallP ? G.wall : G.tree);
   }
-  // 路边零散景物（不占路面、不进可走带）：数量按 patch 的 propP 加权 → 有的区段茂密有的空旷
+  // 路边零散景物（不占路面）：撒在路肩行 —— 数量按 patch 的 propP 加权
   for (let col = 0; col < W; col += 10) {
     const th = patchThemes[Math.floor(col / PATCH_W)] || PATCH_THEMES[0];
     const n = Math.max(0, Math.round(th.propP));
     for (let i = 0; i < n; i++) {
-      const c = col + Math.floor(r() * 10);
-      const row = r() < 0.5 ? 7 : 14;
-      put(props, c, row, G.tree);
+      const c = Math.min(W - 1, col + Math.floor(r() * 10));
+      put(props, c, shoulderRow(c, r() < 0.5), G.tree);
     }
   }
-  // 偶尔一滩积水（安全段才有）
+  // 偶尔一滩积水（安全段才有）：落在路肩
   if (!danger && r() < 0.5) {
-    const col = 10 + Math.floor(r() * (W - 20));
-    const row = r() < 0.5 ? 6 : 14;
+    const col = Math.min(W - 4, 10 + Math.floor(r() * Math.max(1, W - 20)));
+    const row = shoulderRow(col, r() < 0.5);
     for (let dc = 0; dc < 3; dc++) put(ground, col + dc, row, G.water);
   }
 
@@ -260,27 +293,27 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     objects.push(o);
     return o;
   };
-  const roadRow = () => ROAD_TOP + Math.floor(r() * (ROAD_BOT - ROAD_TOP + 1));
-
-  // 玩家出生点（路段左端）
-  obj(SPAWN_COL, ROAD_TOP + 1, { name: "SPAWN_POINT", point: true, properties: { entity_type: "SPAWN_POINT" } });
+  // 玩家出生点（路段左端）：落在出生列的路面中心行（弯路时随曲线走）
+  obj(SPAWN_COL, center[SPAWN_COL], { name: "SPAWN_POINT", point: true, properties: { entity_type: "SPAWN_POINT" } });
   // ★ 向后走（修正2）：seg ≥ 1 的左端放「返回上一段路」传送门——第一路段也能掉头；
   //   有缓存/存档的上一段直接载入，没有就由 prepareConvoySegment → convoy_drive 现场拼装生成。
   //   convoySeg0（段号下限）不放：parseSegmentLevel 只认非负段号。
   if (seg >= 1) {
-    obj(BACK_PORTAL_COL, ROAD_TOP + 1, {
+    obj(BACK_PORTAL_COL, center[BACK_PORTAL_COL], {
       name: "Level Transition", gid: G.portal,
       properties: { entity_type: "LEVEL_TRANSITION", portalID: segmentLevelName(seg - 1), full_name: "← 返回上一段路" },
     });
   }
   // ★ 修正2（2026-12-06 用户定稿）：右端不弹窗选择——岔路骨架 1~3 条并排摆成多个传送门
   //   （路面行内上下错开，full_name=岔路名），玩家走过去即进入对应路段。
-  //   行布局：3 条 [9,11,13] / 2 条 [10,12] / 1 条或无骨架 [10]（默认单出口，兼容旧结构）。
+  //   行布局（随本段路面中心浮动）：3 条 [-2,0,+2] / 2 条 [-1,+1] / 1 条 [0]，夹进可走带。
   //   出口判定取「最近的传送门」（感应圈 2.5m > 行距 2m，用最近而非首个命中防串道）。
   const forkDefs: Array<Record<string, any>> = (Array.isArray((spec as any).forks) && (spec as any).forks.length)
     ? (spec as any).forks.slice(0, 3)
     : [{ branch: "f1", label: "→ 前往下一段路" }];
-  const exitRows = forkDefs.length >= 3 ? [9, 11, 13] : forkDefs.length === 2 ? [10, 12] : [ROAD_TOP + 1];
+  const exitBase = center[W - 3];
+  const exitOffsets = forkDefs.length >= 3 ? [-2, 0, 2] : forkDefs.length === 2 ? [-1, 1] : [0];
+  const exitRows = exitOffsets.map((o) => Math.max(walkTop, Math.min(walkBot, exitBase + o)));
   forkDefs.forEach((f, i) => {
     const variant = i === 0 ? 0 : i;
     obj(W - 3, exitRows[i], {
@@ -301,7 +334,7 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
       for (let i = 0; i < n; i++) {
         const col = 14 + Math.floor(r() * (W - 26));
         const name = String(g.name || "野怪");
-        obj(col, roadRow(), {
+        obj(col, roadRow(col), {
           name, gid: 7441,
           properties: {
             entity_type: ARCH_TYPE[String(g.id || "")] || "GOBLIN", camp: "hostile",
@@ -362,7 +395,7 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   };
   for (let i = 0; i < chestN; i++) {
     const col = pickCol(8, W - 8);
-    const row = r() < 0.5 ? ROAD_TOP - 1 : ROAD_BOT + 1;    // 路肩
+    const row = shoulderRow(col, r() < 0.5);    // 路肩
     const cdef = (spec.chests || [])[i] || {};
     const tier = Number(cdef.tier || 1);
     const ambush = !danger && ambushGroup ? 1 + Math.floor(r() * 2) : 0;
@@ -384,7 +417,7 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   for (let i = 0; i < npcN; i++) {
     const p = npcPoolSrc[Math.floor(r() * npcPoolSrc.length)];
     const col = pickCol(6, W - 6);
-    obj(col, r() < 0.5 ? ROAD_TOP - 1 : ROAD_BOT + 1, {
+    obj(col, shoulderRow(col, r() < 0.5), {
       name: p.name, ...(p.gid ? { gid: p.gid } : {}),
       properties: {
         entity_type: "NPC", name: p.name, full_name: p.name, description: p.desc, wanders: false,
@@ -397,7 +430,7 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   for (const p of exNpcs) {
     const col = pickCol(6, W - 6);
     const name = String(p.name || p.id || "路人");
-    obj(col, r() < 0.5 ? ROAD_TOP - 1 : ROAD_BOT + 1, {
+    obj(col, shoulderRow(col, r() < 0.5), {
       name,
       properties: {
         entity_type: "NPC", name, full_name: name,
@@ -414,7 +447,7 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   for (let i = 0; i < lootN; i++) {
     const col = pickCol(5, W - 5);
     const item = LOOT_POOL[Math.floor(r() * LOOT_POOL.length)];
-    obj(col, roadRow(), { name: item, gid: G.chest, properties: { entity_type: "PICKUP", pickup_item: item, full_name: item } });
+    obj(col, roadRow(col), { name: item, gid: G.chest, properties: { entity_type: "PICKUP", pickup_item: item, full_name: item } });
   }
 
   // ★ 地形复杂化（2026-12-10 地形复杂化.md）：程序二次加工——样例/agent 拼的路段太规则。
@@ -431,14 +464,14 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
       if (Math.abs(col - SPAWN_COL) <= 2) return true;
       return false;
     };
-    // ① 破坏原图障碍：树墙带（行 4~6 / 15~18 / 底边）与路肩（行 7~8 / 13~14——设计原文
-    //    「破坏…包括路边」）随机挖出豁口（~12%）——树墙全封闭太假；挖掉的格子 props 置 0。
+    // ① 破坏原图障碍：树墙带（可走带之外的地面带 + 底边）与全可走带随机挖出豁口（~12%）
+    //    ——树墙全封闭太假；挖掉的格子 props 置 0。（行带全部随本段 layout 走）
     for (let col = 0; col < W; col++) {
-      for (const row of [4, 5, 6, 7, 8, 13, 14, 15, 16, 17, 18, H - 1]) {
+      for (let row = skyTop; row < H; row++) {
         if (props[row * W + col] === G.tree && r() < 0.12) put(props, col, row, 0);
       }
     }
-    // ①b 清空路口感应圈：portal ±3 / 出生 ±2 列 × 可走带（行 7~14）内的**原有**树一律清除——
+    // ①b 清空路口感应圈：portal ±3 / 出生 ±2 列 × 可走带内的**原有**树一律清除——
     //    基础拼装的伏击树会落进保护窗（实测 ~1.3 棵/段），直接违背设计原文「不能挡住
     //    路口感应圈」；感应圈必须保持完全通畅。
     {
@@ -447,25 +480,24 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
         for (let c = Math.max(0, pc - 3); c <= Math.min(W - 1, pc + 3); c++) protCols.add(c);
       }
       for (let c = Math.max(0, SPAWN_COL - 2); c <= Math.min(W - 1, SPAWN_COL + 2); c++) protCols.add(c);
-      const walkBotP = Math.min(SEG_WALK_BOT, H - 1);
+      const walkBotP = Math.min(walkBot, H - 1);
       for (const c of protCols) {
-        for (let row = SEG_WALK_TOP; row <= walkBotP; row++) {
+        for (let row = walkTop; row <= walkBotP; row++) {
           if (props[row * W + c] === G.tree) put(props, c, row, 0);
         }
       }
     }
-    // ② 路肩散落障碍（行 7~8 / 13~14 可走带路肩）：少量**真阻挡**树（每段 2~4 个）——
-    //    直线冲刺被打破。避开门点/出生/已占用列。
-    const shoulderRows = [7, 8, 13, 14];
+    // ② 路肩散落障碍（路面两侧路肩行，随每列曲线中心浮动）：少量**真阻挡**树（每段 2~4 个）
+    //    ——直线冲刺被打破。避开门点/出生/已占用列。
     const jamN = 2 + Math.floor(r() * 3);
     for (let i = 0; i < jamN; i++) {
       const col = 8 + Math.floor(r() * Math.max(2, W - 14));
       if (nearProtected(col) || usedCols.has(col) || usedCols.has(col - 1) || usedCols.has(col + 1)) continue;
-      const row = shoulderRows[Math.floor(r() * shoulderRows.length)];
+      const row = shoulderRow(col, r() < 0.5);
       if (props[row * W + col] !== 0) continue;
       put(props, col, row, G.tree);
     }
-    // ③ 路面散落障碍（行 9~12，**真阻挡树**——能挡不能穿）：每段 3~6 棵。
+    // ③ 路面散落障碍（路面行随每列曲线中心，**真阻挡树**——能挡不能穿）：每段 3~6 棵。
     //    撒完 BFS 连通性兜底：入口=左 portal 列可走格，出口=右 portal 列可走格，
     //    只走非 BLOCKING_GIDS 格。不连通 → 整批回滚（不封路是硬约束）。
     const roadPlaced: Array<[number, number]> = [];
@@ -473,17 +505,17 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     for (let i = 0; i < roadN; i++) {
       const col = 8 + Math.floor(r() * Math.max(2, W - 14));
       if (nearProtected(col) || usedCols.has(col) || usedCols.has(col - 1) || usedCols.has(col + 1)) continue;
-      const row = ROAD_TOP + Math.floor(r() * (ROAD_BOT - ROAD_TOP + 1));
+      const row = roadRow(col);
       if (props[row * W + col] !== 0) continue;
       put(props, col, row, G.tree);
       roadPlaced.push([col, row]);
     }
     {
-      const walkBot = Math.min(SEG_WALK_BOT, H - 1);
+      const walkBotC = Math.min(walkBot, H - 1);
       const passable = (col: number, row: number): boolean => !BLOCKING_GIDS.has(props[row * W + col]);
       const srcRows: number[] = [];
       const dstRows: number[] = [];
-      for (let row = SEG_WALK_TOP; row <= walkBot; row++) {
+      for (let row = walkTop; row <= walkBotC; row++) {
         if (passable(BACK_PORTAL_COL, row)) srcRows.push(row);
         if (passable(W - 3, row)) dstRows.push(row);
       }
@@ -502,7 +534,7 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
           const rw = cur % H;
           for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as Array<[number, number]>) {
             const nc = c + dc, nr = rw + dr;
-            if (nc < 0 || nc >= W || nr < SEG_WALK_TOP || nr > walkBot) continue;
+            if (nc < 0 || nc >= W || nr < walkTop || nr > walkBotC) continue;
             if (!passable(nc, nr)) continue;
             const key = nc * H + nr;
             if (seen.has(key)) continue;
@@ -516,19 +548,21 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
         for (const [c, rw] of roadPlaced) put(props, c, rw, 0);
       }
     }
-    // ④ 路面装饰点缀（行 9~12，非阻挡草/碎石——与③互补：草石是视觉点缀，树是阻挡）：破规则感。
+    // ④ 路面装饰点缀（路面行随曲线，非阻挡草/碎石——与③互补：草石是视觉点缀，树是阻挡）：破规则感。
     for (let col = 4; col < W - 2; col++) {
-      for (let row = ROAD_TOP; row <= ROAD_BOT; row++) {
+      for (let row = center[col] - roadHalf; row <= center[col] + roadHalf; row++) {
         if (props[row * W + col] !== 0) continue;
         const roll = r();
         if (roll < 0.045) put(props, col, row, G.grassAlt);
         else if (roll < 0.075) put(props, col, row, G.grassEdge);
       }
     }
-    // ⑤ 外围草纵深零散树（行 2~3 / 19 前景带）：稀疏化外围，不再一整排墙。
+    // ⑤ 外围密带零散树（可走带之外的墙带行）：稀疏化外围，不再一整排墙。
     for (let i = 0; i < 6; i++) {
       const col = 2 + Math.floor(r() * Math.max(2, W - 4));
-      const row = r() < 0.5 ? 2 + Math.floor(r() * 2) : 19;
+      const row = r() < 0.5
+        ? skyTop + Math.floor(r() * Math.max(1, walkTop - skyTop))
+        : walkBot + 1 + Math.floor(r() * Math.max(1, wallRow - walkBot - 1));
       if (props[row * W + col] !== 0) continue;
       if (r() < 0.5) put(props, col, row, G.tree);
     }
@@ -539,8 +573,10 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     const critterN = 1 + (r() < 0.5 ? 1 : 0);
     for (let i = 0; i < critterN; i++) {
       const col = 6 + Math.floor(r() * Math.max(2, W - 12));
-      const row = r() < 0.5 ? 2 + Math.floor(r() * 6) : 13 + Math.floor(r() * 6);
-      obj(col, Math.min(H - 2, Math.max(2, row)), { gid: 2366, properties: { entity_type: "NPC", wanders: true } });
+      const row = r() < 0.5
+        ? walkTop + Math.floor(r() * Math.max(1, Math.round((center[Math.min(W - 1, col)] || center[col]) - walkTop)))
+        : Math.round(center[Math.min(W - 1, col)] || center[col]);
+      obj(col, Math.min(walkBot, Math.max(walkTop, row)), { gid: 2366, properties: { entity_type: "NPC", wanders: true } });
     }
   }
 
@@ -552,6 +588,13 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     tilesets: [{ firstgid: 1, source: "../compiled_dawnlike.json" }],
     // ★ 碰撞以地图级掩码为准，图集自带的 blocked 标志作废（见 segmentBlockedCells）
     ignoreTileFlags: true,
+    // ★ 2026-12-09 布局配置化：本段采样出的行带随图携带 —— 掩码/编辑器后端/测试
+    //   全部读 tiled.layout，不再依赖全局常量；缺块的旧图回退 legacy 7~14。
+    layout: {
+      walkTop, walkBot, roadHalf,
+      curved: layout.curved, curveAmp: layout.curveAmp,
+      skyRows: skyTop, height: H,
+    },
     layers: [
       { id: 1, name: "Ground", type: "tilelayer", x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, data: ground },
       { id: 2, name: "Props", type: "tilelayer", x: 0, y: 0, width: W, height: H, opacity: 1, visible: true, data: props },

@@ -416,6 +416,7 @@ function applyComposedDefault(levelName: string, b: BuiltSegment, key: string, t
     }
     tiled.ignoreTileFlags = true;
     tiled.blockedCells = res.blocked;
+    tiled.layout = (res as any).layout;   // ★ 布局随图携带（2026-12-09 配置化）
     applyAnchors(tiled, res.anchors);
     b.tiled = tiled;
     registerStoryMapFile(levelName, tiled);
@@ -439,7 +440,9 @@ export async function requestSegmentTerrain(levelName: string): Promise<void> {
   if (!b || !key) return;
   if (terrainRequested.has(key)) return;
   // ★ 数据库存档优先：该段已生成过成图 → 直接载入（刷新/重进不重新生成，观感一致零等待）
-  if (await loadSavedSegmentMap(levelName, key)) { terrainRequested.add(key); return; }
+  const saveHit = await loadSavedSegmentMap(levelName, key);
+  if (saveHit === true) { terrainRequested.add(key); return; }
+  if (saveHit === "timeout") return;   // 读取超时不下结论：本轮不生成（防覆盖真存档），下次再试
   // 并发去重：prepareConvoySegment / ensureSegmentMeta（pregen）可能同段同发，只跑一次生成流
   const inflight = segGenInflight.get(key);
   if (inflight) return inflight;
@@ -866,7 +869,7 @@ function applyAnchors(tiled: any, anchors: any[] | undefined): void {
 
 /** agent 地形层合并回确定性拼装结果：agent 只出图块层（ground→Ground / decor|props→Props），
  *  对象层保留拼装产物（站位按 beats 锚点重摆）→ 重新注册进地图包。 */
-async function mergeAgentTerrain(segKey: string, layers: any[], extra?: { blockedCells?: number[]; anchors?: any[]; tilesetB?: any }): Promise<void> {
+async function mergeAgentTerrain(segKey: string, layers: any[], extra?: { blockedCells?: number[]; layout?: unknown; anchors?: any[]; tilesetB?: any }): Promise<void> {
   let levelName = "";
   for (const [lv, b] of built.entries()) {
     if (imgKey(lv) === segKey) { levelName = lv; break; }
@@ -930,6 +933,9 @@ async function mergeAgentTerrain(segKey: string, layers: any[], extra?: { blocke
   }
   // ★ 碰撞以地图级掩码为唯一真相源：编译器下发的掩码优先（含实体地标阻挡），缺失才按图块重算
   tiled.ignoreTileFlags = true;
+  // ★ 2026-12-09 配置化：编译器下发的本段 layout 优先随图携带（掩码行带跟它走），
+  //   缺失时保留 tiled 里已有的 layout（buildSegmentTiled 采样结果），都没有 → legacy 7~14
+  if (extra?.layout && typeof extra.layout === "object") tiled.layout = extra.layout;
   tiled.blockedCells = Array.isArray(extra?.blockedCells) && extra!.blockedCells.length === b.width * b.height
     ? extra!.blockedCells
     : segmentBlockedCells(tiled);
@@ -1034,22 +1040,31 @@ const segSaveWriteTimers = new Map<string, number>();
 const segSaveKnown = new Map<string, boolean>();
 
 /**
- * 读某段存档并直接生效（成功返回 true）。
- * ★ 存档权威（2026-12-10 修「刷新后不是上一次的路段图」）：只要记录结构完整就采纳——
- *   宿主窗口 spec 由 seedBase 派生，convoy_init 注入故事名/会话维度变化都会让 spec
- *   重算 → 新拼装宽度与存档不同；旧逻辑「宽度不等即丢」会把上次的图作废，且随后
- *   生成的新图经 persistSegmentMap **覆盖写回同一 key** → 存档形同虚设、刷新必变图。
- *   存档就是「上一次那张图」的快照：宽高 / 宝箱坐标 / 段 spec 一并采纳回填。
+ * 读某段存档并直接生效。★ 存档权威（2026-12-10 修「刷新后不是上一次的路段图」）：
+ * 只要记录结构完整就采纳——宿主窗口 spec 由 seedBase 派生，convoy_init 注入故事名/
+ * 会话维度变化都会让 spec 重算 → 新拼装宽度与存档不同；旧逻辑「宽度不等即丢」会把
+ * 上次的图作废，且随后生成的新图经 persistSegmentMap **覆盖写回同一 key** → 存档
+ * 形同虚设。存档就是「上一次那张图」的快照：宽高 / 宝箱坐标 / 段 spec 一并采纳回填。
+ * @returns true=命中并生效；false=确认无档/坏档；'timeout'=读取超时（不下结论，
+ *          调用方本轮不得跑生成流覆盖存档——实测启动期并发读库 >2.5s 会被误判成
+ *          「无档」→ 永久记忆 + 生成新图覆盖旧存档，存档权威整条失效）。
  */
-async function loadSavedSegmentMap(levelName: string, key: string): Promise<boolean> {
+async function loadSavedSegmentMap(levelName: string, key: string): Promise<boolean | "timeout"> {
   try {
     const b = built.get(levelName);
     const pd = toonflowJsApi?.pluginData;
     if (!b || !pd?.get) return false;
-    const v = await Promise.race([
-      pd.get(segSaveKey(key)),
-      new Promise((r) => setTimeout(() => r(null), 2500)),   // 存档读取不挡进段
-    ]);
+    // 存档读取不挡进段（race 2.5s）；★ 超时返回 'timeout' 且不写 segSaveKnown——
+    // 下次进段/预生成会再试，绝不能把「没读完」当成「没有档」。
+    let done = false;
+    const v: any = await new Promise((resolve) => {
+      pd.get(segSaveKey(key)).then((r: any) => { done = true; resolve(r); }).catch(() => { done = true; resolve(null); });
+      window.setTimeout(() => { if (!done) resolve(undefined); }, 2500);
+    });
+    if (v === undefined) {
+      console.warn(`[convoy] 段 ${key} 存档读取超时（2.5s）——本轮按无档继续，不记忆、不覆盖`);
+      return "timeout";
+    }
     segSaveKnown.set(key, !!v);                               // 无档/坏档记忆，进段账本不再白等
     const tiled = v?.tiled;
     if (!tiled || Number(v?.ver) !== 2 || v?.key !== key) return false;
@@ -1120,6 +1135,7 @@ function degradeToMaterialA(levelName: string, b: BuiltSegment, terrainRef: Terr
     }
     tiled.ignoreTileFlags = true;
     tiled.blockedCells = res.blocked;
+    tiled.layout = (res as any).layout;   // ★ 布局随图携带（2026-12-09 配置化）
     applyAnchors(tiled, res.anchors);
     b.tiled = tiled;
     registerStoryMapFile(levelName, tiled);
@@ -1178,7 +1194,7 @@ onHostState(({ state }) => {
     if (!terrainMerged.has(segKey)) {
       terrainMerged.add(segKey);
       const layers = Array.isArray(info.layers) ? info.layers : null;
-      const extra = { blockedCells: info.blockedCells, anchors: info.anchors, tilesetB: info.tilesetB };
+      const extra = { blockedCells: info.blockedCells, layout: (info as any).layout, anchors: info.anchors, tilesetB: info.tilesetB };
       const apply = (ls: any[]) => { void mergeAgentTerrain(segKey, ls, extra); };
       if (layers) { apply(layers); }
       else {

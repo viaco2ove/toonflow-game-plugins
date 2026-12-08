@@ -4353,7 +4353,7 @@ function drawVehicleSprite(
   ctx: CanvasRenderingContext2D,
   imagePath: string,
   px: number, py: number, ppm: number,
-  facingLeft: boolean,
+  flipX: boolean,
 ) {
   const slot = ensureCustomSprite(imagePath);
   const img = slot.frames[0];
@@ -4371,7 +4371,10 @@ function drawVehicleSprite(
   const vh = Math.max(10, Math.round(vw * ratio));
   const vx = px - vw / 2;
   const vy = py - vh + 4;
-  if (facingLeft) {
+  // ★ flipX 语义与角色路径（drawTile/drawAvatarCustomSprite）对齐：载具 png 原图车头朝左
+  //   （pickup/jeep/bus/motorbike 均然），朝右走才镜像。2026-12-10 修「反向是反的」：
+  //   原实现收 facingLeft 且朝左时镜像，等于把车头永远翻到运动方向的背面。
+  if (flipX) {
     ctx.save();
     ctx.translate(vx + vw, vy);
     ctx.scale(-1, 1);
@@ -6805,7 +6808,8 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
     const vCard = getVehicle(cardId);
     const vImg = (customSprite && customSprite.image) || vCard?.image || "";
     if (vImg) {
-      drawVehicleSprite(ctx, vImg, px, py, pixelsPerMeter, facingLeft, flashA);
+      // ★ 2026-12-10 修「载具反向是反的」：与角色同约定——原图朝左，朝右走才镜像（!facingLeft）
+      drawVehicleSprite(ctx, vImg, px, py, pixelsPerMeter, !facingLeft, flashA);
     } else if (SHEET_TILESET.ready) {
       drawTile(ctx, tileId, dx, dy, dw, dh, !facingLeft);
     }
@@ -8417,6 +8421,12 @@ function render() {
   //   之前「路口经常没出来」= 装饰按 chunk/视野过滤，门在两端 70+ 米外被整个跳过。
   if (segMode) {
     const segPortals = ((mapCfg.value?.decorations || []) as any[]).filter((d) => d.kind === "portal");
+    // 调试探针（同 __segImageState 风格）：hidden tab 无法截图取证时由此确认常显层在跑
+    (window as any).__portalProbe = {
+      n: segPortals.length,
+      px: segPortals.map((p) => Math.round(wx2px(p.x))),
+      t: Date.now(),
+    };
     for (const p of segPortals) {
       const pxp = wx2px(p.x);
       const pyp = wz2py(p.y);
@@ -10979,6 +10989,8 @@ onMounted(async () => {
   unlockGestureCleanup = bindUnlockGesture();
   // ★ 调试句柄：standalone/dev-host 下可从控制台切图（window.__switchLevel("Mulberry Forest")）
   (window as any).__switchLevel = switchLevel;
+  // ★ 调试句柄：hidden tab rAF 冻结时手动渲染一帧（取证 canvas 像素 / __portalProbe 用）
+  (window as any).__forceRender = () => { try { render(); } catch (e) { console.warn("[convoy] __forceRender 异常:", e); } };
   // ★ 挂机兜底哨兵：hidden 时 rAF 停摆 → 1Hz 补偿 10 个 localTick（等速推进/切段）
   hiddenTickTimer = window.setInterval(() => {
     const stH = state.value;
