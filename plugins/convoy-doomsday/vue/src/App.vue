@@ -12072,7 +12072,7 @@ watch(() => state.value?.phase, (p) => {
       </div>
 
       <!-- ★ 剧情·路段·发言（2026-12-07）：进段弹幕漂浮气泡 + 剧情聊天框浮层 -->
-      <BarrageOverlay />
+      <BarrageOverlay :avatar-map="sysSmsAvatarMap" />
       <PlotChatBox
         :open="sysPlotOpen"
         :messages="sysPlotMessages"
