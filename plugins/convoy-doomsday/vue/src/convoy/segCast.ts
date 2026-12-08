@@ -49,6 +49,36 @@ export function buildSegCast(state: any, userCard: Record<string, any>): GroupMe
   return cards;
 }
 
+/** ★ 完整名册（2026-12-10 用户要求「剧情聊天框要有宿主的故事角色」）：
+ *  ① npcCards 全量角色卡（宿主 ensureNpcCards 维护——选人角色/已召唤/已上场的宿主故事角色，
+ *     含玩家卡：编排器需要知道玩家在场）优先；② 场上野怪/boss/中立 NPC（buildSegCast）追加。
+ *  编排名册与 @ 候选共用同一来源——被 @ 的故事角色才能进发言名单（speakAsCharacter 按
+ *  角色卡发言，不需要实体在场，与 sms 群聊同款）。 */
+export function buildFullCast(state: any, userCard: Record<string, any>): GroupMemberCard[] {
+  const cards: GroupMemberCard[] = [];
+  const seen = new Set<string>();
+  const push = (id: string, name: string, description = "", level = 1, personality = "") => {
+    const k1 = String(id), k2 = String(name || id);
+    if (!k1 || seen.has(k1) || seen.has(k2)) return;
+    seen.add(k1);
+    seen.add(k2);
+    cards.push({ id: k1, name: k2, description: String(description || "").slice(0, 200), level: Number(level) || 1, personality: String(personality || "").slice(0, 120) });
+  };
+  // ① 宿主故事角色卡（npcCards 全量）
+  const npcCards: any[] = Array.isArray(state?.npcCards) ? state.npcCards : [];
+  for (const c of npcCards) {
+    if (!c || !c.id) continue;
+    const pj: any = c.parameterCardJson || {};
+    const desc = String(c.description || pj.personality || pj.background || (c.enemy ? "敌对角色。" : "故事角色。"));
+    push(String(c.id), String(c.name || c.id), desc, Number(c.level || 1), String(pj.personality || ""));
+  }
+  // ② 场上野怪/boss/中立 NPC
+  for (const m of buildSegCast(state, userCard)) {
+    push(String(m.id), String(m.name || m.id), String(m.description || ""), Number(m.level || 1), String(m.personality || ""));
+  }
+  return cards;
+}
+
 /** 发言器人设卡文本（同 sms/orchestrator buildRoleCardText 口径：npcCards→entities→roles 挖卡） */
 export function roleCardText(state: any, roleId: string): string {
   const npc = (state?.npcCards || []).find((c: any) => String(c?.id) === roleId);

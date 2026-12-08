@@ -149,6 +149,8 @@ export async function runFreshChain(dep: {
         homeX: pos.x, homeY: pos.y,
         description: String(m.desc || ""),
         camp: "hostile", entity_type: "GOBLIN", full_name: String(m.name),
+        // ★ fresh 标记（2026-12-10 设计原文「浮标：入侵种」）——drawMonster 头顶浮标判定用
+        fresh: true,
         bounty: { exp: 10 + (Number(m.lv) || 2) * 7, money: 8 + (Number(m.lv) || 2) * 5 },
       } as any);
       spawned.push({ id, desc: String(m.desc || ""), prompt: `末世废土风格敌意活物「${m.name}」：${m.desc || ""}。2.5D 俯视角像素风单实体。` });
@@ -165,6 +167,8 @@ export async function runFreshChain(dep: {
         description: String(n.desc || ""),
         camp: "neutral", entity_type: "NPC", full_name: String(n.name),
         wanders: false, freshNpc: true,
+        // ★ fresh 标记（2026-12-10 设计原文「浮标：入侵种」）——drawEntity 头顶浮标判定用
+        fresh: true,
       } as any);
       spawned.push({ id, desc: String(n.desc || ""), prompt: `末世废土风格人物「${n.name}」：${n.desc || ""}。2.5D 俯视角像素风单人全身像。` });
     }
@@ -181,6 +185,8 @@ export async function runFreshChain(dep: {
         homeX: me.x + 7, homeY: me.y + 2,
         description: String(b.desc || ""),
         is_boss: true, bossScale: 1.4, camp: "hostile", entity_type: "GOBLIN", full_name: String(b.name),
+        // ★ fresh boss 浮标（设计原文「boss.入侵种」）——drawMonster 浮标判定用
+        fresh: true,
         bounty: { exp: 180, money: 130 },
       } as any);
       spawned.push({ id, desc: String(b.desc || ""), prompt: `末世废土风格头目「${b.name}」：${b.desc || ""}。2.5D 俯视角像素风单实体，体型比常人大，有压迫感。` });

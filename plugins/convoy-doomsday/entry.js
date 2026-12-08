@@ -4023,6 +4023,9 @@ function applyLocalEnemies(s, payload) {
         ex.customSprite = raw.customSprite && typeof raw.customSprite === "object" ? { ...raw.customSprite } : { image: img, source: "npc_ex" };
       }
     }
+    if (raw.fresh === true) ex.fresh = true;
+    if (raw.ex_pack === true) ex.ex_pack = true;
+    if (raw.description) ex.description = String(raw.description);
     s.entities.push(e);
     built += 1;
   }

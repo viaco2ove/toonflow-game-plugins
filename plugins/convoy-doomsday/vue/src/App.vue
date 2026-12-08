@@ -54,8 +54,9 @@ import {
   bpPool, bpPoolRev, loadBpPool, requestBpPool, bpStatusOf, regenBp, removeBpFromPool,
 } from "./convoy/vehicleStore";
 // ★ 剧情·路段·发言（2026-12-07）：进段弹幕/剧情聊天框/boss 刷出
-import { runBarrageChain, BARRAGE_ROLL_P } from "./convoy/barrageStore";
+import { runBarrageChain, BARRAGE_ROLL_P, barrageRev, barrageLog } from "./convoy/barrageStore";
 import { runPlotChain, continuePlotChat, PLOT_ROLL_P, plotBox, plotLog, plotRev, closePlotBox, openPlotBox, plotLineNow } from "./convoy/plotStore";
+import { buildFullCast } from "./convoy/segCast";
 import { runFreshChain, watchFreshSprite, FRESH_ROLL_P } from "./convoy/freshStore";
 import { loadConvoyPack } from "./convoy/tbgPack";
 // ★ 任务栏（2026-12-08 任务栏.md）：进段刷任务板 + 任务目标当场生成
@@ -1153,6 +1154,10 @@ let hostRideSeen = false;   // 宿主乘坐态回包seen标记（宿主清态=�
 let rideNoDriverToasted = false;
 let driverMoveToPending: { x: number; y: number } | null = null;
 const nearVehicle = ref<{ id: string; name: string } | null>(null);
+/** ★ 取消抑制（2026-12-10 用户报「取消点了闪一下又打开」）：取消只置 nearVehicle=null
+ *  的话，下一拍 updateNearVehicle 扫描发现载具还在 2m 内又弹回来。记录被取消的载具
+ *  实体 id，走远（>4m）或载具消失才解除——interactionDismissed 同款范式。 */
+const vehPickDismissed = ref<string | null>(null);
 onHostState(({ state: st }) => {
   // ★ 乘坐态镜像（宿主权威：convoy_vehicle_board / 打坏清态）
   const vr = (st as any)?.vehicleRide;
@@ -1307,6 +1312,13 @@ function updateNearVehicle(): void {
     const d = Math.hypot(e.x - me.x, e.y - me.y);
     if (d <= 2 && (!best || d < best.d)) best = { d, e };
   }
+  // ★ 取消抑制：被取消的载具还在 2m 内 → 不弹；走远（>4m）或载具消失 → 解除抑制
+  const dismissedId = vehPickDismissed.value;
+  if (dismissedId) {
+    const dEnt = (s.entities || []).find((e: any) => String(e.id) === dismissedId && e.alive !== false);
+    if (!dEnt || Math.hypot(dEnt.x - me.x, dEnt.y - me.y) > 4) vehPickDismissed.value = null;
+  }
+  if (best && String(best.e.id) === vehPickDismissed.value) best = null;
   nearVehicle.value = best ? { id: String(best.e.id).replace(/^veh_/, ""), name: String(best.e.name || "载具") } : null;
 }
 function onNearVehicleBoard(mode: "drive" | "ride"): void {
@@ -1324,6 +1336,7 @@ function onNearVehicleBoard(mode: "drive" | "ride"): void {
   sendTick("convoy_vehicle_board", { op: "on", mode, vehicleId: nv.id, driverNpc });
   enterRide(nv.id, mode, "user");
   rideNoDriverToasted = false;
+  vehPickDismissed.value = null;   // 上了车 → 清抑制（下车后再靠近正常弹）
   nearVehicle.value = null;
   showToast(mode === "drive" ? `驾驶「${card.name}」` : `乘坐「${card.name}」`);
 }
@@ -1332,6 +1345,12 @@ function onNearVehicleExit(): void {
   sendTick("convoy_vehicle_board", { op: "off" });
   exitRide();
   showToast("已下车");
+}
+/** ★ 取消三选（2026-12-10 用户报「取消点了闪一下又打开」）：记录被取消的载具，
+ *  updateNearVehicle 抑制重弹，直到走远（>4m）或载具消失（interactionDismissed 范式）。 */
+function onVehPickCancel(): void {
+  if (nearVehicle.value) vehPickDismissed.value = "veh_" + nearVehicle.value.id;
+  nearVehicle.value = null;
 }
 /** ★ V2（2026-12-08 用户要求）：走近中立角色 2.5m 出「🚩 招募」按钮，点击即招募入队（不再藏进聊天面板）
  *  ★ 2026-12-10 用户反馈「招募按钮呢？」：原阈值 2.5m 太严——画面有 2.5D 纵向压缩，
@@ -1501,9 +1520,26 @@ function onSysPlotSend(text: string): void {
   });
 }
 const sysPlotLog = computed(() => { void plotRev.value; return plotLog.entries; });
+/** ★ 弹幕记录（剧情页签回看——顶部气泡 9s 即逝，此前错过就没了） */
+const sysBarrageLog = computed(() => { void barrageRev.value; return barrageLog.entries; });
 const sysPlotOpen = computed(() => plotBox.open);
 const sysPlotMessages = computed(() => plotBox.messages);
 const sysPlotLine = computed(() => plotLineNow.value);
+/** ★ @ 点名候选（2026-12-10 用户要求「抄短信群聊」+「要有宿主的故事角色」）：
+ *  名册与发言链同源（buildFullCast = npcCards 全量宿主故事角色 + 场上野怪/boss/中立 NPC），
+ *  排除玩家本人（npcCards 的 side=player 卡与固定 "player"）。 */
+const sysPlotMembers = computed(() => {
+  void plotRev.value;
+  if (!state.value) return [] as Array<{ id: string; name: string }>;
+  const st: any = state.value;
+  const playerIds = new Set<string>(["player"]);
+  for (const c of (Array.isArray(st?.npcCards) ? st.npcCards : []) as any[]) {
+    if (c && c.side === "player") playerIds.add(String(c.id));
+  }
+  return buildFullCast(st, (sysCard.value || {}) as Record<string, any>)
+    .filter((m) => !playerIds.has(String(m.id)))
+    .map((m) => ({ id: String(m.id), name: String(m.name || m.id) }));
+});
 const sysPlotCurrentSeg = computed(() => {
   const ref = parseSegmentLevel(currentLevelName.value);
   return ref ? windowKeyOf(ref) : "";
@@ -4263,7 +4299,46 @@ function drawAvatarCustomSprite(
 }
 
 /* ============================================================
- * ★ 面部朝向标识 + 小电筒光锥（2026-10-20）
+ * ★ 载具实体绘制（2026-12-10 用户反馈「车的实体形象不对」）
+ *   载具 png 是横版卡车图（pickup/jeep/bus/motorbike 128px 裁切），
+ *   不能塞进 1 格竖版角色框（enemy_char fitDim）——按图片宽高比等比画，
+ *   宽 ≈2.4m（与角色 1 格同尺度，卡车视觉上更宽更长）。加载中/失败画横向占位。
+ * ============================================================ */
+function drawVehicleSprite(
+  ctx: CanvasRenderingContext2D,
+  imagePath: string,
+  px: number, py: number, ppm: number,
+  facingLeft: boolean,
+) {
+  const slot = ensureCustomSprite(imagePath);
+  const img = slot.frames[0];
+  const vw0 = Math.max(24, Math.round(2.4 * ppm));
+  if (!img || !img.complete || img.naturalWidth === 0) {
+    // 还在加载（含 asset: 引用异步取图期）：横向占位胶囊
+    ctx.save();
+    ctx.fillStyle = "rgba(160, 200, 255, 0.5)";
+    ctx.fillRect(px - vw0 / 2, py - vw0 * 0.6, vw0, vw0 * 0.55);
+    ctx.restore();
+    return;
+  }
+  const ratio = img.naturalHeight / Math.max(1, img.naturalWidth);
+  const vw = vw0;
+  const vh = Math.max(10, Math.round(vw * ratio));
+  const vx = px - vw / 2;
+  const vy = py - vh + 4;
+  if (facingLeft) {
+    ctx.save();
+    ctx.translate(vx + vw, vy);
+    ctx.scale(-1, 1);
+    ctx.drawImage(img, 0, 0, vw, vh);
+    ctx.restore();
+  } else {
+    ctx.drawImage(img, vx, vy, vw, vh);
+  }
+}
+
+/* ============================================================
+   * ★ 面部朝向标识 + 小电筒光锥（2026-10-20）
  * · 8 方向 snap（0/45/90/.../315），把 facingDeg 取最近 45°
  * · 在 sprite 中心前 1/3 处画一个**半透明伞形光锥**（5 段扇形叠加）
  *   + 中心**箭头** (》 形) 表方向，颜色按 side 区分：player=暖黄，
@@ -4719,7 +4794,11 @@ function localEnemiesPayload(): { epoch: number; bounds: { lx: number; ly: numbe
         //   上报宿主 → 宿主下一拍回推权威 state 把它冲掉 →「boss 现身」toast
         //   刚弹完 boss 就消失（实测 09:28 toast 有、entities 无 boss）。
         //   boss 走 mapmob_ 前缀，宿主 isLocalEnemyId 本就认它，补上即可收编。
-        (e as any)?.is_boss === true)),
+        (e as any)?.is_boss === true ||
+        // ★ 任务栏（2026-12-10 用户报「看见了任务板提示，路上没有任务板」同款坑）：
+        //   kill 任务目标 id=mapmob_qt_*（无世代后缀、无 is_boss）→ 不上报 → 宿主回推
+        //   冲掉 → 任务怪看不见也没法打。宿主 isLocalEnemyId 认 mapmob_ 前缀，补上收编。
+        e.id.startsWith("mapmob_qt_"))),
   );
   // ★ 修复（bounds 恒为 0）：此前写的是 clampToMapBounds(0, 0) —— 那是把「点 (0,0)」
   //   夹进边界后返回的点，永远是 {x:0,y:0}，于是上报的 bounds 恒为 {lx:0,ly:0}，
@@ -4902,6 +4981,8 @@ function injectMapMobsToState(s: GameState | null | undefined, cfg: MapConfig | 
       // ★ 练习假人标记（事件脚本按此判定弹出「对打」菜单）
       trainingDummy: mob.trainingDummy === true,
       dummyMode: mob.dummyMode,
+      // ★ 扩充标记（2026-12-10 设计原文「浮标：扩充」）→ drawMonster 头顶「扩充」浮标
+      ex_pack: (mob as any).ex_pack === true,
     } as any);
     if (revived) deadLocalEnemyIds.add(enemyId);
   }
@@ -4958,6 +5039,8 @@ function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | 
       pickupItem: npc.pickupItem || undefined,
       // ★ npc_ex（2026-12-07）：故事专属 NPC png 形象（无 gid 时 drawEntity 的 customSprite 通道画它）
       ...((npc as any).sprite_img ? { customSprite: { image: String((npc as any).sprite_img), source: "npc_ex" }, exSprite: String((npc as any).sprite_img) } : {}),
+      // ★ 扩充标记（2026-12-10 设计原文「浮标：扩充」）→ drawEntity 头顶「扩充」浮标
+      ex_pack: (npc as any).ex_pack === true,
     } as any);
   }
   // （装饰层无需再清理：normalizeTiledMap 已在解析时把「无名占位 NPC」提前跳过，
@@ -6633,7 +6716,14 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
   const flashA = hitFlashAlpha(e);
   if (flashA < 1) { ctx.save(); ctx.globalAlpha *= flashA; }
   if (customSprite && customSprite.image) {
-    drawAvatarCustomSprite(ctx, customSprite.image, dx, dy, dw, dh, !facingLeft, _animTick);
+    // ★ 载具实体（2026-12-10 用户反馈「车的实体形象不对」）：载具图是横版卡车 png，
+    //   上面的 dw/dh 按 side→key 映射算（vehicle 落 default → "enemy_char" 1 格竖版框），
+    //   直接把卡车图拉伸进竖框会压扁变形。改按图片宽高比等比绘制（宽 ≈2.4m）。
+    if ((e.side as string) === "vehicle") {
+      drawVehicleSprite(ctx, customSprite.image, px, py, pixelsPerMeter, facingLeft, flashA);
+    } else {
+      drawAvatarCustomSprite(ctx, customSprite.image, dx, dy, dw, dh, !facingLeft, _animTick);
+    }
   } else if (SHEET_TILESET.ready) {
     drawTile(ctx, tileId, dx, dy, dw, dh, !facingLeft);
   } else {
@@ -6753,6 +6843,26 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
   //   名字字号固定 11px → 文字上沿 ≈ 基线 - 19（font ascent）。
   const _badgeAnchorY = headY - 19;
   recordHeadBadge(e, px, _badgeAnchorY, Number((state.value as any)?.tick) || 0, pixelsPerMeter);
+
+  // ★ 头顶浮标（2026-12-10 设计原文《新鲜npc,野怪与boss.md》）：fresh npc「入侵种」/
+  //   扩充 npc「扩充」——锚在名字上沿（badge 锚点）再上 15px，与野怪浮标同款描边浮动样式。
+  const npcFresh = (e as any).fresh === true;
+  const npcExPack = (e as any).ex_pack === true;
+  if (npcFresh || npcExPack) {
+    const npcBadge = npcFresh ? "入侵种" : "扩充";
+    const nbColor = npcFresh ? "#c9f24d" : "#ffd24d";
+    const nbBob = Math.sin(performance.now() / 280) * 2.2;
+    const nbY = _badgeAnchorY - 15 + nbBob;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.font = "bold 13px 'Microsoft YaHei', sans-serif";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(30,10,0,.95)";
+    ctx.strokeText(npcBadge, px, nbY);
+    ctx.fillStyle = nbColor;
+    ctx.fillText(npcBadge, px, nbY);
+    ctx.restore();
+  }
 
   // ★ 关闭死亡淡出的 ctx.save()（if 块内打开的）
   if ((e as any).deathMs && (e as any).deathMs > 0) ctx.restore();
@@ -6894,18 +7004,28 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
     ctx.fillText(lvlText, px, dy - 12);
   }
   ctx.restore();
-  // ★ boss 浮标：名字上沿之上浮动「☠ BOSS」描边字（红字黑晕，轻微上下浮动，远看也能认出）
-  if (isBossEnt) {
+  // ★ 头顶浮标（2026-12-10 设计原文《新鲜npc,野怪与boss.md》）：辨识三类特殊实体——
+  //   fresh boss「boss.入侵种」/ fresh 普通怪「入侵种」/ 扩充(npc_ex 图鉴)「扩充」/
+  //   普通 boss「☠ BOSS」。优先级 fresh > ex_pack > boss（三类互斥场景基本不重叠）。
+  const isFreshEnt = (e as any).fresh === true;
+  const isExPackEnt = (e as any).ex_pack === true;
+  let mobBadge = "";
+  let badgeColor = "#ff5a3d";
+  if (isFreshEnt && isBossEnt) { mobBadge = "boss.入侵种"; badgeColor = "#ff5a3d"; }
+  else if (isFreshEnt) { mobBadge = "入侵种"; badgeColor = "#c9f24d"; }
+  else if (isExPackEnt) { mobBadge = "扩充"; badgeColor = "#ffd24d"; }
+  else if (isBossEnt) { mobBadge = "☠ BOSS"; badgeColor = "#ff5a3d"; }
+  if (mobBadge) {
     const bob = Math.sin(performance.now() / 280) * 2.2;
     const by = dy - 26 - 9 - 15 + bob;
     ctx.save();
     ctx.textAlign = "center";
     ctx.font = "bold 13px 'Microsoft YaHei', sans-serif";
     ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(50,0,0,.95)";
-    ctx.strokeText("☠ BOSS", px, by);
-    ctx.fillStyle = "#ff5a3d";
-    ctx.fillText("☠ BOSS", px, by);
+    ctx.strokeStyle = "rgba(30,10,0,.95)";
+    ctx.strokeText(mobBadge, px, by);
+    ctx.fillStyle = badgeColor;
+    ctx.fillText(mobBadge, px, by);
     ctx.restore();
   }
 
@@ -8288,7 +8408,7 @@ function render() {
     // ★ 迷雾过滤：玩家永远可见；载具永远可见（V2 2026-12-09 修复「召唤后看不见载具」：
     //   落点即使被 snap 进不可见格，载具作为玩家召唤物也不该被迷雾吞）；其余单位只在"当前可见格"上才画
     //   （躲进墙后 / 视野外的怪不应该被看到，否则迷雾只是装饰）
-    .filter((e) => e.side === "player" || e.side === "vehicle" || isVisibleAt(e.x, e.y))
+    .filter((e) => e.side === "player" || (e.side as string) === "vehicle" || isVisibleAt(e.x, e.y))
     .map((e) => {
       const d = e.side === "player" ? { x: e.x, y: e.y } : entityDisplayPos(e, dtSec);
       return { e, drawX: d.x, drawY: d.y };
@@ -11062,7 +11182,10 @@ onMounted(async () => {
           // ★ 进段 boss（2026-12-10）：宿主收编前的窗口内 boss 只在前端本地
           //   （trySpawnSegmentBoss push → epoch+1 上报 → 宿主重建），不在基准里
           //   的话这个窗口内整份替换会把本地 boss 抹掉 → 上报从此没有它。
-          (e as any)?.is_boss === true),
+          (e as any)?.is_boss === true ||
+          // ★ 任务怪（2026-12-10）：kill 目标 mapmob_qt_* 同 boss 口径进合并基准，
+          //   否则宿主回推把刚生成的任务怪冲掉（「任务板提示了但路上没有」同批）。
+          e.id.startsWith("mapmob_qt_")),
       );
       // ★ fix⑧：incoming 里混进的宿主回流旧世代怪直接剔除（切图在途窗口的残留），
       //   否则它们与后端重建表叠加，反复切图越积越多（城镇出现森林怪）。
@@ -11075,7 +11198,10 @@ onMounted(async () => {
           e?.side === "enemy" &&
           typeof e?.id === "string" &&
           e.id.startsWith("mapmob_") && !isCurrentMapMob(e.id) &&
-          (e as any)?.is_boss !== true,
+          (e as any)?.is_boss !== true &&
+          // ★ 任务怪（2026-12-10）：mapmob_qt_* 无世代后缀，宿主收编后随推送回来
+          //   会被这里的「在途残留」判定误剔（boss 同款坑）——显式放行。
+          !e.id.startsWith("mapmob_qt_"),
       );
       if (staleBackflow.length) {
         const staleIds = new Set(staleBackflow.map((e: any) => e.id));
@@ -11094,7 +11220,13 @@ onMounted(async () => {
             (e: any) =>
               typeof e?.id === "string" &&
               (
-                (e?.side === "neutral" && e.id.startsWith("mapnpc_")) ||
+                // ★ 2026-12-10 用户报「看见任务板提示，路上没有任务板」：任务板实体
+                //   id=mapnpc_board_* 但 side="spectator"（避免被中立互斗波及）——
+                //   原条件 side==="neutral" 把它排除在客户端权威保护集外 → 宿主回推
+                //   （宿主没有板）→ 板被冲掉，按钮闪一下就消失。改为**凡 mapnpc_ 前缀
+                //   都保护**（不看 side）：neutral NPC / 任务板 / 任务 talk·gather 目标
+                //   全部覆盖。
+                e.id.startsWith("mapnpc_") ||
                 ((e as any)?.trainingDummy === true && e.id.startsWith("mapmob_") && isCurrentMapMob(e.id))
               ),
           );
@@ -11869,13 +12001,14 @@ watch(() => state.value?.phase, (p) => {
         </div>
       </div>
 
-      <!-- ★ 载具（2026-12-07）：走进载具 2m → 驾驶/乘坐选择；乘坐中常驻下车按钮 -->
-      <div v-if="nearVehicle && !rideState.vehicleId" class="ev-confirm-overlay" @click.self="nearVehicle = null">
+      <!-- ★ 载具（2026-12-07）：走进载具 2m → 驾驶/乘坐选择；乘坐中常驻下车按钮
+           ★ 2026-12-10：取消/点遮罩走 onVehPickCancel（抑制重弹，走远 4m 解除） -->
+      <div v-if="nearVehicle && !rideState.vehicleId" class="ev-confirm-overlay" @click.self="onVehPickCancel">
         <div class="ev-confirm">
           <div class="ev-confirm__title">🚗 {{ nearVehicle.name }}</div>
           <div class="ev-confirm__detail">驾驶=切换载具技能/物品并由你控制；乘坐=由驾驶员/自动驾驶控制。</div>
           <div class="ev-confirm__btns">
-            <button class="ev-confirm__cancel" @click="nearVehicle = null">取消</button>
+            <button class="ev-confirm__cancel" @click="onVehPickCancel">取消</button>
             <button class="ev-confirm__ok" @click="onNearVehicleBoard('ride')">🪑 乘坐</button>
             <button class="ev-confirm__ok" @click="onNearVehicleBoard('drive')">🚗 驾驶</button>
           </div>
@@ -11892,6 +12025,7 @@ watch(() => state.value?.phase, (p) => {
         :open="sysPlotOpen"
         :messages="sysPlotMessages"
         :plot-line="sysPlotLine"
+        :members="sysPlotMembers"
         @close="closePlotBox"
         @send="onSysPlotSend"
       />
@@ -12234,6 +12368,8 @@ watch(() => state.value?.phase, (p) => {
         :plot-log="sysPlotLog"
         :plot-line="sysPlotLine"
         :plot-current-seg="sysPlotCurrentSeg"
+        :plot-members="sysPlotMembers"
+        :barrage-log="sysBarrageLog"
         @drag-start="onSysPanelDragStart"
         @sell="onSysSellItem"
         @use-item="onSysUseItem"

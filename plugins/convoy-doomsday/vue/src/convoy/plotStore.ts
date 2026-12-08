@@ -5,7 +5,7 @@
 import { reactive, ref } from "vue";
 import { toonflowJsApi } from "../toonflowJsApi";
 import { sendTick } from "../bridge";
-import { buildSegCast, roleCardText, segmentInfoText, formatHistory, castSummary } from "./segCast";
+import { buildSegCast, buildFullCast, roleCardText, segmentInfoText, formatHistory, castSummary } from "./segCast";
 import type { SegLogEntry } from "./segCast";
 import { runOrchestrate, speakOne, waitForGroupResult, sleep } from "./segSpeech";
 import { speakVoice } from "../audio/voiceTts";
@@ -103,7 +103,10 @@ async function runPlotRound(dep: {
   info: string;
   playerText: string;
 }): Promise<void> {
-  const members = buildSegCast(dep.getState(), dep.userCard);
+  // ★ 2026-12-10 用户要求「剧情聊天框要有宿主的故事角色」：编排名册改 buildFullCast
+  //   （npcCards 全量宿主故事角色 + 场上野怪/boss/中立 NPC）——被 @ 的故事角色才能进
+  //   发言名单（speakAsCharacter 按角色卡发言，不需要实体在场，sms 群聊同款）。
+  const members = buildFullCast(dep.getState(), dep.userCard);
   if (members.length < 2) return;
   // ★ 2026-12-10（对齐 fs 短信群聊）：编排 LLM 期间先显示「思考中」占位行，
   //   避免玩家对着空框等 10~25s。
@@ -121,10 +124,16 @@ async function runPlotRound(dep: {
   plotBox.messages = plotBox.messages.filter((m) => m.id !== thinkId);
   if (!orch.ok || !orch.speakerIds.length) return;
   // ★ 沉默者先行（fs 同款铁律）：本轮没被编排到的人 → 先显示沉默行，再逐人发言。
-  //   沉默名单 = 在场名册 - 本轮发言名单（含玩家自己不算沉默）。
+  //   沉默名单 = **本段在场**（有实体）名册 - 本轮发言名单（玩家不算沉默）。
+  //   名册扩容到全量故事角色后，沉默行必须只列「在场者」——否则停在别的图/未上场的
+  //   角色会被列成沉默（V9 口径：在场 = state.entities 里 id 能对上）。
   const spokeSet = new Set(orch.speakerIds);
+  const st0: any = dep.getState();
+  const onField = new Set<string>(
+    (Array.isArray(st0?.entities) ? st0.entities : []).map((e: any) => String(e?.id || "")),
+  );
   const silentNow = members
-    .filter((m) => m.id !== "player" && !spokeSet.has(m.id))
+    .filter((m) => m.id !== "player" && !spokeSet.has(m.id) && onField.has(String(m.id)))
     .map((m) => ({ roleId: m.id, roleName: m.name }));
   if (silentNow.length) {
     const sid = pushMsg("system", "系统", `沉默：${silentNow.map((s) => s.roleName).join("、")}`, false, "silent", silentNow);

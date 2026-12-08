@@ -3040,6 +3040,11 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
           : { image: img, source: "npc_ex" };
       }
     }
+    // ★ 新鲜/扩充标记（2026-12-10 设计原文「浮标：入侵种/扩充」）：重建必须透传——
+    //   否则宿主收编回推的实体丢标记 → 头顶「入侵种/扩充」浮标消失（boss 三件套同款坑）。
+    if ((raw as any).fresh === true) ex.fresh = true;
+    if ((raw as any).ex_pack === true) ex.ex_pack = true;
+    if ((raw as any).description) ex.description = String((raw as any).description);
     s.entities.push(e);
     built += 1;
   }

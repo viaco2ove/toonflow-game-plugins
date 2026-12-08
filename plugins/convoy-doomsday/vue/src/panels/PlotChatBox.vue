@@ -4,14 +4,18 @@
  *  ★ 2026-12-10 用户要求：
  *    ① 可拖动 + 可全屏（⛶），全屏时铺满视口；
  *    ② 与「短信群聊」一致：**显示谁发言、谁沉默**（沉默者行先行，灰色头像行）；
- *    ③ **不被系统设置面板挡住**（.sys-panel z-index=9997 → 本框 z-index 必须更高）。 */
-import { ref, watch, nextTick, onBeforeUnmount } from "vue";
+ *    ③ **不被系统设置面板挡住**（.sys-panel z-index=9997 → 本框 z-index 必须更高）；
+ *    ④ **@ 点名候选（抄短信群聊 SmsPanel 同款交互）**：输入 @ 弹在场角色候选，
+ *       ↑↓/Enter/Tab/Esc 键盘导航，选中替换为「@名字 」——后端 @ 正则点名机制自动生效。 */
+import { ref, computed, watch, nextTick, onBeforeUnmount } from "vue";
 import type { PlotMsg } from "../convoy/plotStore";
 
 const props = defineProps<{
   open?: boolean;
   messages?: PlotMsg[];
   plotLine?: string;
+  /** 在场角色名册（@ 候选；App.vue 传 buildSegCast 产出，已滤玩家） */
+  members?: Array<{ id: string; name: string }>;
 }>();
 const emit = defineEmits<{ (e: "close"): void; (e: "send", text: string): void }>();
 
@@ -78,7 +82,78 @@ function send(): void {
   const t = input.value.trim();
   if (!t) return;
   input.value = "";
+  mentionOpen.value = false;
   emit("send", t);
+}
+
+/* ---------- ★ @ 点名候选（2026-12-10 抄短信群聊 SmsPanel 同款交互） ---------- */
+const mentionOpen = ref(false);
+const mentionQuery = ref("");
+const mentionIdx = ref(0);
+const inputEl = ref<HTMLTextAreaElement | null>(null);
+
+/** 可 @ 的角色（props.members，已滤玩家；按名字去重兜底） */
+const mentionCandidates = computed(() => {
+  const out: Array<{ id: string; name: string }> = [];
+  for (const m of props.members || []) {
+    if (!m || !m.id) continue;
+    if (out.some((x) => x.id === m.id) || out.some((x) => x.name === m.name)) continue;
+    out.push({ id: String(m.id), name: String(m.name || m.id) });
+  }
+  return out;
+});
+
+/** 按光标前的 @ 未完词过滤候选 */
+const mentionFiltered = computed(() => {
+  const q = mentionQuery.value.trim().toLowerCase();
+  if (!q) return mentionCandidates.value;
+  return mentionCandidates.value.filter((m) => m.name.toLowerCase().includes(q));
+});
+
+/** 检测光标前是否有「@未完词」→ 开/关候选浮层（正则与 SmsPanel 一致） */
+function detectMention(): void {
+  const el = inputEl.value;
+  if (!el) return;
+  const pos0 = el.selectionStart ?? input.value.length;
+  const before = input.value.slice(0, pos0);
+  const m = before.match(/@([^\s@]{0,12})$/);
+  if (m) {
+    if (!mentionOpen.value || m[1] !== mentionQuery.value) mentionIdx.value = 0;
+    mentionOpen.value = true;
+    mentionQuery.value = m[1];
+  } else {
+    mentionOpen.value = false;
+  }
+}
+
+/** 选中候选：把「@未完词」替换为「@名字 」并回落光标 */
+function pickMention(cand: { id: string; name: string }): void {
+  const el = inputEl.value;
+  mentionOpen.value = false;
+  if (!el) return;
+  const pos0 = el.selectionStart ?? input.value.length;
+  const before = input.value.slice(0, pos0);
+  const at = before.lastIndexOf("@");
+  if (at < 0) return;
+  const after = input.value.slice(pos0);
+  input.value = before.slice(0, at) + "@" + cand.name + " " + after;
+  const caret = at + cand.name.length + 2;
+  void nextTick(() => { el.focus(); el.setSelectionRange(caret, caret); });
+}
+
+/** 输入框 keydown（候选浮层优先接管 ↑↓/Enter/Tab/Esc；Enter 发送、Shift+Enter 换行） */
+function onKeydown(e: KeyboardEvent): void {
+  if (mentionOpen.value && mentionFiltered.value.length) {
+    const n = mentionFiltered.value.length;
+    if (e.key === "ArrowDown") { e.preventDefault(); mentionIdx.value = (mentionIdx.value + 1) % n; return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); mentionIdx.value = (mentionIdx.value - 1 + n) % n; return; }
+    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pickMention(mentionFiltered.value[Math.min(mentionIdx.value, n - 1)]); return; }
+    if (e.key === "Escape") { e.preventDefault(); mentionOpen.value = false; return; }
+  }
+  if (e.key !== "Enter") return;
+  if (e.shiftKey) return;   // Shift+Enter → 换行（textarea 默认行为）
+  e.preventDefault();
+  send();
 }
 </script>
 
@@ -130,7 +205,32 @@ function send(): void {
       <div v-if="!messages?.length" class="pcb__empty">剧情尚未展开…</div>
     </div>
     <div class="pcb__foot">
-      <input v-model="input" class="pcb__input" placeholder="接一句剧情…" maxlength="60" @keyup.enter="send" />
+      <!-- ★ @ 点名候选浮层（短信群聊同款）：输入 @ 弹出，↑↓ 选择 / Enter·Tab 选中 / Esc 关闭 -->
+      <div v-if="mentionOpen && mentionFiltered.length" class="mention-pop">
+        <div class="mention-pop__hint">点名（被 @ 的角色会优先回复）</div>
+        <div
+          v-for="(cand, i) in mentionFiltered"
+          :key="cand.id + i"
+          class="mention-item"
+          :class="{ active: i === mentionIdx }"
+          @mousedown.prevent="pickMention(cand)"
+          @mouseenter="mentionIdx = i"
+        >
+          <span class="mention-item__avatar">{{ cand.name.slice(0, 1) }}</span>
+          <span class="mention-item__name">{{ cand.name }}</span>
+        </div>
+      </div>
+      <textarea
+        ref="inputEl"
+        v-model="input"
+        class="pcb__input"
+        placeholder="接一句剧情… 输入 @ 点名角色"
+        maxlength="120"
+        rows="1"
+        @input="detectMention"
+        @click="detectMention"
+        @keydown="onKeydown"
+      ></textarea>
       <button class="pcb__send" @click="send">发送</button>
     </div>
   </div>
@@ -195,8 +295,28 @@ function send(): void {
 .pcb__text--thinking { color: #8fa3b8; font-size: 11px; font-style: italic; }
 .pcb__cursor { color: #ffe79e; animation: pcb-blink 0.8s steps(1) infinite; }
 .pcb__empty { color: #93a2b3; font-size: 11px; }
-.pcb__foot { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid rgba(255,255,255,0.08); }
-.pcb__input { flex: 1 1 auto; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #e8eef5; font-size: 12px; padding: 4px 8px; }
+.pcb__foot { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid rgba(255,255,255,0.08); position: relative; }
+.pcb__input { flex: 1 1 auto; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #e8eef5; font-size: 12px; padding: 4px 8px; resize: none; font-family: inherit; line-height: 1.5; min-height: 28px; max-height: 72px; }
 .pcb__send { padding: 4px 10px; border-radius: 6px; border: 1px solid #5a9bff; background: rgba(47,111,208,0.25); color: #cfe3ff; font-size: 12px; cursor: pointer; }
+/* ★ @ 点名候选浮层（抄 SmsPanel，配色贴合剧情框暗金调） */
+.mention-pop {
+  position: absolute;
+  left: 8px;
+  right: 64px;
+  bottom: calc(100% + 4px);
+  max-height: 168px;
+  overflow-y: auto;
+  background: #1c1e24;
+  border: 1px solid rgba(255, 231, 158, 0.28);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  padding: 4px;
+  z-index: 30;
+}
+.mention-pop__hint { font-size: 10px; color: #8d97a3; padding: 3px 8px 5px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 3px; }
+.mention-item { width: 100%; display: flex; align-items: center; gap: 7px; background: transparent; border: none; color: #d6dee8; font-size: 12px; padding: 5px 8px; border-radius: 4px; cursor: pointer; text-align: left; }
+.mention-item.active { background: rgba(47, 111, 208, 0.35); }
+.mention-item__avatar { width: 20px; height: 20px; border-radius: 4px; background: rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; font-size: 11px; color: #ffe79e; flex: 0 0 auto; }
+.mention-item__name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @keyframes pcb-blink { 50% { opacity: 0; } }
 </style>

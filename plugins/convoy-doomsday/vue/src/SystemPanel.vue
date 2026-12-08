@@ -101,6 +101,10 @@ const props = defineProps<{
   plotLog?: any[];
   plotLine?: string;
   plotCurrentSeg?: string;
+  /** ★ @ 点名候选（2026-12-10）：在场角色名册（buildSegCast 产出，滤玩家） */
+  plotMembers?: Array<{ id: string; name: string }>;
+  /** ★ 弹幕记录（2026-12-10：剧情页签回看——顶部气泡 9s 即逝） */
+  barrageLog?: any[];
 }>();
 
 const emit = defineEmits<{ (e: string, ...args: any[]): void }>();
@@ -357,6 +361,8 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :log="plotLog || []"
         :plot-line="plotLine || ''"
         :current-seg="plotCurrentSeg || ''"
+        :members="plotMembers || []"
+        :barrage-log="barrageLog || []"
         @send="(t: string) => emit('plot-send', t)"
         @open-box="() => emit('plot-open-box')"
       />

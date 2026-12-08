@@ -301,6 +301,9 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
           // ★ full_name=图鉴名：前端头顶渲染「哥布林(游荡变异体)」——扩充野怪没有
           //   专属 png 时（pack 图鉴暂无 sprite 字段），头顶图鉴名是主要辨识点
           full_name: name,
+          // ★ 扩充标记（2026-12-10 设计原文「浮标：扩充」）——mapConfig 透传 → 实体
+          //   ex_pack:true → drawMonster 头顶「扩充」浮标
+          ex_pack: true,
           bounty: JSON.stringify(g.bounty || { exp: Math.round(12 + 8 * lv), money: Math.round(10 + 6 * lv) }),
           ...(g.sprite ? { sprite_img: String(g.sprite), arch_id: String(g.id || ""), arch_name: name } : {}),
           ...(g.is_boss ? { is_boss: true } : {}),
@@ -364,6 +367,8 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
       properties: {
         entity_type: "NPC", name, full_name: name,
         description: String(p.desc || p.description || "路段上遇到的故事人物。"), wanders: false,
+        // ★ 扩充标记（设计原文「浮标：扩充」）→ 实体 ex_pack → drawEntity「扩充」浮标
+        ex_pack: true,
         ...(p.sprite ? { sprite_img: String(p.sprite), arch_id: String(p.id || ""), arch_name: name } : {}),
       },
     });
@@ -378,8 +383,12 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   }
 
   // ★ 地形复杂化（2026-12-10 地形复杂化.md）：程序二次加工——样例/agent 拼的路段太规则。
-  //   硬约束（设计原文）：不能挡住前进的路（路面行 9~12 不放 blocked），
-  //   也不能挡住路口感应圈（左右 portal 列 ±3、出生列 ±2 不放障碍）。
+  //   ★ 2026-12-10 用户口径补正：「不要挡住前进的路」= **不要把路全拦了过不去**，
+  //   而不是「路面完全不放障碍 / 障碍可以直接穿过去」。因此：
+  //     · 路面行 9~12 允许散落**真阻挡**的树（BLOCKING_GIDS），撒完 BFS 验证左右 portal
+  //       连通，不通整批回滚——有障碍感但永远有路可走；
+  //     · 路肩散障碍只用 G.tree（G.wall 是石地板贴图，不在 BLOCKING_GIDS，穿得过去的假障碍）；
+  //     · 路口感应圈（portal ±3 / 出生 ±2）依旧不放任何东西。
   {
     const portalCols = new Set<number>([BACK_PORTAL_COL, W - 3]);
     const nearProtected = (col: number): boolean => {
@@ -387,15 +396,31 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
       if (Math.abs(col - SPAWN_COL) <= 2) return true;
       return false;
     };
-    // ① 破坏原图障碍：树墙带（行 4~6 / 15~18 / 底边）随机挖出豁口（~12%）——
-    //    树墙全封闭太假；挖掉的格子 props 置 0，blockedCells 自然少一格。
+    // ① 破坏原图障碍：树墙带（行 4~6 / 15~18 / 底边）与路肩（行 7~8 / 13~14——设计原文
+    //    「破坏…包括路边」）随机挖出豁口（~12%）——树墙全封闭太假；挖掉的格子 props 置 0。
     for (let col = 0; col < W; col++) {
-      for (const row of [4, 5, 6, 15, 16, 17, 18, H - 1]) {
+      for (const row of [4, 5, 6, 7, 8, 13, 14, 15, 16, 17, 18, H - 1]) {
         if (props[row * W + col] === G.tree && r() < 0.12) put(props, col, row, 0);
       }
     }
-    // ② 路肩散落障碍（行 7~8 / 13~14 可走带路肩）：少量树/石（每段 2~4 个）——
-    //    直线冲刺被打破，但不碰路面行带（前进的路不挡）。避开门点/出生/已占用列。
+    // ①b 清空路口感应圈：portal ±3 / 出生 ±2 列 × 可走带（行 7~14）内的**原有**树一律清除——
+    //    基础拼装的伏击树会落进保护窗（实测 ~1.3 棵/段），直接违背设计原文「不能挡住
+    //    路口感应圈」；感应圈必须保持完全通畅。
+    {
+      const protCols = new Set<number>();
+      for (const pc of portalCols) {
+        for (let c = Math.max(0, pc - 3); c <= Math.min(W - 1, pc + 3); c++) protCols.add(c);
+      }
+      for (let c = Math.max(0, SPAWN_COL - 2); c <= Math.min(W - 1, SPAWN_COL + 2); c++) protCols.add(c);
+      const walkBotP = Math.min(SEG_WALK_BOT, H - 1);
+      for (const c of protCols) {
+        for (let row = SEG_WALK_TOP; row <= walkBotP; row++) {
+          if (props[row * W + c] === G.tree) put(props, c, row, 0);
+        }
+      }
+    }
+    // ② 路肩散落障碍（行 7~8 / 13~14 可走带路肩）：少量**真阻挡**树（每段 2~4 个）——
+    //    直线冲刺被打破。避开门点/出生/已占用列。
     const shoulderRows = [7, 8, 13, 14];
     const jamN = 2 + Math.floor(r() * 3);
     for (let i = 0; i < jamN; i++) {
@@ -403,9 +428,60 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
       if (nearProtected(col) || usedCols.has(col) || usedCols.has(col - 1) || usedCols.has(col + 1)) continue;
       const row = shoulderRows[Math.floor(r() * shoulderRows.length)];
       if (props[row * W + col] !== 0) continue;
-      put(props, col, row, r() < 0.7 ? G.tree : G.wall);
+      put(props, col, row, G.tree);
     }
-    // ③ 路面装饰点缀（行 9~12，非阻挡草/碎石——walking 层不产生碰撞）：破规则感。
+    // ③ 路面散落障碍（行 9~12，**真阻挡树**——能挡不能穿）：每段 3~6 棵。
+    //    撒完 BFS 连通性兜底：入口=左 portal 列可走格，出口=右 portal 列可走格，
+    //    只走非 BLOCKING_GIDS 格。不连通 → 整批回滚（不封路是硬约束）。
+    const roadPlaced: Array<[number, number]> = [];
+    const roadN = 3 + Math.floor(r() * 4);
+    for (let i = 0; i < roadN; i++) {
+      const col = 8 + Math.floor(r() * Math.max(2, W - 14));
+      if (nearProtected(col) || usedCols.has(col) || usedCols.has(col - 1) || usedCols.has(col + 1)) continue;
+      const row = ROAD_TOP + Math.floor(r() * (ROAD_BOT - ROAD_TOP + 1));
+      if (props[row * W + col] !== 0) continue;
+      put(props, col, row, G.tree);
+      roadPlaced.push([col, row]);
+    }
+    {
+      const walkBot = Math.min(SEG_WALK_BOT, H - 1);
+      const passable = (col: number, row: number): boolean => !BLOCKING_GIDS.has(props[row * W + col]);
+      const srcRows: number[] = [];
+      const dstRows: number[] = [];
+      for (let row = SEG_WALK_TOP; row <= walkBot; row++) {
+        if (passable(BACK_PORTAL_COL, row)) srcRows.push(row);
+        if (passable(W - 3, row)) dstRows.push(row);
+      }
+      // BFS：从左 portal 列所有可走格出发，四向扩散（只走可走带内非阻挡格），
+      // 命中右 portal 列任一格 = 连通。不连通 → 整批回滚路面树。
+      let connected = false;
+      if (srcRows.length && dstRows.length) {
+        const dstSet = new Set(dstRows.map((row) => (W - 3) * H + row));
+        const seen = new Set<number>();
+        const q: number[] = srcRows.map((row) => BACK_PORTAL_COL * H + row);
+        for (const s of q) seen.add(s);
+        for (let qi = 0; qi < q.length && !connected; qi++) {
+          const cur = q[qi];
+          if (dstSet.has(cur)) { connected = true; break; }
+          const c = Math.floor(cur / H);
+          const rw = cur % H;
+          for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as Array<[number, number]>) {
+            const nc = c + dc, nr = rw + dr;
+            if (nc < 0 || nc >= W || nr < SEG_WALK_TOP || nr > walkBot) continue;
+            if (!passable(nc, nr)) continue;
+            const key = nc * H + nr;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            if (dstSet.has(key)) { connected = true; break; }
+            q.push(key);
+          }
+        }
+      }
+      if (!connected) {
+        for (const [c, rw] of roadPlaced) put(props, c, rw, 0);
+      }
+    }
+    // ④ 路面装饰点缀（行 9~12，非阻挡草/碎石——与③互补：草石是视觉点缀，树是阻挡）：破规则感。
     for (let col = 4; col < W - 2; col++) {
       for (let row = ROAD_TOP; row <= ROAD_BOT; row++) {
         if (props[row * W + col] !== 0) continue;
@@ -414,12 +490,22 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
         else if (roll < 0.075) put(props, col, row, G.grassEdge);
       }
     }
-    // ④ 外围草纵深零散树（行 2~3 / 19 前景带）：稀疏化外围，不再一整排墙。
+    // ⑤ 外围草纵深零散树（行 2~3 / 19 前景带）：稀疏化外围，不再一整排墙。
     for (let i = 0; i < 6; i++) {
       const col = 2 + Math.floor(r() * Math.max(2, W - 4));
       const row = r() < 0.5 ? 2 + Math.floor(r() * 2) : 19;
       if (props[row * W + col] !== 0) continue;
       if (r() < 0.5) put(props, col, row, G.tree);
+    }
+    // ⑥ 小动物（设计原文「散落…小动物」，2026-12-10 补做）：**纯装饰层 NPC**——
+    //    无 name/dialog（mapConfig: interactable=false → 只进 decorations 装饰层，
+    //    gid 贴图 + wanders 游走，不生成实体、无头顶名、不进碰撞）。贴图用末世血鼠
+    //    （gid 2366，两帧 walk，末世主题贴合）。每段 1~2 只，散在草地纵深/路肩。
+    const critterN = 1 + (r() < 0.5 ? 1 : 0);
+    for (let i = 0; i < critterN; i++) {
+      const col = 6 + Math.floor(r() * Math.max(2, W - 12));
+      const row = r() < 0.5 ? 2 + Math.floor(r() * 6) : 13 + Math.floor(r() * 6);
+      obj(col, Math.min(H - 2, Math.max(2, row)), { gid: 2366, properties: { entity_type: "NPC", wanders: true } });
     }
   }
 

@@ -589,6 +589,8 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
             // ★ npc_ex（2026-12-07）：故事专属 NPC 形象透传（无 gid 时按 png 画）
             sprite_img: props.sprite_img != null ? String(props.sprite_img) : undefined,
             arch_id: props.arch_id != null ? String(props.arch_id) : undefined,
+            // ★ 扩充标记（2026-12-10 设计原文「浮标：扩充」）→ 实体 ex_pack → 头顶浮标
+            ex_pack: props.ex_pack === true,
           });
         } else if ((normalizeCamp(props.camp) !== "neutral"
                    && (isKnownMobType(String(props.entity_type)) || normalizeCamp(props.camp) === "hostile"))
@@ -647,6 +649,8 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
             hpProp: Number.isFinite(props.hp) ? Number(props.hp) : undefined,
             atkProp: Number.isFinite(props.atk) ? Number(props.atk) : undefined,
             defProp: Number.isFinite(props.def) ? Number(props.def) : undefined,
+            // ★ 扩充标记（2026-12-10 设计原文「浮标：扩充」）→ 实体 ex_pack → drawMonster 头顶浮标
+            ex_pack: props.ex_pack === true,
           });
         } else if (props.entity_type === "FURNITURE") {
           // ★ 家具（编辑器放置类型）：纯装饰物（床/桌/椅…），画 obj.gid 指向的图集贴图。

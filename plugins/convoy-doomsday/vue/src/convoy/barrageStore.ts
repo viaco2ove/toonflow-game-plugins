@@ -94,7 +94,7 @@ export async function runBarrageChain(dep: {
       item.typing = false;
       window.setTimeout(() => {
         barrageQueue.items = barrageQueue.items.filter((x) => x.id !== item.id);
-      }, 6000);
+      }, 9000);
       await appendBarrage({ seg: dep.segKey, roleId: id, name: card.name, text: line, at: Date.now(), kind: "speak" });
       hist += `\n- [路段#${dep.segKey}] ${card.name}：${line}`;
       await sleep(3000);   // 一条说完 ≥3s 再到下一条

@@ -35,6 +35,8 @@ import {
   setAllVoiceEnabled,
   setVoiceEnabled,
   setVoiceVolume,
+  voiceAiBroken,
+  voiceAiLastError,
   voiceStorageFailed,
   voiceSupported,
   type VoiceKind,
@@ -65,6 +67,9 @@ const voiceOn = reactive<Record<string, boolean>>(
 /** 语音音量 */
 const voiceVol = ref(getVoiceVolume());
 const voiceOk = voiceSupported();
+/** ★ AI 语音通道状态（连续失败已整体降级浏览器合成时提示） */
+const aiBroken = ref(voiceAiBroken());
+const aiErr = ref("");
 /** ★ 本机存储写不进去（localStorage 配额满）→ 设置可能不保存，面板要提示 */
 const storageBroken = ref(audioStorageFailed() || voiceStorageFailed());
 
@@ -90,6 +95,8 @@ function onVoiceVol(v: number) {
 function previewTTS() {
   if (!voiceOk) return;
   previewVoice();
+  // 试听后顺带刷新 AI 通道状态（连续失败降级会给出行内提示）
+  window.setTimeout(() => { aiBroken.value = voiceAiBroken(); aiErr.value = voiceAiBroken() ? voiceAiLastError() : ""; }, 2500);
 }
 
 /** 状态文案 */
@@ -227,6 +234,10 @@ onMounted(async () => {
 
     <!-- ★ 语音朗读（2026-12-10）：短信/剧情/弹幕三处消息的语音开关 + 语音音量 -->
     <div class="sd-sec">语音朗读</div>
+    <!-- ★ AI 语音整体降级时的行内提示（宿主语音接口不通/未配语音模型等） -->
+    <div v-if="aiBroken" class="sd-warn">
+      ⚠ AI 语音接口暂不可用（{{ aiErr }}），已自动降级为浏览器合成朗读。可检查宿主语音模型配置后重试（刷新页面恢复 AI 通道）。
+    </div>
     <div class="sd-row">
       <div class="sd-row__head">
         <label class="sd-row__label">语音来源</label>
@@ -241,8 +252,8 @@ onMounted(async () => {
       </div>
       <div class="sd-row__hint">
         勾选后，<b>短信群聊</b> / <b>剧情聊天框</b> / <b>进段弹幕</b> 里的角色台词会朗读出来
-        （系统提示行不读）。使用浏览器内置语音合成，无需下载素材。
-        <template v-if="!voiceOk">当前环境不支持语音合成。</template>
+        （系统提示行不读）。语音由<b>语音大模型</b>生成（调用宿主语音接口），浏览器合成兜底。
+        <template v-if="!voiceOk">当前环境不支持语音。</template>
       </div>
       <label v-for="k in VOICE_KINDS" :key="k" class="sd-check">
         <input
