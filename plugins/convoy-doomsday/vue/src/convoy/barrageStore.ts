@@ -57,6 +57,26 @@ export function barrageHistory(n = 20): string {
   return formatHistory(barrageLog.entries, n);
 }
 
+/** ★ 手动重播（2026-12-10）：剧情页每条发言行的「弹幕」按钮——把历史发言原样再放一遍弹幕。
+ *  只走显示链（barrageQueue 入队 → CSS 横飘 → dur 后移除）；不调 AI、不写弹幕记录、不朗读。 */
+export function replayBarrage(e: { name?: string; text: string; roleId?: string }): void {
+  const text = String(e.text || "").trim();
+  if (!text) return;
+  const item = {
+    id: `bg_replay_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: String(e.name || "???"),
+    text,
+    typing: false,
+    lane: laneIdx++ % 4,
+    dur: 12 + Math.min(6, Math.floor(text.length / 18)),
+    roleId: e.roleId ? String(e.roleId) : "",
+  };
+  barrageQueue.items.push(item);
+  window.setTimeout(() => {
+    barrageQueue.items = barrageQueue.items.filter((x) => x.id !== item.id);
+  }, item.dur * 1000 + 500);
+}
+
 /** 进段弹幕链（App.vue 进段钩子掷骰命中后调用；全程静默兜底） */
 export async function runBarrageChain(dep: {
   getState: () => any;

@@ -3,6 +3,7 @@
  *  ★ 2026-12-10：@ 点名候选（抄短信群聊 SmsPanel 同款交互，与剧情浮层框一致） */
 import { computed, ref, nextTick } from "vue";
 import type { SegLogEntry } from "../../convoy/segCast";
+import { replayBarrage } from "../convoy/barrageStore";
 
 const props = defineProps<{
   log?: SegLogEntry[];
@@ -117,6 +118,11 @@ function onKeydown(e: KeyboardEvent): void {
 function kindTag(e: SegLogEntry): string {
   return e.kind === "narration" ? "旁白" : e.kind === "player" ? "玩家" : e.name;
 }
+
+/** ★「弹幕」按钮（2026-12-10）：把这条历史发言原样再放一遍弹幕（只显示，不产生新发言/不落记录） */
+function replay(e: SegLogEntry): void {
+  replayBarrage({ name: e.kind === "narration" ? "旁白" : e.name, text: e.text, roleId: e.roleId });
+}
 </script>
 
 <template>
@@ -166,7 +172,10 @@ function kindTag(e: SegLogEntry): string {
       <div v-for="[seg, list] in barrageGroups" :key="'bg' + seg" class="plp__msg-wrap">
         <div class="plp__seg plp__seg--dim">路段 #{{ seg }}</div>
         <div v-for="(e, i) in list" :key="i" class="plp__msg">
-          <span class="plp__name">{{ e.name }}</span>
+          <div class="plp__head">
+            <span class="plp__name">{{ e.name }}</span>
+            <button class="plp__dm" title="把这条再放一遍弹幕（只显示，不产生新发言）" @click="replay(e)">弹幕</button>
+          </div>
           <span class="plp__text">{{ e.text }}</span>
         </div>
       </div>
@@ -174,7 +183,10 @@ function kindTag(e: SegLogEntry): string {
     <div v-for="[seg, list] in groups" :key="seg" class="plp__card" :class="{ 'plp__card--cur': seg === currentSeg }">
       <div class="plp__seg">路段 #{{ seg }}{{ seg === currentSeg ? "（当前）" : "" }}</div>
       <div v-for="(e, i) in list" :key="i" class="plp__msg" :class="{ 'plp__msg--nar': e.kind === 'narration', 'plp__msg--me': e.kind === 'player' }">
-        <span class="plp__name">{{ kindTag(e) }}</span>
+        <div class="plp__head">
+          <span class="plp__name">{{ kindTag(e) }}</span>
+          <button class="plp__dm" title="把这条再放一遍弹幕（只显示，不产生新发言）" @click="replay(e)">弹幕</button>
+        </div>
         <span class="plp__text">{{ e.text }}</span>
       </div>
     </div>
@@ -219,6 +231,9 @@ function kindTag(e: SegLogEntry): string {
 .plp__seg--dim { color: #93a2b3; font-weight: 600; font-size: 10px; margin: 2px 0; }
 .plp__msg-wrap { padding-left: 4px; display: flex; flex-direction: column; gap: 2px; }
 .plp__msg { display: flex; flex-direction: column; gap: 1px; padding-left: 4px; }
+.plp__head { display: flex; align-items: center; gap: 6px; }
+.plp__dm { margin-left: auto; font-size: 10px; padding: 1px 8px; border-radius: 999px; border: 1px solid rgba(255, 215, 106, 0.4); background: rgba(255, 215, 106, 0.1); color: #ffd76a; cursor: pointer; flex: 0 0 auto; }
+.plp__dm:hover { background: rgba(255, 215, 106, 0.25); }
 .plp__name { color: #9fc4ff; font-size: 10px; }
 .plp__msg--nar .plp__name { color: #ffd76a; }
 .plp__msg--me .plp__name { color: #7ed07e; }
