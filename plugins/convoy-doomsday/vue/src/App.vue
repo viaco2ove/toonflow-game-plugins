@@ -805,6 +805,10 @@ const sysGold = computed(() => Math.round(Number(sysCard.value?.money ?? 0)));
 const sysSegmentInfo = computed(() => (isSegmentLevel(currentLevelName.value) ? segmentImageInfo(currentLevelName.value) : null));
 const sysSegmentBgPreview = computed(() => (isSegmentLevel(currentLevelName.value) ? segmentBackgroundUrl(currentLevelName.value) : null));
 // ★ minimap 路段进度条：本段总长 / 已走比例 / 剩余米数（X 从出生端 -半宽 → 出口端 +半宽）
+// ★ 向后进入的段（2026-12-10）：落点在右端、目标是走回左端——进度/剩余按「距左端」算，
+//   否则刚进门显示「剩7m」往左走反而越走越大（用户实测「哪里来的剩100m」）。
+//   segBackwardSegs 由 switchLevel 在真实向后穿门时登记（刷新恢复=向前语义不登记）。
+const segBackwardSegs = new Set<string>();
 const segTotalM = computed(() => {
   const built = isSegmentLevel(currentLevelName.value) ? getBuiltSegment(currentLevelName.value) : null;
   return built ? built.width : Math.round(mapCfg.value?.size[0] ?? 137);
@@ -812,9 +816,14 @@ const segTotalM = computed(() => {
 const segProgressPct = computed(() => {
   const half = segTotalM.value / 2;
   const x = me.value?.x ?? 0;
-  return Math.round(Math.max(0, Math.min(100, ((x + half) / segTotalM.value) * 100)));
+  const walked = segBackwardSegs.has(String(currentLevelName.value)) ? half - x : x + half;
+  return Math.round(Math.max(0, Math.min(100, (walked / segTotalM.value) * 100)));
 });
-const segRemainM = computed(() => Math.max(0, Math.round(segTotalM.value / 2 - (me.value?.x ?? 0))));
+const segRemainM = computed(() => {
+  const half = segTotalM.value / 2;
+  const x = me.value?.x ?? 0;
+  return Math.max(0, Math.round(segBackwardSegs.has(String(currentLevelName.value)) ? x + half : half - x));
+});
 const segIdxNow = computed(() => parseSegmentLevel(currentLevelName.value)?.seg ?? 1);
 const sysSegmentMeta = computed(() => {
   const lv = currentLevelName.value;
@@ -4656,6 +4665,36 @@ watch(currentLevelName, (lv) => {
     }
   }, 400);
 });
+/** ★ 2026-12-09 用户要求：驾驶/乘坐中进段，载具跟着带过去（不能没了）。
+ *  实体表随切图重建（宿主切段清 entities），veh_ 不在新段实体表 → 检测到缺失就
+ *  按玩家落点补召 + 重挂 board 态（宿主 summon 按 id 幂等，重复发不会刷出双车；
+ *  board 同值覆盖同样幂等）。油尽由上面的油耗 watch 先行下车，这里自然跳过。 */
+watch(currentLevelName, () => {
+  if (!rideState.vehicleId) return;
+  const vid = rideState.vehicleId;
+  const tryResummon = (attempt: number): void => {
+    if (rideState.vehicleId !== vid) return;            // 已下车/换车
+    const ents = ((state.value?.entities || []) as any[]);
+    if (ents.some((e) => String(e.id) === `veh_${vid}` && e.alive !== false)) return;  // 实体已在
+    const card = getVehicle(vid);
+    if (!card || vehicleStateOf(card) === "broken") return;
+    const me = ents.find((e) => e.side === "player");
+    if (!me) {                                           // 新段玩家实体还没回流，稍后重试
+      if (attempt < 5) window.setTimeout(() => tryResummon(attempt + 1), 500);
+      return;
+    }
+    const spot = freeEnemySpot(me.x, me.y);              // 骑行中车在人身下，吸附可走格防墙
+    sendTick("convoy_vehicle_summon", {
+      vehicleId: vid, name: card.name, image: card.image,
+      hp: card.hp, hpMax: card.hpMax, mp: card.mp, mpMax: card.mpMax, atk: card.atk, def: card.def, level: card.level,
+      x: spot.x, y: spot.y,
+    });
+    const driverNpc = card.driverPerm && memberOnField(card.driverPerm) ? card.driverPerm : null;
+    sendTick("convoy_vehicle_board", { op: "on", mode: rideState.mode, vehicleId: vid, driverNpc });
+    showToast(`「${card.name}」已随车进入新路段`);
+  };
+  window.setTimeout(() => tryResummon(0), 900);
+});
 const levelSwitching = ref(false);
 // ★ 车队路段：开局生成遮罩 / 岔路选择弹层
 const segLoading = ref(false);
@@ -5118,6 +5157,10 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
   if (levelSwitching.value) return false;
   levelSwitching.value = true;
   switchingLevel.value = true;
+  // ★ 向后穿门标记（2026-12-10）：落点用——往回走出现在上一段的右端（对应门位置），
+  //   而不是瞬移到它的左端出生点（空间断裂，见下方落点代码注释）。
+  //   仅真实向后穿门（目标段号 < 当前段号）才置位；刷新恢复（skipImageGate）落出生点。
+  let segBackward = false;
   try {
     // ★ 车队模式：任何非路段关卡 → 重定向到当前路段；路段切图前先把该段地图生成并注册进地图包
     const redirect = convoyRedirectLevel(levelName, state.value);
@@ -5134,6 +5177,11 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
       //   缓存刷新后必空，等 AI 生图会把恢复卡死在城镇（实测 watch 已到 switchLevel
       //   却被闸门弹回）。opts.skipImageGate 由恢复 watch 传入。
       const backward = !!(ref && curRef && ref.seg < curRef.seg) || !!opts?.skipImageGate;
+      if (ref && curRef && ref.seg < curRef.seg) segBackward = true;
+      // ★ 进度条方向登记：向后进入的段「剩/进度」按距左端算（见 segRemainM 注释）；
+      //   同一段之后从左端向前重进时移除，语义切回「距右端出口」。
+      if (segBackward) segBackwardSegs.add(levelName);
+      else segBackwardSegs.delete(levelName);
       if (!isSegmentReady(levelName, () => state.value, !backward)) {
         void prepareConvoySegment(levelName, () => state.value).then(() => requestSegmentBackground(levelName));
         showToast("路段生成中，请稍后再通过");
@@ -5184,12 +5232,25 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
     if (me) {
       // ★ 车队路段：从路段左端出生点进图（地图 PLAYER/SPAWN_POINT 对象），不走中心落点
       const segSpawn = isSegmentLevel(levelName) ? next.playerSpawn : null;
-      const spawn = segSpawn
-        ? settleSpawn(Number(segSpawn.x) || 0, Number(segSpawn.y) || 0)
-        : settleSpawn(0, 0);
+      let spawn: { x: number; z: number };
+      if (segSpawn && segBackward) {
+        // ★ 向后穿门落点（2026-12-10 修「进入上个路段生成在路头」）：往回走出现在
+        //   上一段的**右端**（正对来时的岔路口，往左重走整段）——原来落左端出生点
+        //   会瞬移穿过整条路，方向感断裂。col W-7（距右端岔路门 4m，避开 2.5m
+        //   触发圈与 3m 落点净空）；行沿用出生点所在路面行，settleSpawn 自会吸附。
+        const segW = Number(next.size?.[0] || 0) || 112;
+        spawn = settleSpawn(segW / 2 - 6.5, Number(segSpawn.y) || 0);
+      } else {
+        spawn = segSpawn
+          ? settleSpawn(Number(segSpawn.x) || 0, Number(segSpawn.y) || 0)
+          : settleSpawn(0, 0);
+      }
       me.x = spawn.x;
       me.y = spawn.z;
       lastLocalPose = { x: me.x, y: me.y, facing: me.facing };
+      if (segBackward && segSpawn) {
+        console.info(`[convoy] 向后穿门落点：${levelName} 右端 (${spawn.x.toFixed(1)}, ${spawn.z.toFixed(1)})`);
+      }
     }
     portalLatchPending = true;
     // ★ 任务寻路（跨图）：若是为了任务目的地而传送过来的，落地后立刻接着 A* 走过去

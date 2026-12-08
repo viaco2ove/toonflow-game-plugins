@@ -4,20 +4,17 @@
   "purpose": "路段地形参考清单。流程：路段生成（convoy_drive 拼装出路段 meta：type/weather/time/risk/encounter/narration/enemies/chests/seed）→ 本清单按 match 规则挑出参考地形 → 地形生成 agent（convoy-doomsday-terrain，真 LLM）结合「参考地形 + 路段 meta」生成最终横向卷轴 Tiled JSON → 前端 registerStoryMapFile 覆盖注册。agent 失败/超时时由前端确定性拼装器（segmentMap.buildSegmentTiled）兜底。",
   "canvas": {
     "orientation": "横向卷轴（左→右行进）",
-    "widthCells": "路段长度（米）= 110~150 格，1 格 = 1 米，宽度由 meta.seed 决定",
     "heightRows": 20,
     "rows": {
-      "0-3": "天空带（不画图块，留空供背景图显示；可零星放高树冠 gid 7356）",
-      "4": "地平线对齐行（背景图 50% 分割线与此行对齐）",
-      "5-6": "远树带（树墙，密排 gid 7356，间杂 grassEdge 7866）",
-      "7-14": "可走带（路面 + 草地 + 实体；玩家活动区）",
-      "15-18": "近树带（树墙，密封不可穿越）",
+      "0-2": "天空带（不画图块，留空供背景图显示；可零星放高树冠 gid 7356）",
+      "3-18": "地面带（2026-12-09 配置化：行带随每段 tiled.layout 采样滑动——可走带 8~16 行、路面居中 3~6 行、50% 概率弯路沿正弦蜿蜒；可走带之外的地面带为树墙带，密排 gid 7356，厚度随采样变化，采到 16 行满宽时消失）",
       "19": "底边界（wall 7858 密排）"
     },
     "fixedObjects": {
-      "SPAWN_POINT": "左端 x=2, y=12（entity_type SPAWN_POINT）",
-      "LEVEL_TRANSITION": "右端 x=width-2, y=12（entity_type LEVEL_TRANSITION，portalID=下一段关卡名）"
-    }
+      "SPAWN_POINT": "左端 x=5（行随本段路面中心曲线，entity_type SPAWN_POINT）",
+      "LEVEL_TRANSITION": "右端 x=width-3（行随本段路面中心曲线，entity_type LEVEL_TRANSITION，portalID=下一段关卡名）"
+    },
+    "widthCells": "路段长度（米）= 列数，1 格 = 1 米；硬区间 40~10000（segmentLayout.ts widthCols），未显式给宽时按 110~150 采样"
   },
   "tileset": "compiled_dawnlike.json（32x32，gid 见各参考地形 palette）",
   "selection": "按顺序取第一个 match 全部命中的地形；全不命中用 grassland（默认）",
