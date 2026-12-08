@@ -157,7 +157,7 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
   //   存档坐标替换，宝箱不会按新 spec 的宽度错位。segSaveKnown 记忆「确认无存档」
   //   的段，首玩不重复白等（读库 race 上限 2.5s，命中通常 <300ms）。
   const saveKey0 = imgKey(levelName);
-  if (saveKey0 && segSaveKnown.get(saveKey0) !== false) await loadSavedSegmentMap(levelName, saveKey0);
+  if (saveKey0 && !segSaveKnown.has(saveKey0)) await loadSavedSegmentMap(levelName, saveKey0);
   sendTick("convoy_seg_enter", { seg, chests: b.chests });
   return b;
 }
