@@ -2985,6 +2985,47 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     //   重建后 side 以前端为准 —— 不能强制 side="enemy"，否则中立假人被宿主
     //   当敌怪（AI 会追击玩家），站桩模式直接失效。
     const isDummy = (raw as any).trainingDummy === true;
+    // ★ 载具 veh_*（2026-12-10 修「驾驶中载具不跟玩家走、看着像丢了」）：载具实体是前端
+    //   权威，但**必须进宿主实体表**——宿主 step() 的「驾驶态车体吸附玩家位姿」
+    //   （本文件 veh.x = player.x）按 id 在宿主 entities 里找车；不在表里 → 找不到车 →
+    //   车停在原地不跟随（前端改坐标也会被宿主回推覆盖）。
+    //   载具不是敌怪：走独立分支建实体（side="vehicle"，不进敌怪 AI / 不刷仇恨），
+    //   只承担「跟随玩家位姿 + 受击改判载具」的宿主侧逻辑。
+    if (side === "vehicle") {
+      const vid = str((raw as any).id, "");
+      if (!vid) continue;
+      // 幂等：宿主表里已有同 id 载具 → 原地更新（不重复 push，否则每拍叠加）
+      const vExist = s.entities.find((e) => str((e as any).id, "") === vid);
+      if (vExist) {
+        vExist.x = num((raw as any).x, vExist.x);
+        vExist.y = num((raw as any).y, vExist.y);
+        vExist.hp = num((raw as any).hp, vExist.hp);
+        vExist.alive = (raw as any).alive !== false;
+        built += 1;
+        continue;
+      }
+      const vAt = clampToBound(s, num((raw as any).x, 0), num((raw as any).y, 0));
+      const ve = makeEntity({
+        id: vid, name: str((raw as any).name, "载具"),
+        hp: Math.max(1, Math.round(num((raw as any).maxHp, num((raw as any).hp, 100)) || 100)),
+        level: Math.max(1, Math.round(num((raw as any).level, 1))),
+      }, "vehicle", vAt.x, vAt.y, built) as any;
+      ve.side = "vehicle";
+      ve.hp = Math.max(1, Math.round(num((raw as any).hp, 100)));
+      ve.maxHp = Math.max(1, Math.round(num((raw as any).maxHp, 100)));
+      ve.mp = num((raw as any).mp, 0);
+      ve.maxMp = num((raw as any).maxMp, 0);
+      ve.atk = Math.max(1, Math.round(num((raw as any).atk, 15)));
+      ve.def = Math.max(0, Math.round(num((raw as any).def, 10)));
+      ve.alive = (raw as any).alive !== false;
+      ve.facing = num((raw as any).facing, 90);
+      if ((raw as any).customSprite && typeof (raw as any).customSprite === "object") {
+        ve.customSprite = { ...(raw as any).customSprite };
+      }
+      s.entities.push(ve);
+      built += 1;
+      continue;
+    }
     if (!isDummy && side && side !== "enemy") continue;              // 只接管敌怪（假人例外）
     if ((raw as any).alive === false) continue;                      // 已阵亡的不重建
     const id = str((raw as any).id);

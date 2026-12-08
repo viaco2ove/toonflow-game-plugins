@@ -116,3 +116,4 @@ null
 /src/tools/convoy-doomsday/map-editor/backend/ai_models.db
 
 *.db
+/plugins/convoy-doomsday/entry.js

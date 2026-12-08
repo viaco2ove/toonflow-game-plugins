@@ -47,8 +47,9 @@ bsk evaluate --session <SID> --tab-id <TID --unverified "<js>" --json   # canvas
 | `window.__FS_DEBUG__ = { get state(){ return state.value } }` | 实机读内部状态（实体/关卡/坐标） |
 | `window.__switchLevel = switchLevel` | 直达任意关卡，免走路 |
 | `window.__forceRender = () => render()` | hidden 下手动渲染一帧（probe/像素/导出全靠它） |
-| `window.__stepTick = (n) => { for(i<n) localTick() }` | hidden 下手动推进 n 个真实 tick（输入→移动→触发器→切图全走真逻辑） |
-| `window.__portalProbe`（渲染循环内写） | 渲染探针：常显层数量/屏幕坐标，验证渲染层在跑 |
+| `window.__stepTick = (n) => { for(i<n) { localTick(); 扫描组() } }` | hidden 下手动推进 n 个真实 tick（输入→移动→触发器→切图全走真逻辑）。★ 必须连 10Hz 附近扫描组一起跑，否则「走近才弹的按钮」（上车/对话/任务板/拾取）永远不出现 |
+| `window.__portalProbe`（渲染循环内写） | 渲染探针：常显层数量/屏幕坐标，验证渲染层在跑（probe 为 null = 渲染层从未执行） |
+| `setupState.state` | **真实数据源**（Vue 响应式代理）。★ 写操作必须用它——`__FS_DEBUG__.state` 是同一份数据的原始对象引用，往它赋值不生效 |
 
 **铁律**：改完页面源码 → 按项目流程重启 dev 服务 → `location.reload()`。注入代码不重启永远不生效；反过来，页面混杂新旧代码时（HMR 断连）会出现同一页面多个坐标读数互相矛盾的「分裂状态」——判据见 Step 6。
 
@@ -62,6 +63,11 @@ w.__tProbe = w.__FS_DEBUG__.state.tick;   // …sleep 5s… w.__FS_DEBUG__.state
 - rAF 循环 hidden 直接 return → 渲染/tick 全停是**正常现象**，不是 bug。
 - 一切「画面/位置」验证都改成：`__stepTick(n)` 推进 + `__forceRender()` 渲染 + getImageData/toDataURL 取证。
 - 按键：向 iframe 的 window 派发 `KeyboardEvent('keydown',{key:'a',code:'KeyA'})`（keydown 一次=持续按住，keyup 才释放），配合 `__stepTick` 就是「真实行走」——移动、碰撞、触发器、切图全走真代码。
+- ★ `__stepTick` 必须连 10Hz 附近扫描组一起跑（扫描在渲染循环里）：否则「走近才弹的按钮」全部不出现，交互路径（上车/对话/任务板）根本没法验证。
+- ★ 改数据用 `setupState.state`（真实响应式代理），不是 `__FS_DEBUG__.state`（同数据的原始对象引用，赋值不生效）。
+- 触发器常是 **x 阈值**而非圆圈距离（如「走到段端 x ≥ half-2 才切图」）：走过头/没走到都不触发，边走边读数。
+- **宿主侧 tick 驱动的行为在 hidden 下无法自证**：如「载具跟随玩家」依赖客户端上报位姿，hidden 下上报停 → 只能断言间接证据（实体仍在、坐标已归位、宿主态已落库）。
+- ⚠ **过渡帧误判**（2026-12-12 白排查多轮）：宿主重建/切图期间前端 state 会短暂大幅缩水（实测 `entities` 从 29 掉到 4 甚至 0）。此刻读「目标实体不存在」是**假阴性**。凡断言「X 出现了 / 没丢」，必须 `sleep 3~5` 后**重读一次**，两次一致才算数；读数期间别发新 action（会延长过渡窗口）。
 
 ### Step 4 — 像素级取证
 
@@ -94,11 +100,36 @@ for (let i = 0; i < d.length; i += 4) {
 - **行为判据**（最硬）：每个改动找一个「新旧代码行为分叉点」，如「向后穿门落右端=新，落左端=旧」。
 - 服务端重启窗口期 reload 会拿旧代码/失败页；改完源码必须重启服务再 reload。
 
+### Step 7 — 层级隔离验证（判定问题在哪一层）
+
+「实体没出现 / 不跟随 / 凭空消失」类问题，先分层证明再动手，别在前端合并逻辑里盲找：
+
+```js
+// 在页面里直接 import 插件 entry.js，串行调 handle_action 链（宿主层独立跑，不经前端合并）
+const m = await import('/@fs/{{entry.js 绝对路径}}');
+let r = await m.handle_action('init', {}, null, null); let s = r.state;
+r = await m.handle_action('start', { levelName: '{{起始关卡}}' }, s, null); s = r.state;
+r = await m.handle_action('{{动作名}}', { {{动作参数}} }, s, null); s = r.state;
+return (s.entities || []).filter(e => e.side === '{{目标side}}').length;
+```
+
+判读：
+- 宿主链跑完 **目标数 > 0** → 宿主层正常，问题在**前端合并（onHostState）/ 渲染 / 状态读取**
+- **目标数 = 0** → 宿主 action 本身没实现，或被 phase 闸门挡（看返回值 `msg=select_phase`）
+
+⚠ 链必须**串行且每步带上一步的 state**（`handle_action(action, params, s, ctx)` 第三参是当前 state）；
+漏传 state 会走 `init` 兜底 → `phase=select` → 所有玩法 action 被闸门挡。
+
+本法在本轮直接定位「载具召唤后前端看不到」：宿主链返回 `veh=1`（宿主正常）而前端 `frameVeh=0`
+→ 一秒锁定是前端合并把宿主推回的 veh_ 丢了。
+
 ## Output
 
-1. `.cache/<project>/` 下的 PNG 截图（canvas 导出）
+1. `.cache/<project>/` 下的 PNG 截图（canvas 导出）——**导出后必须用 Read 工具看图自查**，
+   确认画面内容与断言一致再交付；不要只报路径就收工
 2. 像素统计 / 探针数据的 JSON 读数
 3. 验证结论（含判据证据：probe / 像素数 / 日志行）
+4. **无法在 hidden 下自证的项要显式说明边界**（如宿主 tick 驱动的跟随逻辑），不要含糊带过
 
 ## Reference Templates
 
@@ -108,13 +139,24 @@ for (let i = 0; i < d.length; i += 4) {
 
 ## Examples
 
-- [examples.md](examples.md)：末日车队「往后走两段路头，截两张返回门感应圈」完整案例。
+- [examples.md](examples.md)：两个完整案例——
+  ① 末日车队「往后走两段路头，截两张返回门感应圈」（hidden 下真实行走 + canvas 导出截图）
+  ② 「驾驶载具穿 3 个路口，载具不丢」（多权威链缺口的定位与修法 + 验证边界）
 
 ## Notes
 
 - 页面内调试句柄是**基础设施**（同 `window.__switchLevel` 风格），随代码提交，不算临时污染。
-- 验证期间**不要反复重启 dev 服务**——每次重启都会掐断页面 HMR/WS，把用户页面搞成新旧混杂状态（同一页面多个坐标读数互相矛盾）。
-- 改完代码重启后，**自己页面 reload 即可验证**；用户页面由用户自行重新打开。
+- 改完代码重启一次 + reload 自己页面即可验证；**验证期间不要再重启**（每次重启都掐断页面 HMR/WS，把页面搞成新旧代码混杂：同一页面多个坐标读数互相矛盾）。用户页面由用户自行重新打开。
 - `__FS_DEBUG__` 等调试对象读到的实体引用可能与渲染层不同源——**改坐标验证渲染一律走 `__stepTick`（真实逻辑）**，不要直接改实体坐标再 forceRender。
 - portal/触发器判定多为 **x 阈值**（如 `x ≥ half-2`）而非圆圈距离；触发后有 latch（`x < half-6` 才解除）防反复切图。
 - 本技能依赖 browser-skill（bsk CLI）与目标页面的源码修改权；纯外部站点无法注入句柄时，Step 3/4/5 不可用，只能 Step 1 的常规观察。
+- **别用「注入实体」代替真实路径验证**：页面 state 会被宿主整份替换（`state.value = incoming`），手动注入的实体下一拍就没；注入还可能污染会话把游戏搞崩（实测把玩家实体冲没、回到选人页）。要走真实入口（召唤/上车/对话），注入只用于探路。
+- **验证前先确认「在正确的会话阶段」**：reload 后回到选人页，`phase!=='playing'` 时所有玩法读数都是无效的（曾经对着 select 阶段的空实体表排查了半天）。
+- console 参数名是 `--max-text-chars`；日志被每帧 postMessage 刷屏时，用 `--limit` 放大 + `grep -a` 特征串定位。
+- **实体权威分三类，改合并逻辑前先归类**（归错类 = 实体凭空消失）：
+  ① 客户端权威（前端 push，宿主表里没有）→ 进保护集回补：`mapnpc_` / `localmob_` / `zone_`；
+  ② 宿主权威（宿主新建/结算）→ **绝不能**进"客户端覆盖"集合，否则宿主那份被剔除而客户端没得补 → 消失：`veh_`（宿主 summon 创建）；
+  ③ 混合（客户端改 side/脚本态、宿主算 hp/位置）→ 剔除宿主副本后按字段分治回补：练习假人 / `npc_` 队友。
+  本轮把 `veh_` 误归 ① 导致「召唤成功但前端 0 辆车」，改正后正常。
+- **bsk context 会过期**：连续 evaluate 后突然 `permission_denied: requires a valid control context` → 重新 `bsk cooperate sync` 一次即可继续，不是会话断了。
+- **「开始游戏」点击可能静默失效**（reload 后）：返回 `clicked` 不代表进了游戏，必须回读 `phase==='playing' && entities.length>0` 再继续，否则后面所有玩法读数都是选人阶段的空表。

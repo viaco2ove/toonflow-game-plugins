@@ -1017,7 +1017,18 @@ function onSysVehSummon(id: string): void {
   const c = getVehicle(id);
   if (!c) return;
   if (vehicleStateOf(c) === "broken") { showToast("载具瘫痪（油尽或耐久归零），无法召唤"); return; }
-  if (c.summoned) { showToast("已在场上"); return; }
+  // ★ 2026-12-12 修「载具召唤不出来」：summoned 是持久标记，会与场上实体脱节——
+  //   切段/宿主重建 entities 把 veh_ 冲掉后，标记仍为 true → 再点召唤被「已在场上」
+  //   挡回，永远救不回来（实测 card.summoned=true 但场上 0 辆车）。
+  //   改为**以场上实体为准**：标记 true 但场上没车 → 当作未召唤，重新发 summon
+  //   （宿主 summon 幂等：已存在则不重建，不会刷出双车）。
+  const onField = ((state.value?.entities || []) as any[]).some(
+    (e) => String(e.id) === `veh_${id}` && e.alive !== false,
+  );
+  if (c.summoned && onField) { showToast("已在场上"); return; }
+  if (c.summoned && !onField) {
+    console.info(`[convoy] 载具 ${id} 标记 summoned=true 但场上无实体 → 重新召唤`);
+  }
   // ★ V2（2026-12-08 用户要求）：召唤像角色一样出现在玩家角色旁——落点由前端权威位姿算好随包传
   //   （宿主镜像坐标可能滞后；宿主 spawn 用 params.x/y 优先）
   //   ★ 2026-12-09 修复「召唤后看不见载具」：落点经 freeEnemySpot 吸附到最近可走格——
@@ -1035,7 +1046,12 @@ function onSysVehSummon(id: string): void {
   // ★ 自检：2.5s 后场上还没有 veh_ 实体 → 明确提示（多为宿主跑旧 entry.js 未含召唤动作）
   window.setTimeout(() => {
     const ok = ((state.value?.entities || []) as any[]).some((e) => String(e.id) === `veh_${id}` && e.alive !== false);
-    if (!ok) showToast("⚠ 载具未出现在场上：宿主可能未响应召唤（请确认 dev-host 已重启并加载最新 entry.js）");
+    if (!ok) {
+      // 标记复位，让玩家可以再点一次（否则 summoned=true 会一直挡回）
+      updateVehicle(id, { summoned: false });
+      console.warn(`[convoy] 召唤 ${id} 后 2.5s 场上仍无 veh_ 实体（宿主未响应或实体被冲掉），已复位 summoned 标记`);
+      showToast("⚠ 载具未出现在场上，可再点一次召唤");
+    }
   }, 2500);
 }
 function onSysVehDesummon(id: string): void {
@@ -4677,13 +4693,23 @@ watch(currentLevelName, () => {
   const tryResummon = (attempt: number): void => {
     if (rideState.vehicleId !== vid) return;            // 已下车/换车
     const ents = ((state.value?.entities || []) as any[]);
-    if (ents.some((e) => String(e.id) === `veh_${vid}` && e.alive !== false)) return;  // 实体已在
     const card = getVehicle(vid);
     if (!card || vehicleStateOf(card) === "broken") return;
     const me = ents.find((e) => e.side === "player");
     if (!me) {                                           // 新段玩家实体还没回流，稍后重试
       if (attempt < 5) window.setTimeout(() => tryResummon(attempt + 1), 500);
       return;
+    }
+    // ★ 2026-12-10 修「载具切段后停在旧位置（看着像丢了）」：旧逻辑「实体还在就 return」
+    //   → 实体跨段存活但**坐标仍是上一段的米制**（新段里等于几十米外），永远不归位。
+    //   现在：实体在但离玩家太远（>8m）→ 先 desummon 再按新落点 summon（宿主 summon 幂等，
+    //   所以必须先移除）；实体确实跟着玩家（宿主 tick 跟随，坐标≈玩家）→ 不动它。
+    const vehEnt = ents.find((e) => String(e.id) === `veh_${vid}` && e.alive !== false);
+    const farFromPlayer = vehEnt ? Math.hypot(vehEnt.x - me.x, vehEnt.y - me.y) > 8 : false;
+    if (vehEnt && !farFromPlayer) return;                // 实体在且跟着玩家 → 无需处理
+    if (vehEnt) {
+      // 旧位置的车先收回（summon 幂等：已存在则不重建 → 必须先移除）
+      sendTick("convoy_vehicle_desummon", { vehicleId: vid });
     }
     const spot = freeEnemySpot(me.x, me.y);              // 骑行中车在人身下，吸附可走格防墙
     sendTick("convoy_vehicle_summon", {
@@ -4887,7 +4913,13 @@ function localEnemiesPayload(): { epoch: number; bounds: { lx: number; ly: numbe
         // ★ 任务栏（2026-12-10 用户报「看见了任务板提示，路上没有任务板」同款坑）：
         //   kill 任务目标 id=mapmob_qt_*（无世代后缀、无 is_boss）→ 不上报 → 宿主回推
         //   冲掉 → 任务怪看不见也没法打。宿主 isLocalEnemyId 认 mapmob_ 前缀，补上收编。
-        e.id.startsWith("mapmob_qt_"))),
+        e.id.startsWith("mapmob_qt_") ||
+        // ★ 载具 veh_*（2026-12-10 修「驾驶中载具不跟玩家走」）：载具实体是前端权威，
+        //   但**必须进宿主实体表**——宿主 step() 的「驾驶态车体吸附玩家位姿」
+        //   （entry.ts:3293 veh.x = player.x）按 id 在宿主 entities 里找车；
+        //   不上报 → 宿主表里没有 veh_ → 跟随逻辑找不到车 → 车停在原地（看着像丢了）。
+        //   注意：载具不是「敌怪」，不进宿主敌怪 AI，只进实体表做跟随/受击改判。
+        e.id.startsWith("veh_"))),
   );
   // ★ 修复（bounds 恒为 0）：此前写的是 clampToMapBounds(0, 0) —— 那是把「点 (0,0)」
   //   夹进边界后返回的点，永远是 {x:0,y:0}，于是上报的 bounds 恒为 {lx:0,ly:0}，
@@ -5301,6 +5333,19 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
           (e as any).vx = 0;
           (e as any).vy = 0;
         }
+      }
+    }
+    // ★ 载具跨图随行（2026-12-10 用户要求「载具依然存在，不要让载具丢失了」）：
+    //   载具实体 veh_* 坐标是**各自图内米制**——切图后不挪坐标，它会留在新图的
+    //   几十米外（看着像丢了）。这里把骑乘中的载具贴到玩家新落点旁（与货物同口径）。
+    if (me && isSegmentLevel(levelName)) {
+      for (const e of s.entities) {
+        if (e.side !== "vehicle") continue;
+        const ang = Math.random() * Math.PI * 2;
+        e.x = me.x + Math.cos(ang) * 1.4;
+        e.y = me.y + Math.sin(ang) * 1.4;
+        (e as any).vx = 0;
+        (e as any).vy = 0;
       }
     }
     // ★ game.md 68-69（刷新机制）：离开地图时记住"该图此刻的死怪"和离开时刻；
@@ -6263,6 +6308,15 @@ function localTick(): void {
 
     // 记录本地权威位姿，供 onHostState 覆盖宿主回推值
     lastLocalPose = { x: me.x, y: me.y, facing: me.facing };
+
+    // ★ 驾驶/乘坐态：车体贴身跟随玩家（2026-12-12 用户报「驾驶空气」——车留在原地不跟）。
+    //   宿主 step() 本来就做 veh.x = player.x，但它依赖前端每 tick 上报位姿；上报滞后/
+    //   断流（hidden 标签页、宿主 tick 队列丢弃）时车就留在原地。这里在前端本地也贴一次，
+    //   口径与宿主完全一致（y+0.7），宿主那份仍会覆盖（幂等同值，不冲突）。
+    if (rideState.vehicleId) {
+      const veh = s.entities.find((e: any) => String(e.id) === `veh_${rideState.vehicleId}` && e.alive !== false);
+      if (veh) { veh.x = me.x; veh.y = me.y + 0.7; veh.facing = me.facing; }
+    }
   }
 
   // ★ 关卡切换：走到出口箭头（portal）2.5 米内 → 加载目标地图（Rotten-Soup changeLevels 等价）
@@ -10529,6 +10583,23 @@ function observeGameAudio(s: any): void {
   }
 }
 
+/**
+ * ★ 10Hz 附近扫描组（2026-12-12 抽成函数）：渲染循环与 __stepTick 共用——
+ *   hidden 标签页 rAF 冻结时，用 __stepTick 手动推进必须也能触发扫描
+ *   （否则「走近载具」永远不弹上车按钮，驾驶路径在 hidden 下无法验证）。
+ */
+function runNearScans(): void {
+  updateNearBed();
+  updateNearChat();
+  updateNearBoard();
+  updateNearPickup();
+  updateNearVehicle();
+  updateNearRecruit();
+  updateNearInteraction();
+  updateQuestArriveBtn();
+  checkSegmentQuestArrive();
+}
+
 function loop(ts: number) {
   raf = requestAnimationFrame(loop);
   _animTick++;
@@ -10578,23 +10649,8 @@ function loop(ts: number) {
     //   放在 10Hz 段而不是每帧 → 状态比对开销可忽略，且不影响渲染帧率。
     observeGameAudio(s);
     // ★ game.md 床碰撞：靠近床时出睡眠按钮（10Hz 足够，9~49 格查表很便宜）
-    updateNearBed();
-    // ★ game.md 对话功能：10Hz 刷新附近可对话角色
-    updateNearChat();
-    // ★ 任务板：10Hz 刷新附近任务板（走近 → 出「任务」按钮）
-    updateNearBoard();
-    // ★ 可拾取物：10Hz 刷新附近可拾取物（走近 → 出「是否拾取」提示）
-    updateNearPickup();
-    // ★ 载具（2026-12-07）：10Hz 刷新附近载具实体（走近 → 出「驾驶/乘坐」按钮）
-    updateNearVehicle();
-    // ★ V2（2026-12-08）：走近中立角色出「🚩 招募」按钮
-    updateNearRecruit();
-    // ★ 靠近弹交互按钮：10Hz 刷新（走近锻造大师/炼丹炉/假人 → 出「锻造」「炼丹」「对打」按钮）
-    updateNearInteraction();
-    // ★ 任务目的地：10Hz 刷新「到达」浮动按钮的显隐
-    updateQuestArriveBtn();
-    // ★ 2026-12-12：走到段内虚拟目的地 → 自动记到达（无坐标 arrive/explore 目标可完成）
-    checkSegmentQuestArrive();
+    // ★ 附近扫描组统一走 runNearScans()（含载具扫描；hidden 下 __stepTick 也调用）
+    runNearScans();
     // ★ fix①（性能）：上报单独限频（移动端 5Hz），宿主只镜像玩家位姿，不影响判定
     // ★ O3 动态降频：活跃档 SEND_MS / 挂机档 1000ms（见 currentSendMs 注释）
     // ★ P2 协议分流：回合/指令型（interaction=turn-based）**不发 tick**——
@@ -11103,7 +11159,16 @@ onMounted(async () => {
   // ★ 调试句柄：hidden tab rAF 冻结时手动渲染一帧（取证 canvas 像素 / __portalProbe 用）
   (window as any).__forceRender = () => { try { render(); } catch (e) { console.warn("[convoy] __forceRender 异常:", e); } };
   // ★ 调试句柄：hidden tab 手动推进 n 个真实 localTick（输入/移动/门口判定/切图全走真逻辑）
-  (window as any).__stepTick = (n: number) => { try { for (let i = 0; i < n; i++) localTick(); } catch (e) { console.warn("[convoy] __stepTick 异常:", e); } };
+  (window as any).__stepTick = (n: number) => {
+    try {
+      for (let i = 0; i < n; i++) {
+        localTick();
+        // ★ 附近扫描组也跑（渲染循环里 10Hz 做的事）：hidden 下 rAF 冻结，
+        //   不补这一步就永远不弹「驾驶/乘坐」按钮（载具上车路径无法验证）。
+        runNearScans();
+      }
+    } catch (e) { console.warn("[convoy] __stepTick 异常:", e); }
+  };
   // ★ 挂机兜底哨兵：hidden 时 rAF 停摆 → 1Hz 补偿 10 个 localTick（等速推进/切段）
   hiddenTickTimer = window.setInterval(() => {
     const stH = state.value;
@@ -11529,7 +11594,7 @@ onMounted(async () => {
       //   新图 NPC 尚未注入；此时回补 prevEntities 里的 mapnpc_* 会把旧图 NPC「复活」到新图
       //   （城镇 NPC 坐标恰好在新图出生点几十米内，直接串场显示）。
       const localNpcs = switchingLevel.value
-        ? []
+        ? prevEntities.filter((e: any) => typeof e?.id === "string" && e.id.startsWith("veh_"))
         : prevEntities.filter(
             (e: any) =>
               typeof e?.id === "string" &&
@@ -11541,6 +11606,13 @@ onMounted(async () => {
                 //   都保护**（不看 side）：neutral NPC / 任务板 / 任务 talk·gather 目标
                 //   全部覆盖。
                 e.id.startsWith("mapnpc_") ||
+                // ★ 载具实体（veh_<cardId>，side="vehicle"）是**前端权威**（convoyMock 的
+                //   convoy_vehicle_summon push 进 state.entities）——宿主回推的 entities 里
+                //   没有它，整份替换会把它冲掉 → 骑乘中「载具凭空消失、车丢失」。
+                //   切图后载具要跟着玩家走（watch currentLevelName → 补召），但补召
+                //   之后下一帧回推又冲掉 → 永久丢失（实测 ride.mode=drive 但场上 vehicles=[]）。
+                //   放进保护集：宿主没有 veh_ → 由客户端这份回补，坐标/血量以客户端为准。
+                e.id.startsWith("veh_") ||
                 // ★ 2026-12-08：开局选为友方的**队友实体** id 是宿主角色 id（npc_1/npc_5…），
                 //   不带 mapnpc_ 前缀 → 原保护集把它们当「宿主不管的临时实体」丢掉 →
                 //   队友在场上凭空消失（弹幕名册里也没有他们，队友永远不发言）。
@@ -11610,6 +11682,12 @@ onMounted(async () => {
             if (typeof e?.id !== "string") return false;
             if (e.id.startsWith("mapnpc_")) return true;
             if (e.id.startsWith("mapmob_") && (e as any).trainingDummy === true) return true;
+            // ★ 载具 veh_* **不走**「客户端覆盖」——车是宿主 handleConvoyMock 建的
+            //   （convoy_vehicle_summon → s.entities.push），宿主那份才是权威。
+            //   2026-12-12 实测：把 veh_ 放进这里 → 宿主推回的 veh_ 被剔除，而客户端
+            //   prevEntities 里从来没有这辆车（宿主新建的）→ 保护集没得回补 → 车消失
+            //   （hostVeh=1 / frameStateVeh=0，用户报「载具未出现在场上」）。
+            //   所以 veh_ 保持 incoming 原样（宿主权威），不进 incomingClientIds。
             // ★ 2026-12-08 队友实体（npc_ 前缀 ally/spectator，进保护集的 V13 修复）同款：
             //   同 id 的宿主副本必须剔除后再由客户端保护集回补一份——否则 incoming 的
             //   队友 + 回补的队友每拍叠加，5 名队友每 tick 净 +5（实测半小时堆到 300 个，
@@ -11619,7 +11697,14 @@ onMounted(async () => {
           })
           .map((e: any) => e.id),
       );
-      const keptNpcs = localNpcs.filter((e: any) => e.alive !== false);
+      // ★ veh_ 保护集只回补「宿主 incoming 里没有的车」（宿主权威优先，防双车）；
+      //   宿主已有同 id → 丢弃客户端那份（车由宿主 summon 创建，客户端那份是旧快照）。
+      const hostVehIds = new Set(
+        (incoming.entities || []).filter((e: any) => typeof e?.id === "string" && e.id.startsWith("veh_")).map((e: any) => e.id),
+      );
+      const keptNpcs = localNpcs.filter(
+        (e: any) => e.alive !== false && !(typeof e?.id === "string" && e.id.startsWith("veh_") && hostVehIds.has(e.id)),
+      );
       if (keptNpcs.length) {
         //  ★ fix（练习假人打不动 / 不掉血）：**hp 与 alive 必须以宿主为准**。
         //   伤害是在宿主侧 entry.ts 的 damage() 里结算的（前端不做本地伤害），

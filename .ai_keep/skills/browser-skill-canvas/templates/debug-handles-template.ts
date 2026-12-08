@@ -20,8 +20,16 @@
 // ④ 手动推进 n 个真实 tick：输入→移动→碰撞→触发器→切图全走真逻辑（不是瞬移）
 //    配合 dispatchEvent KeyboardEvent 按住方向键，就是 hidden 下的「真实行走」。
 //    ⚠ 步长 = MOVE_SPEED * TICK_DT（如 3m/s × 0.1s = 0.3m/tick），按距离折算 n。
+//    ⚠ 必须连 10Hz 附近扫描组一起跑（runNearScans）：扫描在渲染循环里，hidden 下不跑
+//      → 走近才弹的按钮（上车/对话/任务板/拾取）永远不出现，交互路径无法验证。
+//      {{扫描组函数名}} 需与页面渲染循环里调用的是同一个。
 (window as any).__stepTick = (n: number) => {
-  try { for (let i = 0; i < n; i++) localTick(); }
+  try {
+    for (let i = 0; i < n; i++) {
+      localTick();
+      {{扫描组函数名}}();
+    }
+  }
   catch (e) { console.warn("[debug] __stepTick 异常:", e); }
 };
 
@@ -31,3 +39,8 @@
 //    验证口径：probe 为 null = 渲染层从未执行；n 与预期不符 = 数据层缺失；px 与玩家坐标换算不符 = 读到旧状态。
 
 // ⑥ （可选）手动步进+自动截图：像素取证后 canvas.toDataURL 由外部脚本提取（见 export-canvas-template.py）
+
+// ★ 重要（2026-12-12 实战踩坑）：__FS_DEBUG__.state 与 setupState.state 是**同一份数据的
+//   两个引用**——后者是 Vue 深层响应式代理（entities 数组 === 为 true，但 state 对象本身 !==）。
+//   往 __FS_DEBUG__.state.entities 上赋值**不生效**（写进了原始对象，页面读的是代理的旧值）；
+//   要改真实数据必须用 setupState.state.entities。读（只观察）用哪个都行。
