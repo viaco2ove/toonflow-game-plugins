@@ -46,7 +46,7 @@ import { toonflowJsApi } from "./toonflowJsApi";
 import { getStoryMapEntry } from "./storyMap";
 // ★ 载具功能（2026-12-07，设计：载具功能设计.md）：车库/图纸/队伍/乘坐态数据层
 import {
-  garage, vehicleRev, rideState, ensureVehicleStore, seedGarageIfEmpty, watchFleetImport, watchVehicleAI,
+  garage, vehicleRev, rideState, ensureVehicleStore, seedGarageIfEmpty, watchFleetImport, watchVehicleAI, markFleetSold,
   getVehicle, updateVehicle, addVehicle, removeVehicle, makeCard, VEHICLE_PRESETS, VEHICLE_COST,
   VEHICLE_BP_SELL_PRICE,
   vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake,
@@ -1043,6 +1043,10 @@ async function onSysVehSell(id: string): Promise<void> {
   if (!(await gainGold(price, null))) return;
   if (rideState.vehicleId === id) { sendTick("convoy_vehicle_board", { op: "off" }); exitRide(); }
   sendTick("convoy_vehicle_desummon", { vehicleId: id });
+  // ★ fleet 车卖出必须同步删宿主 fleet 账本 + 本地墓碑——否则 watchFleetImport 下一拍
+  //   （10Hz）把账本残留条目当「新赠车」原样再导入车库（2026-12-10「卖了又回来」根因）
+  const fid = id.startsWith("fleet_") ? id.slice(6) : "";
+  if (fid) { markFleetSold(fid); sendTick("convoy_vehicle_fleet_remove", { fleetId: fid }); }
   removeVehicle(id);
   showToast(`卖出「${c.name}」，+${price} 金`);
 }
@@ -1248,6 +1252,9 @@ async function onSysVehMemberOp(uid: string, op: string, vehicleId: string): Pro
     const price = vehicleSellPrice(card);
     await gainGold(price, uid);   // 卖出的钱给角色
     sendTick("convoy_vehicle_desummon", { vehicleId: card.id });
+    // ★ 同 onSysVehSell：fleet 车卖出要删宿主账本 + 墓碑，防 watchFleetImport 复活
+    const fid2 = card.id.startsWith("fleet_") ? card.id.slice(6) : "";
+    if (fid2) { markFleetSold(fid2); sendTick("convoy_vehicle_fleet_remove", { fleetId: fid2 }); }
     removeVehicle(card.id);
     showToast(`「${card.name}」已卖出，${price} 金归 ${member.name}`);
   } else if (op === "upgrade") {

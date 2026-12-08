@@ -135,6 +135,10 @@ export const VEHICLE_SKILL_POOL: VehicleSkill[] = [
 const KEY_GARAGE = "convoy_vehicles";
 const KEY_BLUEPRINTS = "convoy_blueprints";
 const KEY_SQUAD = "convoy_squad";
+/** ★ 已卖 fleet 车墓碑（2026-12-10）：卖出 fleet 卡只删了车库，宿主 __convoyDb.fleet 账本条目还在，
+ *   watchFleetImport 下一拍（10Hz）就把它当「新赠车」原样再导入 → 「卖了又回到车库」。
+ *   墓碑是保底层（换宿主/动作丢失也防复活）；治本靠 convoy_vehicle_fleet_remove 删账本。 */
+const KEY_FLEET_SOLD = "convoy_fleet_sold";
 
 // ---------- 响应式仓库 ----------
 
@@ -144,6 +148,8 @@ export const garage = reactive({
   vehicles: [] as VehicleCard[],
   blueprints: [] as VehicleBlueprint[],
   squad: { leader: null, recruited: [] } as SquadState,
+  /** 已卖 fleet 车的原始 fleet id（不含 fleet_ 前缀），导入/播种一律跳过 */
+  fleetSold: [] as string[],
   loaded: false,
 });
 
@@ -171,19 +177,31 @@ function bump(): void { vehicleRev.value++; }
 export function saveGarage(): void { void pdSet(KEY_GARAGE, JSON.parse(JSON.stringify(garage.vehicles))); }
 export function saveBlueprints(): void { void pdSet(KEY_BLUEPRINTS, JSON.parse(JSON.stringify(garage.blueprints))); }
 export function saveSquad(): void { void pdSet(KEY_SQUAD, JSON.parse(JSON.stringify(garage.squad))); }
+function saveFleetSold(): void { void pdSet(KEY_FLEET_SOLD, JSON.parse(JSON.stringify(garage.fleetSold))); }
+/** 记墓碑：该 fleet 车已卖，fleet 导入/播种永远跳过 */
+export function markFleetSold(fleetId: string): void {
+  const fid = String(fleetId || "").replace(/^fleet_/, "");
+  if (!fid || garage.fleetSold.includes(fid)) return;
+  garage.fleetSold.push(fid);
+  // 墓碑只增不减，cap 200 防长局膨胀
+  if (garage.fleetSold.length > 200) garage.fleetSold = garage.fleetSold.slice(-200);
+  saveFleetSold();
+}
 
 /** 加载车库/图纸/队伍（幂等；进游戏与面板展开都会调） */
 export function ensureVehicleStore(): Promise<void> {
   if (garage.loaded) return Promise.resolve();
   if (loading) return loading;
   loading = (async () => {
-    const [vs, bps, sq] = await Promise.all([
+    const [vs, bps, sq, sold] = await Promise.all([
       pdGet<VehicleCard[]>(KEY_GARAGE),
       pdGet<VehicleBlueprint[]>(KEY_BLUEPRINTS),
       pdGet<SquadState>(KEY_SQUAD),
+      pdGet<string[]>(KEY_FLEET_SOLD),
     ]);
     if (Array.isArray(vs)) garage.vehicles = vs.filter((v) => v && v.id);
     if (Array.isArray(bps)) garage.blueprints = bps.filter((b) => b && b.id);
+    if (Array.isArray(sold)) garage.fleetSold = sold.map(String).filter(Boolean);
     if (sq && typeof sq === "object") {
       garage.squad = { leader: sq.leader ?? null, recruited: Array.isArray(sq.recruited) ? sq.recruited : [] };
     }
@@ -235,7 +253,9 @@ export function makeCard(src: Record<string, any>, ownerId = "user"): VehicleCar
 /** 首启播种：车库空时从宿主 fleet 镜像导入（含 pack 覆盖与 NPC 赠车）；仍空用内置预设前两款 */
 export function seedGarageIfEmpty(fleet: any[]): void {
   if (garage.vehicles.length) return;
-  const src = Array.isArray(fleet) && fleet.length ? fleet : VEHICLE_PRESETS.slice(0, 2);
+  const alive = (Array.isArray(fleet) && fleet.length ? fleet : VEHICLE_PRESETS.slice(0, 2))
+    .filter((f: any) => !f?.id || !garage.fleetSold.includes(String(f.id)));
+  const src = alive.length ? alive : VEHICLE_PRESETS.slice(0, 2);
   garage.vehicles = src.map((v: any, i: number) => makeCard({
     id: String(v?.id || `v${i + 1}`),
     name: String(v?.name || `载具${i + 1}`),
@@ -255,7 +275,9 @@ export function watchFleetImport(): void {
     const fleet = state?.fleet;
     if (!garage.loaded || !Array.isArray(fleet)) return;
     const known = new Set(garage.vehicles.map((v) => v.id));
-    const fresh = fleet.filter((f: any) => f?.id && !known.has(String(f.id)) && !known.has(`fleet_${f.id}`));
+    // ★ 已卖墓碑过滤：卖出 fleet 车后宿主账本若还没删（旧 entry.js/动作丢失），不复活
+    const fresh = fleet.filter((f: any) => f?.id && !known.has(String(f.id)) && !known.has(`fleet_${f.id}`)
+      && !garage.fleetSold.includes(String(f.id)));
     if (!fresh.length) return;
     for (const f of fresh) {
       garage.vehicles.push(makeCard({

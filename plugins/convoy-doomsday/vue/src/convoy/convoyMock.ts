@@ -318,6 +318,7 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
     }
     case "convoy_fleet": {
       const v = db.fleet.find((x) => x.id === params.vehicleId) || db.fleet[0];
+      if (!v) break; // fleet 可能已被卖空（convoy_vehicle_fleet_remove），别在 undefined 上写属性
       if (params.op === "consume") v.fuel = Math.max(0, +(v.fuel - 6 * (WEATHER_FUEL[params.weather] || 1)).toFixed(1));
       else if (params.op === "damage") v.durability = Math.max(0, v.durability - Number(params.dmg || 5));
       else if (params.op === "repair" && Number(params.parts || 1) > 0) v.durability = Math.min(100, v.durability + Number(params.amount || 20));
@@ -354,6 +355,13 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
       const vid = String(params.vehicleId || "");
       state.entities = (state.entities || []).filter((e: any) => e.id !== `veh_${vid}`);
       if (state.vehicleRide?.vehicleId === vid) { state.vehicleRide = null; state.driverMoveTo = null; }
+      break;
+    }
+    case "convoy_vehicle_fleet_remove": {
+      // ★ 卖出 fleet 车同步删账本（2026-12-10）：只删车库不删 __convoyDb.fleet，
+      //   推送镜像 state.fleet 后 watchFleetImport 下一拍把车当新赠车再导入=「卖了又回来」
+      const fid = String(params.fleetId || "").replace(/^fleet_/, "");
+      if (fid) db.fleet = db.fleet.filter((f: Seg) => String(f?.id || "") !== fid);
       break;
     }
     case "convoy_vehicle_board": {
@@ -428,7 +436,8 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
           const joined = params.choice === "rescue";
           if (joined) state.__convoyDb.party = state.__convoyDb.party || [];
           db.npc = { ...db.npc, outcome: joined ? "rescue" : "neutral", joined };
-          if (joined) db.fleet.push({ id: `v${db.fleet.length + 1}`, name: db.npc.name, kind: "随行", fuel: 80, durability: 80, cargoCap: 4 });
+          // id 用时间戳：按数组长度编会撞已卖墓碑（卖出后 length 变短，新赠车顶掉旧 id 被墓碑误杀）
+          if (joined) db.fleet.push({ id: `v${Date.now().toString(36)}`, name: db.npc.name, kind: "随行", fuel: 80, durability: 80, cargoCap: 4 });
         } else if (att === "hostile") {
           db.npc = { ...db.npc, outcome: params.choice === "fight" ? "fight" : "extorted", joined: false };
         } else {
