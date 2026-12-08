@@ -20,6 +20,12 @@ export const barrageLog = reactive({ entries: [] as SegLogEntry[], loaded: false
 export const barrageQueue = reactive({ items: [] as Array<{ id: string; name: string; text: string; typing: boolean }> });
 /** 本轮是否正在跑（防同段并发） */
 let running = false;
+/** ★ 2026-12-08：运行锁的取得时刻。AI 回包/插件数据通道一旦挂死，链里的 await 永不 settle，
+ *  `finally { running = false }` 也就永远执行不到 → **此后每一段都因 `if (running) return`
+ *  直接跳过**，表现为「之后再也没出现过弹幕」（用户「我为啥没有看见弹幕」的一个直接原因）。
+ *  兜底：锁超过 RUN_LOCK_MAX_MS 视为上一轮已死，自动释放并告警。 */
+let runningSince = 0;
+const RUN_LOCK_MAX_MS = 90_000;
 
 async function load(): Promise<void> {
   if (barrageLog.loaded) return;
@@ -52,16 +58,36 @@ export async function runBarrageChain(dep: {
   meta: any;
   roadInfo: any;
 }): Promise<void> {
-  if (running) return;
+  if (running) {
+    // ★ 过期锁自动释放（见 runningSince 注释）：上一轮挂死不许再永久堵死弹幕
+    if (Date.now() - runningSince < RUN_LOCK_MAX_MS) return;
+    console.warn("[convoy][弹幕] 上一轮链超时未释放（可能 AI 回包挂死），已强制解锁");
+    running = false;
+  }
   running = true;
+  runningSince = Date.now();
   try {
     await load();
     const state = dep.getState();
     const members = buildSegCast(state, dep.userCard);
     if (members.length < 2) return;
     const info = segmentInfoText(dep.meta, dep.roadInfo, dep.segKey);
+    // ★ 2026-12-08：在场的友方队友优先发言（@ 点名机制）——
+    //   名册里野怪/boss/中立常常比队友多，AI 自由挑选时队友可能整局不发言。
+    //   点名名单直接取**去重后名册**里的队友（npc_ 前缀，名册=ally 实体按 name 去重的结果），
+    //   不再从 entities 现取——否则宿主重复 spawn 的几百个队友 id 会把点名名单撑爆。
+    // ★ 2026-12-08 二修：点名顺序按**历史发言次数升序**——编排器只保证「被点名者排第一
+    //   发言」，固定顺序时第一个队友（林悦）被编排器+历史路径依赖反复选中（真机实测
+    //   20 分钟里林悦 9 条、赵大川/陈阿姨 0 条）。最久没说话的队友排第一被点名，全队轮流开口。
+    const speakCount = new Map<string, number>();
+    for (const e of barrageLog.entries) speakCount.set(String(e.roleId), (speakCount.get(String(e.roleId)) || 0) + 1);
+    const allyIds = members
+      .filter((m) => m.id !== "player" && m.id.startsWith("npc_"))
+      .map((m) => m.id)
+      .sort((a, b) => (speakCount.get(a) || 0) - (speakCount.get(b) || 0));
     const orch = await runOrchestrate(dep.getState, {
       members,
+      mentionedRoleIds: allyIds,
       playerText: `（进段弹幕）车队驶入新路段。${info}`,
       history: barrageHistory(20),
       maxSpeakers: 3,
@@ -86,17 +112,23 @@ export async function runBarrageChain(dep: {
       barrageQueue.items.push(item);
       // ★ 语音朗读（2026-12-10）：弹幕来源开关打开时朗读这句
       speakVoice(line, "barrage", { roleId: id });
-      for (let i = 0; i < line.length; i += 2) {
-        item.text = line.slice(0, i + 2);
-        await sleep(50);
-      }
-      item.text = line;
-      item.typing = false;
-      window.setTimeout(() => {
-        barrageQueue.items = barrageQueue.items.filter((x) => x.id !== item.id);
-      }, 9000);
+      // ★ 2026-12-08 落库与打字机解耦：hidden tab 下 setTimeout 被节流到 ~1s/步，
+      //   一句 60 字的打字机要 30s+ 才走完——appendBarrage 排在它后面时，弹幕
+      //   迟迟不入账（验证「三人各≥1次」被拖死），用户切后台期间更是永远等不到。
+      //   改为**先落库**（语义：说过的话立即入账+进 history），打字机异步自走只管 UI。
       await appendBarrage({ seg: dep.segKey, roleId: id, name: card.name, text: line, at: Date.now(), kind: "speak" });
       hist += `\n- [路段#${dep.segKey}] ${card.name}：${line}`;
+      void (async () => {
+        for (let i = 0; i < line.length; i += 2) {
+          item.text = line.slice(0, i + 2);
+          await sleep(50);
+        }
+        item.text = line;
+        item.typing = false;
+        window.setTimeout(() => {
+          barrageQueue.items = barrageQueue.items.filter((x) => x.id !== item.id);
+        }, 9000);
+      })();
       await sleep(3000);   // 一条说完 ≥3s 再到下一条
     }
   } catch (e) {

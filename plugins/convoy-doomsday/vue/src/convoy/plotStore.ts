@@ -38,6 +38,9 @@ export const plotBox = reactive({
 /** 当前段剧情线（最近一条旁白，继续聊天/发言器增参用） */
 export const plotLineNow = ref("");
 let running = false;
+/** ★ 2026-12-08：运行锁取得时刻（过期自动释放，详见 runPlotChain 内的注释） */
+let runningSince = 0;
+const RUN_LOCK_MAX_MS = 90_000;
 
 async function load(): Promise<void> {
   if (plotLog.loaded) return;
@@ -95,6 +98,30 @@ async function narrate(getState: () => any, dep: { segKey: string; info: string;
   return res?.ok && res.text ? String(res.text) : null;
 }
 
+/**
+ * ★ 2026-12-08 剧情框 @ 点名解析：把玩家消息里的 @词（精确名 + 前缀/包含模糊，
+ *   @苏晚 → 苏晚晴）按候选名册（buildFullCast，与 @ 候选 UI 同源）映射成 roleId。
+ */
+function parseMentionIds(state: any, userCard: Record<string, any>, text: string): string[] {
+  const words: string[] = [];
+  const re = /@([^@\s，。！？,!?]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(text || "")))) {
+    const word = String(m[1] || "").trim();
+    if (word) words.push(word);
+  }
+  if (!words.length) return [];
+  const members = buildFullCast(state, userCard);
+  const ids: string[] = [];
+  for (const word of words) {
+    const hit =
+      members.find((mm) => mm.id !== "player" && mm.name === word) ||
+      members.find((mm) => mm.id !== "player" && mm.name && (mm.name.includes(word) || word.includes(mm.name)));
+    if (hit && !ids.includes(hit.id)) ids.push(hit.id);
+  }
+  return ids;
+}
+
 /** 编排+逐人发言（剧情链与继续聊天共用） */
 async function runPlotRound(dep: {
   getState: () => any;
@@ -102,6 +129,10 @@ async function runPlotRound(dep: {
   segKey: string;
   info: string;
   playerText: string;
+  /** ★ 2026-12-08 剧情框 @ 点名：候选名册与发言链同源（buildFullCast），继续聊天解析
+   *  玩家消息里的 @名字 → ids 传入，编排器保证被点名者排第一发言（此前候选 UI 有了
+   *  但点名没接进编排，@苏晚晴 后她是否发言全凭 AI 自由心证）。 */
+  mentionedRoleIds?: string[];
 }): Promise<void> {
   // ★ 2026-12-10 用户要求「剧情聊天框要有宿主的故事角色」：编排名册改 buildFullCast
   //   （npcCards 全量宿主故事角色 + 场上野怪/boss/中立 NPC）——被 @ 的故事角色才能进
@@ -114,6 +145,7 @@ async function runPlotRound(dep: {
   openPlotBox();
   const orch = await runOrchestrate(dep.getState, {
     members,
+    mentionedRoleIds: dep.mentionedRoleIds || [],
     playerText: dep.playerText,
     history: plotHistory(20),
     maxSpeakers: 4,
@@ -163,9 +195,11 @@ async function runPlotRound(dep: {
     openPlotBox();
     // ★ 语音朗读（2026-12-10）：剧情来源开关打开时朗读这句台词（旁白不读，走独立 kind）
     speakVoice(line, "plot", { roleId: id });
-    await typeInto(mid, line);
+    // ★ 2026-12-08 落库与打字机解耦（同 barrageStore）：hidden tab 下 typeInto 的
+    //   sleep(50) 被节流到 ~1s/步，落库排在后面会被拖 30s+/条。
     await appendPlot({ seg: dep.segKey, roleId: id, name: card.name, text: line, at: Date.now(), kind: "speak" });
     hist += `\n- [路段#${dep.segKey}] ${card.name}：${line}`;
+    void typeInto(mid, line);
     await sleep(3000);
   }
 }
@@ -178,8 +212,15 @@ export async function runPlotChain(dep: {
   meta: any;
   roadInfo: any;
 }): Promise<void> {
-  if (running) return;
+  if (running) {
+    // ★ 过期锁自动释放（同 barrageStore）：AI 回包挂死时 finally 永远跑不到，
+    //   之后每段都被 `if (running) return` 跳过 → 剧情/弹幕再也不出现。
+    if (Date.now() - runningSince < RUN_LOCK_MAX_MS) return;
+    console.warn("[convoy][剧情] 上一轮链超时未释放（可能 AI 回包挂死），已强制解锁");
+    running = false;
+  }
   running = true;
+  runningSince = Date.now();
   try {
     await load();
     const info = segmentInfoText(dep.meta, dep.roadInfo, dep.segKey);
@@ -189,9 +230,19 @@ export async function runPlotChain(dep: {
     plotLineNow.value = narration;
     const nid = pushMsg("narration", "旁白", "", true);
     openPlotBox();
-    await typeInto(nid, narration);
+    // ★ 2026-12-08 落库与打字机解耦（同上）：旁白先落库，上屏异步。
     await appendPlot({ seg: dep.segKey, roleId: "narration", name: "旁白", text: narration, at: Date.now(), kind: "narration" });
-    await runPlotRound({ ...dep, info, playerText: `（剧情）${narration}\n路段情况：${info}` });
+    void typeInto(nid, narration);
+    // ★ 2026-12-08 剧情链公平点名（同弹幕链）：在场的友方队友按**剧情发言次数升序**
+    //   点名——编排器保证被点名者第一发言。真机实测苏晚晴 13 条、陈阿姨 0 条（AI 自由
+    //   挑选+历史路径依赖会让某些角色整局不发言），最久没说话的队友排第一轮流开口。
+    const speakCount = new Map<string, number>();
+    for (const e of plotLog.entries) speakCount.set(String(e.roleId), (speakCount.get(String(e.roleId)) || 0) + 1);
+    const fairIds = members
+      .filter((m) => m.id !== "player" && m.id.startsWith("npc_"))
+      .map((m) => m.id)
+      .sort((a, b) => (speakCount.get(a) || 0) - (speakCount.get(b) || 0));
+    await runPlotRound({ ...dep, info, playerText: `（剧情）${narration}\n路段情况：${info}`, mentionedRoleIds: fairIds });
   } catch (e) {
     console.warn("[convoy][剧情] 链异常（静默）:", e);
   } finally {
@@ -210,6 +261,7 @@ export async function continuePlotChat(dep: {
 }): Promise<void> {
   if (running || !dep.playerText.trim()) return;
   running = true;
+  runningSince = Date.now();
   try {
     await load();
     const info = segmentInfoText(dep.meta, dep.roadInfo, dep.segKey);
@@ -217,7 +269,10 @@ export async function continuePlotChat(dep: {
     pushMsg("player", pname, dep.playerText);
     openPlotBox();
     await appendPlot({ seg: dep.segKey, roleId: "player", name: pname, text: dep.playerText, at: Date.now(), kind: "player" });
-    await runPlotRound({ ...dep, info, playerText: dep.playerText });
+    // ★ 2026-12-08 剧情框 @ 点名传导（此前候选 UI 有了、点名没接进编排）：
+    //   解析玩家消息里的 @名字（精确+前缀模糊，@苏晚 → 苏晚晴）→ roleId 传编排器。
+    const mentioned = parseMentionIds(dep.getState(), dep.userCard, dep.playerText);
+    await runPlotRound({ ...dep, info, playerText: dep.playerText, mentionedRoleIds: mentioned });
   } catch (e) {
     console.warn("[convoy][剧情] 继续聊天异常（静默）:", e);
   } finally {

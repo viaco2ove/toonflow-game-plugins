@@ -194,12 +194,32 @@ export function getLastHostResponse(): string {
   return lastHostResponse;
 }
 
+/**
+ * ★ 2026-12-08：groupResult 回包归档（reqId → 结果）。
+ *   宿主的 state.groupResult 只有**一个槽位**，弹幕/剧情/fresh 三条链并发时
+ *   互相覆盖 → 等待方按 reqId 匹配不上 → 链静默失败（用户看到「弹幕时有时无」）。
+ *   在 onHostState 入口归档每一条收到的 groupResult，等待方优先查归档。
+ */
+export const groupResultArchive = new Map<string, any>();
+
 export function onHostState(handler: (data: HostState) => void): () => void {
   const listener = (event: MessageEvent) => {
     const d = event?.data;
     if (!d || typeof d !== "object") return;
     if (d.type === "tf_plugin_state" && d.state) {
       hostReady = true;
+      // ★ 2026-12-08：groupResult 回包按 reqId 归档（宿主只有一个槽位）。
+      //   弹幕链/剧情链/fresh 链并发时互相覆盖同一个 state.groupResult →
+      //   等待方按 reqId 匹配失败 → 链静默失败（表现为「弹幕时有时无」）。
+      //   在状态入口先把每条 groupResult 按 reqId 存下来，等待方查归档即可命中。
+      const gr = (d.state as any)?.groupResult;
+      if (gr && typeof gr === "object" && String((gr as any).reqId || "")) {
+        groupResultArchive.set(String((gr as any).reqId), gr);
+        if (groupResultArchive.size > 64) {
+          const firstKey = groupResultArchive.keys().next().value;
+          if (firstKey) groupResultArchive.delete(firstKey);
+        }
+      }
       // ★ 字段补齐（2026-10-21）：宿主下发的 state 可能缺 entities 等数组字段
       //   （编排路径 / 旧存档 / phase=select 精简态），App.vue 裸数组访问会抛
       //   "Cannot read properties of undefined (reading 'find')"。

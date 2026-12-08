@@ -55,6 +55,7 @@ import {
 } from "./convoy/vehicleStore";
 // ★ 剧情·路段·发言（2026-12-07）：进段弹幕/剧情聊天框/boss 刷出
 import { runBarrageChain, BARRAGE_ROLL_P, barrageRev, barrageLog } from "./convoy/barrageStore";
+import { notifySegGroupResult } from "./convoy/segSpeech";
 import { runPlotChain, continuePlotChat, PLOT_ROLL_P, plotBox, plotLog, plotRev, closePlotBox, openPlotBox, plotLineNow } from "./convoy/plotStore";
 import { buildFullCast } from "./convoy/segCast";
 import { runFreshChain, watchFreshSprite, FRESH_ROLL_P } from "./convoy/freshStore";
@@ -11157,6 +11158,9 @@ onMounted(async () => {
     const incomingGroup = (d.state as any)?.groupResult;
     if (incomingGroup && typeof incomingGroup === "object") {
       notifyGroupResult(incomingGroup);
+      // ★ 2026-12-08：弹幕/剧情链同槽位回包——推送瞬间按 reqId 精确唤醒等待者。
+      //   （单槽位被三链并发覆盖，靠轮询 state 追不上自己的回包，链全部超时死亡）
+      notifySegGroupResult(incomingGroup);
     }
     // ★ 宿主/ mock 推送前的本地实体快照：用于把 App 侧生成的地图怪物（mapmob_*）归并保留
     const prevEntities = (state.value?.entities || []) as Entity[];
@@ -11311,7 +11315,13 @@ onMounted(async () => {
           .filter((e: any) => {
             if (typeof e?.id !== "string") return false;
             if (e.id.startsWith("mapnpc_")) return true;
-            return e.id.startsWith("mapmob_") && (e as any).trainingDummy === true;
+            if (e.id.startsWith("mapmob_") && (e as any).trainingDummy === true) return true;
+            // ★ 2026-12-08 队友实体（npc_ 前缀 ally/spectator，进保护集的 V13 修复）同款：
+            //   同 id 的宿主副本必须剔除后再由客户端保护集回补一份——否则 incoming 的
+            //   队友 + 回补的队友每拍叠加，5 名队友每 tick 净 +5（实测半小时堆到 300 个，
+            //   编排名册跟着爆炸 → 弹幕/剧情链全灭）。
+            return e.id.startsWith("npc_") &&
+              ((e as any)?.side === "ally" || (e as any)?.side === "spectator");
           })
           .map((e: any) => e.id),
       );
@@ -11326,9 +11336,17 @@ onMounted(async () => {
         //   规则：**hp/alive 跟宿主（伤害结算方），side/dummyMode 跟客户端（脚本改的）**。
         //   ⚠️ 必须在剔除 incoming 同 id 实体**之前**取宿主那份快照（下面要按 id 找）。
         const hostDummyStates = new Map<string, any>();
+        // ★ 2026-12-08：宿主侧队友快照（npc_ ally/spectator）——队友 hp（敌人 AI 打队友）
+        //   与 x/y（跟随玩家的移动）都在宿主结算，回补时必须以宿主为准（同假人口径）。
+        const hostAllyStates = new Map<string, any>();
         for (const h of incoming.entities) {
-          if (typeof h?.id === "string" && (h as any).trainingDummy === true) {
+          if (typeof h?.id !== "string") continue;
+          if ((h as any).trainingDummy === true) {
             hostDummyStates.set(h.id, h);
+            continue;
+          }
+          if (h.id.startsWith("npc_") && ((h as any)?.side === "ally" || (h as any)?.side === "spectator")) {
+            hostAllyStates.set(h.id, h);
           }
         }
         // 覆盖：先剔除 incoming 的同 id 客户端实体，再回补客户端权威版
@@ -11338,6 +11356,17 @@ onMounted(async () => {
           );
         }
         const keptMerged = keptNpcs.map((e: any) => {
+          // ★ 2026-12-08 队友回补口径：hp/alive（伤害结算）与 x/y/facing（跟随移动）都在
+          //   宿主侧 step()/damage() 里算——全跟宿主，客户端快照只兜「宿主还没生成它」的空窗。
+          if (typeof e?.id === "string" && e.id.startsWith("npc_")) {
+            const hostA = hostAllyStates.get(e.id);
+            if (!hostA) return e;
+            return {
+              ...e,
+              hp: hostA.hp, maxHp: hostA.maxHp, alive: hostA.alive, deathMs: hostA.deathMs,
+              x: hostA.x, y: hostA.y, facing: hostA.facing,
+            };
+          }
           if ((e as any).trainingDummy !== true) return e;
           const hostSame = hostDummyStates.get(String(e.id));
           if (!hostSame) return e;

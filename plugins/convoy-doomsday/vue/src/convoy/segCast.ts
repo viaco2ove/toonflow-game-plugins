@@ -30,9 +30,17 @@ export function buildSegCast(state: any, userCard: Record<string, any>): GroupMe
   //   「组队跟随」才 add）→ 选为友方的故事角色（苏晚晴/陈阿姨/赵大川…）永远不在名册，
   //   于是他们在路段上永远不会弹幕/剧情发言。名册语义是「车队成员」= 友方实体，
   //   因此 ally 实体一律入册（partyIds 只用于「是否跟随」，与发言权无关）。
+  // ★ 2026-12-08 二修：宿主 spawnRoleEntity 用随机 id 且**进段重复 spawn 不去重**，
+  //   反复触发进段后 state.entities 里同名队友可堆出几百个（实测 5 名队友 ×60=300 个实体）
+  //   → 按 id 去重挡不住（id 各不相同），名册膨胀成几百张卡 → 编排 LLM 请求爆炸/超时
+  //   → 弹幕链整轮静默失败。同名的队友只入册一次（按 name 去重）。
+  const allyNames = new Set<string>();
   for (const e of ents) {
     if (e?.side === "ally" && e.alive !== false) {
-      push(String(e.id), String(e.name || e.id), String((e as any).desc || (e as any).description || "车队队友。"), Number(e.level || 1));
+      const nm = String(e.name || e.id);
+      if (allyNames.has(nm)) continue;
+      allyNames.add(nm);
+      push(String(e.id), nm, String((e as any).desc || (e as any).description || "车队队友。"), Number(e.level || 1));
     }
   }
   // 野怪（具名，最多 3）/ boss / 中立 NPC（最多 3）
@@ -40,6 +48,11 @@ export function buildSegCast(state: any, userCard: Record<string, any>): GroupMe
   for (const e of ents) {
     if (e?.alive === false) continue;
     if (e.side === "enemy") {
+      // ★ 2026-12-08 敌对故事角色（选人界面选为敌对的 npc_* 实体）不是野怪：
+      //   不占野怪名额、不进「野怪」名册（它们的角色卡已在 npcCards 全量入册）。
+      //   否则 mobN=3 被它们吃光，真野怪（巨狼/毒蛇/哥布林斥候…）整段进不了
+      //   名册与 @ 候选（实测候选列表一只野怪都没有的根因）。
+      if (String(e.id).startsWith("npc_")) continue;
       const isBoss = (e as any).is_boss === true || (e as any).bossScale > 1;
       if (!isBoss && mobN >= 3) continue;
       if (isBoss) push(String(e.id), `☠ ${String(e.name || "boss")}`, `boss 级存在，Lv.${Number(e.level || 1)}。`, Number(e.level || 1));
