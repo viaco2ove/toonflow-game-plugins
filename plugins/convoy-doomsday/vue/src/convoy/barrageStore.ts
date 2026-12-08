@@ -123,7 +123,7 @@ export async function runBarrageChain(dep: {
         text: line,
         typing: false,
         lane: laneIdx++ % 4,
-        dur: 11 + Math.min(3, Math.floor(line.length / 24)),
+        dur: 12 + Math.min(6, Math.floor(line.length / 18)),
         roleId: String(id),
       };
       barrageQueue.items.push(item);

@@ -12,9 +12,9 @@ const props = defineProps<{ avatarMap?: Record<string, string> }>();
 
 const items = computed(() => barrageQueue.items.slice(-6));   // 同屏最多 6 条（四轨道轮转）
 
-/** 弹幕条顶边（四轨道，从游戏 HUD（Lv/HP 条 0~74px）下方向下排） */
+/** 弹幕条顶边（四轨道，从游戏 HUD（Lv/HP 条 0~74px）下方向下排；两行弹幕后间距 38→56px） */
 function laneTop(lane: number): string {
-  return 92 + (lane % 4) * 38 + "px";
+  return 92 + (lane % 4) * 56 + "px";
 }
 /** 头像 URL：按 roleId 查头像表（barrageStore 入队时带 roleId）；无则回退空串 → 首字徽标 */
 function avatarOf(it: { roleId?: string; name: string }): string {
@@ -52,15 +52,20 @@ function initialOf(name: string): string {
   position: absolute;
   left: 100%;
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 7px;
   padding: 4px 14px 4px 6px;
   border-radius: 999px;
   background: rgba(8, 10, 14, 0.66);
   border: 1px solid rgba(255, 231, 158, 0.28);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
-  white-space: nowrap;
-  max-width: none;
+  white-space: normal;               /* ★ 一行→多行：长文案气泡内换行 */
+  /* ★ 关键：left:100% 下 shrink-to-fit 可用空间=0，宽度会塌成 min-content（一字一行），
+     必须显式 width:max-content 让宽度按内容算，再由 max-width/max-height 封顶（容器=游戏舞台） */
+  width: max-content;
+  max-width: 80%;
+  max-height: 50%;
+  overflow: hidden;
   will-change: transform;
   animation-name: barrage-roll;
   animation-timing-function: linear;
@@ -76,10 +81,14 @@ function initialOf(name: string): string {
   object-fit: cover; flex: 0 0 auto;
   border: 1px solid rgba(255, 231, 158, 0.45);
   background: #10131a;
+  margin-top: 2px;
 }
 .barrage__avatar--badge {
   display: inline-flex; align-items: center; justify-content: center;
   color: #ffe79e; font-size: 13px; font-weight: 800;
 }
-.barrage__text { color: #eef3f9; font-size: 13px; line-height: 1.4; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }
+.barrage__text {
+  color: #eef3f9; font-size: 13px; line-height: 1.4; text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+  /* 多行不再 clamp 行数，超长由 .barrage__item 的 max-width 80% / max-height 50% 兜底截断 */
+}
 </style>

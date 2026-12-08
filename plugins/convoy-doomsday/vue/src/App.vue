@@ -8394,6 +8394,7 @@ function render() {
       const chunkDecs = decorationsByChunk.get(chunkKey);
       if (!chunkDecs) continue;
       for (const dec of chunkDecs) {
+        if (segMode && (dec as any).kind === "portal") continue;   // 路段 portal 走下方常显层，防重画
         if (Math.abs(dec.x - pxCenter) > viewRadiusX_m) continue;
         if (Math.abs(dec.y - pyCenter) > viewRadiusY_m) continue;
         renderOneDecoration(ctx, dec, wx2px(dec.x), wz2py(dec.y), sx);
@@ -8402,9 +8403,61 @@ function render() {
   } else {
     // 兜底：chunkSystem 未初始化时退化为遍历全量
     for (const dec of mapDecorations.value) {
+      if (segMode && (dec as any).kind === "portal") continue;     // 同上
       if (Math.abs(dec.x - pxCenter) > viewRadiusX_m) continue;
       if (Math.abs(dec.y - pyCenter) > viewRadiusY_m) continue;
       renderOneDecoration(ctx, dec, wx2px(dec.x), wz2py(dec.y), sx);
+    }
+  }
+
+  // ★ 路口感应圈常显（2026-12-10 用户要求「加载地图后加载感应圈」）：
+  //   进段即把本段全部路口（返回门 + 岔路门）画出来，不等玩家走近——
+  //   视野内的画完整感应圈（红圈+脉冲箭头+目的地名，同 renderOneDecoration 画法）；
+  //   视野外的钉在对应侧屏幕边缘：红圈 + 指向箭头 + 目的地名 + 距离(m)。
+  //   之前「路口经常没出来」= 装饰按 chunk/视野过滤，门在两端 70+ 米外被整个跳过。
+  if (segMode) {
+    const segPortals = ((mapCfg.value?.decorations || []) as any[]).filter((d) => d.kind === "portal");
+    for (const p of segPortals) {
+      const pxp = wx2px(p.x);
+      const pyp = wz2py(p.y);
+      if (pxp > -40 && pxp < W + 40 && pyp > -40 && pyp < H + 40) {
+        renderOneDecoration(ctx, p, pxp, pyp, sx);
+        continue;
+      }
+      const toLeft = pxp < 0;
+      const ex = toLeft ? 30 : W - 30;
+      const ey = Math.max(96, Math.min(H - 60, pyp));
+      const dist = Math.round(Math.hypot(p.x - (pp?.x ?? 0), p.y - (pp?.y ?? 0)));
+      const lb = String((p as any).label || p.name || "出口");
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = "rgba(255,51,51,.26)";
+      ctx.strokeStyle = "#ff4444";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      const dir = toLeft ? -1 : 1;
+      ctx.fillStyle = "#ff5555";
+      ctx.beginPath();
+      ctx.moveTo(ex + dir * 17, ey);
+      ctx.lineTo(ex + dir * 7, ey - 6);
+      ctx.lineTo(ex + dir * 7, ey + 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.textAlign = "center";
+      ctx.font = "bold 11px 'Microsoft YaHei', sans-serif";
+      ctx.fillStyle = "rgba(0,0,0,.8)";
+      ctx.fillText(lb, ex + 1, ey + 27 + 1);
+      ctx.fillStyle = "#ffb3b3";
+      ctx.fillText(lb, ex, ey + 27);
+      ctx.font = "10px 'Microsoft YaHei', sans-serif";
+      ctx.fillStyle = "rgba(0,0,0,.8)";
+      ctx.fillText(dist + "m", ex + 1, ey + 40 + 1);
+      ctx.fillStyle = "#ffd76a";
+      ctx.fillText(dist + "m", ex, ey + 40);
+      ctx.restore();
     }
   }
 
@@ -11659,9 +11712,21 @@ onMounted(async () => {
               if (sm) lv = sm;
             }
           }
-          if (lv && !sameLevel(lv, currentLevelName.value)) {
+          if (convoyRestoreDone || isSegmentLevel(String(currentLevelName.value))) {
+            // ★ 恢复竞态防护（2026-12-10）：恢复 watch 已接管（本链开始时 convoy 未就绪
+            //   走了首图决策，之后 watch 命中存档零等待切段完成）——此刻再按旧 lv（城镇）
+            //   switchLevel 会把刚恢复的段图切回城镇（实测 mapCfg 被盖回幸存者营地），
+            //   整段跳过，图交由恢复链负责。
+            console.info("[convoy] 跳过首图切换（恢复已接管：", currentLevelName.value, "）");
+          } else if (lv && !sameLevel(lv, currentLevelName.value)) {
             // ★ 恢复段放宽背景图闸门（存档图可直接玩，程序化天空兜底；见 switchLevel 注释）
             await switchLevel(levelKeyOf(lv) || lv, restored ? { skipImageGate: true } : undefined);
+          } else if (isSegmentLevel(String(currentLevelName.value))) {
+            // ★ 恢复竞态防护（2026-12-10）：恢复 watch 可能在本异步链执行期间已把
+            //   currentLevelName 切到路段（存档命中零等待时远快于本链）——此刻做
+            //   「同名关卡内容替换」会用城镇 cfg 覆盖段图（实测 mapCfg=幸存者营地
+            //   43×56 盖掉 convoySeg1 138×20），直接跳过。
+            console.info("[convoy] 跳过同名关卡内容替换（已在路段", currentLevelName.value, "）");
           } else {
             // ★ 同名关卡"内容替换"（默认 ui/maps → 故事视觉包）：不能只换 mapCfg——
             //   渲染层有三处按关卡名/旧数据缓存的脏状态，不清掉屏幕永远显示旧图：
@@ -11671,6 +11736,12 @@ onMounted(async () => {
             //   2026-10-26 实测：开局首帧用默认图完成烘焙 → 故事包到达后仅重载 mapCfg，
             //   画面停在默认图，直到手动传送（switchLevel 全量重建）才恢复——根因即 ①。
             const cfg = await loadMapConfig(currentLevelName.value);
+            // ★ await 期间恢复 watch 可能已完成切段（实测此竞态把段图盖回城镇）——
+            //   写 cfg 前复查，恢复接管即中止本链
+            if (isSegmentLevel(String(currentLevelName.value)) || levelSwitching.value) {
+              console.info("[convoy] 同名替换中止：恢复切段已接管");
+              return;
+            }
             mapCfg.value = cfg;
             await rebuildWalkGrid(currentLevelName.value);
             invalidateBake();
