@@ -114,3 +114,5 @@ null
 /.bsk_ctx
 /.zcode/
 /src/tools/convoy-doomsday/map-editor/backend/ai_models.db
+
+*.db
