@@ -24,10 +24,14 @@ export function buildSegCast(state: any, userCard: Record<string, any>): GroupMe
   };
   // 用户
   push("player", String(userCard?.name || "你"), String(userCard?.description || "车队驾驶员，玩家本人。"), Number(userCard?.level || 1));
-  // 队友（party 内的 ally 实体）
-  const partyIds: any[] = Array.isArray(state?.partyIds) ? state.partyIds : [];
+  // 队友（ally 实体）
+  // ★ 2026-12-08 修正：原实现要求 `partyIds.includes(e.id)`，但宿主**开局默认不组队**
+  //   （entry.ts: `if (!Array.isArray(s.partyIds)) s.partyIds = []`，只有角色卡勾选
+  //   「组队跟随」才 add）→ 选为友方的故事角色（苏晚晴/陈阿姨/赵大川…）永远不在名册，
+  //   于是他们在路段上永远不会弹幕/剧情发言。名册语义是「车队成员」= 友方实体，
+  //   因此 ally 实体一律入册（partyIds 只用于「是否跟随」，与发言权无关）。
   for (const e of ents) {
-    if (e?.side === "ally" && e.alive !== false && partyIds.includes(e.id)) {
+    if (e?.side === "ally" && e.alive !== false) {
       push(String(e.id), String(e.name || e.id), String((e as any).desc || (e as any).description || "车队队友。"), Number(e.level || 1));
     }
   }

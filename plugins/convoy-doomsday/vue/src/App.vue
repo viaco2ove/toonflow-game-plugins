@@ -11243,6 +11243,13 @@ onMounted(async () => {
                 //   都保护**（不看 side）：neutral NPC / 任务板 / 任务 talk·gather 目标
                 //   全部覆盖。
                 e.id.startsWith("mapnpc_") ||
+                // ★ 2026-12-08：开局选为友方的**队友实体** id 是宿主角色 id（npc_1/npc_5…），
+                //   不带 mapnpc_ 前缀 → 原保护集把它们当「宿主不管的临时实体」丢掉 →
+                //   队友在场上凭空消失（弹幕名册里也没有他们，队友永远不发言）。
+                //   队友由宿主权威生成（不是本地注入），但前端必须**保留**它们：
+                //   只保护 ally/spectator 阵营，敌对 NPC（enemy）仍归宿主权威管，不进本地保护集。
+                (typeof e.id === "string" && e.id.startsWith("npc_") &&
+                  ((e as any)?.side === "ally" || (e as any)?.side === "spectator")) ||
                 ((e as any)?.trainingDummy === true && e.id.startsWith("mapmob_") && isCurrentMapMob(e.id))
               ),
           );
