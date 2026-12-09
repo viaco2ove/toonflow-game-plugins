@@ -20,6 +20,8 @@ const props = defineProps<{
   payGold?: (cost: number) => Promise<boolean>;
   /** ★ 保存成功后回调（App 注入：入侵种立即落地当前段）。同扣费原因用 prop 不用 emit。 */
   afterSave?: (entry: NpcEntry) => void;
+  /** ★ 召唤到地图（App 注入：入侵种实体拉到玩家身边，设计原文「生成到地图」） */
+  summon?: (entry: NpcEntry) => void;
 }>();
 
 const emit = defineEmits<{
@@ -155,9 +157,43 @@ function spriteStateText(r: NpcEntry): string {
 
 /** ★ 2026-12-12：失败重试（不扣费，重新发起 AI 生图；悬停状态文字可看失败原因） */
 function retrySprite(r: NpcEntry): void {
+  aiSpriteFor(r);
+}
+
+/* ---------- ★【实体形象】按钮（2026-12-12 用户要求）：行内直接管理形象 ---------- */
+/** 正在给哪个条目选形象（浮层） */
+const spritePickFor = ref<NpcEntry | null>(null);
+/** 浮层里的预制池：普通档=common；扩充/入侵种=ex（monsters+boss） */
+const spritePickPresets = computed(() => {
+  const kind: NpcTier = spritePickFor.value?.tier === "common" ? "common" : "ex";
+  return presets.value.filter((p) => p.kind === kind);
+});
+function openSpritePick(r: NpcEntry): void {
+  spritePickFor.value = r;
+}
+function closeSpritePick(): void {
+  spritePickFor.value = null;
+}
+/** 浮层里点了某个形象（value 传空 = 清掉形象）→ 写回条目并通知 App（补贴/落地） */
+function pickSpriteFor(r: NpcEntry, sprite: string): void {
+  const merged = updateNpc(r.id, {
+    sprite: sprite || undefined,
+    spriteState: sprite ? "ok" : undefined,
+    spriteError: undefined,
+  });
+  if (merged && typeof props.afterSave === "function") props.afterSave(merged);
+  closeSpritePick();
+}
+/** AI 生成形象（不扣费）——浮层按钮与失败重试共用 */
+function aiSpriteFor(r: NpcEntry): void {
   const kindTxt = r.kind === "boss" ? "头目" : r.kind === "neutral" ? "中立人物" : "敌意活物";
   const prompt = `末世废土风格${kindTxt}「${r.name || "无名存在"}」：${r.desc || "残破的幸存者"}。2.5D 俯视角像素风单实体全身像。`;
   requestNpcSprite(r.id, prompt);
+  closeSpritePick();
+}
+/** 【召唤】：把该条目生成/拉到玩家身边（App 实现，复用落地+防重+形象补贴） */
+function summonRow(r: NpcEntry): void {
+  if (typeof props.summon === "function") props.summon(r);
 }
 </script>
 
@@ -259,10 +295,35 @@ function retrySprite(r: NpcEntry): void {
         {{ spriteStateText(r) }}
       </span>
       <span class="npcp__spacer" />
-      <!-- ★ 2026-12-12：失败/卡「生成中」都可重试 AI 生成（不扣费；也可【修改】里改选预制形象） -->
+      <!-- ★ 2026-12-12 用户要求：行内【实体形象】+【召唤】按钮 -->
+      <button class="npcp__edit" @click="openSpritePick(r)">【实体形象】</button>
+      <button v-if="tier === 'fresh'" class="npcp__edit npcp__summon" @click="summonRow(r)">【召唤】</button>
+      <!-- ★ 2026-12-12：失败/卡「生成中」都可重试 AI 生成（不扣费；也可【实体形象】里改选预制形象） -->
       <button v-if="tier === 'fresh' && !r.sprite && (r.spriteState === 'fail' || r.spriteState === 'pending')" class="npcp__edit" @click="retrySprite(r)">重新生成形象</button>
       <button class="npcp__edit" @click="openEdit(r)">【修改】（花费{{ NPC_COST.edit }}金币）</button>
       <button class="npcp__del" @click="del(r)">删除</button>
+    </div>
+
+    <!-- ★ 2026-12-12【实体形象】选择浮层（用户要求：点行内按钮直接换形象） -->
+    <div v-if="spritePickFor" class="npcp__pick">
+      <div class="npcp__formhead">
+        「{{ spritePickFor.name }}」的实体形象
+        <button class="npcp__x" @click="closeSpritePick()">✕</button>
+      </div>
+      <div class="npcp__pickgrid">
+        <button class="npcp__pickitem" :class="{ 'npcp__pickitem--on': !spritePickFor.sprite }" @click="pickSpriteFor(spritePickFor, '')">
+          <span class="npcp__pickthumb npcp__pickthumb--none">✕</span>
+          <span>（无形象）</span>
+        </button>
+        <button v-for="pt in spritePickPresets" :key="pt.id" class="npcp__pickitem"
+          :class="{ 'npcp__pickitem--on': spritePickFor.sprite === pt.sprite }" @click="pickSpriteFor(spritePickFor, pt.sprite)">
+          <img class="npcp__pickthumb" :src="pt.sprite" alt="" />
+          <span>{{ pt.name }}</span>
+        </button>
+      </div>
+      <button v-if="spritePickFor.tier !== 'common'" class="npcp__pickai" @click="aiSpriteFor(spritePickFor)">
+        🤖 AI 生成形象（不扣费，覆盖当前形象）
+      </button>
     </div>
   </div>
 </template>
@@ -288,6 +349,14 @@ function retrySprite(r: NpcEntry): void {
 .npcp__ok { background: rgba(90,155,255,0.28); border: 1px solid #5a9bff; color: #cfe3ff; border-radius: 5px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .npcp__cancel { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.14); color: #c8d4e0; border-radius: 5px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .npcp__empty { color: #7d8b9b; font-size: 12px; padding: 6px 0; }
+.npcp__pick { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,231,158,0.4); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.npcp__pickgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 180px; overflow-y: auto; }
+.npcp__pickitem { display: flex; flex-direction: column; align-items: center; gap: 3px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; padding: 5px 4px; font-size: 11px; color: #cfd8e3; cursor: pointer; }
+.npcp__pickitem--on { border-color: #ffe79e; color: #ffe79e; }
+.npcp__pickthumb { width: 40px; height: 40px; object-fit: contain; background: #10131a; border-radius: 4px; }
+.npcp__pickthumb--none { display: inline-flex; align-items: center; justify-content: center; color: #7d8b9b; }
+.npcp__pickai { background: rgba(255,231,158,0.12); border: 1px solid rgba(255,231,158,0.4); color: #ffe79e; border-radius: 6px; padding: 5px 8px; font-size: 12px; cursor: pointer; }
+.npcp__summon { border-color: rgba(255,231,158,0.55); color: #ffe79e; }
 .npcp__row { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
 .npcp__avatar { width: 24px; height: 24px; border-radius: 50%; background: #10131a; border: 1px solid rgba(255,231,158,0.4); overflow: hidden; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: #ffe79e; flex: 0 0 auto; }
 .npcp__avatar img { width: 100%; height: 100%; object-fit: cover; }

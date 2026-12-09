@@ -2656,7 +2656,10 @@ function nearestWildRegion(x: number, y: number): RegionDef {
    ============================================================ */
 
 /** 前端权威敌怪的 id 前缀（与 App.vue localEnemiesPayload 的过滤条件一致） */
-const LOCAL_ENEMY_PREFIXES = ["mapmob_", "localmob_", "zone_"];
+// ★ 2026-12-12 NPC 面板·入侵种：mapnpc_pfresh_*（面板召唤/落地的实体，side=enemy）
+//   也要收编——否则前端 payload 上报了宿主也不认（ai_command 报「实体不在场上」，
+//   AI 不驱动、实体不上宿主表）。与前端 localEnemiesPayload 的放行链成对。
+const LOCAL_ENEMY_PREFIXES = ["mapmob_", "localmob_", "zone_", "mapnpc_pfresh_"];
 
 /** 是否「前端权威敌怪」的 id */
 function isLocalEnemyId(id: unknown): boolean {

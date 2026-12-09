@@ -158,6 +158,15 @@ export function mergeClientEntities(incomingEntities: any[], segKey: string): nu
     //   也含 "1" → 用 includes 会把别的段的板带回来（串场）。这里改成：
     //   板 id 形如 mapnpc_board_<segKey>（末尾即段 key），目标 id 形如 mapnpc_qt_<slug>_<segKey>。
     const key = String(segKey || "");
+    // ★ 入侵种（2026-12-12）：mapnpc_pfresh_* 不带段 key 后缀，段隔离看实体上的
+    //   pfreshSeg 标记（登记时写入）；只回补本段的，别的段的不带回（防串场）。
+    if (id.startsWith("mapnpc_pfresh_")) {
+      if (!key || e?.pfreshSeg !== key) continue;
+      if (e?.alive === false) { clientEntityBook.delete(id); continue; }
+      incomingEntities.push(e);
+      added += 1;
+      continue;
+    }
     const isSegScoped =
       id.startsWith("veh_") ||
       (key && (id === `mapnpc_board_${key}` || id.endsWith(`_${key}`)));

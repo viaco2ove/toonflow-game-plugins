@@ -219,7 +219,7 @@ import { runPlotChain, continuePlotChat, PLOT_ROLL_P, plotBox, plotLog, plotRev,
 import { buildFullCast } from "./convoy/segCast";
 import { runFreshChain, watchFreshSprite, FRESH_ROLL_P } from "./convoy/freshStore";
 // ★ NPC 面板（2026-12-12 npc面板.md）：普通/扩充/入侵种三档管理
-import { ensureNpcStore, requestNpcSprite, watchNpcSprite, freshOfSeg, type NpcEntry } from "./convoy/npcStore";
+import { ensureNpcStore, requestNpcSprite, updateNpc, watchNpcSprite, freshOfSeg, type NpcEntry } from "./convoy/npcStore";
 import { loadConvoyPack } from "./convoy/tbgPack";
 // ★ 任务栏（2026-12-08 任务栏.md）：进段刷任务板 + 任务目标当场生成
 import {
@@ -1325,6 +1325,27 @@ function onSysNpcSaved(entry: NpcEntry): void {
   if (String(entry.segKey) !== segKey) return;   // 归属别的段 → 仍走进段钩子
   spawnPanelFreshInSegment(state.value, segKey, ref);
 }
+/**
+ * ★ 2026-12-12（用户要求行内【召唤】按钮）：把入侵种条目生成/拉到玩家身边。
+ *   场上已有同名实体 → 只做形象补贴 + 提示（不刷双份，防重在 spawn 函数里）；
+ *   归属别的段的条目召唤到当前段时把归属一并改过来（后续进段钩子口径一致）。
+ */
+function onSysNpcSummon(entry: NpcEntry): void {
+  if (!entry || entry.tier !== "fresh") return;
+  const ref = parseSegmentLevel(currentLevelName.value);
+  if (!ref) { showToast("当前不在路段上，无法召唤"); return; }
+  const segKey = windowKeyOf(ref);
+  if (String(entry.segKey) !== segKey) updateNpc(entry.id, { segKey });
+  const exist = ((state.value?.entities || []) as any[]).some(
+    (x) => String(x?.id || "").startsWith("mapnpc_pfresh_") && x.name === entry.name && x.alive !== false,
+  );
+  if (exist) {
+    spawnPanelFreshInSegment(state.value, segKey, ref);   // 形象补贴（无新增 → 不弹现身 toast）
+    showToast(`「${entry.name}」已在场上，形象已同步`);
+    return;
+  }
+  spawnPanelFreshInSegment(state.value, segKey, ref);
+}
 /** 删除 NPC（面板内已改库，这里只做提示） */
 function onSysNpcDel(id: string): void {
   showToast("已删除该 npc");
@@ -1921,9 +1942,10 @@ function spawnPanelFreshInSegment(s: any, segKey: string, ref: { seg: number; va
     );
     if (existing) {
       // ★ 形象补贴（用户要求「选择实体形象后再次生成到地图上」）：实体落地时形象还没生成
-      //   （fail→tile 兜底），后来 AI 成功 /【修改】改选了预制形象 → 把形象补到老实体，
-      //   不用删了重召。形象已是 ok 则跳过。
-      if (e.sprite && existing.freshSpriteState !== "ok") {
+      //   （fail→tile 兜底），后来 AI 成功 /【实体形象】改选了预制形象 → 把形象补到老实体，
+      //   不用删了重召。★ 补贴判据=形象**不一致**（幂等）：条目形象变了就同步到实体
+      //   （旧判据 freshSpriteState!=='ok' 会让「已有形象后再换形象」永远同步不上）。
+      if (e.sprite && existing.exSprite !== e.sprite) {
         existing.exSprite = e.sprite;
         existing.customSprite = { image: e.sprite, source: "npc_panel" };
         existing.freshSpriteState = "ok";
@@ -1953,11 +1975,19 @@ function spawnPanelFreshInSegment(s: any, segKey: string, ref: { seg: number; va
       ...(side === "neutral" ? { wanders: false } : {}),
       // ★ 入侵种标记 + 形象（面板生成，状态已是 ok/fail）
       fresh: true,
+      spriteScale: 1.6,   // ★ 本体放大（暗色 AI 形象太小难辨认，用户报「隐形怪」）
       freshSpriteState: e.spriteState || (e.sprite ? "ok" : "fail"),
+      // ★ 段归属随实体走（mergeClientEntities 按它做段隔离，防跨段串场回补）
+      pfreshSeg: segKey,
       ...(e.sprite ? { exSprite: e.sprite, customSprite: { image: e.sprite, source: "npc_panel" } } : {}),
       ...(e.weapon ? { weapon: e.weapon } : {}),
       ...(e.skills && e.skills.length ? { skills: e.skills } : {}),
     } as any);
+    // ★ 2026-12-12 修「没有生成到地图」：push 后立刻登记进客户端权威实体账本——
+    //   宿主收编（localEnemiesPayload 放行）前的回推窗口里由账本回补，不被整份替换冲掉
+    //   （任务板当年「金币扣了、板不上场」同款，questBoardSpawn.registerClientEntity）。
+    const spawnedEnt = (s.entities as any[])[(s.entities as any[]).length - 1];
+    if (spawnedEnt && String(spawnedEnt.id).startsWith("mapnpc_pfresh_")) registerClientEntity(spawnedEnt);
   }
   bumpLocalMobsEpoch();   // 上报宿主接入战斗
   if (spawnedNames.length) showToast(`👹 入侵种现身：${spawnedNames.join("、")}`);
@@ -5395,6 +5425,10 @@ function localEnemiesPayload(): { epoch: number; bounds: { lx: number; ly: numbe
         //   kill 任务目标 id=mapmob_qt_*（无世代后缀、无 is_boss）→ 不上报 → 宿主回推
         //   冲掉 → 任务怪看不见也没法打。宿主 isLocalEnemyId 认 mapmob_ 前缀，补上收编。
         e.id.startsWith("mapmob_qt_") ||
+        // ★ NPC 面板·入侵种（2026-12-12 用户报「没有生成到地图」）：面板召唤/落地
+        //   的实体 id=mapnpc_pfresh_*（side=enemy、无世代后缀）→ 不上报 → 宿主回推
+        //   冲掉（实体闪一下就没了）。补上收编：宿主接管 AI/战斗，实体持久回推。
+        e.id.startsWith("mapnpc_pfresh_") ||
         // ★ 载具 veh_*（2026-12-10 修「驾驶中载具不跟玩家走」）：载具实体是前端权威，
         //   但**必须进宿主实体表**——宿主 step() 的「驾驶态车体吸附玩家位姿」
         //   （entry.ts:3293 veh.x = player.x）按 id 在宿主 entities 里找车；
@@ -7621,7 +7655,11 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
     ? declaredTiles[Math.floor(_animTick / 8) % declaredTiles.length]
     : spriteTileId(key, _animTick);
   // 等比缩放（米数 × pixelsPerMeter → 屏幕像素）
-  const targetTiles = ENTITY_DIM_TILES[key] ?? 1.0;   // ★ v4：格数基准（与角色/树同尺度）
+  // ★ 2026-12-12：spriteScale——入侵种（面板召唤/30% 新鲜实体）专属放大档，
+  //   这些怪本体只有 1 tile（~26px）且 AI 形象偏暗色，夜里/迷雾边缘肉眼难辨
+  //   （用户报「隐形怪打我」——本体其实画了但认不出）。放大到显眼尺寸。
+  const entScale = Math.max(1, Number((e as any).bossScale || (e as any).spriteScale || 1));
+  const targetTiles = (ENTITY_DIM_TILES[key] ?? 1.0) * entScale;   // ★ v4：格数基准（与角色/树同尺度）
   const dw = Math.max(4, Math.round(targetTiles * pixelsPerMeter));
   const dh = Math.max(4, Math.round(targetTiles * pixelsPerMeter));
   // ★ VFX：动作小跳（野怪发动攻击时也跳一下）
@@ -7645,6 +7683,20 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
   ctx.fill();
   ctx.restore();
 
+  // ★ 2026-12-12 入侵种脚下金色脉动召唤环：面板召唤/新鲜实体在暗色路段上辨识度差
+  //   （用户报「隐形怪」），脚下光环让位置随时可辨（任务板/拾取物脉动光环同款手法）。
+  if ((e as any).fresh === true || String(e.id || "").startsWith("mapnpc_pfresh_")) {
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 300);
+    ctx.save();
+    ctx.globalAlpha = 0.35 + 0.4 * pulse;
+    ctx.strokeStyle = "#ffd24d";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(px, py + 4, dw * 0.62 + 3 + pulse * 3, (dw * 0.62 + 3 + pulse * 3) * 0.42, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // ★ 打击感：死亡淡出（deathMs > 0 时整个 sprite 透明渐变）
   if ((e as any).deathMs && (e as any).deathMs > 0) {
     const alpha = Math.min(1, (e as any).deathMs / 400);
@@ -7655,7 +7707,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
   const flashAM = hitFlashAlpha(e);        // ★ 受击闪烁（透明度高频闪）
   // ★ npc_ex（2026-12-07）：故事专属 png 形象优先于图集 tile（boss 按 bossScale 放大）
   const exImg = (e as any).exSprite ? exSpriteOf(String((e as any).exSprite)) : null;
-  const exScale = Math.max(1, Number((e as any).bossScale || 1));
+  const exScale = entScale;
   if (exImg && exImg.complete && exImg.naturalWidth > 0) {
     const ew = dw * exScale;
     const eh = dh * exScale;
@@ -13374,6 +13426,7 @@ watch(() => state.value?.phase, (p) => {
         :npc-seg-key="sysConvoySegKey"
         :npc-pay-gold="onSysNpcPay"
         :npc-after-save="onSysNpcSaved"
+        :npc-summon="onSysNpcSummon"
         :plot-log="sysPlotLog"
         :plot-line="sysPlotLine"
         :plot-current-seg="sysPlotCurrentSeg"

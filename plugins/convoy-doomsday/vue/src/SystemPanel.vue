@@ -112,6 +112,8 @@ const props = defineProps<{
   npcPayGold?: (cost: number) => Promise<boolean>;
   /** ★ NPC 面板：保存成功回调（App 注入：入侵种立即落地当前段；prop 传函数同扣费原因） */
   npcAfterSave?: (entry: any) => void;
+  /** ★ NPC 面板：召唤到地图（App 注入：入侵种实体拉到玩家身边） */
+  npcSummon?: (entry: any) => void;
   /** ★ 路段生成模式（2026-12-12 路段.生成模式.md）：auto 概率 / agent / proto agent图 / fallback 兜底 / sample 样例 */
   segmentMapMode?: string;
   /** ★ 路段背景模式：auto 概率 / agent / fallback 兜底（用已生成的背景图） */
@@ -389,6 +391,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :seg-key="npcSegKey || ''"
         :pay-gold="npcPayGold"
         :after-save="npcAfterSave"
+        :summon="npcSummon"
         @gen-sprite="(e) => emit('npc-gen-sprite', e)"
         @del="(id) => emit('npc-del', id)"
       />

@@ -157,6 +157,7 @@ export async function runFreshChain(dep: {
         // ★ 形象生成状态（2026-12-12 用户要求浮标显示 ?/x/。）：pending=生成中 / ok=生成成功 /
         //   fail=生成失败（宿主回包 failed 或 150s 超时）。浮标据此追加符号。
         freshSpriteState: "pending" as const,
+        spriteScale: 1.6,   // ★ 本体放大（暗色 AI 形象难辨认）
         bounty: { exp: 10 + (Number(m.lv) || 2) * 7, money: 8 + (Number(m.lv) || 2) * 5 },
       } as any);
       spawned.push({ id, desc: String(m.desc || ""), prompt: `末世废土风格敌意活物「${m.name}」：${m.desc || ""}。2.5D 俯视角像素风单实体。` });
@@ -177,6 +178,7 @@ export async function runFreshChain(dep: {
         fresh: true,
         // ★ 形象生成状态（pending=生成中 / ok=成功 / fail=失败）——浮标符号用
         freshSpriteState: "pending" as const,
+        spriteScale: 1.6,   // ★ 本体放大（暗色 AI 形象难辨认）
       } as any);
       spawned.push({ id, desc: String(n.desc || ""), prompt: `末世废土风格人物「${n.name}」：${n.desc || ""}。2.5D 俯视角像素风单人全身像。` });
     }
@@ -197,6 +199,7 @@ export async function runFreshChain(dep: {
         fresh: true,
         // ★ 形象生成状态（pending/ok/fail）——浮标符号用
         freshSpriteState: "pending" as const,
+        spriteScale: 1.6,   // ★ 本体放大（暗色 AI 形象难辨认）
         bounty: { exp: 180, money: 130 },
       } as any);
       spawned.push({ id, desc: String(b.desc || ""), prompt: `末世废土风格头目「${b.name}」：${b.desc || ""}。2.5D 俯视角像素风单实体，体型比常人大，有压迫感。` });
