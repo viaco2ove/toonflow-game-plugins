@@ -1312,6 +1312,19 @@ function onSysNpcGenSprite(entry: NpcEntry): void {
   const prompt = `末世废土风格${kindTxt}「${entry.name || "无名存在"}」：${entry.desc || "残破的幸存者"}。2.5D 俯视角像素风单实体全身像。`;
   requestNpcSprite(entry.id, prompt);
 }
+/**
+ * ★ 2026-12-12（用户要求「选择实体形象后再次生成到地图上」）：入侵种保存（新增/修改）
+ *   后立即落地当前段——旧实现只在进段钩子里落地，人在段内创建的入侵种要等下一次进段才现身。
+ *   防重在 spawnPanelFreshInSegment 里（同段已有同名 pfresh 实体则跳过，不刷双份）。
+ */
+function onSysNpcSaved(entry: NpcEntry): void {
+  if (!entry || entry.tier !== "fresh" || !entry.segKey) return;
+  const ref = parseSegmentLevel(currentLevelName.value);
+  if (!ref) return;
+  const segKey = windowKeyOf(ref);
+  if (String(entry.segKey) !== segKey) return;   // 归属别的段 → 仍走进段钩子
+  spawnPanelFreshInSegment(state.value, segKey, ref);
+}
 /** 删除 NPC（面板内已改库，这里只做提示） */
 function onSysNpcDel(id: string): void {
   showToast("已删除该 npc");
@@ -1899,8 +1912,26 @@ function spawnPanelFreshInSegment(s: any, segKey: string, ref: { seg: number; va
   if (!me) return;
   const ts = Date.now().toString(36);
   let i = 0;
+  const spawnedNames: string[] = [];
   for (const e of list) {
+    // ★ 2026-12-12 防重：同段已有同名 pfresh 实体（保存即落地 + 进段钩子都会调本函数）
+    //   → 不刷双份。实体 id 是 mapnpc_pfresh_<ts>_<i>（时间戳会变），按名字+前缀判。
+    const existing = (s.entities as any[]).find(
+      (x) => String(x?.id || "").startsWith("mapnpc_pfresh_") && x.name === e.name && x.alive !== false,
+    );
+    if (existing) {
+      // ★ 形象补贴（用户要求「选择实体形象后再次生成到地图上」）：实体落地时形象还没生成
+      //   （fail→tile 兜底），后来 AI 成功 /【修改】改选了预制形象 → 把形象补到老实体，
+      //   不用删了重召。形象已是 ok 则跳过。
+      if (e.sprite && existing.freshSpriteState !== "ok") {
+        existing.exSprite = e.sprite;
+        existing.customSprite = { image: e.sprite, source: "npc_panel" };
+        existing.freshSpriteState = "ok";
+      }
+      continue;
+    }
     i += 1;
+    spawnedNames.push(e.name);
     const id = `mapnpc_pfresh_${ts}_${i}`;
     const side = e.kind === "mob" || e.kind === "boss" ? "enemy" : "neutral";
     const ang = (i / Math.max(1, list.length)) * Math.PI * 2 + Math.random() * 0.8;
@@ -1929,7 +1960,7 @@ function spawnPanelFreshInSegment(s: any, segKey: string, ref: { seg: number; va
     } as any);
   }
   bumpLocalMobsEpoch();   // 上报宿主接入战斗
-  showToast(`👹 入侵种现身：${list.map((e) => e.name).join("、")}`);
+  if (spawnedNames.length) showToast(`👹 入侵种现身：${spawnedNames.join("、")}`);
 }
 /** ★ V3（2026-12-10）图纸池：请求 AI 生成一批图纸（宿主 ai_vehicle_blueprint_pool） */
 function onSysVehGenPool(): void {
@@ -13342,6 +13373,7 @@ watch(() => state.value?.phase, (p) => {
         :veh-ride="sysRide"
         :npc-seg-key="sysConvoySegKey"
         :npc-pay-gold="onSysNpcPay"
+        :npc-after-save="onSysNpcSaved"
         :plot-log="sysPlotLog"
         :plot-line="sysPlotLine"
         :plot-current-seg="sysPlotCurrentSeg"

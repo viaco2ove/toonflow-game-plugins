@@ -137,7 +137,20 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
   if (!inited) {
     inited = true;
     const pack = await loadConvoyPack();
-    sendTick("convoy_init", { seedBase: String((window as any).__STORY__ || "convoy"), ...packToBackendParams(pack), ...npcPanelInject() });
+    // ★ 2026-12-12 修「概率生成的扩充实体全是普通形象」：npcPanelInject 三档列表为空时
+    //   返回 {archetypes: undefined, ...}，直接展开会**覆盖** packToBackendParams 的
+    //   图鉴（JS spread 对显式 undefined 也生效）→ 后端 Array.isArray 判不过 →
+    //   图鉴回落内置/维持旧值（旧图鉴无 sprite 字段）→ 扩充野怪丢 sprite_img 画 tile。
+    //   修法：面板条目**合并**进 pack 图鉴（缺省展开成空数组，不再置 undefined）。
+    const packParams = packToBackendParams(pack);
+    const inject = npcPanelInject();
+    sendTick("convoy_init", {
+      seedBase: String((window as any).__STORY__ || "convoy"),
+      ...packParams,
+      archetypes: [...(packParams.archetypes || []), ...(inject.archetypes || [])],
+      npcArchetypes: [...(packParams.npcArchetypes || []), ...(inject.npcArchetypes || [])],
+      bossArchetypes: [...(packParams.bossArchetypes || []), ...(inject.bossArchetypes || [])],
+    });
   }
   // 宿主尚未拼到该段 → 发 convoy_drive（带变体标签），等 window[key] 出现（最长 6s）
   let s = getS();
@@ -533,8 +546,10 @@ export async function requestSegmentTerrain(levelName: string): Promise<void> {
     if (mode === "proto") {
       // agent 图：宿主生 16:9 原型插画 → 前端切片 → 专属图集覆盖注册（失败静默回落 agent）
       protoPendingMeta.set(key, { levelName, b, terrainRef });
+      protoPolledDone.delete(key);     // ★ 新一轮：允许再次轮询到本轮回包
       noteSegGenPending(key, "正在生成 agent 图（16:9 原型插画）…");
       sendTick("ai_generate_segment_proto", { seg: key, width: b.width, spec: { ...b.spec }, terrainRef });
+      pollProtoStatus();               // ★ 启动 pluginData 轮询取回包（state 推送拿不到）
       return;
     }
     if (mode === "agent") {
@@ -570,8 +585,10 @@ export async function requestSegmentTerrain(levelName: string): Promise<void> {
       // ★ 原型切图路径：宿主生 16:9 原型插画 → 前端 canvas 切片 → 专属图集覆盖注册；
       //   失败（回包 failed / 切片坏）静默回落 agent 设计单路径（protoPendingMeta 留回退上下文）
       protoPendingMeta.set(key, { levelName, b, terrainRef });
+      protoPolledDone.delete(key);     // ★ 新一轮：允许再次轮询到本轮回包
       noteSegGenPending(key, "正在生成 agent 图（16:9 原型插画）…");
       sendTick("ai_generate_segment_proto", { seg: key, width: b.width, spec: { ...b.spec }, terrainRef });
+      pollProtoStatus();               // ★ 启动 pluginData 轮询取回包（state 推送拿不到）
       return;
     }
     noteSegGenPending(key, "正在等待 agent 设计单…");
@@ -638,7 +655,9 @@ function noteSegGenState(key: string, state: SegGenState, reason = ""): void {
 }
 
 /** ★ 等待类（pending）状态的超时兜底：agent/proto 通道若一直不回，
- *   状态不能永远停在「生成中」——超时后要明确说"没等到回包"。 */
+ *   状态不能永远停在「生成中」——超时后要明确说"没等到回包"。
+ *   ★ 文案要点（2026-12-12）：这是**通道无回包**，不等于"生成失败"，
+ *     要点明去哪儿看真实错误（宿主日志 / agentRun 接口），别让用户以为是 AI 拒绝。 */
 const segGenPendingTimer = new Map<string, number>();
 function noteSegGenPending(key: string, reason: string, timeoutMs = 90000): void {
   noteSegGenState(key, "pending", reason);
@@ -648,7 +667,9 @@ function noteSegGenPending(key: string, reason: string, timeoutMs = 90000): void
     segGenPendingTimer.delete(key);
     const cur = segGenStateMap.get(key);
     if (cur && cur.state === "pending") {
-      noteSegGenState(key, "failed", `${reason.replace(/…$/, "")}超时（${Math.round(timeoutMs / 1000)}s 没等到回包），请检查 AI 通道或改用其它路段模式`);
+      noteSegGenState(key, "failed",
+        `${reason.replace(/…$/, "")}：${Math.round(timeoutMs / 1000)}s 内没收到宿主回包（通道未返回，不等于 AI 拒绝出图）。` +
+        `请查宿主日志的 PluginAiChannel/image 段或 /plugin/agentRun 响应，或先改用其它路段模式`);
     }
   }, timeoutMs));
 }
@@ -1081,6 +1102,76 @@ async function applySampleTerrain(levelName: string, b: { width: number; height:
 
 const protoMerged = new Set<string>();
 
+/**
+ * ★ 2026-12-12：处理 proto 回包（state 镜像与 pluginData 轮询共用同一入口）。
+ *   st = { seg, status: "pending"|"done"|"failed", ref?, error? }
+ */
+function handleProtoStatus(segKey: string, st: any): void {
+  if (!segKey || !st) return;
+  const status = String(st.status || "");
+  if (status !== "done" && status !== "failed") return;
+  const pm = getSegmentMapMode();
+  // ★ 非「概率」模式只接受自己来源：agent 模式下忽略在途原型切图回推（反之亦然）
+  const skipProto = pm === "fallback" || pm === "sample" || pm === "agent";
+  if (skipProto) {
+    console.info(`[convoy] 段 ${segKey} 路段模式=${pm} → 忽略在途原型切图回推`);
+    return;
+  }
+  if (status === "done") {
+    const ref = String(st.ref || "");
+    if (!ref || protoMerged.has(segKey)) return;
+    protoMerged.add(segKey);
+    const lv = levelNameOfSegKey(segKey);
+    if (lv) void applyProtoSegment(lv, segKey, ref);
+    return;
+  }
+  // failed
+  const m = protoPendingMeta.get(segKey);
+  if (!m) return;
+  protoPendingMeta.delete(segKey);
+  // ★ 失败原因要可见（原来静默回落 agent，用户只看到画面没变）
+  //   带宿主回传的原始错误（agent 通道 4xx/超时都从这里冒出来），别只给一句「生成失败」。
+  const raw = String(st.error || "").trim();
+  noteSegGenState(segKey, "failed", raw
+    ? `agent 图（16:9 原型插画）生成失败：${raw}（已回落到 agent 设计单）`
+    : "agent 图（16:9 原型插画）生成失败，已回落到 agent 设计单");
+  agentSheetTail(m.levelName, m.b, segKey, m.terrainRef);
+}
+
+/**
+ * ★ 2026-12-12：pluginData 轮询 proto 回包。
+ *   entry.ts 的 proto 分支是 fire-and-forget → state 快照推不到前端（见 handleProtoStatus 注释）。
+ *   宿主把结果写进 `convoy_proto_status:<seg>`，这里每 2s 拉一次。
+ *   只在有在途 proto 任务时轮询（protoPendingMeta 非空），处理完即停。
+ */
+const protoPollTimer = { id: 0 as number };
+const protoPolledDone = new Set<string>();
+function pollProtoStatus(): void {
+  if (protoPollTimer.id) return;
+  const tick = async () => {
+    protoPollTimer.id = 0;
+    try {
+      const keys = Array.from(protoPendingMeta.keys());
+      for (const segKey of keys) {
+        if (protoPolledDone.has(segKey)) continue;
+        const pd = toonflowJsApi?.pluginData;
+        if (!pd?.get) continue;
+        const st: any = await pd.get(`convoy_proto_status:${segKey}`);
+        if (!st || typeof st !== "object") continue;
+        const status = String(st.status || "");
+        if (status !== "done" && status !== "failed") continue;
+        protoPolledDone.add(segKey);
+        handleProtoStatus(segKey, st);
+      }
+    } catch { /* 轮询失败不影响生成流 */ }
+    // 还有在途任务就继续轮询
+    if (protoPendingMeta.size > 0) {
+      protoPollTimer.id = window.setTimeout(() => { void tick(); }, 2000);
+    }
+  };
+  protoPollTimer.id = window.setTimeout(() => { void tick(); }, 1500);
+}
+
 /** 原型图集 grid-map 覆盖注册（口径同 applySampleTerrain：中间 20 行 + 横向循环平铺到段宽） */
 function applyProtoTerrain(levelName: string, b: BuiltSegment, key: string, slice: ProtoSliceResult, atlasKey: string): boolean {
   const segH = b.height || 20;
@@ -1114,7 +1205,14 @@ function applyProtoTerrain(levelName: string, b: BuiltSegment, key: string, slic
  *  任何一环失败静默回落 agent 设计单路径（玩法零阻断） */
 async function applyProtoSegment(levelName: string, key: string, refKey: string): Promise<void> {
   const b = built.get(levelName);
-  if (!b) return;
+  if (!b) {
+    // ★ 没有已拼装的段体 → 不能静默返回（否则 pending 计时器到点自判「超时失败」）
+    noteSegGenState(key, "failed", "原型切图落地失败（该段尚未拼装完成），已回落到 agent 设计单");
+    const m0 = protoPendingMeta.get(key);
+    protoPendingMeta.delete(key);
+    if (m0) agentSheetTail(m0.levelName, m0.b, key, m0.terrainRef);
+    return;
+  }
   try {
     const pd = toonflowJsApi?.pluginData;
     const dataUrl = String((await pd?.get?.(refKey)) || "");
@@ -1128,11 +1226,17 @@ async function applyProtoSegment(levelName: string, key: string, refKey: string)
     noteSegSource(key, "proto");
     persistSegmentMap(levelName, "proto");
     protoPendingMeta.delete(key);
+    // ★ 2026-12-12：proto 落地成功 → 必须显式置 ok。
+    //   原来这里只 noteSegSource 不置终态 → noteSegGenPending 的 90s 计时器到点后
+    //   自己判「超时（90s 没等到回包）」并弹失败提示 —— **图其实早生成好了**（假失败）。
+    noteSegGenState(key, "ok", "已使用 agent 图（16:9 原型插画）并切片落地");
   } catch (e) {
     console.warn("[convoy][proto] 切图链失败 → 回落 agent 设计单:", e);
     const m = protoPendingMeta.get(key);
     protoPendingMeta.delete(key);
-    if (m) agentSheetTail(m.levelName, m.b, m.terrainRef);
+    // 失败原因先可见（随后 agent 设计单合并成功会再置 ok）
+    noteSegGenState(key, "failed", `原型切图落地失败（${String(e?.message || e)}），已回落到 agent 设计单`);
+    if (m) agentSheetTail(m.levelName, m.b, key, m.terrainRef);
   }
 }
 
@@ -1686,6 +1790,12 @@ export function regenerateSegmentMap(levelName: string, getS: () => any): boolea
   built.delete(levelName);
   terrainRequested.delete(key);
   terrainMerged.delete(key);
+  // ★ 2026-12-12：重新生成时也要清 proto 合并标记 + 在途上下文。
+  //   否则第二轮的 proto「done」回包会被 protoMerged 判成「已处理」直接忽略
+  //   → 状态永远停在 pending → 90s 后自判「超时失败」（第二轮其实早生成好了）。
+  protoMerged.delete(key);
+  protoPendingMeta.delete(key);
+  protoPolledDone.delete(key);
   segGenInflight.delete(key);
   atlasDegraded.delete(key);
   segSourceByKey.delete(key);          // ★ 2026-12-12：清掉旧来源，面板在生成完成前显示「生成中」
@@ -1750,26 +1860,14 @@ onHostState(({ state }) => {
   }
   // ★ V2（2026-12-08）原型切图回包：convoySegmentProto done → 拉原型图切片覆盖注册；
   //   failed → 静默回落 agent 设计单路径（protoPendingMeta 留了回退上下文）
+  // ★ 2026-12-12：回包来源改为**双通道**——state 镜像 + pluginData 轮询。
+  //   原因：entry.ts 的 proto 分支是 fire-and-forget，宿主在 handle_action 返回那一刻
+  //   就把 state 快照推走了，之后写进 s 的 done/failed 永远推不到前端
+  //   → 前端停在「生成中」→ 90s 后自己判「超时失败」（图其实早生成好了）。
+  //   pluginData 是前后端共用的持久存储，与 state 推送时序无关，故用轮询兜住。
   const pr = (state as any)?.convoySegmentProto;
-  if (pr && typeof pr === "object" && pr.seg) {
-    const segKey = String(pr.seg);
-    const pm = getSegmentMapMode();
-    // ★ 非「概率」模式只接受自己来源：agent 模式下忽略在途原型切图回推（反之亦然）
-    const skipProto = pm === "fallback" || pm === "sample" || pm === "agent";
-    if (skipProto) {
-      console.info(`[convoy] 段 ${segKey} 路段模式=${pm} → 忽略在途原型切图回推`);
-    } else if (pr.status === "done" && pr.ref && !protoMerged.has(segKey)) {
-      protoMerged.add(segKey);
-      const lv = levelNameOfSegKey(segKey);
-      if (lv) void applyProtoSegment(lv, segKey, String(pr.ref));
-    } else if (pr.status === "failed" && protoPendingMeta.has(segKey)) {
-      const m = protoPendingMeta.get(segKey)!;
-      protoPendingMeta.delete(segKey);
-      // ★ 失败原因要可见（原来静默回落 agent，用户只看到画面没变）
-      noteSegGenState(segKey, "failed", "agent 图（16:9 原型插画）生成失败，已回落到 agent 设计单");
-      agentSheetTail(m.levelName, m.b, m.terrainRef);
-    }
-  }
+  if (pr && typeof pr === "object" && pr.seg) handleProtoStatus(String(pr.seg), pr as any);
+  pollProtoStatus();
   // ★ 路段信息 agent 回包：convoyInfo done → 缓存叙述/分叉文案（UI 读取点优先用它）
   const ri = state?.convoyInfo;
   if (ri && typeof ri === "object" && ri.status === "done") {

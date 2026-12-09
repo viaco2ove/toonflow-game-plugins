@@ -8,6 +8,7 @@ import { reactive } from "vue";
 import { sendTick, onHostState } from "../bridge";
 import { loadSpriteAssetData } from "../assets";
 import { waitForGroupResult } from "./segSpeech";
+import { toonflowJsApi } from "../toonflowJsApi";
 
 /** 进段「新鲜存在」触发概率（设计定稿 30%） */
 export const FRESH_ROLL_P = 0.3;
@@ -209,6 +210,7 @@ export async function runFreshChain(dep: {
       const rid = nextFreshReqId();
       spriteWaiters.set(rid, sp.id);
       sendTick("ai_fresh_sprite", { reqId: rid, target: sp.id, prompt: `${sp.prompt} 描述：${sp.desc}` });
+      pollFreshSpriteStatus();   // ★ 2026-12-12：启动 pluginData 轮询取回包（state 推送拿不到）
       // ★ 超时兜底（2026-12-10 实测：后端 storyImageModel 偶发长时间无回包，槽位永远
       //   pending）——150s（对齐后端 image 超时上限）仍无回包就放弃这张形象，
       //   实体保持图集兜底；晚到的回包因 reqId 已移出 waiters 被安全忽略。
@@ -232,6 +234,73 @@ export async function runFreshChain(dep: {
   }
 }
 
+/** 形象回包统一处理（state 镜像与 pluginData 轮询共用）：done → 拉资产抠品红补 exSprite；failed → 浮标 x */
+function applyFreshSpriteResult(entityId: string, sp: any): void {
+  const s0 = typeof getStateFn === "function" ? getStateFn() : null;
+  const ent0 = (s0?.entities || []).find((e: any) => String(e?.id) === entityId);
+  // ★ 2026-12-12：生成失败要**可见**——浮标打「x」，不再静默吞掉。
+  if (sp.status !== "done" || !sp.ref) {
+    if (ent0) {
+      ent0.freshSpriteState = "fail";
+      ent0.freshSpriteError = String((sp as any).error || sp.status || "形象生成失败");
+    }
+    console.warn("[convoy][新鲜] 形象生成失败：", entityId, sp);
+    return;
+  }
+  void (async () => {
+    try {
+      const raw = await loadSpriteAssetData(String(sp.ref).slice("asset:".length));
+      const dataUrl = String(raw || "");
+      if (!dataUrl.startsWith("data:")) throw new Error("资产数据非 dataURL");
+      const cut = await keyOutMagenta(dataUrl);
+      const s = typeof getStateFn === "function" ? getStateFn() : null;
+      const ent = (s?.entities || []).find((e: any) => String(e?.id) === entityId);
+      if (!ent) return;
+      ent.exSprite = cut;
+      ent.customSprite = { image: cut, source: "fresh" };
+      // ★ 生成成功 → 浮标打「。」
+      ent.freshSpriteState = "ok";
+    } catch (e: any) {
+      const s = typeof getStateFn === "function" ? getStateFn() : null;
+      const ent = (s?.entities || []).find((x: any) => String(x?.id) === entityId);
+      if (ent) {
+        ent.freshSpriteState = "fail";
+        ent.freshSpriteError = String(e?.message || e);
+      }
+      console.warn("[convoy][新鲜] 形象贴图落地失败：", entityId, e);
+    }
+  })();
+}
+
+/**
+ * ★ 2026-12-12：pluginData 轮询 ai_fresh_sprite 回包（convoy_fresh_sprite_status:<reqId>）。
+ *   宿主 fire-and-forget 的 done/failed 推不进 state（handle_action 返回那一刻快照已推走）。
+ */
+const spritePollTimer = { id: 0 as number };
+function pollFreshSpriteStatus(): void {
+  if (spritePollTimer.id) return;
+  const tick = async () => {
+    spritePollTimer.id = 0;
+    try {
+      const pd = toonflowJsApi?.pluginData;
+      if (pd?.get) {
+        for (const [rid, entityId] of Array.from(spriteWaiters.entries())) {
+          const st: any = await pd.get(`convoy_fresh_sprite_status:${rid}`);
+          if (!st || typeof st !== "object") continue;
+          const stt = String(st.status || "");
+          if (stt !== "done" && stt !== "failed") continue;
+          spriteWaiters.delete(rid);
+          applyFreshSpriteResult(entityId, st);
+        }
+      }
+    } catch { /* 轮询失败不影响生成流 */ }
+    if (spriteWaiters.size > 0) {
+      spritePollTimer.id = window.setTimeout(() => { void tick(); }, 2000);
+    }
+  };
+  spritePollTimer.id = window.setTimeout(() => { void tick(); }, 1500);
+}
+
 /** 形象回包消费（App.vue onMounted 调一次；done → 拉外置资产 → 抠品红 → 实体补 exSprite） */
 export function watchFreshSprite(getState: () => any): void {
   getStateFn = getState;
@@ -240,43 +309,15 @@ export function watchFreshSprite(getState: () => any): void {
   onHostState(({ state }) => {
     const sp = (state as any)?.convoyFreshSprite;
     if (!sp || typeof sp !== "object") return;
+    // ★ 2026-12-12 修「一发起就失败」：宿主 fire-and-forget，第一拍只能收到 pending 快照
+    //   （旧实现把非 done 一律判失败并移出 waiters → 真 done 回包永远没人认领）。
+    //   pending 跳过，done/failed 才处理；回包主要由上面的 pluginData 轮询送达。
+    const status = String(sp.status || "");
+    if (status !== "done" && status !== "failed") return;
     const rid = String(sp.reqId || "");
     const entityId = spriteWaiters.get(rid);
     if (!entityId) return;
     spriteWaiters.delete(rid);
-    const s0 = typeof getStateFn === "function" ? getStateFn() : null;
-    const ent0 = (s0?.entities || []).find((e: any) => String(e?.id) === entityId);
-    // ★ 2026-12-12：生成失败要**可见**——浮标打「x」，不再静默吞掉。
-    if (sp.status !== "done" || !sp.ref) {
-      if (ent0) {
-        ent0.freshSpriteState = "fail";
-        ent0.freshSpriteError = String((sp as any).error || sp.status || "形象生成失败");
-      }
-      console.warn("[convoy][新鲜] 形象生成失败：", entityId, sp);
-      return;
-    }
-    void (async () => {
-      try {
-        const raw = await loadSpriteAssetData(String(sp.ref).slice("asset:".length));
-        const dataUrl = String(raw || "");
-        if (!dataUrl.startsWith("data:")) throw new Error("资产数据非 dataURL");
-        const cut = await keyOutMagenta(dataUrl);
-        const s = typeof getStateFn === "function" ? getStateFn() : null;
-        const ent = (s?.entities || []).find((e: any) => String(e?.id) === entityId);
-        if (!ent) return;
-        ent.exSprite = cut;
-        ent.customSprite = { image: cut, source: "fresh" };
-        // ★ 生成成功 → 浮标打「。」
-        ent.freshSpriteState = "ok";
-      } catch (e: any) {
-        const s = typeof getStateFn === "function" ? getStateFn() : null;
-        const ent = (s?.entities || []).find((x: any) => String(x?.id) === entityId);
-        if (ent) {
-          ent.freshSpriteState = "fail";
-          ent.freshSpriteError = String(e?.message || e);
-        }
-        console.warn("[convoy][新鲜] 形象贴图落地失败：", entityId, e);
-      }
-    })();
+    applyFreshSpriteResult(entityId, sp);
   });
 }
