@@ -8,7 +8,7 @@
  */
 import { computed, ref, watch } from "vue";
 import {
-  NPC_COST, addNpc, loadNpcPresets, npcLib, npcRev, removeNpc, updateNpc,
+  NPC_COST, addNpc, loadNpcPresets, npcLib, npcRev, removeNpc, requestNpcSprite, updateNpc,
   type NpcEntry, type NpcKind, type NpcRange, type NpcTier,
 } from "../convoy/npcStore";
 
@@ -18,6 +18,8 @@ const props = defineProps<{
   /** ★ 扣金币（App 注入；返回 true=支付成功）。★ 不能用 emit 传返回值——Vue 的
    *   emit() 不返回监听器结果，`await emit('pay')` 永远是 undefined → 面板会静默放弃。 */
   payGold?: (cost: number) => Promise<boolean>;
+  /** ★ 保存成功后回调（App 注入：入侵种立即落地当前段）。同扣费原因用 prop 不用 emit。 */
+  afterSave?: (entry: NpcEntry) => void;
 }>();
 
 const emit = defineEmits<{
@@ -56,14 +58,17 @@ function resetForm(): void {
   form.value = { sprite: "", name: "", lv: 1, desc: "", range: "melee", skills: "", weapon: "", kind: "mob" };
 }
 
-/** 当前档可选的预制形象（普通=common 池 / 扩充=ex 池 / 入侵种无预制，只有 AI 生成） */
+/** 当前档可选的预制形象（普通=common 池 / 扩充、入侵种=ex 池（monsters+boss）/ 入侵种不选则 AI 生成） */
 const presetOptions = computed(() => {
-  if (tier.value === "fresh") return [];
-  return presets.value.filter((p) => p.kind === tier.value);
+  const poolKind: NpcTier = tier.value === "common" ? "common" : "ex";
+  return presets.value.filter((p) => p.kind === poolKind);
 });
 
-function pickPreset(id: string): void {
-  const p = presets.value.find((x) => x.id === id);
+/** ★ 2026-12-12 修「选了形象=白选」：模板传的是 option 的 value（sprite 路径），
+ *   旧实现按 x.id 匹配 → find 永远 miss 静默早退 → form.sprite 恒空 → 恒走 AI 生成。
+ *   现按 sprite 路径匹配（与 select 的 option :value 同口径）。 */
+function pickPreset(sprite: string): void {
+  const p = presets.value.find((x) => x.sprite === sprite);
   if (!p) return;
   form.value.sprite = p.sprite;
   if (!form.value.name) form.value.name = p.name;
@@ -120,14 +125,17 @@ async function submit(): Promise<void> {
       updateNpc(merged.id, { spriteState: "pending" });
       emit("gen-sprite", merged);
     }
+    if (merged && typeof props.afterSave === "function") props.afterSave(merged);
   } else {
     const e = addNpc(tier.value, {
       ...base,
       sprite: f.sprite || undefined,
       segKey: tier.value === "fresh" ? (props.segKey || "") : undefined,
-      spriteState: tier.value === "fresh" ? "pending" : undefined,
+      // ★ 2026-12-12：入侵种选了预制形象 → 不再走 AI 生成（不置 pending）
+      spriteState: tier.value === "fresh" && !f.sprite ? "pending" : undefined,
     });
     if (tier.value !== "common" && !e.sprite) emit("gen-sprite", e);
+    if (typeof props.afterSave === "function") props.afterSave(e);
   }
   closeForm();
 }
@@ -143,6 +151,13 @@ function spriteStateText(r: NpcEntry): string {
   if (r.spriteState === "pending") return "生成中";
   if (r.spriteState === "fail") return "生成失败";
   return "—";
+}
+
+/** ★ 2026-12-12：失败重试（不扣费，重新发起 AI 生图；悬停状态文字可看失败原因） */
+function retrySprite(r: NpcEntry): void {
+  const kindTxt = r.kind === "boss" ? "头目" : r.kind === "neutral" ? "中立人物" : "敌意活物";
+  const prompt = `末世废土风格${kindTxt}「${r.name || "无名存在"}」：${r.desc || "残破的幸存者"}。2.5D 俯视角像素风单实体全身像。`;
+  requestNpcSprite(r.id, prompt);
 }
 </script>
 
@@ -181,13 +196,13 @@ function spriteStateText(r: NpcEntry): string {
 
       <div class="npcp__frow">
         <label>实体形象</label>
-        <template v-if="tier !== 'fresh'">
-          <select :value="form.sprite" @change="pickPreset(($event.target as HTMLSelectElement).value)">
-            <option value="">（不选 / 稍后AI生成）</option>
-            <option v-for="p in presetOptions" :key="p.id" :value="p.sprite">{{ p.name }}</option>
-          </select>
-        </template>
-        <span v-else class="npcp__muted">入侵种形象由AI生成（保存后开始）</span>
+        <!-- ★ 2026-12-12 用户要求：入侵种也提供预制形象——「就算失败，也应该有实体形象按钮。
+             选择实体形象后再次生成到地图上」。不选 = 仍走 AI 生成。 -->
+        <select :value="form.sprite" @change="pickPreset(($event.target as HTMLSelectElement).value)">
+          <option value="">{{ tier === "fresh" ? "（不选 / 由AI生成）" : "（不选 / 稍后AI生成）" }}</option>
+          <option v-for="p in presetOptions" :key="p.id" :value="p.sprite">{{ p.name }}</option>
+        </select>
+        <span v-if="tier === 'fresh'" class="npcp__muted">不选则由AI生成（属本路段）</span>
       </div>
 
       <div class="npcp__frow">
@@ -239,10 +254,13 @@ function spriteStateText(r: NpcEntry): string {
       <span class="npcp__name">{{ r.name }}</span>
       <span class="npcp__lv">Lv{{ r.lv }}</span>
       <span class="npcp__kind">{{ KIND_TEXT[r.kind] }}</span>
-      <span v-if="tier === 'fresh'" class="npcp__state" :class="'npcp__state--' + (r.spriteState || 'none')">
+      <span v-if="tier === 'fresh'" class="npcp__state" :class="'npcp__state--' + (r.spriteState || 'none')"
+        :title="r.spriteError || ''">
         {{ spriteStateText(r) }}
       </span>
       <span class="npcp__spacer" />
+      <!-- ★ 2026-12-12：失败/卡「生成中」都可重试 AI 生成（不扣费；也可【修改】里改选预制形象） -->
+      <button v-if="tier === 'fresh' && !r.sprite && (r.spriteState === 'fail' || r.spriteState === 'pending')" class="npcp__edit" @click="retrySprite(r)">重新生成形象</button>
       <button class="npcp__edit" @click="openEdit(r)">【修改】（花费{{ NPC_COST.edit }}金币）</button>
       <button class="npcp__del" @click="del(r)">删除</button>
     </div>

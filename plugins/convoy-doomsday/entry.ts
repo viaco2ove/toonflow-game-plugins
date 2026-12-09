@@ -7789,11 +7789,20 @@ export async function handle_action(
       // ★ V2（2026-12-08）先原型后切图：宿主只负责生 16:9 原型插画并外置 pluginData；
       //   切片/图集/覆盖注册全在前端（node 无图像库）。state 镜像 convoySegmentProto{seg,status,ref}。
       //   失败 status=failed 静默 → 前端回落 agent 设计单路径（玩法零阻断）。
+      // ★ 2026-12-12 修「回包永远到不了前端 → 面板假超时失败」：
+      //   本分支是 fire-and-forget（`void (async...)`），而宿主在 handle_action **返回那一刻**
+      //   就把 state 快照推给前端了 → 之后写进 s 的 status=done/failed 永远推不出去
+      //   → 前端永远停在「生成中」，90s 后自己判「超时失败」（图其实早生成好了）。
+      //   修法：**结果同时落 pluginData**（`convoy_proto_status:<seg>`），
+      //   前端轮询该键取回包（pluginData 是前后端共用的持久存储，与 state 推送时序无关）；
+      //   state 镜像照旧保留（真宿主 tick 循环里可能被顺带带上）。
       const segKey = String(params?.seg ?? "");
       if (!segKey) return okResp("原型生图失败：缺 seg");
       const spec = (params?.spec && typeof params.spec === "object") ? params.spec as Record<string, any> : {};
       const tRef = (params?.terrainRef && typeof params.terrainRef === "object") ? params.terrainRef as Record<string, any> : {};
+      const statusKey = `convoy_proto_status:${segKey}`;
       (s as any).convoySegmentProto = { seg: segKey, status: "pending", at: Date.now() };
+      void context?.tsApi?.pluginData?.set?.(statusKey, { seg: segKey, status: "pending", at: Date.now() });
       void (async () => {
         try {
           const prompt = `${String(tRef?.desc || spec?.type || "末世公路场景")}｜${String(spec?.weather || "")}｜${String(spec?.time || "")}。${String(spec?.narration || tRef?.desc || "")}`;
@@ -7801,9 +7810,13 @@ export async function handle_action(
           if (!img.ok || !img.image) throw new Error(img.error || "原型生图失败");
           const refKey = `convoy_proto_img:${segKey}`;
           await context?.tsApi?.pluginData?.set?.(refKey, img.image);
-          (s as any).convoySegmentProto = { seg: segKey, status: "done", ref: refKey, at: Date.now() };
+          const done = { seg: segKey, status: "done", ref: refKey, at: Date.now() };
+          (s as any).convoySegmentProto = done;
+          await context?.tsApi?.pluginData?.set?.(statusKey, done);
         } catch (e: any) {
-          (s as any).convoySegmentProto = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
+          const failed = { seg: segKey, status: "failed", error: String(e?.message || e), at: Date.now() };
+          (s as any).convoySegmentProto = failed;
+          await context?.tsApi?.pluginData?.set?.(statusKey, failed);
         }
       })();
       return okResp(`路段 #${segKey} 原型生图已发起`);
@@ -9673,7 +9686,7 @@ export async function handle_action(
             `末世废土载具：${name}（${doc.params.kind}）。${doc.params.desc}`, []);
           if (img.ok && img.image) {
             const aid = `sp_veh_${Date.now().toString(36)}`;
-            if (await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() })) {
+            if (await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "ai", createdAt: Date.now() })) {
               image = `asset:${aid}`;
             }
           }
@@ -9743,7 +9756,7 @@ export async function handle_action(
               );
               if (img.ok && img.image) {
                 const aid = `sp_veh_${item.id}`;
-                if (await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() })) {
+                if (await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "ai", createdAt: Date.now() })) {
                   item.image = `asset:${aid}`;
                 }
               }
@@ -9789,7 +9802,7 @@ export async function handle_action(
           );
           if (img.ok && img.image) {
             const aid = `sp_veh_${item.id}`;
-            if (await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() })) {
+            if (await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "ai", createdAt: Date.now() })) {
               item.image = `asset:${aid}`;
             }
           }
@@ -9824,7 +9837,7 @@ export async function handle_action(
           const img = await generateVehicleImageAI(context, prompt, refs);
           if (!img.ok || !img.image) throw new Error(img.error || "生图失败");
           const aid = `sp_veh_${Date.now().toString(36)}`;
-          if (!(await putSpriteAsset(context?.tsApi, aid, img.image, { source: "ai", createdAt: Date.now() }))) {
+          if (!(await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "ai", createdAt: Date.now() }))) {
             throw new Error("sprite 资产落库失败");
           }
           (s as any).convoyVehicleImg = { target, status: "done", ref: `asset:${aid}`, at: Date.now() };
@@ -10762,17 +10775,29 @@ export async function handle_action(
       const spReqId = str(params?.reqId, "");
       if (!spTarget || !spPrompt) return okResp("形象生成失败：缺参数");
       (s as any).convoyFreshSprite = { reqId: spReqId, target: spTarget, status: "pending", at: Date.now() };
+      // ★ 2026-12-12 修「入侵种一创建就生成失败」：本分支是 fire-and-forget，回包写 s
+      //   **推不出去**（handle_action 返回那一刻 state 快照已推给前端）→ 前端 watch
+      //   只能收到发起时的 pending 快照，把它当失败 → 一创建就「生成失败」。
+      //   修法与 convoy_proto_status 同款：结果落 pluginData（convoy_fresh_sprite_status:<reqId>），
+      //   前端轮询取回包；state 镜像保留（真宿主 tick 循环里可能被顺带带上）。
+      const spKey = `convoy_fresh_sprite_status:${spReqId}`;
+      void context?.tsApi?.pluginData?.set?.(spKey, { reqId: spReqId, target: spTarget, status: "pending", at: Date.now() });
       void (async () => {
         try {
           const img = await generateFreshSpriteAI(context?.tsApi?.agent, spPrompt);
           if (!img.ok || !img.image) throw new Error(img.error || "形象生图失败");
           const aid = `sp_fresh_${Date.now().toString(36)}`;
-          if (!(await putSpriteAsset(context?.tsApi, aid, img.image, { source: "fresh", createdAt: Date.now() }))) {
+          if (!(await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "fresh", createdAt: Date.now() }))) {
             throw new Error("sprite 资产落库失败");
           }
-          (s as any).convoyFreshSprite = { reqId: spReqId, target: spTarget, status: "done", ref: `asset:${aid}`, at: Date.now() };
-        } catch {
-          (s as any).convoyFreshSprite = { reqId: spReqId, target: spTarget, status: "failed", at: Date.now() };
+          const done = { reqId: spReqId, target: spTarget, status: "done", ref: `asset:${aid}`, at: Date.now() };
+          (s as any).convoyFreshSprite = done;
+          await context?.tsApi?.pluginData?.set?.(spKey, done);
+        } catch (e: any) {
+          // ★ failed 必须带原因（此前 catch {} 吞了，前端只知道失败不知道为什么）
+          const failed = { reqId: spReqId, target: spTarget, status: "failed", error: String(e?.message || e), at: Date.now() };
+          (s as any).convoyFreshSprite = failed;
+          await context?.tsApi?.pluginData?.set?.(spKey, failed);
         }
       })();
       return okResp("新鲜实体形象生图已发起…");

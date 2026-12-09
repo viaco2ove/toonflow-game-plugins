@@ -42,6 +42,10 @@ export interface NpcEntry {
   sprite?: string;
   /** 形象生成状态（入侵种：pending 生成中 / ok 生成成功 / fail 生成失败） */
   spriteState?: "pending" | "ok" | "fail";
+  /** 本次形象生成的 reqId（reload 后据此恢复轮询 pluginData 回包） */
+  spriteReqId?: string;
+  /** 生成失败原因（fail 时给用户看） */
+  spriteError?: string;
   /** 入侵种归属路段（普通/扩充为空） */
   segKey?: string;
   /** 生成时间 */
@@ -93,6 +97,27 @@ export async function ensureNpcStore(): Promise<void> {
   npcLib.ex = Array.isArray(e) ? e : [];
   npcLib.fresh = Array.isArray(f) ? f : [];
   bump();
+  // ★ 2026-12-12：reload 后 spriteWaiters（内存）丢失 → pending 条目永远卡「生成中」。
+  //   有 spriteReqId 的新条目：恢复监听并重启轮询（pluginData 回包兜底）；150s 仍 pending 判超时失败。
+  //   无 spriteReqId 的旧条目（旧代码产物）：无从取回包 → 直接判 fail 给「重新生成形象」入口。
+  let revived = false;
+  for (const ent of npcLib.fresh) {
+    if (ent.spriteState !== "pending") continue;
+    if (ent.spriteReqId && !spriteWaiters.has(ent.spriteReqId)) {
+      spriteWaiters.set(ent.spriteReqId, ent.id);
+      reqToNpc.set(ent.id, ent.spriteReqId);
+      revived = true;
+      window.setTimeout(() => {
+        const cur = npcLib.fresh.find((x) => x.id === ent.id);
+        if (cur && cur.spriteState === "pending") {
+          updateNpc(ent.id, { spriteState: "fail", spriteError: "形象生成超时（150s 无回包）" });
+        }
+      }, 150000);
+    } else if (!ent.spriteReqId) {
+      updateNpc(ent.id, { spriteState: "fail", spriteError: "上次生成中断（页面刷新），请点「重新生成形象」" });
+    }
+  }
+  if (revived) pollNpcSpriteStatus();
 }
 
 /** 新增（普通/扩充：会话维度；入侵种：带 segKey 归属路段） */
@@ -157,21 +182,21 @@ let presetsCache: PresetSprite[] | null = null;
 export async function loadNpcPresets(): Promise<PresetSprite[]> {
   if (presetsCache) return presetsCache;
   const out: PresetSprite[] = [];
-  for (const [file, tier] of [["common", "common"], ["monsters", "ex"], ["boss", "common"]] as const) {
-    try {
-      const r = await fetch(`/npc_ex/entities.json`);
-      const j = await r.json();
-      for (const e of (j.entities || []) as any[]) {
-        const sprite = String(e.sprite || "");
-        if (!sprite) continue;
-        // sprite 形如 npc_ex/common/npc_xifu.png → 按目录归档
-        const dir = sprite.includes("/monsters/") ? "ex" : sprite.includes("/boss/") ? "boss" : "common";
-        if (dir !== "common" && dir !== "ex") continue;
-        out.push({ id: String(e.id || sprite), name: String(e.name || e.id || ""), kind: tier, sprite });
-      }
-      break;   // entities.json 一次读全，目录信息在 sprite 路径里
-    } catch { /* 读不到就空池（表单仍可手填） */ }
-  }
+  try {
+    const r = await fetch(`/npc_ex/entities.json`);
+    const j = await r.json();
+    for (const e of (j.entities || []) as any[]) {
+      const sprite = String(e.sprite || "");
+      if (!sprite) continue;
+      // sprite 形如 npc_ex/common/npc_xifu.png → 按目录归档。
+      // ★ 2026-12-12 修「扩充下拉永远是空的」：旧实现 for 循环首轮就 break，
+      //   所有条目都带首轮的 tier="common" → monsters 池全被归进普通档，
+      //   扩充页签 presetOptions（kind==="ex"）恒空 →「扩充的一直都是没用上」。
+      //   现按 sprite 目录归类：common→普通档；monsters/boss→扩充档（实体类型在表单里自选）。
+      const kind: NpcTier = sprite.includes("/monsters/") || sprite.includes("/boss/") ? "ex" : "common";
+      out.push({ id: String(e.id || sprite), name: String(e.name || e.id || ""), kind, sprite });
+    }
+  } catch { /* 读不到就空池（表单仍可手填） */ }
   presetsCache = out;
   return out;
 }
@@ -195,13 +220,33 @@ export function requestNpcSprite(npcId: string, prompt: string): void {
   const rid = `npcsp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   spriteWaiters.set(rid, npcId);
   reqToNpc.set(npcId, rid);
-  updateNpc(npcId, { spriteState: "pending" });
+  updateNpc(npcId, { spriteState: "pending", spriteReqId: rid, spriteError: undefined });
   try {
     sendTick("ai_fresh_sprite", { reqId: rid, target: npcId, prompt });
   } catch (e) {
     spriteWaiters.delete(rid);
-    updateNpc(npcId, { spriteState: "fail" });
+    updateNpc(npcId, { spriteState: "fail", spriteError: "发送失败（宿主通道异常）" });
+    return;
   }
+  pollNpcSpriteStatus();
+}
+
+/** 回包统一处理（state 镜像与 pluginData 轮询共用）：done → 拉资产写回条目；failed → 记原因 */
+function applySpriteResult(npcId: string, sp: any): void {
+  if (sp.status !== "done" || !sp.ref) {
+    updateNpc(npcId, { spriteState: "fail", spriteError: String(sp.error || sp.status || "形象生成失败") });
+    return;
+  }
+  void (async () => {
+    try {
+      const raw = await loadSpriteAssetData(String(sp.ref).slice("asset:".length));
+      const dataUrl = String(raw || "");
+      if (!dataUrl.startsWith("data:")) throw new Error("资产数据非 dataURL");
+      updateNpc(npcId, { sprite: dataUrl, spriteState: "ok", spriteError: undefined });
+    } catch (e: any) {
+      updateNpc(npcId, { spriteState: "fail", spriteError: String(e?.message || e) });
+    }
+  })();
 }
 
 /** 回包消费：state.convoyFreshSprite（与 freshStore 的通道同一个，reqId 区分） */
@@ -211,26 +256,48 @@ export function watchNpcSprite(): void {
   onHostState(({ state }) => {
     const sp = (state as any)?.convoyFreshSprite;
     if (!sp || typeof sp !== "object") return;
+    // ★ 2026-12-12 修「一创建就生成失败」：宿主是 fire-and-forget，前端在发起后第一拍
+    //   只能收到 **pending 快照**（回包 done/failed 推不出去）——旧实现把非 done 一律
+    //   判失败 → 一创建就「生成失败」。现在 pending 直接跳过（等 pluginData 轮询的回包）。
+    const status = String(sp.status || "");
+    if (status !== "done" && status !== "failed") return;
     const rid = String(sp.reqId || "");
     const npcId = spriteWaiters.get(rid);
     if (!npcId) return;                    // 不是 NPC 面板发起的（是入侵种 spawn 的）→ 交给 freshStore
     spriteWaiters.delete(rid);
     reqToNpc.delete(npcId);
-    if (sp.status !== "done" || !sp.ref) {
-      updateNpc(npcId, { spriteState: "fail" });
-      return;
-    }
-    void (async () => {
-      try {
-        const raw = await loadSpriteAssetData(String(sp.ref).slice("asset:".length));
-        const dataUrl = String(raw || "");
-        if (!dataUrl.startsWith("data:")) throw new Error("资产数据非 dataURL");
-        updateNpc(npcId, { sprite: dataUrl, spriteState: "ok" });
-      } catch (e: any) {
-        updateNpc(npcId, { spriteState: "fail" });
-      }
-    })();
+    applySpriteResult(npcId, sp);
   });
+}
+
+/**
+ * ★ 2026-12-12：pluginData 轮询 ai_fresh_sprite 回包（convoy_fresh_sprite_status:<reqId>）。
+ *   宿主回包推不进 state（fire-and-forget），pluginData 是前后端共用的持久存储。
+ */
+const spritePollTimer = { id: 0 as number };
+function pollNpcSpriteStatus(): void {
+  if (spritePollTimer.id) return;
+  const tick = async () => {
+    spritePollTimer.id = 0;
+    try {
+      const pd = toonflowJsApi?.pluginData;
+      if (pd?.get) {
+        for (const [rid, npcId] of Array.from(spriteWaiters.entries())) {
+          const st: any = await pd.get(`convoy_fresh_sprite_status:${rid}`);
+          if (!st || typeof st !== "object") continue;
+          const stt = String(st.status || "");
+          if (stt !== "done" && stt !== "failed") continue;
+          spriteWaiters.delete(rid);
+          reqToNpc.delete(npcId);
+          applySpriteResult(npcId, st);
+        }
+      }
+    } catch { /* 轮询失败不影响生成流 */ }
+    if (spriteWaiters.size > 0) {
+      spritePollTimer.id = window.setTimeout(() => { void tick(); }, 2000);
+    }
+  };
+  spritePollTimer.id = window.setTimeout(() => { void tick(); }, 1500);
 }
 
 /**
