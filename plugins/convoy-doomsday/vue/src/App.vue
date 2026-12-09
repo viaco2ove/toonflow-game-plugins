@@ -27,20 +27,145 @@ import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, reques
   regenerateSegmentMap, listSavedSegmentMaps, onSegmentAtlasMissing,
   regenerateFork, getForkPregenStatus, forkPregenRev,
   loadSegCacheMax, setSegCacheMax, getSegCacheMax,
-  getRoadsectionInfo, segmentRev } from "./convoy/convoySegment";
+  getRoadsectionInfo, segmentRev,
+  // ★ 路段生成模式 / 背景模式（2026-12-12 路段.生成模式.md）
+  loadSegmentMapMode, getSegmentMapMode, setSegmentMapMode,
+  loadSegmentBgMode, getSegmentBgMode, setSegmentBgMode,
+  segmentSourceInfo, segSourceRev } from "./convoy/convoySegment";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
 import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
 import skyNightImg from "./convoy/assets/sky/sky-night.jpg";
 import skyWastelandImg from "./convoy/assets/sky/sky-wasteland.jpg";
+// ── 兜底天空（2026-12-12 用户定调）──────────────────────────────────────────
+//   优先级：① 地图集 images/sky（**任意数量**、任意文件名，装新图不用改代码）
+//           ② 插件内置 assets/sky 四张（day/dusk/night/wasteland）
+//           ③ 都没有 → 渐变色
+const BUILTIN_SKY_URLS: Record<string, string> = { day: skyDayImg, dusk: skyDuskImg, night: skyNightImg, wasteland: skyWastelandImg };
 const FALLBACK_SKIES: Record<string, HTMLImageElement> = {};
 {
-  const urls: Record<string, string> = { day: skyDayImg, dusk: skyDuskImg, night: skyNightImg, wasteland: skyWastelandImg };
-  for (const [k, u] of Object.entries(urls)) {
+  for (const [k, u] of Object.entries(BUILTIN_SKY_URLS)) {
     const im = new Image();
     im.src = u;
     FALLBACK_SKIES[k] = im;
   }
+}
+
+/** 地图集 images/sky 候选（任意多个）；tag 从文件名/清单推断，用于按时段挑 */
+const ATLAS_SKIES: Array<{ name: string; tag: string; img: HTMLImageElement }> = [];
+let atlasSkyScanAt = 0;
+let atlasSkyScanning = false;
+const ATLAS_SKY_RETRY_MS = 3000;
+
+/** 文件名 → 时段标签（day/dusk/night/wasteland；认不出的留空 = 通用候选） */
+function skyTagOf(name: string): string {
+  const n = String(name || "").toLowerCase();
+  if (/night|夜|午夜/.test(n)) return "night";
+  if (/dusk|昏|暮|晚|黄昏/.test(n)) return "dusk";
+  if (/wasteland|废土|沙|暴|dust/.test(n)) return "wasteland";
+  if (/day|昼|晨|清晨|白天/.test(n)) return "day";
+  return "";
+}
+
+function addAtlasSky(name: string, src: string, tag?: string): void {
+  if (ATLAS_SKIES.some((c) => c.name === name)) return;
+  const img = new Image();
+  img.src = src;
+  ATLAS_SKIES.push({ name, tag: String(tag || skyTagOf(name)), img });
+}
+
+function skyMime(file: string): string {
+  if (/png$/i.test(file)) return "image/png";
+  if (/webp$/i.test(file)) return "image/webp";
+  if (/gif$/i.test(file)) return "image/gif";
+  return "image/jpeg";
+}
+
+/**
+ * 扫地图集 images/sky（**不写死数量**）：
+ *   ① bundle 全量 entries 枚举（安装态权威：zip 里 images/sky 或 maps/images/sky 下的所有图片）
+ *   ② 清单退路 images/sky/index.json（dev-host / bundle 未含时）：["a.jpg"] 或 [{file, tag}]
+ */
+function scanAtlasSkies(): void {
+  if (atlasSkyScanning) return;
+  atlasSkyScanning = true;
+  void (async () => {
+    try {
+      const files = ((getStoryMapBundle() as any)?.files || {}) as Record<string, any>;
+      const re = /^(?:maps\/)?images\/sky\/(.+\.(?:png|jpe?g|webp|gif))$/i;
+      let n = 0;
+      for (const [k, v] of Object.entries(files)) {
+        const m = re.exec(String(k));
+        if (!m) continue;
+        const e: any = v;
+        if (e && typeof e === "object" && typeof e.byteLength === "number") {
+          addAtlasSky(m[1], URL.createObjectURL(new Blob([e as BlobPart], { type: skyMime(m[1]) })));
+          n++;
+        }
+      }
+      if (n === 0) {
+        const story = new URLSearchParams(location.search).get("story") || (window as any).__STORY__ || "";
+        let list: any = [getStoryMapEntry("maps/images/sky/index.json"), getStoryMapEntry("images/sky/index.json")].find((x) => Array.isArray(x)) || null;
+        if (!list) {
+          const urls = [
+            story ? `/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/maps/images/sky/index.json` : "",
+            "/maps/images/sky/index.json",
+          ].filter(Boolean);
+          for (const u of urls) {
+            try {
+              const r = await fetch(u);
+              if (!r.ok) continue;
+              const j = await r.json();
+              if (Array.isArray(j)) { list = j; break; }
+            } catch { /* 换下一条 */ }
+          }
+        }
+        if (Array.isArray(list)) {
+          for (const it of list) {
+            const file = typeof it === "string" ? it : String(it?.file || "");
+            const tag = typeof it === "object" && it ? String(it.tag || "") : "";
+            if (!file || !/\.(png|jpe?g|webp|gif)$/i.test(file)) continue;
+            const e: any = getStoryMapEntry(`maps/images/sky/${file}`) || getStoryMapEntry(`images/sky/${file}`);
+            if (e && typeof e === "object" && typeof e.byteLength === "number") {
+              addAtlasSky(file, URL.createObjectURL(new Blob([e as BlobPart], { type: skyMime(file) })), tag);
+              continue;
+            }
+            const urls = [
+              story ? `/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/maps/images/sky/${file}` : "",
+              `/maps/images/sky/${file}`,
+            ].filter(Boolean);
+            for (const u of urls) {
+              try {
+                const r = await fetch(u);
+                if (!r.ok) continue;
+                const b = await r.blob();
+                // ★ 必须校验是真图片（SPA fallback 会把 404 变成 200 text/html）
+                if (b && b.size > 0 && /^image\//.test(String(b.type || ""))) { addAtlasSky(file, URL.createObjectURL(b), tag); break; }
+              } catch { /* 换下一条 */ }
+            }
+          }
+        }
+      }
+    } catch { /* 静默：还有内置四张兜底 */ }
+    finally { atlasSkyScanning = false; }
+  })();
+}
+
+/** 兜底天空选图：地图集候选优先（时段匹配 > 通用，稳定哈希选，同段同图），其次内置四张 */
+function pickFallbackSky(lv: string, want: string): HTMLImageElement | null {
+  if (!ATLAS_SKIES.length && Date.now() - atlasSkyScanAt > ATLAS_SKY_RETRY_MS) {
+    atlasSkyScanAt = Date.now();
+    scanAtlasSkies();
+  }
+  const ready = ATLAS_SKIES.filter((c) => c.img.complete && c.img.naturalWidth > 0);
+  if (ready.length) {
+    const hit = ready.filter((c) => c.tag === want);
+    const pool = hit.length ? hit : ready;
+    let h = 0;
+    for (const ch of String(lv || "")) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return pool[h % pool.length].img;
+  }
+  return FALLBACK_SKIES[want] || null;
 }
 import { startProactivePoller, stopProactivePoller } from "./sms/proactivePoller";
 import { toonflowJsApi } from "./toonflowJsApi";
@@ -78,6 +203,14 @@ import PlotChatBox from "./panels/PlotChatBox.vue";
 const sampleTilesetCache = new Map<string, HTMLImageElement>();   // relPath → Image
 const sampleTilesetReady = new Set<string>();
 const sampleTilesetRev = ref(0);                                  // 加载完成计数 → 触发重渲染
+/** ★ 专属图集加载失败次数（2026-12-12）：失败必须降级 A 包；连续 2 次后停止重试，防每帧 fetch 风暴 */
+const sampleTilesetFails = new Map<string, number>();
+function noteSampleTilesetFail(rel: string): void {
+  const n = (sampleTilesetFails.get(rel) || 0) + 1;
+  sampleTilesetFails.set(rel, n);
+  onSegmentAtlasMissing();   // 显式降级 A 包重上色 —— 绝不留下「样例 gid + 公共图集」的黑屏/花屏
+  if (n >= 2) console.error(`[convoy] 专属图集 ${rel} 连续 ${n} 次加载失败 → 已停止重试（段地图应已降级 A 包）`);
+}
 
 /** 解析样例地图的图集相对路径（"../images/terrain-sample/ruins.png" → "images/terrain-sample/ruins.png"） */
 function sampleTilesetRelPath(tiledRaw: any): string | null {
@@ -100,16 +233,18 @@ function sampleTilesetFor(tiledRaw: any): HTMLImageElement | null {
 function ensureSampleTileset(tiledRaw: any): void {
   const rel = sampleTilesetRelPath(tiledRaw);
   if (!rel || sampleTilesetCache.has(rel)) return;
+  if ((sampleTilesetFails.get(rel) || 0) >= 2) return;   // ★ 连续失败后不再重试（防每帧 fetch 风暴）
   const img = new Image();
   sampleTilesetCache.set(rel, img);           // 占位防并发重复加载
   img.onload = () => {
     sampleTilesetReady.add(rel);
+    sampleTilesetFails.delete(rel);
     sampleTilesetRev.value++;
     invalidateBake();          // 专属图集就绪前烘焙用的是公共图集（gid 错图）→ 失效重烘
   };
   img.onerror = () => {
     sampleTilesetCache.delete(rel);
-    onSegmentAtlasMissing();   // 专属图集拿不到 → 段地图退回 A 包（公共图集）重上色，不黑屏不花屏
+    noteSampleTilesetFail(rel);   // 专属图集拿不到 → 段地图退回 A 包（公共图集）重上色，不黑屏不花屏
   };
   void (async () => {
     try {
@@ -121,23 +256,41 @@ function ensureSampleTileset(tiledRaw: any): void {
           return;
         }
         sampleTilesetCache.delete(rel);
-        onSegmentAtlasMissing();   // 与 blob 缺失同口径：显式降级 A 包，不黑屏不花屏
+        noteSampleTilesetFail(rel);   // 与 blob 缺失同口径：显式降级 A 包，不黑屏不花屏
         return;
       }
       let blob: Blob | null = null;
       const entry = getStoryMapEntry(`maps/${rel}`) as any;
       if (entry && typeof entry === "object" && typeof (entry as any).byteLength === "number") {
         blob = new Blob([entry as unknown as BlobPart], { type: "image/png" });
-      } else if (!entry) {
+      } else {
+        // ★ 2026-12-12 修「地面全黑」：原实现只在 bundle **完全没有该 entry** 时才走 HTTP 退路，
+        //   且退路失败 / entry 类型不对时**静默 delete** —— 段图仍是样例 gid（专属图集编号体系），
+        //   渲染层回退用公共图集解释 → gid 越界画不出 → 整片地面纯黑（实测样例模式黑屏）。
+        //   现在：任何拿不到 blob 的情况都**显式降级 A 包重上色**，绝不留下「样例 gid + 公共图集」。
         const story = new URLSearchParams(location.search).get("story") || (window as any).__STORY__ || "";
-        if (story) {
-          const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/maps/${rel}`);
-          if (r.ok) blob = await r.blob();
+        const urls: string[] = [];
+        if (story) urls.push(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/maps/${rel}`);
+        urls.push(`/maps/${rel}`);   // 静态目录直出（dev-host / 未打包场景）
+        for (const u of urls) {
+          try {
+            const r = await fetch(u);
+            if (!r.ok) continue;
+            const b = await r.blob();
+            // ★ 必须校验是真图片：SPA fallback 会把 404 变成 200 text/html（实测 357 字节）
+            if (b && b.size > 0 && /^image\//.test(String(b.type || ""))) { blob = b; break; }
+          } catch { /* 换下一条退路 */ }
         }
       }
       if (blob) img.src = URL.createObjectURL(blob);
-      else sampleTilesetCache.delete(rel);
-    } catch { sampleTilesetCache.delete(rel); }
+      else {
+        sampleTilesetCache.delete(rel);
+        noteSampleTilesetFail(rel);   // ★ 不再静默：拿不到专属图集就降级 A 包，不黑屏
+      }
+    } catch {
+      sampleTilesetCache.delete(rel);
+      noteSampleTilesetFail(rel);     // ★ 异常同口径：降级而不是留黑
+    }
   })();
 }
 
@@ -811,6 +964,30 @@ const sysGold = computed(() => Math.round(Number(sysCard.value?.money ?? 0)));
 // ★ 系统面板-路段页 / 载具页（末世车队）
 const sysSegmentInfo = computed(() => (isSegmentLevel(currentLevelName.value) ? segmentImageInfo(currentLevelName.value) : null));
 const sysSegmentBgPreview = computed(() => (isSegmentLevel(currentLevelName.value) ? segmentBackgroundUrl(currentLevelName.value) : null));
+
+// ★ 路段生成模式 / 背景模式（2026-12-12 路段.生成模式.md）：全局设置，作用于重新生成与新路段
+const sysSegmentMapMode = ref(getSegmentMapMode());
+const sysSegmentBgMode = ref(getSegmentBgMode());
+/** 当前路段来源信息（地形类型 / 路段图名称 / 路段模式 / 路段背景模式）——依赖 segSourceRev 刷新 */
+const sysSegmentSourceInfo = computed(() => {
+  void segSourceRev.value;
+  return isSegmentLevel(currentLevelName.value) ? segmentSourceInfo(currentLevelName.value) : null;
+});
+function onSysSegMapMode(m: string): void {
+  setSegmentMapMode(m as any);
+  sysSegmentMapMode.value = getSegmentMapMode();
+  showToast(`路段模式：${sysSegmentMapMode.value === "auto" ? "概率（默认）" : sysSegmentMapMode.value}`);
+}
+function onSysSegBgMode(m: string): void {
+  setSegmentBgMode(m as any);
+  sysSegmentBgMode.value = getSegmentBgMode();
+  // ★ 切回 agent/概率：兜底期间被清掉的 AI 背景图要重新发起生成（画面立即从预置天空切回 AI 图）
+  const lv = currentLevelName.value;
+  if (sysSegmentBgMode.value !== "fallback" && isSegmentLevel(lv)) {
+    try { requestSegmentBackground(lv); } catch { /* 生成失败保持现状 */ }
+  }
+  showToast(`路段背景模式：${sysSegmentBgMode.value === "auto" ? "概率（默认）" : sysSegmentBgMode.value === "fallback" ? "兜底（预置天空图）" : sysSegmentBgMode.value}`);
+}
 // ★ minimap 路段进度条：本段总长 / 已走比例 / 剩余米数（X 从出生端 -半宽 → 出口端 +半宽）
 // ★ 向后进入的段（2026-12-10）：落点在右端、目标是走回左端——进度/剩余按「距左端」算，
 //   否则刚进门显示「剩7m」往左走反而越走越大（用户实测「哪里来的剩100m」）。
@@ -865,6 +1042,13 @@ const sysActiveVehicleId = computed(() => (state.value as any)?.__convoyDb?.conv
 function onSysSegRegen(): void {
   const lv = currentLevelName.value;
   if (!isSegmentLevel(lv)) return;
+  // ★ 背景模式兜底（2026-12-12 路段.生成模式.md）：用**已生成的预置天空图**（sky-*.jpg），不调 AI。
+  //   点重绘 = 清掉该段 AI 图 → 画面立即切到预置天空。
+  if (getSegmentBgMode() === "fallback") {
+    regenerateSegmentBackground(lv);
+    showToast("背景模式为「兜底」：已切到预置天空图（不调 AI）");
+    return;
+  }
   if (regenerateSegmentBackground(lv)) showToast("已发起路段背景重绘，请稍候…");
   else showToast("路段尚未拼装，无法重绘");
 }
@@ -900,6 +1084,9 @@ const sysForkStatuses = computed(() => {
 /** 缓存路段量（库值异步回填；UI 改动即时生效） */
 const sysSegCacheMax = ref(10);
 void loadSegCacheMax().then((v) => { sysSegCacheMax.value = v; });
+// ★ 路段模式 / 背景模式：库值异步回填（未读到前 UI 显示默认「概率」）
+void loadSegmentMapMode().then((m) => { sysSegmentMapMode.value = m; });
+void loadSegmentBgMode().then((m) => { sysSegmentBgMode.value = m; });
 
 function onSysForkRegen(i: number): void {
   const lv = currentLevelName.value;
@@ -917,7 +1104,10 @@ function onSysSegCacheMax(n: number): void {
 function onSysSegRegenMap(): void {
   const lv = currentLevelName.value;
   if (!isSegmentLevel(lv)) return;
-  if (regenerateSegmentMap(lv, () => state.value)) showToast("已重新生成路段地图（新布局），稍候自动切换…");
+  // ★ 路段模式（2026-12-12 路段.生成模式.md）：生成流按当前模式走（概率/agent/agent图/兜底/样例）
+  const modeLabel: Record<string, string> = { auto: "概率", agent: "agent", proto: "agent图", fallback: "兜底", sample: "样例" };
+  const m = getSegmentMapMode();
+  if (regenerateSegmentMap(lv, () => state.value)) showToast(`已重新生成路段地图（模式：${modeLabel[m] || m}），稍候自动切换…`);
   else showToast("路段尚未拼装，无法重新生成");
 }
 
@@ -1449,6 +1639,87 @@ function onNearVehicleExit(): void {
   sendTick("convoy_vehicle_board", { op: "off" });
   exitRide();
   showToast("已下车");
+}
+
+/* ---------- ★ 下车条可拖动（2026-12-12 用户要求：以防挡住其它控件）---------- */
+/**
+ * 驾驶/乘坐中常驻的「⬇ 下车」条改成可拖动：
+ *  - 在条上任意位置（含按钮本身）按下即可拖；移动超过阈值才算拖动，否则仍按点击处理（下车）。
+ *  - **不能**用 setPointerCapture：它会把 pointerup 重定向到捕获元素，浏览器就不在按钮上合成
+ *    click → 「下车」点了没反应（系统面板头部踩过同款坑）。这里只挂 window 级 move/up。
+ *  - 位置落 localStorage，下次上车还在原位；加载时按当前视口夹回可视范围。
+ */
+const VEH_RIDE_POS_KEY = "convoy_veh_ride_pos";
+const vehRidePos = ref<{ x: number; y: number } | null>(null);
+let vehRideDrag: { x: number; y: number; px: number; py: number; el: HTMLElement } | null = null;
+let vehRideDragMoved = false;
+
+function clampVehRidePos(x: number, y: number, el: HTMLElement | null): { x: number; y: number } {
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const w = el?.offsetWidth || 150;
+  const h = el?.offsetHeight || 40;
+  return {
+    x: Math.max(0, Math.min(Math.max(0, W - w), x)),
+    y: Math.max(0, Math.min(Math.max(0, H - h), y)),
+  };
+}
+try {
+  const raw = localStorage.getItem(VEH_RIDE_POS_KEY);
+  if (raw) {
+    const p = JSON.parse(raw);
+    if (Number.isFinite(p?.x) && Number.isFinite(p?.y)) vehRidePos.value = clampVehRidePos(Number(p.x), Number(p.y), null);
+  }
+} catch { /* 读不到就用默认位置 */ }
+
+function onVehRideDragStart(e: PointerEvent): void {
+  const el = e.currentTarget as HTMLElement | null;
+  if (!el) return;
+  // 首次拖动：从当前 CSS 定位（right/bottom）换算成 left/top，之后一直用 left/top
+  if (!vehRidePos.value) {
+    const r = el.getBoundingClientRect();
+    vehRidePos.value = { x: Math.round(r.left), y: Math.round(r.top) };
+  }
+  vehRideDrag = { x: e.clientX, y: e.clientY, px: vehRidePos.value.x, py: vehRidePos.value.y, el };
+  vehRideDragMoved = false;
+  window.addEventListener("pointermove", onVehRideDragMove);
+  window.addEventListener("pointerup", onVehRideDragEnd);
+  window.addEventListener("pointercancel", onVehRideDragEnd);
+}
+function onVehRideDragMove(e: PointerEvent): void {
+  if (!vehRideDrag) return;
+  const dx = e.clientX - vehRideDrag.x;
+  const dy = e.clientY - vehRideDrag.y;
+  if (!vehRideDragMoved && Math.hypot(dx, dy) > SYS_DRAG_THRESHOLD) vehRideDragMoved = true;
+  if (!vehRideDragMoved) return;
+  vehRidePos.value = clampVehRidePos(vehRideDrag.px + dx, vehRideDrag.py + dy, vehRideDrag.el);
+  // ★ 拖动中就落盘（不只靠 pointerup）：松手落在窗口外/被系统吞掉时位置也不会丢
+  try { localStorage.setItem(VEH_RIDE_POS_KEY, JSON.stringify(vehRidePos.value)); } catch { /* 存不了不影响本次 */ }
+}
+function onVehRideDragEnd(): void {
+  if (vehRideDrag && vehRideDragMoved && vehRidePos.value) {
+    try { localStorage.setItem(VEH_RIDE_POS_KEY, JSON.stringify(vehRidePos.value)); } catch { /* 存不了不影响本次 */ }
+  }
+  vehRideDrag = null;
+  window.removeEventListener("pointermove", onVehRideDragMove);
+  window.removeEventListener("pointerup", onVehRideDragEnd);
+  window.removeEventListener("pointercancel", onVehRideDragEnd);
+  // 留一个 tick 让紧随其后的 click 读到「刚拖过」标记，再复位
+  window.setTimeout(() => { vehRideDragMoved = false; }, 0);
+}
+/** 下车按钮点击：刚拖动过就吞掉这次 click（否则松手处正好在按钮上会误下车） */
+function onVehRideExitClick(e: MouseEvent): void {
+  if (vehRideDragMoved) {
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
+  onNearVehicleExit();
+}
+/** 双击标题复位到默认位置（右下角） */
+function onVehRideReset(): void {
+  vehRidePos.value = null;
+  try { localStorage.removeItem(VEH_RIDE_POS_KEY); } catch { /* ignore */ }
 }
 /** ★ 取消三选（2026-12-10 用户报「取消点了闪一下又打开」）：记录被取消的载具，
  *  updateNearVehicle 抑制重弹，直到走远（>4m）或载具消失（interactionDismissed 范式）。 */
@@ -8107,12 +8378,16 @@ function drawSegmentSky(ctx: CanvasRenderingContext2D, W: number, H: number, SPL
       x += bw; i++;
     }
   } else {
-    // ★ 兜底：本地预置场景天空图（地平线 50% 构图），按路段天气/时段挑；图没好画"天空绘制中"
+    // ★ 兜底：优先地图集 images/sky（任意多张），其次内置 assets/sky 四张；按路段天气/时段挑
     const seg = getBuiltSegment(lv)?.spec;
     const t = `${seg?.weather || ""}${seg?.time || ""}${seg?.name || ""}${seg?.title || ""}`;
     const forceKey = (window as any).__forceSkyKey;   // 调试：强制指定预置天空（day/dusk/night/wasteland）
     const key = forceKey || (/夜/.test(t) ? "night" : /昏|晚|暮/.test(t) ? "dusk" : /沙|废土|暴/.test(t) ? "wasteland" : "day");
-    const fb = FALLBACK_SKIES[key];
+    const fb = pickFallbackSky(lv, key);
+    try {
+      const hit = ATLAS_SKIES.find((c) => c.img === fb);
+      (window as any).__segSkyPick = { want: key, atlasTotal: ATLAS_SKIES.length, atlasReady: ATLAS_SKIES.filter((c) => c.img.complete && c.img.naturalWidth > 0).length, from: hit ? "atlas" : (fb ? "builtin" : "gradient"), name: hit ? hit.name : (fb ? `builtin:${key}` : "") };
+    } catch { /* 调试探针 */ }
     if (fb && fb.complete && fb.naturalWidth > 0) {
       // ★ 与 AI 图同规则：顶部 50% 整段高度定标映射到 (0, SPLIT_Y)，镜像平铺 + 视差；
       //   ★ 缩放联动同 AI 图：宽度密度乘 sxPx/22
@@ -12627,7 +12902,8 @@ watch(() => state.value?.phase, (p) => {
       </div>
 
       <!-- ★ 载具（2026-12-07）：走进载具 2m → 驾驶/乘坐选择；乘坐中常驻下车按钮
-           ★ 2026-12-10：取消/点遮罩走 onVehPickCancel（抑制重弹，走远 4m 解除） -->
+           ★ 2026-12-10：取消/点遮罩走 onVehPickCancel（抑制重弹，走远 4m 解除）
+           ★ 2026-12-12 用户要求：下车条可拖动（挡住控件时挪开；双击标题复位） -->
       <div v-if="nearVehicle && !rideState.vehicleId" class="ev-confirm-overlay" @click.self="onVehPickCancel">
         <div class="ev-confirm">
           <div class="ev-confirm__title">🚗 {{ nearVehicle.name }}</div>
@@ -12639,9 +12915,17 @@ watch(() => state.value?.phase, (p) => {
           </div>
         </div>
       </div>
-      <div v-else-if="rideState.vehicleId" class="veh-ridebar">
+      <div
+        v-else-if="rideState.vehicleId"
+        class="veh-ridebar"
+        :class="{ 'veh-ridebar--moved': !!vehRidePos }"
+        :style="vehRidePos ? { left: vehRidePos.x + 'px', top: vehRidePos.y + 'px' } : {}"
+        title="按住可拖动；双击标题复位到默认位置"
+        @pointerdown="onVehRideDragStart"
+        @dblclick="onVehRideReset"
+      >
         <span class="veh-ridebar__t">{{ rideState.mode === "drive" ? "🚗 驾驶中" : "🪑 乘坐中" }}</span>
-        <button class="ev-confirm__ok" @click="onNearVehicleExit">⬇ 下车</button>
+        <button class="ev-confirm__ok" @click="onVehRideExitClick">⬇ 下车</button>
       </div>
 
       <!-- ★ 剧情·路段·发言（2026-12-07）：进段弹幕漂浮气泡 + 剧情聊天框浮层 -->
@@ -12982,6 +13266,9 @@ watch(() => state.value?.phase, (p) => {
         :seg-list="sysSegList"
         :seg-list-loading="sysSegListLoading"
         :cache-max="sysSegCacheMax"
+        :segment-map-mode="sysSegmentMapMode"
+        :segment-bg-mode="sysSegmentBgMode"
+        :segment-source-info="sysSegmentSourceInfo"
         :veh-vehicles="sysVehicles"
         :veh-blueprints="sysBlueprints"
         :veh-bp-pool="sysBpPool"
@@ -13047,6 +13334,8 @@ watch(() => state.value?.phase, (p) => {
         @seg-load-list="onSysSegLoadList"
         @seg-regen-fork="onSysForkRegen"
         @seg-cache-max="onSysSegCacheMax"
+        @seg-map-mode="onSysSegMapMode"
+        @seg-bg-mode="onSysSegBgMode"
         @npc-gen-sprite="onSysNpcGenSprite"
         @npc-del="onSysNpcDel"
         @veh-summon="onSysVehSummon"
@@ -13973,7 +14262,13 @@ body {
   border: 1px solid #d4a13e;
   border-radius: 8px;
   pointer-events: auto;
+  /* ★ 2026-12-12 可拖动：按住拖走（touch-action:none 防移动端滚动抢手势），光标提示 */
+  cursor: move;
+  touch-action: none;
+  user-select: none;
 }
+/* 拖动过：改用 left/top 定位（right/bottom 失效，否则两套定位打架） */
+.veh-ridebar--moved { right: auto; bottom: auto; }
 .veh-ridebar__t { color: #ffe79e; font-size: 12px; }
 .ev-confirm__detail {
   font-size: 12px;

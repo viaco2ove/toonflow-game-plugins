@@ -110,6 +110,16 @@ const props = defineProps<{
   npcSegKey?: string;
   /** ★ NPC 面板：扣金币回调（App 注入；emit 不返回监听器结果，扣费必须走 prop） */
   npcPayGold?: (cost: number) => Promise<boolean>;
+  /** ★ 路段生成模式（2026-12-12 路段.生成模式.md）：auto 概率 / agent / proto agent图 / fallback 兜底 / sample 样例 */
+  segmentMapMode?: string;
+  /** ★ 路段背景模式：auto 概率 / agent / fallback 兜底（用已生成的背景图） */
+  segmentBgMode?: string;
+  /** ★ 当前路段来源信息（地形类型 / 路段图名称 / 路段模式 / 路段背景模式） */
+  segmentSourceInfo?: {
+    terrainId: string; terrainName: string;
+    mapName: string; mapSource: string; mapMode: string;
+    bgSource: string; bgMode: string;
+  } | null;
 }>();
 
 const emit = defineEmits<{ (e: string, ...args: any[]): void }>();
@@ -323,11 +333,16 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :seg-list="segList || []"
         :seg-list-loading="segListLoading || false"
         :cache-max="cacheMax ?? 10"
+        :map-mode="segmentMapMode || 'auto'"
+        :bg-mode="segmentBgMode || 'auto'"
+        :source-info="segmentSourceInfo || null"
         @regen="() => emit('seg-regen')"
         @regen-map="() => emit('seg-regen-map')"
         @load-list="() => emit('seg-load-list')"
         @regen-fork="(i: number) => emit('seg-regen-fork', i)"
         @set-cache-max="(n: number) => emit('seg-cache-max', n)"
+        @set-map-mode="(m: string) => emit('seg-map-mode', m)"
+        @set-bg-mode="(m: string) => emit('seg-bg-mode', m)"
       />
       <VehiclePanel
         v-else-if="activeTab === 'vehicle'"

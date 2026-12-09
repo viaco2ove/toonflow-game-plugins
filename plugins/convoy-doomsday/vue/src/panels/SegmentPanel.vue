@@ -25,6 +25,16 @@ const props = defineProps<{
   segListLoading?: boolean;
   /** ★ 缓存路段量（1~30，默认 10） */
   cacheMax?: number;
+  /** ★ 路段生成模式（2026-12-12 路段.生成模式.md）：auto 概率 / agent / proto agent图 / fallback 兜底 / sample 样例 */
+  mapMode?: string;
+  /** ★ 路段背景模式：auto 概率 / agent / fallback 兜底（用已生成的背景图） */
+  bgMode?: string;
+  /** ★ 当前路段来源信息：地形类型 / 路段图名称 / 路段模式 / 路段背景模式 */
+  sourceInfo?: {
+    terrainId: string; terrainName: string;
+    mapName: string; mapSource: string; mapMode: string;
+    bgSource: string; bgMode: string;
+  } | null;
 }>();
 
 const emit = defineEmits<{
@@ -33,10 +43,13 @@ const emit = defineEmits<{
   (e: "load-list"): void;
   (e: "regen-fork", i: number): void;
   (e: "set-cache-max", n: number): void;
+  (e: "set-map-mode", m: string): void;
+  (e: "set-bg-mode", m: string): void;
 }>();
 
 const statusText = computed(() => {
   const st = props.info?.status || "none";
+  if (curBgMode.value === "fallback") return "— 兜底模式（当前用预置天空图）";
   if (props.info?.hasImage) return "✓ 已生成";
   if (st === "pending") return "⏳ 生成中…";
   if (st === "failed") return "✗ 生成失败（当前用兜底图）";
@@ -136,6 +149,54 @@ function onCacheInput(e: Event): void {
   el.value = String(v);
   emit("set-cache-max", v);
 }
+
+/* ---------- ★ 路段生成模式 / 背景模式（2026-12-12 路段.生成模式.md）---------- */
+
+const MAP_MODE_OPTS: Array<{ id: string; label: string; tip: string }> = [
+  { id: "auto", label: "概率", tip: "默认：样例 / agent图 / agent 按设置概率掷骰" },
+  { id: "agent", label: "agent", tip: "agent 生路段图 json" },
+  { id: "proto", label: "agent图", tip: "agent 先原型后切图生路段地图 json" },
+  { id: "fallback", label: "兜底", tip: "用兜底方案生路段地图 json（零 LLM）" },
+  { id: "sample", label: "样例", tip: "用样例图路段 json" },
+];
+const BG_MODE_OPTS: Array<{ id: string; label: string; tip: string }> = [
+  { id: "auto", label: "概率", tip: "默认：按现有概率出各种模式的背景图" },
+  { id: "agent", label: "agent", tip: "通过 agent 生成背景图" },
+  { id: "fallback", label: "兜底", tip: "用已生成的预置天空图（sky-day/dusk/night/wasteland，按时段挑），不调 AI" },
+];
+const curMapMode = computed(() => String(props.mapMode || "auto"));
+const curBgMode = computed(() => String(props.bgMode || "auto"));
+const mapModeTip = computed(() => MAP_MODE_OPTS.find((o) => o.id === curMapMode.value)?.tip || "");
+const bgModeTip = computed(() => BG_MODE_OPTS.find((o) => o.id === curBgMode.value)?.tip || "");
+
+/** 路段模式（当前段实际用的来源）文案 */
+const MAP_SOURCE_TEXT: Record<string, string> = {
+  sample: "样例",
+  default: "agent（默认设计单）",
+  "default+B": "agent（设计单·插画）",
+  ai: "agent（AI 设计单）",
+  "ai+B": "agent（AI·插画）",
+  proto: "agent图（原型切图）",
+  fallback: "兜底",
+};
+const mapSourceText = computed(() => {
+  const s = String(props.sourceInfo?.mapSource || "");
+  if (!s) return "生成中…";
+  return MAP_SOURCE_TEXT[s] || s;
+});
+/** 背景模式（当前段实际用的来源）文案 */
+const bgSourceText = computed(() => {
+  const s = String(props.sourceInfo?.bgSource || "");
+  if (s === "ai") return "agent（AI 生成图）";
+  if (s === "pending") return "生成中…";
+  return "兜底（预置天空图）";
+});
+const terrainText = computed(() => {
+  const si = props.sourceInfo;
+  if (!si || (!si.terrainId && !si.terrainName)) return "—";
+  return si.terrainName ? `${si.terrainName}（${si.terrainId}）` : si.terrainId;
+});
+const mapNameText = computed(() => String(props.sourceInfo?.mapName || "—"));
 </script>
 
 <template>
@@ -156,6 +217,37 @@ function onCacheInput(e: Event): void {
       <div class="segp__row">
         <span class="segp__k">图库 Key</span>
         <span class="segp__v">{{ info?.key || "—" }}</span>
+      </div>
+      <!-- ★ 路段生成模式（2026-12-12 路段.生成模式.md）：作用于「重新生成路段地图」与新路段生成 -->
+      <div class="segp__row">
+        <span class="segp__k">路段模式</span>
+        <span class="segp__modes">
+          <button
+            v-for="o in MAP_MODE_OPTS" :key="o.id"
+            class="segp__mode" :class="{ 'segp__mode--on': curMapMode === o.id }"
+            :title="o.tip"
+            @click="emit('set-map-mode', o.id)"
+          >{{ o.label }}</button>
+        </span>
+      </div>
+      <div class="segp__row">
+        <span class="segp__k"></span>
+        <span class="segp__v segp__v--tip">{{ mapModeTip }}</span>
+      </div>
+      <div class="segp__row">
+        <span class="segp__k">背景模式</span>
+        <span class="segp__modes">
+          <button
+            v-for="o in BG_MODE_OPTS" :key="o.id"
+            class="segp__mode" :class="{ 'segp__mode--on': curBgMode === o.id }"
+            :title="o.tip"
+            @click="emit('set-bg-mode', o.id)"
+          >{{ o.label }}</button>
+        </span>
+      </div>
+      <div class="segp__row">
+        <span class="segp__k"></span>
+        <span class="segp__v segp__v--tip">{{ bgModeTip }}</span>
       </div>
       <div class="segp__btns">
         <button class="segp__regen" @click="emit('regen')">🔄 重新生成背景图</button>
@@ -193,6 +285,23 @@ function onCacheInput(e: Event): void {
     </div>
 
     <div class="segp__card">
+      <!-- ★ 当前路段信息（2026-12-12 路段.生成模式.md）：地形类型 / 路段图名称 / 路段模式 / 路段背景模式 -->
+      <div class="segp__row">
+        <span class="segp__k">地形类型</span>
+        <span class="segp__v">{{ terrainText }}</span>
+      </div>
+      <div class="segp__row">
+        <span class="segp__k">路段图名称</span>
+        <span class="segp__v">{{ mapNameText }}</span>
+      </div>
+      <div class="segp__row">
+        <span class="segp__k">路段模式</span>
+        <span class="segp__v">{{ mapSourceText }}<span class="segp__v--sub">（设置：{{ MAP_MODE_OPTS.find((o) => o.id === curMapMode)?.label }}）</span></span>
+      </div>
+      <div class="segp__row">
+        <span class="segp__k">路段背景模式</span>
+        <span class="segp__v">{{ bgSourceText }}<span class="segp__v--sub">（设置：{{ BG_MODE_OPTS.find((o) => o.id === curBgMode)?.label }}）</span></span>
+      </div>
       <div class="segp__row">
         <span class="segp__k">场景类型</span>
         <span class="segp__v">{{ meta?.type || "—" }}</span>
@@ -261,6 +370,12 @@ function onCacheInput(e: Event): void {
 .segp__k { flex: 0 0 76px; color: #93a2b3; font-size: 12px; }
 .segp__v { color: #e8eef5; font-size: 12px; word-break: break-all; }
 .segp__v--block { white-space: pre-line; line-height: 1.7; }
+.segp__v--tip { color: #7d8b9b; font-size: 11px; }
+.segp__v--sub { color: #7d8b9b; font-size: 11px; margin-left: 4px; }
+.segp__modes { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.segp__mode { padding: 2px 9px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.05); color: #c8d4e0; font-size: 12px; cursor: pointer; }
+.segp__mode:hover { background: rgba(255,255,255,0.12); }
+.segp__mode--on { background: rgba(90,155,255,0.32); border-color: #5a9bff; color: #eaf3ff; }
 .segp__btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .segp__regen { align-self: flex-start; padding: 5px 12px; border-radius: 6px; border: 1px solid #5a9bff; background: rgba(47,111,208,0.25); color: #cfe3ff; font-size: 12px; cursor: pointer; }
 .segp__regen:hover { background: rgba(47,111,208,0.45); }

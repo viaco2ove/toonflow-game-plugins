@@ -57,6 +57,8 @@ export function segmentImageInfo(levelName: string): { key: string | null; statu
   void segImageState.rev; // 建立响应式依赖：图片 onload 后 rev++ 让本 computed 重算
   const key = imgKey(levelName);
   if (!key) return { key: null, status: "none", hasImage: false, fallback: true };
+  // ★ 背景模式「兜底」= 用预置天空图（sky-*.jpg），画面上不会有 AI 图 → 面板如实报兜底
+  if (getSegmentBgMode() === "fallback") return { key, status: "none", hasImage: false, fallback: true };
   const ref = parseSegmentLevel(levelName)!;
   const url = segImageState.cache[key] || segImageState.cache[String(ref.seg)];
   const img = url ? ensureImg(url) : null;
@@ -88,11 +90,24 @@ function ensureImg(url: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-/** ★ 系统面板-路段页：重新生图（清缓存 + 重发 ai_generate_segment_img） */
+/** ★ 系统面板-路段页：重新生图（清缓存 + 重发 ai_generate_segment_img）
+ *  ★ 2026-12-12 路段.生成模式.md：背景模式 fallback = 「用已生成的背景图」→
+ *    指的是仓库里**已生成好的预置天空图**（convoy/assets/sky/sky-{day,dusk,night,wasteland}.jpg），
+ *    不是「保留当前那张 AI 图不变」。所以兜底模式下点重绘 = 清掉该段 AI 图 → 画面切到预置天空，不发 AI 请求。 */
 export function regenerateSegmentBackground(levelName: string): boolean {
   const key = imgKey(levelName);
   if (!key) return false;
   const ref = parseSegmentLevel(levelName)!;
+  if (getSegmentBgMode() === "fallback") {
+    // ★ 兜底：切到预置天空图（渲染层 getSegmentBackground 返回 null 即自动走 FALLBACK_SKIES），不发 AI 请求
+    delete segImageState.cache[key];
+    delete segImageState.cache[String(ref.seg)];
+    segImageState.status[key] = "none";
+    segImageState.status[String(ref.seg)] = "none";
+    segImageState.rev++;                 // 通知面板与渲染层重算
+    try { (window as any).__segImgLog?.push?.(`${Date.now() % 1000000} regen fallback ${key} → 预置天空`); } catch { /* 调试探针 */ }
+    return true;
+  }
   delete segImageState.cache[key];
   delete segImageState.cache[String(ref.seg)];
   try { (window as any).__segImgLog?.push?.(`${Date.now() % 1000000} regen clear ${key} (cacheKeys now: ${Object.keys(segImageState.cache).join(",") || "∅"})`); } catch { /* 调试探针 */ }
@@ -145,6 +160,10 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
   }
   const b = built.get(levelName)!;
   registerStoryMapFile(levelName, b.tiled);
+  // ⚠ 这里**不要** bump segmentRev：此刻专属图集（B 包 / proto / 样例）的图片还没加载完，
+  //   提前触发渲染重建会把空图集烘焙进缓存 → 实测整片橙色/物品栏拼图。
+  //   各生成分支在覆盖注册（图集就绪）后自己会 bump；等待回包的分支（agent图）期间
+  //   渲染层继续用旧地图（图层与图集自洽），回包覆盖时再生效。
   // ★ 地形 agent：确定性拼装先行，agent 出图后异步合并覆盖（前景路径同样触发）
   void requestSegmentTerrain(levelName);
   // ★ 路段信息 agent：叙述 + 分叉文案（失败静默回落确定性文案）
@@ -157,7 +176,8 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
   //   存档坐标替换，宝箱不会按新 spec 的宽度错位。segSaveKnown 记忆「确认无存档」
   //   的段，首玩不重复白等（读库 race 上限 2.5s，命中通常 <300ms）。
   const saveKey0 = imgKey(levelName);
-  if (saveKey0 && !segSaveKnown.has(saveKey0)) await loadSavedSegmentMap(levelName, saveKey0);
+  // ★ 手动重新生成期间不读旧档（与 requestSegmentTerrain 同口径）
+  if (saveKey0 && !regenNoSave.has(saveKey0) && !segSaveKnown.has(saveKey0)) await loadSavedSegmentMap(levelName, saveKey0);
   sendTick("convoy_seg_enter", { seg, chests: b.chests });
   return b;
 }
@@ -178,6 +198,10 @@ function imgKey(levelName: string): string | null {
 export function getSegmentBackground(levelName: string): HTMLImageElement | null {
   const key = imgKey(levelName);
   if (!key) return null;
+  // ★ 背景模式「兜底」（2026-12-12 路段.生成模式.md）：用**已生成的预置天空图**
+  //   （convoy/assets/sky/sky-{day,dusk,night,wasteland}.jpg，渲染层 FALLBACK_SKIES），
+  //   不是「保留当前 AI 图」——这里返回 null 让渲染层走预置天空。
+  if (getSegmentBgMode() === "fallback") return null;
   // 分叉变体没有专属图时复用主段图（同一条路，天空一致）
   const url = segImageState.cache[key] || segImageState.cache[String(parseSegmentLevel(levelName)!.seg)];
   if (!url) return null;
@@ -187,12 +211,15 @@ export function getSegmentBackground(levelName: string): HTMLImageElement | null
 /** 生图构图约束（design.背景图与地图结合.md）：只取上半幅当天空，下半留给像素地图 */
 const SKY_COMPOSE = "。构图要求：地平线位于画面高度50%处，上半部分为天空与远景；下半部分为空旷的纯色地面，不画任何建筑、人物、车辆或地面细节。";
 
-/** 触发路段背景生图（有 meta 且无图时；分叉变体带 "#k" key） */
+/** 触发路段背景生图（有 meta 且无图时；分叉变体带 "#k" key）
+ *  ★ 2026-12-12 路段.生成模式.md：背景模式 fallback = 「用已生成的背景图」→ 不发 AI 请求，
+ *    画面走**预置天空图**（sky-{day,dusk,night,wasteland}.jpg，见 getSegmentBackground）。 */
 export function requestSegmentBackground(levelName: string): void {
   const key = imgKey(levelName);
   if (!key) return;
   const st = segImageState.status[key];
   if (segImageState.cache[key] || st === "pending" || st === "failed") return;
+  if (getSegmentBgMode() === "fallback") return;      // 兜底：不调 AI，用预置天空图
   const spec = getBuiltSegment(levelName)?.spec;
   if (!spec) return;
   segImageState.status[key] = "pending";
@@ -434,33 +461,82 @@ function applyComposedDefault(levelName: string, b: BuiltSegment, key: string, t
 /** 触发地形 agent：拿到参考地形后发 ai_generate_segment_terrain（带 spec 摘要与目标宽度）。
  *  ★ 2026-12-05 样例图概率：按「样例图概率」设置掷骰，命中且该地形有样例地图
  *  （maps/terrain-sample/<id>.json，插画切片）时直接用样例图块层（裁中间 20 行 + 横向循环
- *  平铺到段宽，对象层保留拼装产物），不调 LLM；未命中 / 无样例 / 校验不过 → 照旧发 agent。 */
+ *  平铺到段宽，对象层保留拼装产物），不调 LLM；未命中 / 无样例 / 校验不过 → 照旧发 agent。
+ *  ★ 2026-12-12 路段.生成模式.md：新增「路段模式」全局设置（概率/agent/agent图/兜底/样例），
+ *    非 auto 时**强制走指定路径**（不再掷骰），作用于重新生成与新路段生成。 */
 export async function requestSegmentTerrain(levelName: string): Promise<void> {
   const b = getBuiltSegment(levelName);
   const key = imgKey(levelName);
   if (!b || !key) return;
   if (terrainRequested.has(key)) return;
+  // ★ 地形参考（只读文件、零 LLM）提前加载并登记：存档命中时也会走到这里，
+  //   否则面板「地形类型」在读档的段上永远显示「—」（2026-12-12 实测）。
+  const refP = loadTerrainRef(b.spec);
+  void refP.then((r) => {
+    // ★ 只更新来源信息（地形类型），不碰 segmentRev（避免图集未就绪时触发渲染重建）
+    if (r && !terrainRefByKey.has(key)) { terrainRefByKey.set(key, r); segSourceRev.value++; }
+  }).catch(() => { /* 读不到就留空 */ });
   // ★ 数据库存档优先：该段已生成过成图 → 直接载入（刷新/重进不重新生成，观感一致零等待）
-  const saveHit = await loadSavedSegmentMap(levelName, key);
-  if (saveHit === true) { terrainRequested.add(key); return; }
-  if (saveHit === "timeout") return;   // 读取超时不下结论：本轮不生成（防覆盖真存档），下次再试
+  //   ★ 2026-12-12：手动「重新生成路段地图」期间（regenNoSave）**不读档**——
+  //   旧实现只靠 deleteSavedSegmentMap 删档，pluginData.remove 没生效（通道超时/失败）时
+  //   会读回旧档直接 return → 重新生成实际没重新生成（实测：模式选「兜底」来源仍是 ai）。
+  if (regenNoSave.has(key)) {
+    regenNoSave.delete(key);
+  } else {
+    const saveHit = await loadSavedSegmentMap(levelName, key);
+    if (saveHit === true) { terrainRequested.add(key); return; }
+    if (saveHit === "timeout") return;   // 读取超时不下结论：本轮不生成（防覆盖真存档），下次再试
+  }
   // 并发去重：prepareConvoySegment / ensureSegmentMeta（pregen）可能同段同发，只跑一次生成流
   const inflight = segGenInflight.get(key);
   if (inflight) return inflight;
   const run = (async () => {
-    const ref = loadTerrainRef(b.spec);
     let terrainRef: TerrainRef | null = null;
-    try { terrainRef = await ref; } catch { terrainRef = null; }
+    try { terrainRef = await refP; } catch { terrainRef = null; }
     if (!terrainRef) return;
     terrainRequested.add(key);
     terrainRefByKey.set(key, terrainRef);
-    // ── V2（2026-12-08）三档概率掷骰：样例 40% → 原型切图 30% → agent 设计单（余量）──
+    // ── 路段模式（2026-12-12 路段.生成模式.md）：非 auto 时强制走指定路径 ──
+    const mode = await loadSegmentMapMode();
+    if (mode === "sample") {
+      if (await applySampleTerrain(levelName, b, key, String(terrainRef.id || ""))) {
+        noteSegSource(key, "sample");
+        persistSegmentMap(levelName, "sample");
+        return;
+      }
+      console.warn(`[convoy] 段 ${key} 指定「样例」模式但该地形无样例图 → 回落 agent 设计单`);
+      agentSheetTail(levelName, b, key, terrainRef);
+      return;
+    }
+    if (mode === "proto") {
+      // agent 图：宿主生 16:9 原型插画 → 前端切片 → 专属图集覆盖注册（失败静默回落 agent）
+      protoPendingMeta.set(key, { levelName, b, terrainRef });
+      sendTick("ai_generate_segment_proto", { seg: key, width: b.width, spec: { ...b.spec }, terrainRef });
+      return;
+    }
+    if (mode === "agent") {
+      agentSheetTail(levelName, b, key, terrainRef);
+      return;
+    }
+    if (mode === "fallback") {
+      // 兜底：只用确定性兜底方案（L0 默认设计单编译成图块层），**不调 LLM**
+      if (applyComposedDefault(levelName, b, key, terrainRef)) {
+        noteSegSource(key, "fallback");
+        persistSegmentMap(levelName, "fallback");
+      } else {
+        noteSegSource(key, "fallback");   // 编译断言失败 → 保持拼装器原图（同样是兜底）
+        persistSegmentMap(levelName, "fallback");
+      }
+      return;
+    }
+    // ── auto（概率，默认）：样例 40% → 原型切图 30% → agent 设计单（余量）──
     //   探针：__forceSample true/false 强制样例/agent；__forceProto true 强制原型切图
     const force = (window as any).__forceSample;
     const forceProto = (window as any).__forceProto;
     const rate = await loadSampleRate();
     const hit = force === true || (force !== false && forceProto !== true && Math.random() < rate);
     if (hit && await applySampleTerrain(levelName, b, key, String(terrainRef.id || ""))) {
+      noteSegSource(key, "sample");
       persistSegmentMap(levelName, "sample");
       return;                                     // 样例已覆盖注册，不调 agent
     }
@@ -484,7 +560,11 @@ function agentSheetTail(levelName: string, b: BuiltSegment, key: string, terrain
   terrainAllowed.set(key, allowedGids(terrainRef as any));
   // ★ M1：L0 默认设计单先覆盖（零 LLM、按地形分化）；agent 结果到达后按原契约再覆盖
   if (applyComposedDefault(levelName, b, key, terrainRef)) {
-    persistSegmentMap(levelName, (b.tiled as any)?.tilesets?.[0]?.image ? "default+B" : "default");
+    const src = (b.tiled as any)?.tilesets?.[0]?.image ? "default+B" : "default";
+    noteSegSource(key, src);
+    persistSegmentMap(levelName, src);
+  } else {
+    noteSegSource(key, "default");
   }
   sendTick("ai_generate_segment_terrain", {
     seg: key,
@@ -497,6 +577,8 @@ function agentSheetTail(levelName: string, b: BuiltSegment, key: string, terrain
 const protoPendingMeta = new Map<string, { levelName: string; b: BuiltSegment; terrainRef: TerrainRef }>();
 const terrainRequested = new Set<string>();
 const segGenInflight = new Map<string, Promise<void>>();
+/** ★ 手动「重新生成路段地图」期间的段 key：本轮生成流**不读旧存档**（2026-12-12） */
+const regenNoSave = new Set<string>();
 /** segKey → 命中的参考地形（agent 合并 / 图集降级时要按地形重上色） */
 const terrainRefByKey = new Map<string, TerrainRef>();
 
@@ -518,13 +600,109 @@ let sampleRateCache: number | null = null;
 let protoRateCache: number | null = null;
 
 /** ★ V2（2026-12-08）：convoy_settings 读-改-写合并补丁——修复旧 setSampleRate 整对象覆盖
- *  抹掉 segCacheMax 的 bug；三字段（sampleRate/protoRate/segCacheMax）互不破坏。 */
-async function patchSettings(patch: Record<string, number>): Promise<void> {
+ *  抹掉 segCacheMax 的 bug；三字段（sampleRate/protoRate/segCacheMax）互不破坏。
+ *  ★ 2026-12-12：路段模式/背景模式（字符串）也走这个 key，类型放宽为 any。 */
+async function patchSettings(patch: Record<string, any>): Promise<void> {
   try {
     const pd = toonflowJsApi?.pluginData;
     const cur = ((await pd?.get?.(SAMPLE_RATE_KEY)) || {}) as Record<string, any>;
     await pd?.set?.(SAMPLE_RATE_KEY, { ...cur, ...patch });
   } catch { /* 静默 */ }
+}
+
+// ---------- ★ 路段生成模式 / 背景模式（2026-12-12 路段.生成模式.md）----------
+
+/**
+ * 路段模式（作用于「重新生成路段地图」与新路段生成）：
+ *   auto     概率（默认）：样例 40% → 原型切图 30% → agent 设计单（余量）
+ *   agent    强制 agent 生路段图 json（发 ai_generate_segment_terrain）
+ *   proto    强制 agent 图（先原型插画后切图，ai_generate_segment_proto）
+ *   fallback 兜底（确定性兜底方案，零 LLM）
+ *   sample   样例（用该地形的样例图路段 json）
+ */
+export type SegmentMapMode = "auto" | "agent" | "proto" | "fallback" | "sample";
+/** 背景模式：auto 概率（默认）/ agent 强制 AI 生成 / fallback 兜底（用已生成的背景图，不再生成） */
+export type SegmentBgMode = "auto" | "agent" | "fallback";
+
+const MAP_MODES: SegmentMapMode[] = ["auto", "agent", "proto", "fallback", "sample"];
+const BG_MODES: SegmentBgMode[] = ["auto", "agent", "fallback"];
+let mapModeCache: SegmentMapMode | null = null;
+let bgModeCache: SegmentBgMode | null = null;
+
+export async function loadSegmentMapMode(): Promise<SegmentMapMode> {
+  if (mapModeCache) return mapModeCache;
+  try {
+    const v = await toonflowJsApi?.pluginData?.get?.(SAMPLE_RATE_KEY);
+    const m = String((v as any)?.mapMode || "") as SegmentMapMode;
+    if (MAP_MODES.includes(m)) mapModeCache = m;
+  } catch { /* 静默用默认 */ }
+  return mapModeCache || "auto";
+}
+export function getSegmentMapMode(): SegmentMapMode { return mapModeCache || "auto"; }
+export function setSegmentMapMode(m: SegmentMapMode): void {
+  if (!MAP_MODES.includes(m)) return;
+  mapModeCache = m;
+  segSourceRev.value++;         // ★ 面板「路段模式（设置：x）」即时重算（不碰渲染重建）
+  void patchSettings({ mapMode: m });
+}
+export async function loadSegmentBgMode(): Promise<SegmentBgMode> {
+  if (bgModeCache) return bgModeCache;
+  try {
+    const v = await toonflowJsApi?.pluginData?.get?.(SAMPLE_RATE_KEY);
+    const m = String((v as any)?.bgMode || "") as SegmentBgMode;
+    if (BG_MODES.includes(m)) bgModeCache = m;
+  } catch { /* 静默用默认 */ }
+  return bgModeCache || "auto";
+}
+export function getSegmentBgMode(): SegmentBgMode { return bgModeCache || "auto"; }
+export function setSegmentBgMode(m: SegmentBgMode): void {
+  if (!BG_MODES.includes(m)) return;
+  bgModeCache = m;
+  segSourceRev.value++;         // ★ 面板「路段背景模式（设置：x）」即时重算（不碰渲染重建）
+  segImageState.rev++;          // ★ 面板「背景图/使用兜底图」与缩略图即时重算（切换立即反映到画面）
+  void patchSettings({ bgMode: m });
+}
+
+/** segKey → 该段**实际**用的路段图来源（样例/agent/agent图/兜底/默认设计单…），面板显示用 */
+const segSourceByKey = new Map<string, string>();
+/**
+ * ★ 来源信息专用修订号（2026-12-12）：**不要**用 segmentRev 通知来源变化——
+ *   segmentRev 会触发渲染层重建，而此刻专属图集（B 包 / proto / 样例）的图片往往还没加载完，
+ *   提前重建会把半成品烘焙进缓存（实测：整片橙色 / 物品栏拼图 / B 包重复纹理）。
+ */
+export const segSourceRev = ref(0);
+function noteSegSource(key: string, source: string): void {
+  segSourceByKey.set(key, source);
+  segSourceRev.value++;
+}
+
+/**
+ * ★ 当前路段的来源信息（2026-12-12 路段.生成模式.md「增加显示的当前路段信息」）：
+ *   地形类型 / 路段图名称 / 路段模式 / 路段背景模式
+ */
+export function segmentSourceInfo(levelName: string): {
+  terrainId: string; terrainName: string;
+  mapName: string; mapSource: string; mapMode: SegmentMapMode;
+  bgSource: string; bgMode: SegmentBgMode;
+} {
+  void segImageState.rev;
+  void segSourceRev.value;      // ★ 来源信息依赖专用修订号（不触发渲染重建）
+  const key = imgKey(levelName);
+  const ref = key ? parseSegmentLevel(levelName) : null;
+  const tref = key ? terrainRefByKey.get(key) : null;
+  const b = getBuiltSegment(levelName);
+  const hasImg = key ? !!segmentImageInfo(levelName).hasImage : false;
+  const imgStatus = key ? (segImageState.status[key] || segImageState.status[String(ref?.seg ?? "")] || "none") : "none";
+  return {
+    terrainId: String(tref?.id || ""),
+    terrainName: String(tref?.name || ""),
+    // 路段图名称：存档 key（#段·变体）+ 模板 id（宿主路段模板名）
+    mapName: key ? `#${key}${b?.spec?.templateId ? ` · ${b.spec.templateId}` : ""}` : "",
+    mapSource: key ? (segSourceByKey.get(key) || "") : "",
+    mapMode: getSegmentMapMode(),
+    bgSource: getSegmentBgMode() === "fallback" ? "fallback" : (hasImg ? "ai" : (imgStatus === "pending" ? "pending" : "fallback")),
+    bgMode: getSegmentBgMode(),
+  };
 }
 
 /** 读「样例图概率」（0~1，默认 0.4，V2 调整）：pluginData convoy_settings.sampleRate，module 级缓存 */
@@ -795,6 +973,7 @@ async function applySampleTerrain(levelName: string, b: { width: number; height:
   registerStoryMapFile(levelName, tiled);
   segmentRev.value++;
   console.info(`[convoy] 段 ${key} 使用样例图（terrain-sample/${terrainId}），跳过地形 agent`);
+  noteSegSource(key, "sample");
   persistSegmentMap(levelName, "sample");
   return true;
 }
@@ -847,6 +1026,7 @@ async function applyProtoSegment(levelName: string, key: string, refKey: string)
     await pd?.set?.(atlasKey, slice.atlasDataUrl);
     if (!applyProtoTerrain(levelName, b, key, slice, atlasKey)) throw new Error("覆盖注册失败");
     console.info(`[convoy] 段 ${key} 使用原型切图（专属图集 plugindata:${atlasKey}）`);
+    noteSegSource(key, "proto");
     persistSegmentMap(levelName, "proto");
     protoPendingMeta.delete(key);
   } catch (e) {
@@ -1034,6 +1214,7 @@ async function mergeAgentTerrain(segKey: string, layers: any[], extra?: { blocke
   b.tiled = tiled;
   registerStoryMapFile(b.levelName, tiled);
   segmentRev.value++;
+  noteSegSource(b.levelName ? imgKey(b.levelName) || "" : "", ownAtlas ? "ai+B" : "ai");
   persistSegmentMap(b.levelName, ownAtlas ? "ai+B" : "ai");
 }
 
@@ -1172,6 +1353,7 @@ async function loadSavedSegmentMap(levelName: string, key: string): Promise<bool
     b.tiled = clone;
     registerStoryMapFile(levelName, clone);
     segmentRev.value++;
+    noteSegSource(key, String(v.source || ""));      // 面板「路段模式」显示存档记录的真实来源
     console.info(`[convoy] 段 ${key} 载入数据库存档（${String(v.source || "?")}），跳过重新生成`);
     return true;
   } catch { return false; }
@@ -1236,10 +1418,24 @@ export function onSegmentAtlasMissing(): void {
     if (!key || atlasDegraded.has(key)) continue;
     if (!((b.tiled as any)?.tilesets?.[0] as any)?.image) continue;
     const tr = terrainRefByKey.get(key);
-    if (!tr) continue;
+    if (!tr) {
+      // ★ 2026-12-12：地形参考还没登记时不能静默跳过——那会留下「样例 gid + 公共图集」= 地面全黑。
+      //   异步补读参考地形后再降级；读不到就放弃本轮（下一帧 ensureSampleTileset 会再触发）。
+      void loadTerrainRef(b.spec).then((r) => {
+        if (!r || atlasDegraded.has(key)) return;
+        terrainRefByKey.set(key, r);
+        if (degradeToMaterialA(lv, b, r)) {
+          atlasDegraded.add(key);
+          console.warn(`[convoy] 段 ${key} 专属图集加载失败 → 补读地形后降级 A 包（公共图集）重上色`);
+        }
+      }).catch(() => { /* 读不到就留待下次 */ });
+      continue;
+    }
     if (degradeToMaterialA(lv, b, tr)) {
       atlasDegraded.add(key);
       console.warn(`[convoy] 段 ${key} 专属图集加载失败 → 已降级 A 包（公共图集）重上色`);
+    } else {
+      console.error(`[convoy] 段 ${key} 专属图集加载失败且降级 A 包失败 —— 地面可能异常，请重新生成路段地图`);
     }
   }
 }
@@ -1259,6 +1455,11 @@ export function regenerateSegmentMap(levelName: string, getS: () => any): boolea
   terrainMerged.delete(key);
   segGenInflight.delete(key);
   atlasDegraded.delete(key);
+  segSourceByKey.delete(key);          // ★ 2026-12-12：清掉旧来源，面板在生成完成前显示「生成中」
+  regenNoSave.add(key);                // ★ 2026-12-12：本轮不读旧存档（删档可能失败）
+  segSaveKnown.delete(key);
+  // ⚠ 这里**不能** bump segmentRev：此刻 built 已删、新地图还没注册，渲染层重建会拿到
+  //   半成品/旧图集 → 实测地面画成物品栏图标拼图。新图注册时各分支自己会 bump。
   void (async () => {
     await deleteSavedSegmentMap(key);            // 先删旧档，避免生成流读到刚删前的存档
     try { await toonflowJsApi?.pluginData?.remove?.(`convoy_design:${key}`); } catch { /* 让 agent 重新出设计单 */ }
@@ -1273,7 +1474,15 @@ onHostState(({ state }) => {
   const info = state?.convoyTerrain;
   if (info && typeof info === "object" && info.status === "done") {
     const segKey = String(info.seg || "");
-    if (!terrainMerged.has(segKey)) {
+    // ★ 2026-12-12 路段.生成模式.md：非「概率」模式时**只接受自己来源的回推**——
+    //   否则在途的其它来源回推会把图层换掉而图集体系对不上（实测：选 agent图(proto) 期间
+    //   agent 地形回推合并进来 → 地面画成物品栏图标拼图；兜底/样例被 agent 覆盖同理）。
+    //   概率模式（auto）保持原语义：谁先到用谁。
+    const mode = getSegmentMapMode();
+    const skipAgent = mode === "fallback" || mode === "sample" || mode === "proto";
+    if (skipAgent) {
+      console.info(`[convoy] 段 ${segKey} 路段模式=${mode} → 忽略在途 agent 地形回推`);
+    } else if (!terrainMerged.has(segKey)) {
       terrainMerged.add(segKey);
       const layers = Array.isArray(info.layers) ? info.layers : null;
       const extra = { blockedCells: info.blockedCells, layout: (info as any).layout, anchors: info.anchors, tilesetB: info.tilesetB };
@@ -1300,7 +1509,12 @@ onHostState(({ state }) => {
   const pr = (state as any)?.convoySegmentProto;
   if (pr && typeof pr === "object" && pr.seg) {
     const segKey = String(pr.seg);
-    if (pr.status === "done" && pr.ref && !protoMerged.has(segKey)) {
+    const pm = getSegmentMapMode();
+    // ★ 非「概率」模式只接受自己来源：agent 模式下忽略在途原型切图回推（反之亦然）
+    const skipProto = pm === "fallback" || pm === "sample" || pm === "agent";
+    if (skipProto) {
+      console.info(`[convoy] 段 ${segKey} 路段模式=${pm} → 忽略在途原型切图回推`);
+    } else if (pr.status === "done" && pr.ref && !protoMerged.has(segKey)) {
       protoMerged.add(segKey);
       const lv = levelNameOfSegKey(segKey);
       if (lv) void applyProtoSegment(lv, segKey, String(pr.ref));
