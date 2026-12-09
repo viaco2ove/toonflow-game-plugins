@@ -120,7 +120,7 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
   if (!inited) {
     inited = true;
     const pack = await loadConvoyPack();
-    sendTick("convoy_init", { seedBase: String((window as any).__STORY__ || "convoy"), ...packToBackendParams(pack) });
+    sendTick("convoy_init", { seedBase: String((window as any).__STORY__ || "convoy"), ...packToBackendParams(pack), ...npcPanelInject() });
   }
   // 宿主尚未拼到该段 → 发 convoy_drive（带变体标签），等 window[key] 出现（最长 6s）
   let s = getS();
@@ -333,6 +333,7 @@ export async function waitSegmentReady(levelName: string, getS: () => any, timeo
 
 import { onHostState } from "../bridge";
 import { toonflowJsApi } from "../toonflowJsApi";
+import { dropFreshBySeg, npcPanelInject } from "./npcStore";
 import { getStoryMapEntry } from "../storyMap";
 import { ref } from "vue";
 
@@ -1181,6 +1182,8 @@ export async function deleteSavedSegmentMap(key: string): Promise<void> {
   const pd = toonflowJsApi?.pluginData;
   if (!pd) return;
   try { await pd.remove?.(segSaveKey(key)); } catch { /* 单条失败不阻塞 */ }
+  // ★ NPC 面板（2026-12-12 npc面板.md）：入侵种的实体形象属于路段 → 路段删除时一并删除
+  try { dropFreshBySeg(key); } catch { /* 清不净也不阻断 */ }
   // ★ V2（2026-12-08）：proto 段的外置图集/原型图随存档一起淘汰（防 pluginData 胀）
   try { await pd.remove?.(`convoy_proto_atlas:${key}`); } catch { /* 静默 */ }
   try { await pd.remove?.(`convoy_proto_img:${key}`); } catch { /* 静默 */ }

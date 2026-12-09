@@ -23,6 +23,8 @@ const emit = defineEmits<{
   (e: "recover", id: string): void;
   (e: "arrive", id: string): void;
   (e: "abandon", id: string): void;
+  /** ★ 召唤任务板（花费5金币）：当前段路肩立刻立一块任务板 */
+  (e: "summon-board"): void;
 }>();
 
 const props = defineProps<{
@@ -145,6 +147,8 @@ function navTitle(q: any): string {
       <span class="ql-stat__item ql-stat__item--done">✅ 待交 {{ done.length }}</span>
       <span class="ql-stat__item">📁 已交 {{ turned.length }}</span>
       <span class="ql-stat__item ql-stat__item--avail">📜 可接 {{ avail.length }}</span>
+      <!-- ★ 召唤任务板（2026-12-12 用户要求：系统→任务→召唤任务板，花费 5 金币） -->
+      <button class="ql-summon" title="花费 5 金币，在当前路段召唤一块任务板" @click="emit('summon-board')">📜 召唤任务板（花费5金币）</button>
     </div>
 
     <template v-if="!active.length && !done.length && !turned.length">
@@ -232,6 +236,8 @@ function navTitle(q: any): string {
 .ql-stat__item--active { color: #ffd76a; border-color: rgba(255,215,106,0.4); }
 .ql-stat__item--done { color: #66bb6a; border-color: rgba(102,187,106,0.4); }
 .ql-stat__item--avail { color: #9fd0ff; border-color: rgba(159,208,255,0.4); }
+.ql-summon { margin-left: auto; background: rgba(255, 214, 106, 0.2); border: 1px solid rgba(255, 214, 106, 0.5); color: #ffe79e; border-radius: 5px; padding: 2px 9px; font-size: 11px; cursor: pointer; }
+.ql-summon:hover { background: rgba(255, 214, 106, 0.34); }
 
 .ql-sec { font-size: 11px; color: #93a2b3; margin-top: 4px; letter-spacing: 1px; }
 .ql-empty { color: #6d7c8c; font-size: 11px; padding: 14px 6px; line-height: 1.8; text-align: center; }

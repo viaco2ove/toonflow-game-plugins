@@ -60,9 +60,14 @@ import { notifySegGroupResult } from "./convoy/segSpeech";
 import { runPlotChain, continuePlotChat, PLOT_ROLL_P, plotBox, plotLog, plotRev, closePlotBox, openPlotBox, plotLineNow } from "./convoy/plotStore";
 import { buildFullCast } from "./convoy/segCast";
 import { runFreshChain, watchFreshSprite, FRESH_ROLL_P } from "./convoy/freshStore";
+// ★ NPC 面板（2026-12-12 npc面板.md）：普通/扩充/入侵种三档管理
+import { ensureNpcStore, requestNpcSprite, watchNpcSprite, freshOfSeg, type NpcEntry } from "./convoy/npcStore";
 import { loadConvoyPack } from "./convoy/tbgPack";
 // ★ 任务栏（2026-12-08 任务栏.md）：进段刷任务板 + 任务目标当场生成
-import { rollSegmentBoard } from "./convoy/questBoardSpawn";
+import {
+  rollSegmentBoard, spawnSegmentBoard, segmentHasBoard, forceSpawnBoard,
+  registerClientEntity, mergeClientEntities,
+} from "./convoy/questBoardSpawn";
 import { ensureQuestTargetsInSegment, segTargetMark } from "./convoy/questTargetSpawn";
 import BarrageOverlay from "./panels/BarrageOverlay.vue";
 import PlotChatBox from "./panels/PlotChatBox.vue";
@@ -978,9 +983,9 @@ const sysSquadMembers = computed(() => {
 });
 
 /** 金币支付门（宿主权威扣 playerCard.money；等回执再改车库） */
-async function payGold(cost: number): Promise<boolean> {
+async function payGold(cost: number, timeoutMs = 8000): Promise<boolean> {
   if (sysGold.value < cost) { showToast(`金币不足，需要 ${cost} 金`); return false; }
-  const resp = await sendSysCmdAwait("sys_vehicle_pay", { op: "pay", cost });
+  const resp = await sendSysCmdAwait("sys_vehicle_pay", { op: "pay", cost }, timeoutMs);
   if (!resp || /不足|失败/.test(resp)) { showToast(resp || "支付失败（宿主无回执）"); return false; }
   return true;
 }
@@ -1010,6 +1015,70 @@ function craftVehicleId(blueprintId: string): string {
     if (!used.has(cand)) return cand;
   }
   return `${base}_${Date.now().toString(36)}`;
+}
+
+/**
+ * ★ 召唤任务板（2026-12-12 用户要求：系统→任务→召唤任务板，花费 5 金币）：
+ *   扣 5 金 → 在当前段路肩立刻立一块任务板（与进段 30% 概率刷板同一实体协议）。
+ *   已有板 / 不在路段 / 非路段关卡 → 提示不刷（不扣费）。
+ */
+async function onQuestSummonBoard(): Promise<void> {
+  const lv = currentLevelName.value;
+  if (!isSegmentLevel(lv)) { showToast("⚠ 只有车队路段能召唤任务板"); return; }
+  // ★ 阶段闸门（2026-12-12 实测）：玩家阵亡（phase=over）时按钮仍可点 → 金币照扣、
+  //   板立在尸体旁，玩家却没法用。阵亡/选人阶段一律不扣费。
+  if (state.value?.phase !== "playing") { showToast("⚠ 角色倒下时不能召唤任务板"); return; }
+  if (segmentHasBoard(state.value)) { showToast("⚠ 本段已经有任务板了"); return; }
+  // ★ 扣费是 await（等宿主回执）——期间宿主会推新 state 覆盖引用，且新 state 里
+  //   可能还没有 player 实体（实测：await 后 spawn 找不到玩家 → 板刷不出来、金币白扣）。
+  //   所以**扣费前**先捕获玩家坐标，await 后用捕获值刷板。
+  const me0 = (state.value?.entities || []).find((e: any) => e.side === "player");
+  if (!me0) { showToast("⚠ 找不到角色位置，稍后再试"); return; }
+  const at = { x: Number(me0.x) || 0, y: Number(me0.y) || 0 };
+  // ★ 回执等待放宽到 15s（默认 8s）：宿主 tick 抖动/后台标签页会让回执慢到 8s 以上，
+  //   超时即判「支付失败」→ 玩家点了没反应（实测一次 6s 内无回执、随后才到）。
+  const ok = await payGold(5, 15000);
+  if (!ok) return;
+  const st = state.value;
+  if (!st) return;
+  const ref = parseSegmentLevel(lv);
+  const segKey = ref ? windowKeyOf(ref) : "";
+  // ★ 扣费 await 后不再复查「本段是否已有板」——await 期间宿主可能已把板带回来，
+  //   复查会误判成「已有」→ 直接放弃刷板（实测：金币扣了但板没刷出来）。
+  //   改判「同 id 板是否已存在」：不存在就强制刷（spawnSegmentBoard 内部仍会幂等去重）。
+  const spawned = forceSpawnBoard(st, segKey, at);
+  // ★ 同 id 板已存在（await 期间进段钩子掷骰刷出来了）也算召唤成功——
+  //   否则金币已扣却提示「召唤失败」，玩家白花钱。
+  const boardEnt = (st.entities || []).find((e: any) => String(e?.id) === `mapnpc_board_${segKey}`);
+  if (spawned || boardEnt) {
+    // ★ 登记进客户端权威实体账本：宿主回推的 state 里没有任务板 → 靠账本回补，
+    //   否则刚 push 的板下一拍就被整份替换冲掉（金币扣了、板不上场）。
+    if (boardEnt) registerClientEntity(boardEnt);
+    bumpLocalMobsEpoch();
+    showToast("📜 任务板已立在路肩");
+  } else {
+    showToast("⚠ 召唤失败（请靠近路肩再试）");
+  }
+}
+
+// ---------- ★ NPC 面板（2026-12-12 npc面板.md） ----------
+/** 扣金币（增加/修改各 5 金币，设计原文） */
+async function onSysNpcPay(cost: number): Promise<boolean> {
+  return await payGold(Number(cost) || 5);
+}
+/**
+ * ★ 生成 NPC 形象（扩充/入侵种用）：
+ *   描述拼装 → 宿主 ai_fresh_sprite → 回包 state.convoyFreshSprite（target=条目 id）
+ *   → npcStore.watchNpcSprite 消费 → 抠透明 → 写回条目（状态 pending/ok/fail）。
+ */
+function onSysNpcGenSprite(entry: NpcEntry): void {
+  const kindTxt = entry.kind === "boss" ? "头目" : entry.kind === "neutral" ? "中立人物" : "敌意活物";
+  const prompt = `末世废土风格${kindTxt}「${entry.name || "无名存在"}」：${entry.desc || "残破的幸存者"}。2.5D 俯视角像素风单实体全身像。`;
+  requestNpcSprite(entry.id, prompt);
+}
+/** 删除 NPC（面板内已改库，这里只做提示） */
+function onSysNpcDel(id: string): void {
+  showToast("已删除该 npc");
 }
 
 // ---------- 个人载具四按钮 ----------
@@ -1496,6 +1565,54 @@ function onSegmentEntered(levelName: string): void {
   // ★ 新鲜 npc,野怪与boss（2026-12-10）：30% 独立掷骰（与扩充 boss 相互独立，都触发即双 boss）。
   //   概率器在 freshStore.runFreshChain 内（npc/mob 各 ≤3、boss 0/1）。
   if (Math.random() < FRESH_ROLL_P) void runFreshChain({ ...dep, bump: bumpLocalMobsEpoch });
+  // ★ NPC 面板（2026-12-12）：面板生成的**入侵种**在该段直接落地（形象由面板侧 AI 生成，
+  //   面板已存 sprite → 这里直接用，不再走 freshStore 的 AI 生图链）。
+  spawnPanelFreshInSegment(state.value, segKey, ref);
+}
+
+/**
+ * ★ 面板入侵种落地（npc面板.md：「生成后的实体形象数据属于这个路段。刷新页面加载会这个路段依然存在」）：
+ *   把 npcStore 里归属本段的入侵种条目按其定义 spawn 成场上实体（形象直接用已生成的 sprite）。
+ */
+function spawnPanelFreshInSegment(s: any, segKey: string, ref: { seg: number; variant: number }): void {
+  if (!s || !Array.isArray(s.entities)) return;
+  const list = freshOfSeg(segKey);
+  if (!list.length) return;
+  const me = s.entities.find((e: any) => e.side === "player");
+  if (!me) return;
+  const ts = Date.now().toString(36);
+  let i = 0;
+  for (const e of list) {
+    i += 1;
+    const id = `mapnpc_pfresh_${ts}_${i}`;
+    const side = e.kind === "mob" || e.kind === "boss" ? "enemy" : "neutral";
+    const ang = (i / Math.max(1, list.length)) * Math.PI * 2 + Math.random() * 0.8;
+    const dist = 5 + Math.random() * 4;
+    const pos = { x: me.x + Math.cos(ang) * dist, y: me.y + Math.sin(ang) * dist * 0.6 };
+    const hp = 40 + e.lv * 14;
+    (s.entities as any[]).push({
+      id, side, name: e.name,
+      x: pos.x, y: pos.y, vx: 0, vy: 0,
+      hp, maxHp: hp, mp: 0, maxMp: 0,
+      level: e.lv, atk: 5 + e.lv * 3, def: 1 + Math.round(e.lv * 1.2),
+      facing: 180, cooldown: 0, alive: true,
+      homeX: pos.x, homeY: pos.y, wanderTimer: 0,
+      description: e.desc,
+      camp: side === "enemy" ? "hostile" : "neutral",
+      entity_type: e.kind === "boss" ? "GOBLIN" : "NPC",
+      full_name: e.name,
+      ...(e.kind === "boss" ? { is_boss: true, bossScale: 1.4, bounty: { exp: 120 + e.lv * 8, money: 90 + e.lv * 6 } } : {}),
+      ...(side === "neutral" ? { wanders: false } : {}),
+      // ★ 入侵种标记 + 形象（面板生成，状态已是 ok/fail）
+      fresh: true,
+      freshSpriteState: e.spriteState || (e.sprite ? "ok" : "fail"),
+      ...(e.sprite ? { exSprite: e.sprite, customSprite: { image: e.sprite, source: "npc_panel" } } : {}),
+      ...(e.weapon ? { weapon: e.weapon } : {}),
+      ...(e.skills && e.skills.length ? { skills: e.skills } : {}),
+    } as any);
+  }
+  bumpLocalMobsEpoch();   // 上报宿主接入战斗
+  showToast(`👹 入侵种现身：${list.map((e) => e.name).join("、")}`);
 }
 /** ★ V3（2026-12-10）图纸池：请求 AI 生成一批图纸（宿主 ai_vehicle_blueprint_pool） */
 function onSysVehGenPool(): void {
@@ -1580,6 +1697,8 @@ const sysPlotCurrentSeg = computed(() => {
   const ref = parseSegmentLevel(currentLevelName.value);
   return ref ? windowKeyOf(ref) : "";
 });
+/** ★ NPC 面板（2026-12-12）：当前路段 key —— 入侵种的归属路段 */
+const sysConvoySegKey = computed(() => sysPlotCurrentSeg.value);
 
 function guessKindLocal(name: string): string {
   const n = String(name || "");
@@ -10031,14 +10150,26 @@ function onQuestAsk(id: string, question: string): void { runSysCmd("sys_quest_a
 function onQuestGenerate(): void { runSysCmd("sys_quest_generate", { n: 3 }); }
 
 /* ---- 主线链操作 ---- */
-function onChainStart(id: string): void { runSysCmd("sys_chain_start", { id }); }
-function onChainChoose(id: string, node: string): void { runSysCmd("sys_chain_choose", { id, node }); }
-function onChainAccept(id: string, node: string): void { runSysCmd("sys_chain_node_accept", { id, node }); }
-function onChainTurnin(id: string, node: string): void { runSysCmd("sys_chain_turnin", { id, node }); }
+/**
+ * ★ 链操作后补刷委托视图（2026-12-12 实测缺口）：
+ *   宿主 buildQuestView 只在 `sys_quest_*` 系列 action 里重算（tick 里那次对链节点不生效），
+ *   而链节点接取/交付走 `sys_chain_*` → 接完任务后 questView.active 仍是空的，
+ *   表现：面板「⏳ 进行中」看不到这条任务、questGoToDest 找不到它、
+ *   ensureQuestTargetsInSegment 不为它生成目标 → 玩家接了任务没法寻路。
+ *   （实测：点「开始」后 questView.active=0，重开一次任务板发 sys_quest_board 才出现 MSQ101。）
+ *   所以每个会改变任务状态的链操作后补发一次 sys_quest_board。
+ */
+function refreshQuestViewAfterChain(): void {
+  window.setTimeout(() => runSysCmd("sys_quest_board", {}), 250);
+}
+function onChainStart(id: string): void { runSysCmd("sys_chain_start", { id }); refreshQuestViewAfterChain(); }
+function onChainChoose(id: string, node: string): void { runSysCmd("sys_chain_choose", { id, node }); refreshQuestViewAfterChain(); }
+function onChainAccept(id: string, node: string): void { runSysCmd("sys_chain_node_accept", { id, node }); refreshQuestViewAfterChain(); }
+function onChainTurnin(id: string, node: string): void { runSysCmd("sys_chain_turnin", { id, node }); refreshQuestViewAfterChain(); }
 function onChainPause(id: string, node: string): void { runSysCmd("sys_chain_pause", { id, node }); }
 function onChainResume(id: string, node: string): void { runSysCmd("sys_chain_resume", { id, node }); }
-function onChainAbandon(id: string, node: string): void { runSysCmd("sys_chain_abandon", { id, node }); }
-function onChainRetry(id: string): void { runSysCmd("sys_chain_retry", { id }); }
+function onChainAbandon(id: string, node: string): void { runSysCmd("sys_chain_abandon", { id, node }); refreshQuestViewAfterChain(); }
+function onChainRetry(id: string): void { runSysCmd("sys_chain_retry", { id }); refreshQuestViewAfterChain(); }
 /** ★ 主线节点寻路：链节点已注入委托系统，questGoToDest 按 questId 就能查到目的地，
  *  直接复用委托寻路（同图自动走 / 跨图先传送再走）。 */
 function onChainGo(questId: string): void { questGoToDest(questId); }
@@ -11572,6 +11703,13 @@ onMounted(async () => {
       //   _<世代> 后缀）被宿主 applyLocalEnemies 正当收编后随推送回来，若按
       //   isCurrentMapMob 判定会被误当「在途残留」剔掉 → 宿主明明有 boss、前端
       //   永远看不见（实测 hostAll 有 boss、feAll 无）。boss 带 is_boss 标记放行。
+      // ★ 客户端权威实体账本回补（任务板/委托目标/载具）：宿主 entities 里没有它们，
+      //   合并进来 → 不会被整份替换冲掉（召唤任务板 / 刷委托目标都需要这条）。
+      try {
+        const curRef = parseSegmentLevel(currentLevelName.value);
+        const curSegKey = curRef ? windowKeyOf(curRef) : "";
+        mergeClientEntities(incoming.entities, curSegKey);
+      } catch { /* 合并失败不影响 */ }
       const staleBackflow = incoming.entities.filter(
         (e: any) =>
           e?.side === "enemy" &&
@@ -11594,7 +11732,21 @@ onMounted(async () => {
       //   新图 NPC 尚未注入；此时回补 prevEntities 里的 mapnpc_* 会把旧图 NPC「复活」到新图
       //   （城镇 NPC 坐标恰好在新图出生点几十米内，直接串场显示）。
       const localNpcs = switchingLevel.value
-        ? prevEntities.filter((e: any) => typeof e?.id === "string" && e.id.startsWith("veh_"))
+        // ★ 切图过渡期只保留**客户端权威且不该被切图冲掉**的实体：
+        //   veh_*（载具，宿主 summon 创建） + mapnpc_*（任务板/委托目标等客户端生成的中立实体）。
+        //   ⚠ 之前这里只留 veh_，把 mapnpc_board_*（任务板）一起砍掉 → 召唤出来的任务板
+        //   刚 push 出来就被下一拍回推冲掉（实测：金币扣了、板不上场）。
+        ? prevEntities.filter(
+            (e: any) =>
+              typeof e?.id === "string" &&
+              //   veh_*（载具）全留；mapnpc_ 只留**本段**的任务板/委托目标
+              //   （mapnpc_board_<segKey> / mapnpc_qt_*_<segKey>）——
+              //   旧图 NPC 必须丢（否则坐标串场）。
+              (e.id.startsWith("veh_") ||
+                e.id.startsWith(`mapnpc_board_`) ||
+                e.id.startsWith("mapnpc_qt_") ||
+                e.id.startsWith("mapnpc_gather_")),
+          )
         : prevEntities.filter(
             (e: any) =>
               typeof e?.id === "string" &&
@@ -12058,6 +12210,9 @@ onMounted(async () => {
   raf = requestAnimationFrame(loop);
   // ★ 新鲜实体形象回包消费（onHostState 注册一次）
   watchFreshSprite(() => state.value);
+  // ★ NPC 面板（2026-12-12）：形象回包消费 + 库读档（普通/扩充会话维度、入侵种按路段）
+  watchNpcSprite();
+  void ensureNpcStore();
   notifyLoaded();
   // 兜底：宿主未推送状态时也要显示，避免白屏
   setTimeout(() => { if (!state.value) ready.value = true; }, 1200);
@@ -12838,6 +12993,8 @@ watch(() => state.value?.phase, (p) => {
         :veh-gold="sysGold"
         :veh-user-level="sysUserLevel"
         :veh-ride="sysRide"
+        :npc-seg-key="sysConvoySegKey"
+        :npc-pay-gold="onSysNpcPay"
         :plot-log="sysPlotLog"
         :plot-line="sysPlotLine"
         :plot-current-seg="sysPlotCurrentSeg"
@@ -12870,6 +13027,7 @@ watch(() => state.value?.phase, (p) => {
         @fire-event="onSysFireEvent"
         @reload-events="onSysReloadEvents"
         @quest-go="questGoToDest"
+        @quest-summon-board="onQuestSummonBoard"
         @quest-recover="questRecoverCargo"
         @quest-arrive="onQuestArriveAtDest"
         @quest-abandon="onQuestAbandon"
@@ -12889,6 +13047,8 @@ watch(() => state.value?.phase, (p) => {
         @seg-load-list="onSysSegLoadList"
         @seg-regen-fork="onSysForkRegen"
         @seg-cache-max="onSysSegCacheMax"
+        @npc-gen-sprite="onSysNpcGenSprite"
+        @npc-del="onSysNpcDel"
         @veh-summon="onSysVehSummon"
         @veh-desummon="onSysVehDesummon"
         @veh-sell="onSysVehSell"

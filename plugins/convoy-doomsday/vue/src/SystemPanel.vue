@@ -12,6 +12,7 @@ import SoundPanel from "./panels/SoundPanel.vue";
 import SegmentPanel from "./panels/SegmentPanel.vue";
 import VehiclePanel from "./panels/VehiclePanel.vue";
 import PlotPanel from "./panels/PlotPanel.vue";
+import NpcPanel from "./panels/NpcPanel.vue";
 import SmsPanel from "./sms/SmsPanel.vue";
 import type { SmsContact } from "./sms/SmsNewGroupModal.vue";
 import type { Conversation } from "./sms/types";
@@ -21,7 +22,7 @@ import type { AISettings } from "./ai/aiConfig";
 import { DEFAULT_AI_SETTINGS } from "./ai/aiConfig";
 import { getSampleRate, setSampleRate, getProtoRate, setProtoRate } from "./convoy/convoySegment";
 
-type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "role" | "event" | "quest" | "segment" | "vehicle" | "plot" | "ai" | "config";
+type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "role" | "event" | "quest" | "segment" | "vehicle" | "npc" | "plot" | "ai" | "config";
 
 const props = defineProps<{
   player: any;
@@ -105,6 +106,10 @@ const props = defineProps<{
   plotMembers?: Array<{ id: string; name: string }>;
   /** ★ 弹幕记录（2026-12-10：剧情页签回看——顶部气泡 9s 即逝） */
   barrageLog?: any[];
+  /** ★ NPC 面板（2026-12-12）：当前路段 key（入侵种归属路段用） */
+  npcSegKey?: string;
+  /** ★ NPC 面板：扣金币回调（App 注入；emit 不返回监听器结果，扣费必须走 prop） */
+  npcPayGold?: (cost: number) => Promise<boolean>;
 }>();
 
 const emit = defineEmits<{ (e: string, ...args: any[]): void }>();
@@ -123,6 +128,8 @@ const tabs: { id: TabId; label: string; icon: string }[] = [
   { id: "quest", label: "任务", icon: "📜" },
   { id: "segment", label: "路段", icon: "🛣" },
   { id: "vehicle", label: "载具", icon: "🚚" },
+  // ★ NPC 面板（2026-12-12 npc面板.md）：普通/扩充/入侵种三档管理
+  { id: "npc", label: "NPC", icon: "👹" },
   { id: "plot", label: "剧情", icon: "📖" },
   { id: "config", label: "设置", icon: "🤖" },
 ];
@@ -298,6 +305,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :nav-targets="navTargets || {}"
         :event-zones="eventZones || []"
         @go="(id: string) => emit('quest-go', id)"
+        @summon-board="() => emit('quest-summon-board')"
         @recover="(id: string) => emit('quest-recover', id)"
         @arrive="(id: string) => emit('quest-arrive', id)"
         @abandon="(id: string) => emit('quest-abandon', id)"
@@ -355,6 +363,13 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @set-leader="(u: string | null) => emit('veh-set-leader', u)"
         @kick="(u: string) => emit('veh-kick', u)"
         @member-op="(u: string, op: string, vid: string) => emit('veh-member-op', u, op, vid)"
+      />
+      <NpcPanel
+        v-else-if="activeTab === 'npc'"
+        :seg-key="npcSegKey || ''"
+        :pay-gold="npcPayGold"
+        @gen-sprite="(e) => emit('npc-gen-sprite', e)"
+        @del="(id) => emit('npc-del', id)"
       />
       <PlotPanel
         v-else-if="activeTab === 'plot'"
