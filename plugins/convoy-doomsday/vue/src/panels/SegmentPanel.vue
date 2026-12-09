@@ -35,6 +35,8 @@ const props = defineProps<{
     mapName: string; mapSource: string; mapMode: string;
     bgSource: string; bgMode: string;
   } | null;
+  /** ★ 路段地图生成状态（2026-12-12）：失败原因必须可见 */
+  genState?: { state: "idle" | "pending" | "ok" | "failed"; reason: string } | null;
 }>();
 
 const emit = defineEmits<{
@@ -197,6 +199,21 @@ const terrainText = computed(() => {
   return si.terrainName ? `${si.terrainName}（${si.terrainId}）` : si.terrainId;
 });
 const mapNameText = computed(() => String(props.sourceInfo?.mapName || "—"));
+
+/** ★ 路段地图生成状态（2026-12-12）：失败原因必须显示在面板上，不能只弹一下就消失 */
+const genStateText = computed(() => {
+  const g = props.genState;
+  if (!g || g.state === "idle") return "";
+  if (g.state === "pending") return `⏳ ${g.reason || "生成中…"}`;
+  if (g.state === "ok") return "✓ 路段地图已生成";
+  return `✗ 生成失败：${g.reason || "未知原因"}`;
+});
+const genStateColor = computed(() => {
+  const s = props.genState?.state;
+  if (s === "ok") return "#7ed07e";
+  if (s === "failed") return "#ff9a7a";
+  return "#ffd76a";
+});
 </script>
 
 <template>
@@ -254,6 +271,11 @@ const mapNameText = computed(() => String(props.sourceInfo?.mapName || "—"));
         <button class="segp__regen" @click="emit('regen-map')">🗺 重新生成路段地图</button>
         <button class="segp__regen" :class="{ 'segp__regen--on': showList }" @click="toggleList">📜 路段列表</button>
       </div>
+      <!-- ★ 生成状态行（2026-12-12）：失败原因常驻可见，不靠一闪而过的 toast -->
+      <div v-if="genStateText" class="segp__row">
+        <span class="segp__k">路段地图</span>
+        <span class="segp__v" :style="{ color: genStateColor }">{{ genStateText }}</span>
+      </div>
       <div class="segp__row">
         <span class="segp__k">缓存路段量</span>
         <span class="segp__cachectl">
@@ -270,13 +292,14 @@ const mapNameText = computed(() => String(props.sourceInfo?.mapName || "—"));
     </div>
 
     <div v-if="showList" class="segp__card">
-      <div class="segp__k">数据库存档（最多 {{ cacheEdit }} 段，超出自动删最旧）</div>
+      <div class="segp__k">路段储存位（最多 {{ cacheEdit }} 个）</div>
+      <div class="segp__fork">末尾增加＝前向新段（进路末 / 下一路口分叉路），满时淘汰头部；头部增加＝后向新段（「← 返回上一段路」），满时淘汰尾部。</div>
       <div v-if="segListLoading && !segList?.length" class="segp__fork">读取中…</div>
       <div v-else-if="!segList?.length" class="segp__fork">暂无存档（生成过的路段会自动入库）</div>
       <template v-else>
-        <div v-for="e in segList" :key="e.key" class="segp__segrow" :class="{ 'segp__segrow--cur': e.key === currentKey }">
-          <span class="segp__segrow__key">#{{ e.seg }}{{ e.variant ? `·${e.variant}` : "" }}</span>
-          <span class="segp__segrow__type">{{ e.type || "—" }}｜{{ e.weather || "—" }}·{{ e.time || "—" }} {{ riskBadge(e.risk) }}</span>
+        <div v-for="(e, i) in segList" :key="e.key" class="segp__segrow" :class="{ 'segp__segrow--cur': e.key === currentKey }">
+          <span class="segp__segrow__key">${{ i }}<span class="segp__segrow__data">#{{ e.dataNo ?? "—" }}</span></span>
+          <span class="segp__segrow__type">段{{ e.seg }}{{ e.variant ? `·${e.variant}` : "" }}｜{{ e.type || "—" }}｜{{ e.weather || "—" }}·{{ e.time || "—" }} {{ riskBadge(e.risk) }}</span>
           <span class="segp__segrow__src">{{ sourceText(e.source) }}</span>
           <span class="segp__segrow__time">{{ savedTimeText(e.savedAt) }}</span>
           <span v-if="e.key === currentKey" class="segp__segrow__cur">当前</span>
@@ -392,7 +415,8 @@ const mapNameText = computed(() => String(props.sourceInfo?.mapName || "—"));
 .segp__segrow { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #e8eef5; padding: 3px 4px; border-radius: 4px; line-height: 1.5; }
 .segp__segrow:nth-child(odd) { background: rgba(255,255,255,0.03); }
 .segp__segrow--cur { outline: 1px solid rgba(122,180,255,0.45); }
-.segp__segrow__key { flex: 0 0 34px; color: #ffd76a; }
+.segp__segrow__key { flex: 0 0 46px; color: #ffd76a; }
+.segp__segrow__data { margin-left: 3px; color: #9fc4ff; font-size: 10px; }
 .segp__segrow__type { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .segp__segrow__src { flex: 0 0 auto; color: #9fc4ff; }
 .segp__segrow__time { flex: 0 0 auto; color: #93a2b3; }

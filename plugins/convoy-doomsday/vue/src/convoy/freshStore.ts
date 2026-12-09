@@ -126,7 +126,9 @@ export async function runFreshChain(dep: {
     if (!res?.ok || !res.entities) return;
     const ent = res.entities as { npcs?: any[]; mobs?: any[]; boss?: any };
     const spawned: Array<{ id: string; prompt: string; desc: string }> = [];
-    const segDepth = Number(String(dep.segKey).split("#")[0]) || 1;
+    // ★ 2026-12-12 有符号段轴：后向链段号可为负（convoySeg-1/-2…），
+    //   深度缩放按「离出发营地越远越强」算，负段号夹到 ≥1（否则血量缩到 1 以下）。
+    const segDepth = Math.max(1, Number(String(dep.segKey).split("#")[0]) || 1);
     const total = counts.npc + counts.mob + (counts.boss ? 1 : 0);
     const placeNear = (i: number) => {
       const ang = (i / Math.max(1, total)) * Math.PI * 2 + Math.random() * 0.8;

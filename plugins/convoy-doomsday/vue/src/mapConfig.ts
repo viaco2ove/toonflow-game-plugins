@@ -1128,7 +1128,10 @@ export function levelNameToFile(levelName: string): string {
   // ★ 车队路段（运行时生成）：关卡名与注册文件名同字面（registerStoryMapFile 按 levelName
   //   原样注册进地图包）。不能走下面的 slug 推导——它会把 "convoySeg3#1" 的 "#1" 吃掉
   //   变成 "convoySeg31"，与注册键不一致 → 变体岔路「地图文件缺失」加载失败（2026-12-06 实测）。
-  if (/^convoySeg\d+(#[0-9]+)?$/.test(key)) return key;
+  //   ★ 2026-12-12 有符号段轴：后向链段名为 "convoySeg-1"——slug 推导会把 '-' 去掉变成
+  //   "convoySeg1" → **加载到别的段的地图**（实测：后向段 convoySeg-1 画出了 convoySeg1 的
+  //   门与宽度，来时段/后向门全错）。所以这里必须接受负号，原样返回 key。
+  if (/^convoySeg-?\d+(#[0-9]+)?$/.test(key)) return key;
   const slug = key
     .replace(/[^0-9A-Za-z]+(.)/g, (_m, c: string) => c.toUpperCase())
     .replace(/[^0-9A-Za-z]/g, "");

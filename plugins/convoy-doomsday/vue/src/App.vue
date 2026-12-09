@@ -31,7 +31,9 @@ import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, reques
   // ★ 路段生成模式 / 背景模式（2026-12-12 路段.生成模式.md）
   loadSegmentMapMode, getSegmentMapMode, setSegmentMapMode,
   loadSegmentBgMode, getSegmentBgMode, setSegmentBgMode,
-  segmentSourceInfo, segSourceRev } from "./convoy/convoySegment";
+  segmentSourceInfo, segSourceRev,
+  // ★ 路段地图生成状态（2026-12-12）：失败必须有可见提示，不能静默
+  segGenStateRev, getSegGenState } from "./convoy/convoySegment";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
 import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
@@ -1009,6 +1011,16 @@ function onSysSegMapMode(m: string): void {
   sysSegmentMapMode.value = getSegmentMapMode();
   showToast(`路段模式：${sysSegmentMapMode.value === "auto" ? "概率（默认）" : sysSegmentMapMode.value}`);
 }
+
+/**
+ * ★ 路段地图生成状态（2026-12-12 用户反馈「重新生成样例图的路段地图失败」却啥也不提示）：
+ *   面板显示状态行用（computed 是惰性的，放这里安全）。
+ */
+const sysSegGenState = computed(() => {
+  void segGenStateRev.value;
+  const lv = currentLevelName.value;
+  return isSegmentLevel(lv) ? getSegGenState(lv) : null;
+});
 function onSysSegBgMode(m: string): void {
   setSegmentBgMode(m as any);
   sysSegmentBgMode.value = getSegmentBgMode();
@@ -1093,7 +1105,8 @@ const sysRoadInfo = computed(() => {
 /** 上一个路段摘要（window 有 meta 才显示；掉头向后走过的段会一直有） */
 const sysPrevSeg = computed(() => {
   const ref = parseSegmentLevel(currentLevelName.value);
-  if (!ref || ref.seg < 1) return null;
+  // ★ 2026-12-12 有符号段轴：后向链段号可负，seg=0 的上一段是 convoySeg-1
+  if (!ref) return null;
   const m = getSegMeta(state.value, ref.seg - 1, 0);
   if (!m) return null;
   return { seg: Number(m.seg), type: String(m.type || ""), weather: String(m.weather || ""), time: String(m.time || "") };
@@ -1139,7 +1152,8 @@ function onSysSegRegenMap(): void {
   // ★ 路段模式（2026-12-12 路段.生成模式.md）：生成流按当前模式走（概率/agent/agent图/兜底/样例）
   const modeLabel: Record<string, string> = { auto: "概率", agent: "agent", proto: "agent图", fallback: "兜底", sample: "样例" };
   const m = getSegmentMapMode();
-  if (regenerateSegmentMap(lv, () => state.value)) showToast(`已重新生成路段地图（模式：${modeLabel[m] || m}），稍候自动切换…`);
+  // ★ 只说「正在重新生成」——成功/失败由生成状态回调给结果提示，不在这里先报成功
+  if (regenerateSegmentMap(lv, () => state.value)) showToast(`正在重新生成路段地图（模式：${modeLabel[m] || m}）…`, 2500);
   else showToast("路段尚未拼装，无法重新生成");
 }
 
@@ -2393,6 +2407,10 @@ function isQuestCargo(e: any): boolean {
 function levelKeyOf(name: string): string {
   const raw = String(name || "").trim();
   if (!raw) return "";
+  // ★ 2026-12-12 有符号段轴：路段关卡名由我们自己生成（convoySeg-1 / convoySeg3#2 …），
+  //   必须**原样返回**——下面的 compact 匹配会把 '-' 去掉，"convoySeg-1" 会误命中
+  //   "convoySeg1"（把玩家传到错误的段）。
+  if (/^convoySeg-?\d+(?:#[1-3])?$/i.test(raw)) return raw;
   let names: string[] = [];
   try { names = listLevelNames(); } catch { names = []; }
   if (!names.length) return raw;
@@ -5087,6 +5105,16 @@ const decorationsByChunk = new Map<string, Decoration[]>();
  *  （缺失 / 读取失败 → 回退 DEFAULT_START_LEVEL，即 "Mulberry Town"）。
  *  关卡切换的唯一入口是场景内 portal（LEVEL_TRANSITION）；宿主 theme 不参与切图。 */
 const currentLevelName = ref(DEFAULT_START_LEVEL);
+/**
+ * ★ 路段地图生成状态 → toast（2026-12-12 用户反馈「重新生成样例图的路段地图失败」却啥也不提示）：
+ *   状态变化时把**失败原因**直接说出来。watch 源是 currentLevelName 的派生 computed，
+ *   必须放在 currentLevelName 声明之后（setup 期 watch 立即取源 → 放前面会 TDZ）。
+ */
+watch(sysSegGenState, (s) => {
+  if (!s) return;
+  if (s.state === "failed") showToast(`⚠ 路段地图生成失败：${s.reason || "未知原因"}`, 6000);
+  else if (s.state === "ok") showToast(`✓ 路段地图已生成${s.reason ? "：" + s.reason : ""}`);
+});
 /** ★ 驾驶中进段油耗（口径同 convoy_vehicle.py：每段 6 × 天气倍率）。
  *  注意：watch 源是 currentLevelName，必须放在其声明之后（setup 期 watch 会立即取一次源，
  *  放前面会 TDZ：Cannot access 'currentLevelName' before initialization）。 */
@@ -5617,8 +5645,6 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
   //   而不是瞬移到它的左端出生点（空间断裂，见下方落点代码注释）。
   //   仅真实向后穿门（目标段号 < 当前段号）才置位；刷新恢复（skipImageGate）落出生点。
   let segBackward = false;
-  // ★ 来向段号（切图前的段）：向后穿门落地后路头补「← 返回上一段路」门用
-  const fromSeg = parseSegmentLevel(currentLevelName.value)?.seg ?? null;
   try {
     // ★ 车队模式：任何非路段关卡 → 重定向到当前路段；路段切图前先把该段地图生成并注册进地图包
     const redirect = convoyRedirectLevel(levelName, state.value);
@@ -5710,8 +5736,9 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
         console.info(`[convoy] 向后穿门落点：${levelName} 右端 (${spawn.x.toFixed(1)}, ${spawn.z.toFixed(1)})`);
       }
     }
-    // ★ 向后穿门落地 → 目标段路头补/改写「← 返回上一段路」门（指向来时段，见函数注释）
-    if (segBackward && fromSeg != null) ensureBackPortalDoor(levelName, fromSeg);
+    // ★ 向后穿门落地 → 目标段路头确保有「← 返回上一段路」门（目标恒为本段 seg-1，
+    //   后向链每步都是新路段 → 不回头、无鬼打墙；见 convoySegment.ts 函数注释）
+    if (segBackward) ensureBackPortalDoor(levelName);
     portalLatchPending = true;
     // ★ 任务寻路（跨图）：若是为了任务目的地而传送过来的，落地后立刻接着 A* 走过去
     if (pendingQuestWalk && sameLevel(pendingQuestWalk.map, levelName)) {
@@ -13301,6 +13328,7 @@ watch(() => state.value?.phase, (p) => {
         :segment-map-mode="sysSegmentMapMode"
         :segment-bg-mode="sysSegmentBgMode"
         :segment-source-info="sysSegmentSourceInfo"
+        :segment-gen-state="sysSegGenState"
         :veh-vehicles="sysVehicles"
         :veh-blueprints="sysBlueprints"
         :veh-bp-pool="sysBpPool"

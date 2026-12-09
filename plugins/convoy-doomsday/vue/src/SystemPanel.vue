@@ -120,6 +120,8 @@ const props = defineProps<{
     mapName: string; mapSource: string; mapMode: string;
     bgSource: string; bgMode: string;
   } | null;
+  /** ★ 路段地图生成状态（2026-12-12）：失败原因要显示出来 */
+  segmentGenState?: { state: "idle" | "pending" | "ok" | "failed"; reason: string } | null;
 }>();
 
 const emit = defineEmits<{ (e: string, ...args: any[]): void }>();
@@ -336,6 +338,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :map-mode="segmentMapMode || 'auto'"
         :bg-mode="segmentBgMode || 'auto'"
         :source-info="segmentSourceInfo || null"
+        :gen-state="segmentGenState || null"
         @regen="() => emit('seg-regen')"
         @regen-map="() => emit('seg-regen-map')"
         @load-list="() => emit('seg-load-list')"

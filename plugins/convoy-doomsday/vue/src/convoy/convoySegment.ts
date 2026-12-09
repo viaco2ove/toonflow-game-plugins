@@ -28,7 +28,9 @@ export function convoyRedirectLevel(levelName: string, s: any): string | null {
   if (!s || s.phase !== "playing") return null;
   if (isSegmentLevel(levelName)) return null;
   const cur = Number(s?.convoy?.current);
-  return segmentLevelName(Number.isFinite(cur) && cur > 0 ? cur : 1);
+  // ★ 2026-12-12 有符号段轴：current 可能是**负数**（后向链 convoySeg-1/-2…），
+  //   原 `cur > 0 ? cur : 1` 会把后向段错误重定向回第 1 段（前后段错乱）。
+  return segmentLevelName(Number.isFinite(cur) ? cur : 1);
 }
 
 function fallbackSpec(n: number): SegmentSpec {
@@ -240,7 +242,9 @@ export function requestSegmentBackground(levelName: string): void {
  */
 export function pregenPrevSegment(currentLevelName: string, getS: () => any): void {
   const ref = parseSegmentLevel(currentLevelName);
-  if (!ref || ref.seg < 1) return;          // convoySeg0 是段号下限，没有上一段
+  // ★ 2026-12-12 有符号段轴：没有段号下限了——seg=0 的上一段是 convoySeg-1，
+  //   seg=-1 的上一段是 convoySeg-2 …（后向链每一步都是新路段）。
+  if (!ref) return;
   const lv = segmentLevelName(ref.seg - 1);
   if (built.has(lv)) return;                // 已备好（走过 / 预生成过 / 存档读回）
   void ensureSegmentMeta(lv, getS, true).then((b) => {
@@ -384,9 +388,14 @@ async function readTerrainFile(file: string): Promise<any | null> {
   }
   const story = devStoryName();
   if (!story) return null;
+  // ★ 路径按段编码（只编码各段，保留分隔符 "/"）：原来对整条 file 做 encodeURIComponent
+  //   → "terrain-sample/index.json" 变成 "terrain-sample%2Findex.json"，
+  //   服务端无法路由 → **terrain-sample/index.json 永远 404** → 多样例索引形同虚设
+  //   （实测：明明有 3 张候选，却只用了单文件 void.json）。
+  const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
   for (const dir of ["maps/terrain", "maps"]) {
     try {
-      const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/${dir}/${encodeURIComponent(file)}`);
+      const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/${dir}/${enc(file)}`);
       if (!r.ok) continue;
       const data = await r.json();
       if (data != null && typeof data === "object") return data;
@@ -493,33 +502,49 @@ export async function requestSegmentTerrain(levelName: string): Promise<void> {
   const run = (async () => {
     let terrainRef: TerrainRef | null = null;
     try { terrainRef = await refP; } catch { terrainRef = null; }
-    if (!terrainRef) return;
+    if (!terrainRef) {
+      // ★ 2026-12-12：没有地形参考 → 什么都不生成，必须让用户知道（原来静默 return）
+      noteSegGenState(key, "failed", "读不到地形参考（terrain-list.json 缺失或该段无匹配地形）");
+      return;
+    }
     terrainRequested.add(key);
     terrainRefByKey.set(key, terrainRef);
     // ── 路段模式（2026-12-12 路段.生成模式.md）：非 auto 时强制走指定路径 ──
     const mode = await loadSegmentMapMode();
     if (mode === "sample") {
-      if (await applySampleTerrain(levelName, b, key, String(terrainRef.id || ""))) {
+      const tid = String(terrainRef.id || "");
+      if (await applySampleTerrain(levelName, b, key, tid)) {
         noteSegSource(key, "sample");
         persistSegmentMap(levelName, "sample");
+        // ★ 说明用的是哪张样例 + 该地形有几张候选（只有 1 张时"重新生成"换不了图，要讲清）
+        const nm = String(lastSampleByKey.get(key) || tid);
+        const cnt = Number(lastSampleCountByKey.get(key) || 1);
+        noteSegGenState(key, "ok", cnt > 1
+          ? `已使用样例图 ${nm}（该地形共 ${cnt} 张候选）`
+          : `已使用样例图 ${nm}（该地形仅此 1 张，重新生成会换布局但不换图）`);
         return;
       }
+      // ★ 样例缺失要**明确报错**（用户原话：「失败了也不应该啥也不提示」）
       console.warn(`[convoy] 段 ${key} 指定「样例」模式但该地形无样例图 → 回落 agent 设计单`);
+      noteSegGenState(key, "failed", `该地形「${tid || "未知"}」没有样例图（maps/terrain-sample/${tid}.json 缺失），已回落到 agent 设计单`);
       agentSheetTail(levelName, b, key, terrainRef);
       return;
     }
     if (mode === "proto") {
       // agent 图：宿主生 16:9 原型插画 → 前端切片 → 专属图集覆盖注册（失败静默回落 agent）
       protoPendingMeta.set(key, { levelName, b, terrainRef });
+      noteSegGenPending(key, "正在生成 agent 图（16:9 原型插画）…");
       sendTick("ai_generate_segment_proto", { seg: key, width: b.width, spec: { ...b.spec }, terrainRef });
       return;
     }
     if (mode === "agent") {
+      noteSegGenPending(key, "正在等待 agent 设计单…");
       agentSheetTail(levelName, b, key, terrainRef);
       return;
     }
     if (mode === "fallback") {
       // 兜底：只用确定性兜底方案（L0 默认设计单编译成图块层），**不调 LLM**
+      noteSegGenState(key, "ok");
       if (applyComposedDefault(levelName, b, key, terrainRef)) {
         noteSegSource(key, "fallback");
         persistSegmentMap(levelName, "fallback");
@@ -538,17 +563,23 @@ export async function requestSegmentTerrain(levelName: string): Promise<void> {
     if (hit && await applySampleTerrain(levelName, b, key, String(terrainRef.id || ""))) {
       noteSegSource(key, "sample");
       persistSegmentMap(levelName, "sample");
+      noteSegGenState(key, "ok");
       return;                                     // 样例已覆盖注册，不调 agent
     }
     if (forceProto === true || (force !== true && force !== false && rate < 1 && Math.random() < (await loadProtoRate()) / (1 - rate))) {
       // ★ 原型切图路径：宿主生 16:9 原型插画 → 前端 canvas 切片 → 专属图集覆盖注册；
       //   失败（回包 failed / 切片坏）静默回落 agent 设计单路径（protoPendingMeta 留回退上下文）
       protoPendingMeta.set(key, { levelName, b, terrainRef });
+      noteSegGenPending(key, "正在生成 agent 图（16:9 原型插画）…");
       sendTick("ai_generate_segment_proto", { seg: key, width: b.width, spec: { ...b.spec }, terrainRef });
       return;
     }
+    noteSegGenPending(key, "正在等待 agent 设计单…");
     agentSheetTail(levelName, b, key, terrainRef);
-  })().catch(() => { /* 生成流失败保持拼装器原图 */ }).finally(() => { segGenInflight.delete(key); });
+  })().catch((e) => {
+    // ★ 生成流抛错 → 登记失败原因（原来完全静默）
+    noteSegGenState(key, "failed", `生成流程异常：${String(e?.message || e)}`);
+  }).finally(() => { segGenInflight.delete(key); });
   segGenInflight.set(key, run);
   return run;
 }
@@ -579,6 +610,54 @@ const terrainRequested = new Set<string>();
 const segGenInflight = new Map<string, Promise<void>>();
 /** ★ 手动「重新生成路段地图」期间的段 key：本轮生成流**不读旧存档**（2026-12-12） */
 const regenNoSave = new Set<string>();
+/**
+ * ★ 手动「重新生成路段地图」的**起始时刻**（key → 毫秒时间戳）。
+ *   该时刻之前落下的存档一律视为**过期档**，读档时直接忽略：
+ *   根因——`pluginData.remove` 删档不可靠（通道超时/失败），旧档删不掉；
+ *   而重新生成后的读档分支又会把它读回并 `registerStoryMapFile` 覆盖刚生成的新图
+ *   （实测：样例模式点「重新生成路段地图」→ 新样例图生成成功后，
+ *     紧接着「载入数据库存档（sample）」把旧图顶回去 → 看起来像"重新生成失败"）。
+ *   时间戳判定不依赖删除是否成功，比「消费一次就作废」的标记可靠。
+ */
+const regenAt = new Map<string, number>();
+
+/** ★ 路段地图生成状态（key → {state, reason, at}）：失败必须对用户可见，不能静默 */
+export type SegGenState = "idle" | "pending" | "ok" | "failed";
+const segGenStateMap = new Map<string, { state: SegGenState; reason: string; at: number }>();
+/** 状态变化计数（Vue 响应式）：面板/提示读它刷新 */
+export const segGenStateRev = ref(0);
+/** 登记生成状态（ok / failed 带原因 / pending） */
+function noteSegGenState(key: string, state: SegGenState, reason = ""): void {
+  // 进入终态（ok/failed）→ 撤掉 pending 超时计时器
+  if (state !== "pending") {
+    const t = segGenPendingTimer.get(key);
+    if (t) { window.clearTimeout(t); segGenPendingTimer.delete(key); }
+  }
+  segGenStateMap.set(key, { state, reason, at: Date.now() });
+  segGenStateRev.value++;
+}
+
+/** ★ 等待类（pending）状态的超时兜底：agent/proto 通道若一直不回，
+ *   状态不能永远停在「生成中」——超时后要明确说"没等到回包"。 */
+const segGenPendingTimer = new Map<string, number>();
+function noteSegGenPending(key: string, reason: string, timeoutMs = 90000): void {
+  noteSegGenState(key, "pending", reason);
+  const old = segGenPendingTimer.get(key);
+  if (old) window.clearTimeout(old);
+  segGenPendingTimer.set(key, window.setTimeout(() => {
+    segGenPendingTimer.delete(key);
+    const cur = segGenStateMap.get(key);
+    if (cur && cur.state === "pending") {
+      noteSegGenState(key, "failed", `${reason.replace(/…$/, "")}超时（${Math.round(timeoutMs / 1000)}s 没等到回包），请检查 AI 通道或改用其它路段模式`);
+    }
+  }, timeoutMs));
+}
+/** 读某段的生成状态（面板显示 + 失败提示用） */
+export function getSegGenState(levelName: string): { state: SegGenState; reason: string } {
+  const key = imgKey(levelName);
+  const s = key ? segGenStateMap.get(key) : undefined;
+  return { state: s?.state || "idle", reason: s?.reason || "" };
+}
 /** segKey → 命中的参考地形（agent 合并 / 图集降级时要按地形重上色） */
 const terrainRefByKey = new Map<string, TerrainRef>();
 
@@ -834,17 +913,20 @@ export function regenerateFork(currentLevelName: string, forkIndex: number, getS
   return true;
 }
 
-/** 样例图块层适配段宽：取样例中间 rows 行、横向循环平铺到 segW 列 */
-function fitSampleLayer(src: any, segW: number, rows: number): number[] | null {
+/** 样例图块层适配段宽：取样例中间 rows 行、横向循环平铺到 segW 列。
+ *  ★ phase：横向平铺起点偏移（由段 seed 派生）——同一张样例图重新生成时地面观感也会变，
+ *    否则「重新生成路段地图」出来和之前一模一样，用户会以为按钮没生效。 */
+function fitSampleLayer(src: any, segW: number, rows: number, phase = 0): number[] | null {
   const data = Array.isArray(src?.data) ? src.data : null;
   const sw = Number(src?.width) | 0, sh = Number(src?.height) | 0;
   if (!data || !sw || !sh || data.length !== sw * sh) return null;
   const top = Math.max(0, Math.min(sh - rows, Math.floor((sh - rows) / 2)));   // 中间 rows 行
   const out: number[] = new Array(segW * rows);
+  const off = ((phase % sw) + sw) % sw;
   for (let r = 0; r < rows; r++) {
     const srcRow = (top + r) * sw;
     for (let c = 0; c < segW; c++) {
-      out[r * segW + c] = data[srcRow + (c % sw)] | 0;
+      out[r * segW + c] = data[srcRow + ((c + off) % sw)] | 0;
     }
   }
   return out;
@@ -894,6 +976,12 @@ async function sampleCandidates(terrainId: string): Promise<string[]> {
   return [terrainId];
 }
 
+/** ★ 段 key → 上次用的样例名：手动「重新生成路段地图」时**避开**它，
+ *   换一张候选（否则样例模式下重新生成出来的图和之前一模一样 → 用户以为"失败"）。 */
+const lastSampleByKey = new Map<string, string>();
+/** ★ 段 key → 该地形的样例候选总数（只有 1 张时重新生成无法换图，提示要说清） */
+const lastSampleCountByKey = new Map<string, number>();
+
 /** 用样例图块层覆盖路段：Ground/Props 裁行+循环平铺到段宽（插画切片 gid 不过白名单——
  *  它们指向地图自带图集，渲染层按 tilesets[0].image 加载），对象层保留拼装产物 → 重新注册。
  *  ★ 多样例（2026-12-12）：同地形存多个样例（地形id-时间戳命名，永不互相覆盖），
@@ -901,21 +989,31 @@ async function sampleCandidates(terrainId: string): Promise<string[]> {
 async function applySampleTerrain(levelName: string, b: { width: number; height: number; tiled: any }, key: string, terrainId: string): Promise<boolean> {
   if (!terrainId) return false;
   const candidates = await sampleCandidates(terrainId);
-  const start = Math.floor(Math.random() * candidates.length);   // 随机起点 → 多样例均匀抽取
+  lastSampleCountByKey.set(key, candidates.length);
+  // ★ 避开上次那张（候选>1 时换一张；只有 1 张则只能用同一张）
+  //   —— 手动「重新生成路段地图」必须换图，否则生成的图和之前一模一样 → 用户以为"失败"。
+  const avoid = String(lastSampleByKey.get(key) || "");
+  const ordered = avoid && candidates.length > 1
+    ? [...candidates.filter((c) => c !== avoid), ...candidates.filter((c) => c === avoid)]
+    : candidates;
+  const start = Math.floor(Math.random() * ordered.length);   // 随机起点 → 多样例均匀抽取
   let sample: any = null;
-  for (let i = 0; i < candidates.length; i++) {
-    const nm = candidates[(start + i) % candidates.length];
+  let usedName = "";
+  for (let i = 0; i < ordered.length; i++) {
+    const nm = ordered[(start + i) % ordered.length];
     const s = await readTerrainFile(`terrain-sample/${nm}.json`);
-    if (s && Array.isArray(s.layers)) { sample = s; break; }
+    if (s && Array.isArray(s.layers)) { sample = s; usedName = nm; break; }
   }
   if (!sample || !Array.isArray(sample.layers)) return false;
   const segH = b.height || 20;
+  // ★ 平铺相位由段 seed 派生 → 同一张样例图在重新生成后地面观感也会变
+  const phase = Number((b as any)?.spec?.seed || 0);
   const fitted: any[] = [];
   for (const l of sample.layers) {
     if (l?.type !== "tilelayer") continue;
     const nm = String(l.name || "").toLowerCase();
     if (nm !== "ground" && nm !== "props") continue;
-    const data = fitSampleLayer(l, b.width, segH);
+    const data = fitSampleLayer(l, b.width, segH, phase);
     if (!data) return false;
     fitted.push({ name: nm === "ground" ? "Ground" : "Props", width: b.width, height: segH, data });
   }
@@ -972,7 +1070,8 @@ async function applySampleTerrain(levelName: string, b: { width: number; height:
   b.tiled = tiled;
   registerStoryMapFile(levelName, tiled);
   segmentRev.value++;
-  console.info(`[convoy] 段 ${key} 使用样例图（terrain-sample/${terrainId}），跳过地形 agent`);
+  console.info(`[convoy] 段 ${key} 使用样例图（terrain-sample/${usedName || terrainId}），跳过地形 agent`);
+  lastSampleByKey.set(key, usedName || terrainId);
   noteSegSource(key, "sample");
   persistSegmentMap(levelName, "sample");
   return true;
@@ -1037,32 +1136,40 @@ async function applyProtoSegment(levelName: string, key: string, refKey: string)
   }
 }
 
-/** segKey（"3"/"3#1"）→ 关卡名 */
+/** segKey（"3"/"3#1"/"-1"）→ 关卡名（★ 2026-12-12 有符号段轴：后向链段号可为负） */
 function levelNameOfSegKey(segKey: string): string {
-  const m = /^(\d+)(?:#(\d+))?$/.exec(String(segKey || ""));
+  const m = /^(-?\d+)(?:#(\d+))?$/.exec(String(segKey || ""));
   if (!m) return "";
   return segmentLevelName(Number(m[1]), Number(m[2] || 0));
 }
 
 /**
- * ★ 向后穿门后，在目标段**路头（左端）补一个「← 返回上一段路」门**（2026-12-10）：
- *   生成器只给 seg≥1 的段放左端返回门，且 portalID 固定指向「段号-1」——往后走链条
- *   在 seg0 断头、且从 seg2 退回 seg1 的玩家踩门会去 seg0（不是他来的 seg2）。
- *   每次真实向后穿门落地后（App.vue switchLevel 调用）：把目标段左门的 portalID 改写
- *   为**来时段**，目标段没有左门（seg0）就现场插一个 → 「← 返回上一段路」永远=
- *   「回你来时的段」，每段路头都有门，往后走不再断头。改动直接写 built.tiled 并重新
- *   注册（segmentRev++ 触发 mapCfg/装饰/碰撞重建，常显层立即画出）。
+ * ★ 2026-12-12 路段储存位（md/curr_design/convoy-doomsday/地形设计/路段储存位.路段放入.md）：
+ *   向后穿门落地后，**确保**目标段路头（左端）有一个「← 返回上一段路」门，目标恒为
+ *   **目标段自己的 seg-1**（有符号段轴：seg=0 → convoySeg-1，seg=-1 → convoySeg-2 …）。
+ *
+ *   ★ 为什么不再把 portalID 改写成「来时段」：
+ *     旧实现（2026-12-10）把左门指向来时段 → 从 seg1 后退到 seg0 后，seg0 的左门又指回
+ *     seg1 → **鬼打墙**（$1 $2 反复循环），正是文档第 6~8 行明令禁止的。
+ *     改为指向 seg-1 后，后向链 0 → -1 → -2 … 每一步都是**从未存在过的新路段**，
+ *     永远不会回头；且来时段恒等于「后向段 + 1」，目标段右端岔路天然含来时段
+ *     （文档「$4 有两个分叉路，其中一个必须是$1」）。
+ *
+ *   旧存档可能没有左门（早期只给 seg≥1 放门）→ 现场补一个。改动直接写 built.tiled 并
+ *   重新注册（segmentRev++ 触发 mapCfg/装饰/碰撞重建，常显层立即画出）。
  */
-export function ensureBackPortalDoor(levelName: string, fromSeg: number): void {
+export function ensureBackPortalDoor(levelName: string): void {
   try {
     const b = built.get(levelName);
     if (!b) return;
+    const ref = parseSegmentLevel(levelName);
+    if (!ref) return;
     const tiled: any = b.tiled;
     const W = Number(tiled.width) || b.width;
     const actors = (tiled.layers || []).find((l: any) => l.type === "objectgroup");
     if (!actors || !Array.isArray(actors.objects)) return;
-    const read = (o: any) => Object.fromEntries(((o.properties || []) as any[]).map((p) => [p.name, p.value]));
-    const want = segmentLevelName(fromSeg);
+    const read = (o: any) => Object.fromEntries(((o.properties || []) as any[]).map((p: any) => [p.name, p.value]));
+    const want = segmentLevelName(ref.seg - 1);   // ★ 不指来时段，恒指本段 seg-1
     // 左半（x < 0）的 LEVEL_TRANSITION = 左端返回门
     const leftDoors = actors.objects.filter(
       (o: any) => read(o).entity_type === "LEVEL_TRANSITION" && Number(o.x) / 32 - W / 2 < 0,
@@ -1076,7 +1183,7 @@ export function ensureBackPortalDoor(levelName: string, fromSeg: number): void {
         if (fn) fn.value = "← 返回上一段路";
       }
     } else {
-      // 无左门（seg0 / 旧档）→ 现场插一个：col1、row10（路面带内）
+      // 无左门（旧档）→ 现场插一个：col1、row10（路面带内）
       const maxId = actors.objects.reduce((m, o) => Math.max(m, Number(o?.id || 0)), 0) + 1;
       actors.objects.push({
         id: maxId, name: "Level Transition", gid: 7905,
@@ -1096,7 +1203,7 @@ export function ensureBackPortalDoor(levelName: string, fromSeg: number): void {
     }
     registerStoryMapFile(levelName, tiled);
     segmentRev.value++;
-    console.info(`[convoy] 路头返回门就绪：${levelName} 左端 → ${want}（来向）`);
+    console.info(`[convoy] 路头返回门就绪：${levelName} 左端 → ${want}（本段 seg-1，后向新段）`);
   } catch (e) {
     console.warn("[convoy] ensureBackPortalDoor 异常:", e);
   }
@@ -1216,10 +1323,17 @@ async function mergeAgentTerrain(segKey: string, layers: any[], extra?: { blocke
   segmentRev.value++;
   noteSegSource(b.levelName ? imgKey(b.levelName) || "" : "", ownAtlas ? "ai+B" : "ai");
   persistSegmentMap(b.levelName, ownAtlas ? "ai+B" : "ai");
+  // ★ agent 回包已合并 → 生成完成（原来 pending 状态永远不变，面板一直显示"生成中"）
+  noteSegGenState(segKey, "ok", "agent 设计单已合并");
 }
 
-// ══════════ 路段地图存档（pluginData，2026-12-06）══════════
-// 生成成功的段成图落库（t_plugin_session_data，会话维度）：上限 10 段，FIFO 淘汰最老一段。
+// ══════════ 路段储存位（pluginData，2026-12-06 起；2026-12-12 按文档改造）══════════
+// 文档：md/curr_design/convoy-doomsday/地形设计/路段储存位.md + 路段储存位.路段放入.md
+//   「$xx」= 储存位（数量固定，不改储存位数量都不变）
+//   「#xx」= 路段数据（永远 +1，永不复用）
+//   末尾增加 = 前向新段（进入路末 / 下一路口分叉路）→ push 到尾部，满时淘汰**头部**
+//   头部增加 = 后向新段（「← 返回上一段路」）→ unshift 到头部，满时淘汰**尾部**
+//   没有产生新的路段 → 储存位不发生变化（重复进入只就地更新，不挪位置）
 // 进段时优先读存档 —— 刷新页面 / 重进段不再重新生成（观感一致、零等待、不重复花 LLM 钱）。
 
 const SEG_SAVE_KEY_PREFIX = "convoy_segmap:";
@@ -1229,9 +1343,10 @@ const SEG_SAVE_MAX_DEFAULT = 10;
 
 /** 存档索引条目（「路段列表」UI 直接读它，一条一行） */
 export interface SegSaveEntry {
-  key: string;        // 图库 key："3" / "3#2"
+  key: string;        // 图库 key："3" / "3#2" / "-1"（后向链段号可负）
   seg: number;
   variant: number;
+  dataNo?: number;    // ★ 路段数据编号（永远 +1，永不复用；旧档缺失时按序回填）
   source: string;     // sample | default | default+B | ai | ai+B
   type: string;
   weather: string;
@@ -1240,6 +1355,29 @@ export interface SegSaveEntry {
   savedAt: number;
 }
 
+/** 路段数据编号计数器（存 convoy_settings.dataNoSeq，模块级缓存） */
+let dataNoSeqCache: number | null = null;
+async function loadDataNoSeq(): Promise<number> {
+  if (dataNoSeqCache != null) return dataNoSeqCache;
+  try {
+    const v: any = await toonflowJsApi?.pluginData?.get?.(SAMPLE_RATE_KEY);
+    const n = Number(v?.dataNoSeq);
+    if (Number.isFinite(n) && n > 0) dataNoSeqCache = Math.floor(n);
+  } catch { /* 用 0 起算 */ }
+  return dataNoSeqCache ?? 0;
+}
+/** 取下一个路段数据编号（单调递增，永不复用） */
+async function nextDataNo(): Promise<number> {
+  const cur = await loadDataNoSeq();
+  const n = cur + 1;
+  dataNoSeqCache = n;
+  void patchSettings({ dataNoSeq: n });
+  return n;
+}
+
+/** 该段是「后向段」吗（seg ≤ 0 = 后向链：0/-1/-2…，只有往回走才会产生） */
+function isBackwardSeg(seg: number): boolean { return Number(seg) <= 0; }
+
 function segSaveKey(key: string): string { return SEG_SAVE_KEY_PREFIX + key; }
 
 async function segIndex(): Promise<SegSaveEntry[]> {
@@ -1247,8 +1385,33 @@ async function segIndex(): Promise<SegSaveEntry[]> {
     const pd = toonflowJsApi?.pluginData;
     if (!pd?.get) return [];
     const v = await pd.get(SEG_INDEX_KEY);
-    return Array.isArray(v) ? v.filter((x: any) => x && typeof x.key === "string") : [];
+    const list = Array.isArray(v) ? v.filter((x: any) => x && typeof x.key === "string") : [];
+    // ★ 存量兼容：旧记录没有 dataNo → 按索引现有顺序补 1..N（不改 key、不动位置）
+    let maxNo = 0;
+    for (const e of list) {
+      const n = Number((e as any).dataNo);
+      if (Number.isFinite(n) && n > maxNo) maxNo = n;
+    }
+    let fixed = false;
+    for (const e of list) {
+      if (!Number.isFinite(Number((e as any).dataNo))) { (e as any).dataNo = ++maxNo; fixed = true; }
+    }
+    // 存量回填后，计数器至少要高于已用的最大编号（否则新编号会与旧号重复）
+    if (fixed && (dataNoSeqCache == null || dataNoSeqCache < maxNo)) dataNoSeqCache = maxNo;
+    return list as SegSaveEntry[];
   } catch { return []; }
+}
+
+/**
+ * ★ 2026-12-12 储存位改造：索引「读 → 改 → 写」必须**串行**。
+ *   多段连续落档时各自快照索引再整体写回，后写的会覆盖先写的（新条目凭空消失，
+ *   表现为「走过的段在储存位里不见了」）。这里用一条 Promise 链把写操作排队。
+ */
+let segIndexWriteChain: Promise<unknown> = Promise.resolve();
+function withSegIndexLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = segIndexWriteChain.then(fn, fn);
+  segIndexWriteChain = run.then(() => undefined, () => undefined);
+  return run;
 }
 
 /** 生成/合并成功后落档（800ms debounce 合并连续覆盖：L0 → agent 回包只写最后一版） */
@@ -1278,19 +1441,44 @@ function persistSegmentMap(levelName: string, source: string): void {
           spec: b.spec ? JSON.parse(JSON.stringify(b.spec)) : undefined,
           chests: Array.isArray(b.chests) ? JSON.parse(JSON.stringify(b.chests)) : undefined,
         });
+        // ★ 新档已落库 → 过期判定窗口可以关闭（否则该段永远读不回档）
+        regenAt.delete(key);
         const ref = parseSegmentLevel(levelName)!;
         const spec: any = b.spec || {};
+        // ★ 2026-12-12 索引写串行（withSegIndexLock）：多段连续落档不再互相覆盖
+        await withSegIndexLock(async () => {
         let list = await segIndex();
-        list = list.filter((x) => x.key !== key);
-        list.push({ key, seg: ref.seg, variant: ref.variant, source,
-          type: String(spec.type || ""), weather: String(spec.weather || ""), time: String(spec.time || ""),
-          risk: String(spec.risk || ""), savedAt: Date.now() });
+        const meta = {
+          type: String(spec.type || ""), weather: String(spec.weather || ""),
+          time: String(spec.time || ""), risk: String(spec.risk || ""),
+        };
+        // ★ 2026-12-12 路段储存位：插入方向 + 淘汰方向 + 数据编号 + 重复进入不挪位置
+        //   前向段（seg ≥ 1）与下一路口分叉路 → **末尾**（push），满时淘汰**头部**
+        //   后向段（seg ≤ 0，「← 返回上一段路」产生）→ **头部**（unshift），满时淘汰**尾部**
+        //   已存在的段 → 就地更新，储存位位置不变（文档「没有产生新的路段，储存位不会发生变化」）
+        const backward = isBackwardSeg(ref.seg);
+        const at = list.findIndex((x) => x.key === key);
+        if (at >= 0) {
+          // 已存在 → 就地更新（保留原位置与原数据编号）
+          const cur = list[at];
+          list[at] = { ...cur, source, ...meta, savedAt: Date.now() };
+        } else {
+          const entry: SegSaveEntry = {
+            key, seg: ref.seg, variant: ref.variant, dataNo: await nextDataNo(), source,
+            ...meta, savedAt: Date.now(),
+          };
+          if (backward) list.unshift(entry);   // 头部增加
+          else list.push(entry);                // 末尾增加
+        }
         const max = await loadSegCacheMax();
         while (list.length > max) {
-          const old = list.shift()!;
+          // 对侧淘汰：末尾增加淘汰头部，头部增加淘汰尾部
+          const old = backward ? list.pop()! : list.shift()!;
+          if (old.key === key) continue;        // 理论上不会（刚插入的不该被立刻淘汰）
           try { await pd.remove(segSaveKey(old.key)); } catch { /* 单条失败不阻塞 */ }
         }
         await pd.set(SEG_INDEX_KEY, list);
+        });
       } catch { /* 存档失败不影响游戏 */ }
     })();
   }, 800));
@@ -1326,6 +1514,15 @@ async function loadSavedSegmentMap(levelName: string, key: string): Promise<bool
       console.warn(`[convoy] 段 ${key} 存档读取超时（2.5s）——本轮按无档继续，不记忆、不覆盖`);
       return "timeout";
     }
+    // ★ 2026-12-12 修「重新生成路段地图失败」：本次重新生成**之前**落下的存档是过期档，
+    //   必须忽略——删档不可靠（pluginData.remove 通道可能超时/失败），旧档会被读回并
+    //   registerStoryMapFile 覆盖刚生成的新图（实机日志：使用样例图 → 紧随载入数据库存档）。
+    const regenT = regenAt.get(key);
+    if (regenT != null && Number(v?.savedAt || 0) < regenT) {
+      console.info(`[convoy] 段 ${key} 存档已过期（早于本次重新生成）→ 忽略，重新生成结果保留`);
+      segSaveKnown.set(key, false);
+      return false;
+    }
     segSaveKnown.set(key, !!v);                               // 无档/坏档记忆，进段账本不再白等
     const tiled = v?.tiled;
     if (!tiled || Number(v?.ver) !== 2 || v?.key !== key) return false;
@@ -1354,9 +1551,42 @@ async function loadSavedSegmentMap(levelName: string, key: string): Promise<bool
     registerStoryMapFile(levelName, clone);
     segmentRev.value++;
     noteSegSource(key, String(v.source || ""));      // 面板「路段模式」显示存档记录的真实来源
+    // ★ 2026-12-12 自愈：存档命中但索引里没有这一条（历史并发写覆盖留下的悬空档）
+    //   → 把该段补回储存位（后向段头部 / 前向段尾部），否则「路段列表」永远缺它。
+    const ref0 = parseSegmentLevel(levelName);
+    if (ref0) void ensureIndexEntry(key, ref0.seg, ref0.variant, String(v.source || ""), v.spec as any);
     console.info(`[convoy] 段 ${key} 载入数据库存档（${String(v.source || "?")}），跳过重新生成`);
     return true;
   } catch { return false; }
+}
+
+/**
+ * ★ 2026-12-12：储存位索引自愈——存档（payload）存在但索引缺条目时补一条。
+ *   插入方向与 persistSegmentMap 一致（后向段头部 / 前向段尾部）。
+ */
+async function ensureIndexEntry(key: string, seg: number, variant: number, source: string, spec: any): Promise<void> {
+  const pd = toonflowJsApi?.pluginData;
+  if (!pd?.set || !pd?.get) return;
+  try {
+    await withSegIndexLock(async () => {
+      const list = await segIndex();
+      if (list.some((x) => x.key === key)) return;      // 已在位，不用管
+      const entry: SegSaveEntry = {
+        key, seg, variant, dataNo: await nextDataNo(), source,
+        type: String(spec?.type || ""), weather: String(spec?.weather || ""),
+        time: String(spec?.time || ""), risk: String(spec?.risk || ""),
+        savedAt: Date.now(),
+      };
+      if (isBackwardSeg(seg)) list.unshift(entry); else list.push(entry);
+      const max = await loadSegCacheMax();
+      while (list.length > max) {
+        const old = isBackwardSeg(seg) ? list.pop()! : list.shift()!;
+        if (old.key === key) continue;
+        try { await pd.remove(segSaveKey(old.key)); } catch { /* 单条失败不阻塞 */ }
+      }
+      await pd.set(SEG_INDEX_KEY, list);
+    });
+  } catch { /* 自愈失败不影响游戏 */ }
 }
 
 /** 删除一段存档（数据 + 索引剔除）；重新生成路段地图前调用 */
@@ -1370,8 +1600,11 @@ export async function deleteSavedSegmentMap(key: string): Promise<void> {
   try { await pd.remove?.(`convoy_proto_atlas:${key}`); } catch { /* 静默 */ }
   try { await pd.remove?.(`convoy_proto_img:${key}`); } catch { /* 静默 */ }
   try {
-    const list = (await segIndex()).filter((x) => x.key !== key);
-    await pd.set?.(SEG_INDEX_KEY, list);
+    // ★ 2026-12-12 索引写串行：删除与落档排队，避免互相覆盖
+    await withSegIndexLock(async () => {
+      const list = (await segIndex()).filter((x) => x.key !== key);
+      await pd.set?.(SEG_INDEX_KEY, list);
+    });
   } catch { /* 索引失败不影响 */ }
 }
 
@@ -1457,7 +1690,13 @@ export function regenerateSegmentMap(levelName: string, getS: () => any): boolea
   atlasDegraded.delete(key);
   segSourceByKey.delete(key);          // ★ 2026-12-12：清掉旧来源，面板在生成完成前显示「生成中」
   regenNoSave.add(key);                // ★ 2026-12-12：本轮不读旧存档（删档可能失败）
+  // ★ 2026-12-12：记下本轮起点 —— 早于它的存档一律视为过期档（删档不可靠，
+  //   旧档被读回会覆盖刚生成的新图 → 用户看到「重新生成失败」）。
+  regenAt.set(key, Date.now());
+  // 兜底：60s 后无条件放行过期判定（生成失败时旧档仍可读回，避免每次进段都重生成）
+  window.setTimeout(() => { regenAt.delete(key); }, 60000);
   segSaveKnown.delete(key);
+  noteSegGenPending(key, "正在重新生成路段地图…", 45000);
   // ⚠ 这里**不能** bump segmentRev：此刻 built 已删、新地图还没注册，渲染层重建会拿到
   //   半成品/旧图集 → 实测地面画成物品栏图标拼图。新图注册时各分支自己会 bump。
   void (async () => {
@@ -1465,7 +1704,12 @@ export function regenerateSegmentMap(levelName: string, getS: () => any): boolea
     try { await toonflowJsApi?.pluginData?.remove?.(`convoy_design:${key}`); } catch { /* 让 agent 重新出设计单 */ }
     const b = await prepareConvoySegment(levelName, getS);
     if (b) requestSegmentBackground(levelName);
-  })().catch(() => { /* 重生成失败保持现状 */ });
+    else noteSegGenState(key, "failed", "路段未能在宿主拼装（meta 未就绪），请稍后重试");
+  })().catch((e) => {
+    // ★ 失败必须让用户看见（原来静默吞掉 → 用户只看到画面没变）
+    noteSegGenState(key, "failed", `重新生成失败：${String(e?.message || e)}`);
+    console.error(`[convoy] 段 ${key} 重新生成路段地图失败`, e);
+  });
   return true;
 }
 
@@ -1521,6 +1765,8 @@ onHostState(({ state }) => {
     } else if (pr.status === "failed" && protoPendingMeta.has(segKey)) {
       const m = protoPendingMeta.get(segKey)!;
       protoPendingMeta.delete(segKey);
+      // ★ 失败原因要可见（原来静默回落 agent，用户只看到画面没变）
+      noteSegGenState(segKey, "failed", "agent 图（16:9 原型插画）生成失败，已回落到 agent 设计单");
       agentSheetTail(m.levelName, m.b, m.terrainRef);
     }
   }

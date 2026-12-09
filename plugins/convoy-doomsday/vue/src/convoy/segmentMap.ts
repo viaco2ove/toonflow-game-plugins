@@ -20,8 +20,14 @@ export function segmentLevelName(seg: number, variant = 0): string {
   return variant > 0 ? `${SEG_LEVEL_PREFIX}${seg}#${variant}` : `${SEG_LEVEL_PREFIX}${seg}`;
 }
 export interface SegRef { seg: number; variant: number }
+/**
+ * ★ 2026-12-12 路段储存位：段号支持**负数**（有符号段轴 … -2,-1,0,1,2 …，与宿主
+ *   convoy_window.py「有符号整数段号」模型一致）。
+ *   前向链 = 1,2,3…；后向链（往回走）= 0,-1,-2…，每一步都是从未存在过的**新路段**
+ *   → 消除「$1 $2 反复循环」的鬼打墙。
+ */
 export function parseSegmentLevel(levelName: string | null | undefined): SegRef | null {
-  const m = /^convoySeg(\d+)(?:#([1-3]))?$/.exec(String(levelName ?? ""));
+  const m = /^convoySeg(-?\d+)(?:#([1-3]))?$/.exec(String(levelName ?? ""));
   return m ? { seg: Number(m[1]), variant: Number(m[2] || 0) } : null;
 }
 export function segmentIndexOf(levelName: string | null | undefined): number | null {
@@ -111,7 +117,7 @@ const H = SEGMENT_LAYOUT_CFG.height;   // 纵向 20 格（画布固定），行�
 /** 玩家出生列：原 3，左端加了「返回上一段」传送门（col 1）后挪到 5 —— 落点净距约束
  *  PORTAL_CLEARANCE_M=3（App.vue），col5 与 col1 差 4 格 ≥3，出生不触发回传送门 */
 const SPAWN_COL = 5;
-/** 左端「返回上一段路」传送门列（seg ≥ 1 才有；convoySeg0 是起点，不再往前） */
+/** 左端「返回上一段路」传送门列（★ 2026-12-12 有符号段轴：所有段都有，后向链 0/-1/-2… 一直往回） */
 const BACK_PORTAL_COL = 1;
 
 /** 旧图回退口径（仅 legacy 掩码 / 旧测试用；新图一律读 tiled.layout） */
@@ -295,15 +301,14 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   };
   // 玩家出生点（路段左端）：落在出生列的路面中心行（弯路时随曲线走）
   obj(SPAWN_COL, center[SPAWN_COL], { name: "SPAWN_POINT", point: true, properties: { entity_type: "SPAWN_POINT" } });
-  // ★ 向后走（修正2）：seg ≥ 1 的左端放「返回上一段路」传送门——第一路段也能掉头；
-  //   有缓存/存档的上一段直接载入，没有就由 prepareConvoySegment → convoy_drive 现场拼装生成。
-  //   convoySeg0（段号下限）不放：parseSegmentLevel 只认非负段号。
-  if (seg >= 1) {
-    obj(BACK_PORTAL_COL, center[BACK_PORTAL_COL], {
-      name: "Level Transition", gid: G.portal,
-      properties: { entity_type: "LEVEL_TRANSITION", portalID: segmentLevelName(seg - 1), full_name: "← 返回上一段路" },
-    });
-  }
+  // ★ 向后走（2026-12-12 路段储存位）：**所有段**的左端都放「返回上一段路」传送门，
+  //   目标恒为 seg-1（有符号段轴：seg=0 → convoySeg-1，seg=-1 → convoySeg-2 …）。
+  //   后向链每一步都是**从未存在过的新路段** → 往回走不会在两段之间反复循环（鬼打墙）。
+  //   有缓存/存档的段直接载入，没有就由 prepareConvoySegment → convoy_drive 现场拼装生成。
+  obj(BACK_PORTAL_COL, center[BACK_PORTAL_COL], {
+    name: "Level Transition", gid: G.portal,
+    properties: { entity_type: "LEVEL_TRANSITION", portalID: segmentLevelName(seg - 1), full_name: "← 返回上一段路" },
+  });
   // ★ 修正2（2026-12-06 用户定稿）：右端不弹窗选择——岔路骨架 1~3 条并排摆成多个传送门
   //   （路面行内上下错开，full_name=岔路名），玩家走过去即进入对应路段。
   //   行布局（随本段路面中心浮动）：3 条 [-2,0,+2] / 2 条 [-1,+1] / 1 条 [0]，夹进可走带。
