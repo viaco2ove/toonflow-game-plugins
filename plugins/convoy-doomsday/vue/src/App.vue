@@ -55,7 +55,11 @@ const FALLBACK_SKIES: Record<string, HTMLImageElement> = {};
 const ATLAS_SKIES: Array<{ name: string; tag: string; img: HTMLImageElement }> = [];
 let atlasSkyScanAt = 0;
 let atlasSkyScanning = false;
-const ATLAS_SKY_RETRY_MS = 3000;
+/** 已完成过的扫描次数 / 是否已在「bundle 就绪」状态下扫过（防 404 请求风暴：最多扫两次） */
+let atlasSkyScanned = false;
+let atlasSkyBundleSeen = false;
+/** ★ 手动切换兜底天空（点「重新生成背景图」）：每段一个偏移量，+1 = 下一张 */
+const skySwitchIdx = new Map<string, number>();
 
 /** 文件名 → 时段标签（day/dusk/night/wasteland；认不出的留空 = 通用候选） */
 function skyTagOf(name: string): string {
@@ -151,21 +155,48 @@ function scanAtlasSkies(): void {
   })();
 }
 
-/** 兜底天空选图：地图集候选优先（时段匹配 > 通用，稳定哈希选，同段同图），其次内置四张 */
-function pickFallbackSky(lv: string, want: string): HTMLImageElement | null {
-  if (!ATLAS_SKIES.length && Date.now() - atlasSkyScanAt > ATLAS_SKY_RETRY_MS) {
-    atlasSkyScanAt = Date.now();
-    scanAtlasSkies();
-  }
+/** 触发扫描：最多两次（无 bundle 时一次、bundle 就绪后一次）——不再每 3 秒重试，避免清单 404 风暴 */
+function maybeScanAtlasSkies(): void {
+  if (ATLAS_SKIES.length || atlasSkyScanning) return;
+  const hasBundle = !!getStoryMapBundle();
+  const need = !atlasSkyScanned || (hasBundle && !atlasSkyBundleSeen);
+  if (!need) return;
+  atlasSkyScanned = true;
+  if (hasBundle) atlasSkyBundleSeen = true;
+  atlasSkyScanAt = Date.now();
+  scanAtlasSkies();
+}
+
+/**
+ * 兜底天空选图：地图集候选优先（时段匹配 > 通用；同段稳定哈希选），其次内置四张。
+ * ★ 手动切换（skySwitchIdx>0）时忽略时段过滤、在**全部候选**里轮换，保证每点一次都换一张。
+ */
+function resolveFallbackSky(lv: string, want: string): { img: HTMLImageElement | null; name: string; from: string; idx: number; total: number } {
+  maybeScanAtlasSkies();
+  const off = skySwitchIdx.get(String(lv || "")) || 0;
   const ready = ATLAS_SKIES.filter((c) => c.img.complete && c.img.naturalWidth > 0);
   if (ready.length) {
-    const hit = ready.filter((c) => c.tag === want);
+    const hit = off === 0 ? ready.filter((c) => c.tag === want) : [];
     const pool = hit.length ? hit : ready;
     let h = 0;
     for (const ch of String(lv || "")) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    return pool[h % pool.length].img;
+    const idx = (h + off) % pool.length;
+    return { img: pool[idx].img, name: pool[idx].name, from: "atlas", idx, total: pool.length };
   }
-  return FALLBACK_SKIES[want] || null;
+  const keys = Object.keys(FALLBACK_SKIES);
+  const k = off === 0 ? want : keys[(Math.max(0, keys.indexOf(want)) + off) % keys.length];
+  return { img: FALLBACK_SKIES[k] || null, name: `builtin:${k}`, from: "builtin", idx: Math.max(0, keys.indexOf(k)), total: keys.length };
+}
+
+/** 手动切到下一张兜底天空（点「重新生成背景图」时调用）；返回切换后的图信息 */
+function cycleFallbackSky(lv: string): { name: string; from: string; idx: number; total: number } {
+  const k = String(lv || "");
+  skySwitchIdx.set(k, (skySwitchIdx.get(k) || 0) + 1);
+  const seg = getBuiltSegment(lv)?.spec as any;
+  const t = `${seg?.weather || ""}${seg?.time || ""}${seg?.name || ""}${seg?.title || ""}`;
+  const want = /夜/.test(t) ? "night" : /昏|晚|暮/.test(t) ? "dusk" : /沙|废土|暴/.test(t) ? "wasteland" : "day";
+  const r = resolveFallbackSky(lv, want);
+  return { name: r.name, from: r.from, idx: r.idx, total: r.total };
 }
 import { startProactivePoller, stopProactivePoller } from "./sms/proactivePoller";
 import { toonflowJsApi } from "./toonflowJsApi";
@@ -1042,11 +1073,12 @@ const sysActiveVehicleId = computed(() => (state.value as any)?.__convoyDb?.conv
 function onSysSegRegen(): void {
   const lv = currentLevelName.value;
   if (!isSegmentLevel(lv)) return;
-  // ★ 背景模式兜底（2026-12-12 路段.生成模式.md）：用**已生成的预置天空图**（sky-*.jpg），不调 AI。
-  //   点重绘 = 清掉该段 AI 图 → 画面立即切到预置天空。
+  // ★ 背景模式兜底（2026-12-12 路段.生成模式.md）：用**已生成的预置天空图**，不调 AI。
+  //   点这个按钮 = **切换到下一张**兜底天空（地图集 images/sky 优先，其次内置四张）。
   if (getSegmentBgMode() === "fallback") {
     regenerateSegmentBackground(lv);
-    showToast("背景模式为「兜底」：已切到预置天空图（不调 AI）");
+    const r = cycleFallbackSky(lv);
+    showToast(`已切换兜底天空图：${r.name}（${r.idx + 1}/${r.total}${r.from === "atlas" ? "，地图集" : "，内置"}）`);
     return;
   }
   if (regenerateSegmentBackground(lv)) showToast("已发起路段背景重绘，请稍候…");
@@ -8383,10 +8415,10 @@ function drawSegmentSky(ctx: CanvasRenderingContext2D, W: number, H: number, SPL
     const t = `${seg?.weather || ""}${seg?.time || ""}${seg?.name || ""}${seg?.title || ""}`;
     const forceKey = (window as any).__forceSkyKey;   // 调试：强制指定预置天空（day/dusk/night/wasteland）
     const key = forceKey || (/夜/.test(t) ? "night" : /昏|晚|暮/.test(t) ? "dusk" : /沙|废土|暴/.test(t) ? "wasteland" : "day");
-    const fb = pickFallbackSky(lv, key);
+    const picked = resolveFallbackSky(lv, key);
+    const fb = picked.img;
     try {
-      const hit = ATLAS_SKIES.find((c) => c.img === fb);
-      (window as any).__segSkyPick = { want: key, atlasTotal: ATLAS_SKIES.length, atlasReady: ATLAS_SKIES.filter((c) => c.img.complete && c.img.naturalWidth > 0).length, from: hit ? "atlas" : (fb ? "builtin" : "gradient"), name: hit ? hit.name : (fb ? `builtin:${key}` : "") };
+      (window as any).__segSkyPick = { want: key, atlasTotal: ATLAS_SKIES.length, atlasReady: ATLAS_SKIES.filter((c) => c.img.complete && c.img.naturalWidth > 0).length, from: fb ? picked.from : "gradient", name: fb ? picked.name : "", idx: picked.idx, total: picked.total };
     } catch { /* 调试探针 */ }
     if (fb && fb.complete && fb.naturalWidth > 0) {
       // ★ 与 AI 图同规则：顶部 50% 整段高度定标映射到 (0, SPLIT_Y)，镜像平铺 + 视差；
