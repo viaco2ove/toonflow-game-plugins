@@ -17,7 +17,7 @@ import { reactive, ref } from "vue";
 import { toonflowJsApi } from "../toonflowJsApi";
 import { onHostState, sendTick } from "../bridge";
 import { loadSpriteAssetData } from "../assets";
-import { keyOutMagenta } from "./freshStore";
+import { keyOutMagenta, keyOutSolidBg } from "./freshStore";
 
 /** 实体类型（设计原文「实体类型：野怪/中立npc/boss」） */
 export type NpcKind = "mob" | "neutral" | "boss";
@@ -135,11 +135,14 @@ export function updateNpc(id: string, patch: Partial<NpcEntry>): NpcEntry | null
   for (const tier of ["common", "ex", "fresh"] as NpcTier[]) {
     const idx = npcLib[tier].findIndex((x) => x.id === id);
     if (idx < 0) continue;
-    const merged: NpcEntry = { ...npcLib[tier][idx], ...patch, id, tier };
-    npcLib[tier] = npcLib[tier].map((x, i) => (i === idx ? merged : x));
+    // ★ 2026-12-12 修「点 AI 生成没有任何反馈」：**原地更新**，不要 map() 替换数组项。
+    //   旧实现返回新对象 → 面板（openSpritePick 持有的条目引用）指向的旧对象永远收不到
+    //   spriteState=pending → 按钮不变、预览不 busy → 点了像没反应。
+    const cur = npcLib[tier][idx];
+    Object.assign(cur, patch, { id, tier });
     saveNpcTier(tier);
     bump();
-    return merged;
+    return cur;
   }
   return null;
 }
@@ -248,6 +251,10 @@ let watchOn = false;
 
 /** NPC 条目 id → reqId（反查用） */
 const reqToNpc = new Map<string, string>();
+/** reqId → 发起时刻（超时兜底：宿主不回包就一直卡「生成中」，按钮永久禁用） */
+const spriteStartedAt = new Map<string, number>();
+/** 生成超时（毫秒）：宿主 AI 通道不可用时不会有回包，前端到点判失败并解锁按钮 */
+const SPRITE_GEN_TIMEOUT_MS = 120000;
 
 /**
  * 发起一次 NPC 形象生成（设计原文：扩充「实体形象参考角色的实体形象，可以ai 生成」；
@@ -259,6 +266,7 @@ export function requestNpcSprite(npcId: string, prompt: string, refs?: string[],
   const rid = `npcsp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   spriteWaiters.set(rid, npcId);
   reqToNpc.set(npcId, rid);
+  spriteStartedAt.set(rid, Date.now());
   updateNpc(npcId, { spriteState: "pending", spriteReqId: rid, spriteError: undefined });
   try {
     sendTick("ai_fresh_sprite", { reqId: rid, target: npcId, prompt, refs: (refs || []).slice(0, 3), programmatic: opts?.programmatic === true });
@@ -324,6 +332,22 @@ async function hasMagenta(dataUrl: string): Promise<boolean> {
  *  返回被修复的条目 id 列表（调用方据此清掉图片缓存）。 */
 export async function repairGalleryMagenta(entries: any[]): Promise<string[]> {
   const fixed: string[] = [];
+  // ① NPC 三档库里已生成的形象（dataURL 直接存库）——用户看到的入侵种「巫妖」粉红底就是它
+  for (const tier of ["common", "ex", "fresh"] as NpcTier[]) {
+    for (const e of npcLib[tier].slice()) {
+      const raw0 = String(e.sprite || "");
+      if (!raw0.startsWith("data:")) continue;
+      try {
+        if (!(await hasMagenta(raw0))) continue;
+        const cut = await keyOutSolidBg(raw0);
+        if (cut.startsWith("data:") && cut !== raw0) {
+          updateNpc(e.id, { sprite: cut });   // updateNpc 会落库
+          fixed.push(e.id);
+        }
+      } catch { /* 单条失败不阻断 */ }
+    }
+  }
+  // ② 共享图库里的实体形象（asset: 引用）——覆盖同名资产，所有引用处一起透明
   for (const g of (Array.isArray(entries) ? entries : [])) {
     const src = String(g?.source || "");
     if (src !== "npc_ai" && src !== "npc_program") continue;   // 只修实体用途（角色形象不抠）
@@ -335,7 +359,7 @@ export async function repairGalleryMagenta(entries: any[]): Promise<string[]> {
       const dataUrl = String(raw || "");
       if (!dataUrl.startsWith("data:")) continue;
       if (!(await hasMagenta(dataUrl))) continue;
-      const cut = await keyOutMagenta(dataUrl);
+      const cut = await keyOutSolidBg(dataUrl);
       if (!cut.startsWith("data:")) continue;
       await pdSet(`sprite_asset:${aid}`, { dataUrl: cut, source: "npc_cut", createdAt: Date.now() });
       fixed.push(aid);
@@ -361,7 +385,7 @@ function applySpriteResult(npcId: string, sp: any): void {
       //   → 预览/实体全是粉红底（freshStore 那条链有抠图，NPC 面板这条漏了）。
       //   抠完顺便**覆盖同名资产**（sprite_asset:<id>），图库条目与已绑定实体的引用不用改，
       //   全部引用处一起变透明。
-      const cut = await keyOutMagenta(dataUrl);
+      const cut = await keyOutSolidBg(dataUrl);
       const finalUrl = cut.startsWith("data:") ? cut : dataUrl;
       try {
         await pdSet(`sprite_asset:${aid}`, { dataUrl: finalUrl, source: "npc_cut", createdAt: Date.now() });
@@ -407,12 +431,26 @@ function pollNpcSpriteStatus(): void {
       const pd = toonflowJsApi?.pluginData;
       if (pd?.get) {
         for (const [rid, npcId] of Array.from(spriteWaiters.entries())) {
+          // ★ 超时兜底：宿主没回包（AI 通道不可用/请求丢失）→ 到点判失败并解锁按钮，
+          //   否则条目永远「生成中」，AI 生成按钮永久禁用（用户报「点击没有任何反馈」）
+          const t0 = spriteStartedAt.get(rid) || 0;
+          if (t0 && Date.now() - t0 > SPRITE_GEN_TIMEOUT_MS) {
+            spriteWaiters.delete(rid);
+            reqToNpc.delete(npcId);
+            spriteStartedAt.delete(rid);
+            updateNpc(npcId, {
+              spriteState: "fail",
+              spriteError: `生成超时（${Math.round(SPRITE_GEN_TIMEOUT_MS / 1000)} 秒没有回包，宿主 AI 通道可能不可用）`,
+            });
+            continue;
+          }
           const st: any = await pd.get(`convoy_fresh_sprite_status:${rid}`);
           if (!st || typeof st !== "object") continue;
           const stt = String(st.status || "");
           if (stt !== "done" && stt !== "failed") continue;
           spriteWaiters.delete(rid);
           reqToNpc.delete(npcId);
+          spriteStartedAt.delete(rid);
           applySpriteResult(npcId, st);
         }
       }

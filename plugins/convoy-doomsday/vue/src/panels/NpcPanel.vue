@@ -147,16 +147,26 @@ async function submit(): Promise<void> {
   closeForm();
 }
 
+/** ★ 删除条目：取消/失败都要给提示（用户反馈「点了不删就算了嘛？」）
+ *  · confirm 取消 → 明确说「已取消删除」（此前直接 return，用户以为没反应）
+ *  · 删不掉（找不到条目/落库失败）→ 说明原因 */
 function del(r: NpcEntry): void {
-  if (!confirm(`删除「${r.name}」？`)) return;
+  if (!confirm(`删除「${r.name}」？`)) { say("已取消删除，未做任何改动"); return; }
   removeNpc(r.id);
+  const still = (["common", "ex", "fresh"] as NpcTier[]).some((t) => (npcLib[t] || []).some((x: any) => x.id === r.id));
+  if (still) {
+    say(`删除失败：「${r.name}」未能移除（可能正被路段引用，稍后再试）`);
+    return;
+  }
+  say(`已删除「${r.name}」（其自定义形象一并清除）`);
 }
 
 /** 入侵种的生成状态文字 */
 function spriteStateText(r: NpcEntry): string {
   if (r.sprite) return "生成成功";
   if (r.spriteState === "pending") return "生成中";
-  if (r.spriteState === "fail") return "生成失败";
+  // ★ 失败时把原因带上（用户报「点击没有任何反馈」——只写「生成失败」看不出所以然）
+  if (r.spriteState === "fail") return r.spriteError ? `生成失败：${String(r.spriteError).slice(0, 40)}` : "生成失败";
   return "—";
 }
 
@@ -201,7 +211,7 @@ const gallery = computed<any[]>(() => {
   const known = new Set(entitySide.map((g: any) => String(g?.id || "")));
   const extra = myGeneratedSprites()
     .filter((x) => !known.has(String(x.id)))
-    .map((x) => ({ id: x.id, image: x.sprite, prompt: "", source: "npc_ai", name: x.name }));
+    .map((x) => ({ id: x.id, image: x.sprite, prompt: "", source: "npc_ai", name: x.name, isExtra: true }));
   return [...entitySide, ...extra];
 });
 // ★ 面板挂载 + 图库条目数变化时各修一次（修完资产已透明，重复调用是空操作）
@@ -224,8 +234,14 @@ async function repairEntitySprites(): Promise<void> {
     console.info(`[npc] 已修复 ${fixed.length} 张品红底实体形象`);
   } catch { /* 修复失败不阻断面板 */ }
 }
-/** 生成中（本条目 pending）：按钮禁用+busy 文案（本地信号，不等回包） */
-const genBusy = computed(() => spritePickFor.value?.spriteState === "pending");
+/** 生成中（本条目 pending）：按钮禁用+busy 文案（本地信号，不等回包）
+ *  ★ 双保险：按 id 现查 npcLib 里的最新条目（面板持有的引用可能是旧对象） */
+const genBusy = computed(() => {
+  const r = spritePickFor.value;
+  if (!r) return false;
+  const latest = (npcLib[r.tier] || []).find((x: any) => x.id === r.id);
+  return (latest || r).spriteState === "pending";
+});
 
 /** img src 统一解析：asset:<id> 异步取数（图库条目），其它走 resolveAssetPath */
 const assetUrls = ref<Record<string, string>>({});
@@ -380,12 +396,53 @@ function startAiGen(programmatic = false): void {
   requestNpcSprite(r.id, String(aiPrompt.value).trim(), programmatic ? [] : aiRefs.value, { programmatic });
   // ★ 不关面板（对齐原型）：预览区 busy 行可见进度，完成后可切「我的生成」马上看到结果
 }
-/** 图库管理（与角色侧共享 s.spriteGallery，动作同 sys_sprite_*，target 无关） */
-function delGalleryItem(id: string): void {
-  if (id) sendTick("sys_sprite_gallery_del", { id });
+/** ★ 面板内提示条（用户 2026-12-12 反馈「点了不删就算了嘛？」→ 删除/清空必须给结果与原因） */
+const notice = ref("");
+let noticeTimer = 0;
+function say(msg: string): void {
+  notice.value = msg;
+  window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => { notice.value = ""; }, 6000);
 }
+
+/** 图库管理（与角色侧共享 s.spriteGallery，动作同 sys_sprite_*，target 无关）
+ *  · 「我的生成」里混了两类条目：共享图库条目（source=npc_ai/npc_program，可删）
+ *    与 NPC 三档库里的形象（id 是 npc 条目 id，不在图库 → 图库删除命令对它无效，
+ *    之前点了「删除」毫无反应 → 现在改为「清除该形象」：清掉该 NPC 的自定义形象）
+ *  · 删除后按「条目是否还在图库里」判定成败，给出明确结果/原因 */
+const pendingDelete = { id: "", at: 0 };
+function delGalleryItem(g: any): void {
+  if (!g) return;
+  const id = String(g.id || "");
+  if (!id) { say("删除失败：条目无 id"); return; }
+  if (g.isExtra) {
+    // NPC 库条目 → 清掉它的自定义形象（恢复默认）
+    updateNpc(id, { sprite: "" });
+    say("已清除该形象（该实体恢复默认形象）");
+    return;
+  }
+  pendingDelete.id = id;
+  pendingDelete.at = Date.now();
+  sendTick("sys_sprite_gallery_del", { id });
+}
+/** 删除结果判定：条目从图库消失 = 成功；仍在 = 失败（说明原因） */
+watch(() => (Array.isArray(props.spriteGallery) ? props.spriteGallery : []).map((g: any) => String(g?.id || "")).join(","), () => {
+  if (!pendingDelete.id) return;
+  const still = (Array.isArray(props.spriteGallery) ? props.spriteGallery : []).some((g: any) => String(g?.id || "") === pendingDelete.id);
+  if (!still) {
+    say("已删除该形象（若正被角色使用，绑定已一并解除）");
+    pendingDelete.id = "";
+    return;
+  }
+  if (Date.now() - pendingDelete.at > 3500) {
+    say("删除失败：该条目已不存在，或仍被占用未能删除");
+    pendingDelete.id = "";
+  }
+});
 function clearGallery(): void {
-  sendTick("sys_sprite_gallery_clear", {});
+  // ★ 只清**实体用途**的形象（角色侧形象不受影响）——此前整库清空会误删角色形象
+  sendTick("sys_sprite_gallery_clear", { sources: ["npc_ai", "npc_program"] });
+  say("已清空实体形象（角色形象不受影响）");
 }
 /** 反向翻转（图库条目 AI 图有时朝右）：本地 canvas 翻转后交后端替换条目 */
 async function flipGalleryItem(g: any): Promise<void> {
@@ -415,6 +472,9 @@ function summonRow(r: NpcEntry): void {
 
 <template>
   <div class="npcp">
+    <!-- ★ 操作结果提示（删除/清空/生成等都必须有反馈与原因，用户反馈「点了不删就算了嘛？」） -->
+    <div v-if="notice" class="npcp__notice">{{ notice }}</div>
+
     <!-- 子标签页 -->
     <div class="npcp__tabs">
       <button
@@ -614,7 +674,7 @@ function summonRow(r: NpcEntry): void {
             <div class="npcp__gops">
               <button class="npcp__pickai npcp__mini" :disabled="genBusy" @click="useGalleryItem(spritePickFor, g)">选用</button>
               <button class="npcp__pickai npcp__mini" title="面部左右翻转（AI 生成有时面向右边）" @click="flipGalleryItem(g)">反向</button>
-              <button class="npcp__pickai npcp__mini npcp__del" @click="delGalleryItem(g.id)">删除</button>
+              <button class="npcp__pickai npcp__mini npcp__del" @click="delGalleryItem(g)">删除</button>
             </div>
             <div class="npcp__gprompt" :title="g.prompt">
               <span v-if="g.matting && g.matting !== 'skipped'" class="npcp__mat" title="背景已透明化">透明底</span>
@@ -634,6 +694,7 @@ function summonRow(r: NpcEntry): void {
 
 <style scoped>
 .npcp { display: flex; flex-direction: column; gap: 8px; }
+.npcp__notice { font-size: 12px; line-height: 1.5; padding: 6px 8px; border-radius: 6px; background: rgba(255, 170, 60, 0.14); border: 1px solid rgba(255, 180, 90, 0.45); color: #ffd9a8; }
 .npcp__tabs { display: flex; gap: 6px; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 6px; }
 .npcp__tab { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #cfe0f0; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
 .npcp__tab--on { background: rgba(90,155,255,0.28); border-color: #5a9bff; color: #eaf3ff; }

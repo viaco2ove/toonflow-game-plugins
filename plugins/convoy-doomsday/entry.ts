@@ -9297,7 +9297,11 @@ export async function handle_action(
 
     case "sys_sprite_gallery_clear": {
       // 清空图库（绑定的形象一并解绑）
-      const gal = Array.isArray(s.spriteGallery) ? s.spriteGallery : [];
+      // ★ 2026-12-12 支持按来源清（sources）：实体面板的「清空全部」只清实体形象
+      //   （source=npc_ai/npc_program），不能把**角色侧形象**一起删掉。
+      const srcFilter = Array.isArray((params as any)?.sources) ? ((params as any).sources as any[]).map(String) : null;
+      const gal0 = Array.isArray(s.spriteGallery) ? s.spriteGallery : [];
+      const gal = srcFilter ? gal0.filter((g: any) => srcFilter.includes(String((g as any)?.source || ""))) : gal0;
       const imgs = new Set(gal.map((g) => g.image));
       s.spriteGallery = [];
       const binds = { ...((s as any).spriteBinds as Record<string, any> || {}) };
@@ -9316,12 +9320,15 @@ export async function handle_action(
       // ★ 用户主动清空图库 → 本次允许 spriteGallery / spriteBinds 写空
       //   （2026-11-18 补：此前漏置 _sysForceEmpty，keepIfEmpty 会用 DB 旧值把
       //   刚清空的图库顶回来，清空无效）
-      (s as any)._sysForceEmpty = ["spriteGallery", "spriteBinds"];
+      //   ★ 只在**整个图库都空了**时置（按来源部分清空时置了会把没清的部分也写空）
+      if (!Array.isArray(s.spriteGallery) || !s.spriteGallery.length) {
+        (s as any)._sysForceEmpty = ["spriteGallery", "spriteBinds"];
+      }
       toUnbind.forEach((k) => applySpriteBindToEntities(s, k));
       ensureNpcCards(s, s.levelName || "");
       s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
       await persistSys(context, s);
-      return okResp("已清空生成的形象");
+      return okResp(srcFilter ? `已清空 ${gal.length} 个实体形象（角色形象不受影响）` : "已清空生成的形象");
     }
 
     case "sys_sprite_upload": {
@@ -11023,9 +11030,12 @@ export async function handle_action(
             image = renderSpriteProgrammatically(spPrompt);
             matting = "local";
           } else {
-            const img = await generateFreshSpriteAI(context?.tsApi?.agent, spPrompt, spRefs);
+            const img = await generateFreshSpriteAI(context, spPrompt, spRefs);
             if (!img.ok || !img.image) throw new Error(img.error || "形象生图失败");
             image = img.image;
+            // ★ 宿主背景分离结果（matting=厂商名=已透明 / skipped=未配置）——
+            //   前端据此判断是否还需要品红键控抠图兜底
+            matting = String(img.matting || "");
           }
           const aid = `sp_fresh_${Date.now().toString(36)}`;
           if (!(await putSpriteAsset(context?.tsApi?.pluginData, aid, image, { source: "fresh", createdAt: Date.now() }))) {

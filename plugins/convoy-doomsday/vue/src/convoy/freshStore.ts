@@ -89,6 +89,115 @@ export function keyOutMagenta(dataUrl: string): Promise<string> {
   });
 }
 
+/** ★ 通用「纯色背景」抠除（2026-12-12 照角色实体形象的做法）：
+ *   角色侧形象是**纯色背景 + 宿主 matting（背景分离）**出透明图；NPC 侧实体形象同样口径——
+ *     ① 已是透明图（alpha 占比高）→ 原样返回（别把半透明像素误抠）
+ *     ② 含品红 #FF00FF 底 → 品红键控（最准）
+ *     ③ 其它纯色底 → 取四角背景色做容差键控 + 边缘羽化
+ *   返回 dataURL（裁剪到实体包围盒，128 内）。 */
+export async function keyOutSolidBg(dataUrl: string): Promise<string> {
+  const stats = await analyzeSprite(dataUrl);
+  if (!stats) return dataUrl;
+  if (stats.alphaRatio > 0.04) return dataUrl;        // 已经是透明图
+  if (stats.magentaRatio > 0.002) return keyOutMagenta(dataUrl);
+  return keyOutCornerColor(dataUrl, stats.corner);
+}
+
+/** 读图统计：透明像素占比 / 品红占比 / 四角背景色 */
+async function analyzeSprite(dataUrl: string): Promise<{ alphaRatio: number; magentaRatio: number; corner: [number, number, number] } | null> {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = im.naturalWidth || 1;
+        c.height = im.naturalHeight || 1;
+        const ctx = c.getContext("2d");
+        if (!ctx) return resolve(null);
+        ctx.drawImage(im, 0, 0);
+        const px = ctx.getImageData(0, 0, c.width, c.height).data;
+        const total = px.length / 4;
+        let alphaLow = 0, magenta = 0;
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i], g = px[i + 1], b = px[i + 2];
+          if (px[i + 3] < 128) alphaLow++;
+          if (r > 150 && b > 150 && g < 130 && Math.abs(r - b) < 90) magenta++;
+        }
+        // 四角采样（各取 4x4 区域平均）
+        const pick = (x0: number, y0: number): [number, number, number] => {
+          let r = 0, g = 0, b = 0, n = 0;
+          for (let y = y0; y < Math.min(y0 + 4, c.height); y++) {
+            for (let x = x0; x < Math.min(x0 + 4, c.width); x++) {
+              const i = (y * c.width + x) * 4;
+              r += px[i]; g += px[i + 1]; b += px[i + 2]; n++;
+            }
+          }
+          return n ? [r / n, g / n, b / n] : [0, 0, 0];
+        };
+        const corners = [
+          pick(0, 0), pick(Math.max(0, c.width - 4), 0),
+          pick(0, Math.max(0, c.height - 4)), pick(Math.max(0, c.width - 4), Math.max(0, c.height - 4)),
+        ];
+        const corner: [number, number, number] = [
+          corners.reduce((a, c2) => a + c2[0], 0) / corners.length,
+          corners.reduce((a, c2) => a + c2[1], 0) / corners.length,
+          corners.reduce((a, c2) => a + c2[2], 0) / corners.length,
+        ];
+        resolve({ alphaRatio: alphaLow / total, magentaRatio: magenta / total, corner });
+      } catch { resolve(null); }
+    };
+    im.onerror = () => resolve(null);
+    im.src = dataUrl;
+  });
+}
+
+/** 四角背景色键控（容差 64 + 边缘半透明羽化）+ 裁包围盒 */
+async function keyOutCornerColor(dataUrl: string, corner: [number, number, number]): Promise<string> {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = im.naturalWidth || 1;
+        c.height = im.naturalHeight || 1;
+        const ctx = c.getContext("2d");
+        if (!ctx) return resolve(dataUrl);
+        ctx.drawImage(im, 0, 0);
+        const data = ctx.getImageData(0, 0, c.width, c.height);
+        const px = data.data;
+        const [br, bg, bb] = corner;
+        let minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i], g = px[i + 1], b = px[i + 2];
+          const dist = Math.sqrt((r - br) ** 2 + (g - bg) ** 2 + (b - bb) ** 2);
+          if (dist < 56) px[i + 3] = 0;
+          else if (dist < 92) px[i + 3] = Math.round(px[i + 3] * ((dist - 56) / 36) * 0.85);
+          if (px[i + 3] > 40) {
+            const p = i / 4;
+            const x = p % c.width, y = Math.floor(p / c.width);
+            if (x < minX) minX = x; if (x > maxX) maxX = x;
+            if (y < minY) minY = y; if (y > maxY) maxY = y;
+          }
+        }
+        ctx.putImageData(data, 0, 0);
+        if (maxX < 0) return resolve(dataUrl);
+        const bw = Math.min(maxX - minX + 1, c.width), bh = Math.min(maxY - minY + 1, c.height);
+        const out = document.createElement("canvas");
+        const scale = Math.min(1, 128 / Math.max(bw, bh));
+        out.width = Math.max(1, Math.round(bw * scale));
+        out.height = Math.max(1, Math.round(bh * scale));
+        const octx = out.getContext("2d");
+        if (!octx) return resolve(dataUrl);
+        octx.imageSmoothingEnabled = true;
+        octx.drawImage(c, minX, minY, bw, bh, 0, 0, out.width, out.height);
+        resolve(out.toDataURL("image/png"));
+      } catch { resolve(dataUrl); }
+    };
+    im.onerror = () => resolve(dataUrl);
+    im.src = dataUrl;
+  });
+}
+
 /** 进段「新鲜存在」链（App.vue 进段钩子掷骰命中后调用；全程静默兜底） */
 export async function runFreshChain(dep: {
   getState: () => any;

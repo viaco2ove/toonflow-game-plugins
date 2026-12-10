@@ -848,12 +848,27 @@ window.addEventListener("message", (e) => {
           } catch (e) { /* 下一个 sessionId / 最终落回本地 */ }
         }
         if (val == null && local) { val = local.value; updated = local.updatedAt; }  // 后端没有 → 本地兜底
-        if (val != null && fromBackend) window.__pdSet(k, val);                       // 缓存后端命中
+        // ★ 2026-12-12 配额保护：后端命中的值若超过 512KB（如 map_visual 故事视觉包 4.7MB）
+        //   **不缓存进 localStorage**（每 origin 约 5MB，一个包就撑爆 → 之后所有写入全抛
+        //   QuotaExceededError → AI 生图回包/资产落库全失败）。用时直读后端即可。
+        if (val != null && fromBackend) {
+          try {
+            const size = typeof val === "string" ? val.length : JSON.stringify(val).length;
+            if (size <= 512 * 1024) window.__pdSet(k, val);
+          } catch (e) { /* 缓存失败不影响返回 */ }
+        }                       // 缓存后端命中
         reply({ value: val, updatedAt: updated });
       })();
     }
   } else if (op === "set") {
-    window.__pdSet(k, value);
+    // ★ 2026-12-12 配额满容错：写失败不再抛（会卡死前端 request 的 10s 超时），
+    //   改为记日志 + 仍回 ok（后端双写不受影响；本地 miss 时 get 会回源后端）
+    try {
+      window.__pdSet(k, value);
+    } catch (e) {
+      console.warn("[dev-host] pluginData 本地写失败（配额满？）：" + dataKey + " → 仅后端");
+      try { localStorage.removeItem(k); } catch (e2) { /* ignore */ }
+    }
     result = { dataKey, value: null, ok: true };
     // ★ --conn 模式双写后端（异步，2026-11-22）：3000 生成的图（sprite_asset）/数据
     //   此前只落桩 localStorage，5175/安装态（读后端）永远看不到 → 存储割裂。
@@ -1337,7 +1352,17 @@ function buildEntryCtx() {
         //   （实测：AI 生成的图 sp_15/sp_259 只活在内存/本地，后端库查无此图）。
         //   与 iframe 侧 tf_plugin_data 的 set 保持同一策略：本地写 + 后端异步写。
         set: async (k, v) => {
-          window.__pdSet(window.__pdKey(ENTRY_PLUGIN_ID, sessionId, k), v);
+          // ★ 2026-12-12 localStorage 配额满容错：浏览器每 origin 约 5MB，
+          //   写满后 setItem 抛 QuotaExceededError → 这里若不接住，**所有** pluginData 写入
+          //   （entry 的生图回包键 / sprite_asset 落库 / quest_defs）全失败 →
+          //   前端永远等不到回包，表现成「AI 生成一直失败」（厂商其实已经出图了）。
+          //   现在：本地写失败就只记一条提示，**继续走后端双写**（桩的 get 本地 miss 会回源后端）。
+          try {
+            window.__pdSet(window.__pdKey(ENTRY_PLUGIN_ID, sessionId, k), v);
+          } catch (e) {
+            log("! 本地 pluginData 写入失败（localStorage 配额满？" + k + "）→ 降级为仅后端存储");
+            try { localStorage.removeItem(window.__pdKey(ENTRY_PLUGIN_ID, sessionId, k)); } catch (e2) { /* ignore */ }
+          }
           if (typeof window !== "undefined" && window.__AUTH_TOKEN__) {
             try {
               const headers = { "Content-Type": "application/json" };
@@ -1396,6 +1421,37 @@ function buildEntryCtx() {
               } catch (err) {
                 const msg = String((err && err.message) || err);
                 log("! 角色发言器请求异常：" + msg);
+                return { ok: false, error: msg };
+              }
+            }
+            // ★ 通用 plugin-llm 文本 agent（2026-12-12）：桩原先只认名字含
+            //   sprite/quest/terrain/seg/ai-brain/shop 的 agent，其余一律 throw
+            //   「dev-host 桩无插件 agent 通道」——插件用 PLUGIN_LLM_AGENT_NAME="plugin-llm"
+            //   调文本 agent（如新鲜实体信息生成）时**必挂**，安装态却正常。
+            //   这里补一条：plugin-llm → 后端 /toon-api/plugin/agentRun 代跑（宿主按 input.channel 路由）。
+            //   禁止反引号（同 PAGE 模板）。
+            if (n === "plugin-llm" || n.indexOf("plugin-llm") >= 0) {
+              try {
+                const headers = { "Content-Type": "application/json" };
+                if (typeof window !== "undefined" && window.__AUTH_TOKEN__) {
+                  headers["Authorization"] = "Bearer " + window.__AUTH_TOKEN__;
+                }
+                const r = await fetch("/toon-api/plugin/agentRun", {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify({ agentName: n, input: args || {}, aiConfigKey: (args && args.aiConfigKey) || "storyMiniGameModel" }),
+                });
+                const j = await r.json();
+                if (j && j.code === 200 && j.data) {
+                  log("✓ plugin-llm(真LLM) " + n + " → " + (j.data.ok ? "成功" : "失败 " + (j.data.error || "")));
+                  return j.data;
+                }
+                const msg = (j && (j.msg || j.message)) || "后端 agentRun 返回异常";
+                log("! plugin-llm 调用失败：" + msg);
+                return { ok: false, error: String(msg) };
+              } catch (err) {
+                const msg = String((err && err.message) || err);
+                log("! plugin-llm 请求异常：" + msg);
                 return { ok: false, error: msg };
               }
             }

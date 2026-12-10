@@ -6,6 +6,7 @@
 // 目的（设计原文）：不要全都是预制菜。插件业务全在本文件，宿主只提供通用通道。
 import type { GroupLlmRunner } from "./groupOrchestrator";
 import { PLUGIN_LLM_AGENT_NAME } from "./groupOrchestrator";
+import { pluginAgentRun } from "./pluginAgentClient";
 
 /** 信息生成用的模型 key（与编排器同口径：故事编排模型） */
 export const FRESH_MODEL_KEY = "storyOrchestratorModel";
@@ -136,17 +137,16 @@ export const PROMPT_FRESH_SPRITE = `你是「末日车队实体形象生图 agen
 ## 画面要求
 - 2.5D 俯视角三四分视图，像素/手绘质感，实体居中、占画面 70% 以上，无投影底座
 - 贴合实体的名字与描述（人物要有人味、活物要有生物感、头目要有压迫感）
-- 背景必须是**纯品红色 #FF00FF 单色**（后期抠透明用），无阴影、无文字、无边框`;
+- 背景必须是**纯色单色**（宿主背景分离 + 前端键控兜底两重抠透明；避免纯白，主体与背景对比度高），无阴影、无文字、无边框`;
 
 /** 形象生成：走通用通道 image 契约（桩/真宿主同按 channel==="image" 路由到图像模型）。
  *  ★ 2026-12-12 npc面板.md「参考角色的实体形象 的ai生成」：refs=参考图 base64（data:image/…，最多 3 张），
  *    走宿主 image 通道内部字段 imageBase64（agnes 等厂商自动转 i2i extra_body.image）。 */
 export async function generateFreshSpriteAI(
-  llm: GroupLlmRunner | undefined,
+  context: any,
   prompt: string,
   refs?: string[],
-): Promise<{ ok: boolean; image?: string; error?: string }> {
-  if (!llm?.run) return { ok: false, error: "宿主 agent 通道不可用" };
+): Promise<{ ok: boolean; image?: string; error?: string; matting?: string }> {
   const refList = (Array.isArray(refs) ? refs : [])
     .filter((r) => typeof r === "string" && r.startsWith("data:image/"))
     .slice(0, 3);
@@ -157,16 +157,24 @@ export async function generateFreshSpriteAI(
     size: "1K",
     aspectRatio: "1:1",
     systemPrompt: PROMPT_FRESH_SPRITE,
+    /** 图像模型 key（与载具形象/段图同口径） */
+    aiConfigKey: FRESH_IMAGE_MODEL_KEY,
   };
   if (refList.length) input.imageBase64 = refList;
   try {
-    const r = await llm.run(PLUGIN_LLM_AGENT_NAME, input, FRESH_IMAGE_MODEL_KEY);
-    if (!r?.ok) return { ok: false, error: String(r?.error || "形象生图失败") };
+    // ★ 2026-12-12 修「实体形象没抠图（粉红底）」：改走宿主** sprite 生图通道**
+    //   （agent 名 convoy-doomsday-sprite-img → pluginAgentClient 命中 sprite 分支 →
+    //    aiChannel(..., { channel:"image", matting:true }) → 宿主通用背景分离），
+    //   与**角色实体形象**（entry.ts generateSpriteByAI）完全同款。
+    //   旧实现走通用 plugin-llm 的 image 分支（**不带 matting**）→ 品红底原样返回。
+    //   前端另有品红键控抠图兜底（freshStore.keyOutMagenta），双保险。
+    const r = await pluginAgentRun(context as any, "convoy-doomsday-sprite-img", input as any);
+    if (!r || r.ok === false) return { ok: false, error: String((r as any)?.error || "形象生图失败") };
     const out: any = r.output || {};
     const img = String(out.url || out.image || out.dataUrl || out.base64 || out.path || "");
     if (!img) return { ok: false, error: "形象生图 agent 未返回图片" };
     const image = /^(data:|https?:|\/)/i.test(img) ? img : `data:image/png;base64,${img}`;
-    return { ok: true, image };
+    return { ok: true, image, matting: String(out.matting || "") };
   } catch (e: unknown) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
