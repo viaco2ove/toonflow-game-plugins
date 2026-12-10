@@ -1344,13 +1344,36 @@ function onSysNpcSaved(entry: NpcEntry): void {
   if (String(entry.segKey) !== segKey) return;   // 归属别的段 → 仍走进段钩子
   spawnPanelFreshInSegment(state.value, segKey, ref);
 }
+/** NPC 召唤落点：优先本地权威位姿（宿主 state 可能滞后），再回退 state 玩家；吸附到可走格防落墙 */
+function npcSummonSpot(s: any): { x: number; y: number } | null {
+  const pose = lastLocalPose;
+  const me = pose ? null : ((s?.entities || []) as any[]).find((e) => e?.side === "player");
+  if (!pose && !me) return null;
+  const base = pose || me!;
+  const ang = Math.random() * Math.PI * 2;
+  const dist = 3 + Math.random() * 2;
+  return freeEnemySpot(base.x + Math.cos(ang) * dist, base.y + Math.sin(ang) * dist * 0.6);
+}
+/** 把已在场实体叫到玩家旁：同步 home/vx，避免 wander 立刻把它拉回原位 */
+function callNpcEntityNearPlayer(s: any, ent: any): boolean {
+  const spot = npcSummonSpot(s);
+  if (!spot || !ent) return false;
+  ent.x = spot.x; ent.y = spot.y;
+  ent.homeX = spot.x; ent.homeY = spot.y;
+  ent.vx = 0; ent.vy = 0;
+  ent.wanderTimer = 0;
+  bumpLocalMobsEpoch();
+  return true;
+}
 /**
- * ★ 2026-12-12（用户要求行内【召唤】按钮）：把面板条目生成/拉到玩家身边。
+ * ★ 2026-12-12（用户要求行内【召唤】按钮）：生成并叫到玩家旁边。
+ *   ★ 2026-12-10 用户再报「点了召唤只是已在场上/形象已同步，没叫到旁边」：
+ *     已在场的实体必须改本地权威坐标（home/vx 一起改），不能只同步形象后 return。
  *   ★ 2026-12-10 修「普通档缺召唤按钮」：三档共用本入口——
  *     入侵种 → 复用 spawnPanelFreshInSegment（按段落地，进段钩子会自动补刷）；
  *     普通/扩充 → 会话维度条目，按条目数据单独落地当前段（不写进 freshOfSeg，
  *     否则进段钩子会把会话 NPC 当成路段入侵种反复刷）。
- *   场上已有同名/同条目实体 → 只做形象补贴 + 提示（不刷双份）。
+ *   场上已有同名/同条目实体 → 同步形象 + 移动到玩家旁（不刷双份）。
  */
 function onSysNpcSummon(entry: NpcEntry): void {
   if (!entry) return;
@@ -1362,12 +1385,21 @@ function onSysNpcSummon(entry: NpcEntry): void {
 
   if (entry.tier === "fresh") {
     if (String(entry.segKey) !== segKey) updateNpc(entry.id, { segKey });
-    const exist = (s.entities as any[]).some(
+    const existing = (s.entities as any[]).find(
       (x) => !x?.panelEntryId && String(x?.id || "").startsWith("mapnpc_pfresh_")
         && x.name === entry.name && x.alive !== false,
     );
-    spawnPanelFreshInSegment(s, segKey, ref);   // 形象补贴（无新增 → 不弹现身 toast）
-    if (exist) showToast(`「${entry.name}」已在场上，形象已同步`);
+    if (existing) {
+      if (entry.sprite && existing.exSprite !== entry.sprite) {
+        existing.exSprite = entry.sprite;
+        existing.customSprite = { image: entry.sprite, source: "npc_panel" };
+        existing.freshSpriteState = "ok";
+      }
+      if (callNpcEntityNearPlayer(s, existing)) showToast(`「${entry.name}」已叫到身边`);
+      else showToast(`「${entry.name}」已在场上，但找不到玩家位置`);
+      return;
+    }
+    spawnPanelFreshInSegment(s, segKey, ref);
     return;
   }
 
@@ -1380,16 +1412,15 @@ function onSysNpcSummon(entry: NpcEntry): void {
       existing.exSprite = entry.sprite;
       existing.customSprite = { image: entry.sprite, source: "npc_panel" };
     }
-    showToast(`「${entry.name}」已在场上，形象已同步`);
+    if (callNpcEntityNearPlayer(s, existing)) showToast(`「${entry.name}」已叫到身边`);
+    else showToast("找不到玩家位置，无法召唤");
     return;
   }
-  const me = (s.entities as any[]).find((e) => e?.side === "player");
-  if (!me) { showToast("找不到玩家位置，无法召唤"); return; }
+  const spot = npcSummonSpot(s);
+  if (!spot) { showToast("找不到玩家位置，无法召唤"); return; }
   const side = entry.kind === "mob" || entry.kind === "boss" ? "enemy" : "neutral";
   const hp = 30 + entry.lv * (entry.tier === "ex" ? 12 : 10);
-  const ang = Math.random() * Math.PI * 2;
-  const dist = 3 + Math.random() * 2;
-  const pos = { x: me.x + Math.cos(ang) * dist, y: me.y + Math.sin(ang) * dist * 0.6 };
+  const pos = spot;
   // ★ 用 mapnpc_pfresh_ 前缀：直接复用账本回补 / 宿主收编 / 金色召唤环三套现成机制
   //   （panelEntryId 用来跟路段入侵种隔离，见 mergeClientEntities / spawnPanelFreshInSegment）
   const ent = {
@@ -1420,7 +1451,7 @@ function onSysNpcSummon(entry: NpcEntry): void {
   (s.entities as any[]).push(ent);
   registerClientEntity(ent);
   bumpLocalMobsEpoch();
-  showToast(`👤 已召唤「${entry.name}」到身边（${entry.tier === "ex" ? "扩充" : "普通"}）`);
+  showToast(`已生成并叫到身边：「${entry.name}」（${entry.tier === "ex" ? "扩充" : "普通"}）`);
 }
 /** 删除 NPC（面板内已改库，这里只做提示） */
 function onSysNpcDel(id: string): void {
@@ -2005,8 +2036,10 @@ function spawnPanelFreshInSegment(s: any, segKey: string, ref: { seg: number; va
   if (!s || !Array.isArray(s.entities)) return;
   const list = freshOfSeg(segKey);
   if (!list.length) return;
-  const me = s.entities.find((e: any) => e.side === "player");
-  if (!me) return;
+  const me = (s.entities as any[]).find((e: any) => e.side === "player");
+  // ★ 召唤落点优先本地权威位姿：宿主 state 里的玩家坐标可能滞后一拍
+  const base = lastLocalPose || me;
+  if (!base) return;
   const ts = Date.now().toString(36);
   let i = 0;
   const spawnedNames: string[] = [];
@@ -2035,7 +2068,8 @@ function spawnPanelFreshInSegment(s: any, segKey: string, ref: { seg: number; va
     const side = e.kind === "mob" || e.kind === "boss" ? "enemy" : "neutral";
     const ang = (i / Math.max(1, list.length)) * Math.PI * 2 + Math.random() * 0.8;
     const dist = 5 + Math.random() * 4;
-    const pos = { x: me.x + Math.cos(ang) * dist, y: me.y + Math.sin(ang) * dist * 0.6 };
+    const rawPos = { x: base.x + Math.cos(ang) * dist, y: base.y + Math.sin(ang) * dist * 0.6 };
+    const pos = freeEnemySpot(rawPos.x, rawPos.y);
     const hp = 40 + e.lv * 14;
     (s.entities as any[]).push({
       id, side, name: e.name,
@@ -2854,8 +2888,10 @@ function questDestDist(d: { x: number; y: number }): number {
 /** 切图落地后要继续走的任务目标（null = 无） */
 let pendingQuestWalk: { x: number; y: number; map: string; title: string } | null = null;
 
-/** ★ 寻路：点击后玩家自动走向任务目的地（复用已有 A* moveTo；跨图先传送再走） */
-function questGoToDest(id: string): void {
+/** ★ 寻路：点击后玩家自动走向任务目的地（复用已有 A* moveTo；跨图先传送再走）
+ *  extraQuest：主线链节点专用——questView.active 可能还没注入链节点，直接把链视图里的
+ *  节点当 active 补刷目标，避免「进行中但无目的地」（2026-12-10 车队残骸实机缺陷）。 */
+function questGoToDest(id: string, extraQuest?: any): void {
   const me = (state.value?.entities ?? []).find((e) => e.side === "player");
   if (!me) { showToast("玩家还没进场"); return; }
   // ★ 任务栏（2026-12-08 任务栏.md 差异点）：车队路段不跨图传送——目标不在本段就当场生成再寻路
@@ -2865,6 +2901,24 @@ function questGoToDest(id: string): void {
     const ensured = ensureQuestTargetsInSegment(state.value, segRef ? windowKeyOf(segRef) : "0");
     if (ensured.spawnedMob) bumpLocalMobsEpoch();
     if (ensured.spawned.length) showToast(`目标已在本路段生成：${ensured.spawned.map((x) => x.split(":")[0]).join("、")}`);
+  }
+  // ★ 2026-12-10 主线链节点补刷：questView.active 里可能还没有这条链节点
+  //   （sys_chain_start 后 refreshQuestViewAfterChain 是异步的，用户立刻点「寻路」就会扑空）。
+  //   直接用 chainView 节点强制 ensure + 走路标，不等 questView 注入。
+  if (inSeg && extraQuest) {
+    const segRefX = parseSegmentLevel(currentLevelName.value);
+    const skX = segRefX ? windowKeyOf(segRefX) : "0";
+    const ensuredX = ensureQuestTargetsInSegment(state.value, skX, [{ ...extraQuest, status: "active" }]);
+    if (ensuredX.spawnedMob) bumpLocalMobsEpoch();
+    const mkX = segTargetMark(skX, id);
+    if (mkX) {
+      input.value.dx = 0;
+      input.value.dy = 0;
+      input.value.moveTo = { x: mkX.x, y: mkX.y };
+      recomputeMoveToPath(mkX.x, mkX.y);
+      showToast(`自动寻路中：${mkX.label}`);
+      return;
+    }
   }
   // ★ 对话 NPC 寻路（含跨图）：目标坐标由 talkNavTargets 从实体 / 故事地图包解析
   const talk = talkNavTargets.value[id];
@@ -2908,7 +2962,11 @@ function questGoToDest(id: string): void {
   // ★ 2026-12-12 修「这个任务没有可寻路的目的地」：未接取（可接/别处发布 away）的任务点寻路
   //   也必须能走——旧实现只遍历 active，away 任务直接落进兜底拒绝。现在命中未接取 →
   //   自动接取再按目的地走（用户口径：点寻路就要能生成目标并走过去）。
-  for (const q of [...(questView.value.active || []), ...(questView.value.available || [])]) {
+  const navQuests: any[] = [...(questView.value.active || []), ...(questView.value.available || [])];
+  if (extraQuest && !navQuests.some((q) => String(q?.id) === String(id))) {
+    navQuests.push({ ...extraQuest, id, status: "active" });
+  }
+  for (const q of navQuests) {
     if (String(q.id) !== id) continue;
     if (q.status !== "active") {
       if (q.status !== "available" && q.status !== "away") continue;
@@ -10798,11 +10856,86 @@ function onChainAccept(id: string, node: string): void { runSysCmd("sys_chain_no
 function onChainTurnin(id: string, node: string): void { runSysCmd("sys_chain_turnin", { id, node }); refreshQuestViewAfterChain(); }
 function onChainPause(id: string, node: string): void { runSysCmd("sys_chain_pause", { id, node }); }
 function onChainResume(id: string, node: string): void { runSysCmd("sys_chain_resume", { id, node }); }
-function onChainAbandon(id: string, node: string): void { runSysCmd("sys_chain_abandon", { id, node }); refreshQuestViewAfterChain(); }
+/** ★ 2026-12-12 主线节点操作兜底解析：旧会话里 chainView / chainBoard / questBoard
+ *  可能不同步，单靠 questId 或单靠 nodeId 都会扑空。这里统一做三级回退。 */
+function resolveChainNode(questId: string, chainId?: string, nodeId?: string, nodeArg?: any): any {
+  const chains = ((chainView.value?.chains || []) as any[]);
+  if (chainId) {
+    const c = chains.find((x: any) => String(x?.id) === String(chainId));
+    const n = (Array.isArray(c?.nodes) ? c.nodes : []).find(
+      (x: any) => String(x?.id) === String(nodeId) || String(x?.questId) === String(questId),
+    );
+    if (n) return n;
+  }
+  const byQuest = chains
+    .flatMap((c: any) => (Array.isArray(c?.nodes) ? c.nodes : []))
+    .find((n: any) => String(n?.questId) === String(questId) || (!!nodeId && String(n?.id) === String(nodeId)));
+  if (byQuest) return byQuest;
+  // 会话里 chainView 可能是上一版链定义 — 再查一次宿主链定义（chainBoard 不进存档但每次命令会重建）
+  for (const c of ((state.value?.chainBoard || []) as any[])) {
+    const n = (Array.isArray(c?.nodes) ? c.nodes : []).find(
+      (x: any) => String(x?.quest?.id) === String(questId)
+        || String(x?.id) === String(nodeId)
+        || String(x?.questId) === String(questId),
+    );
+    if (n) return { ...n, questId: String(n?.quest?.id || questId), chainId: String(c?.id || "") };
+  }
+  if (nodeArg) return nodeArg;
+  // 最后回退到委托板定义（quest_defs 里有标题/目标就能生成任务目标）
+  return ((state.value?.questBoard || []) as any[]).find((q: any) => String(q?.id) === String(questId)) || null;
+}
+
+function normalizeChainExtraQuest(node: any, questId: string): any {
+  if (!node) return undefined;
+  const def = ((state.value?.questBoard || []) as any[]).find((q: any) => String(q?.id) === String(questId));
+  const objectives = Array.isArray(node.objectives) && node.objectives.length
+    ? node.objectives
+    : (Array.isArray(def?.objectives) ? def.objectives : []);
+  return {
+    ...(def || {}),
+    ...node,
+    id: questId,
+    questId,
+    status: "active",
+    objectives,
+  };
+}
+
+/** ★ 放弃链节点：必须等回执并展示，否则「点了没反应」无法区分是没发命令还是后端拒绝。
+ *  2026-12-12 第三轮用户截图缺陷：旧会话节点 id 漂移时 sys_chain_abandon 静默拒绝。 */
+async function onChainAbandon(id: string, node: string, questId?: string, chainNode?: any): Promise<void> {
+  let chainId = String(id || "");
+  let nodeId = String(node || "");
+  const qid = String(questId || chainNode?.questId || "");
+  if ((!chainId || !nodeId) && qid) {
+    const found = resolveChainNode(qid, chainId || undefined, nodeId || undefined, chainNode);
+    if (found) {
+      if (found.chainId) chainId = String(found.chainId);
+      if (found.id && !nodeId) nodeId = String(found.id);
+    }
+  }
+  const resp = await sendSysCmdAwait("sys_chain_abandon", {
+    id: chainId,
+    node: nodeId,
+    questId: qid,
+  });
+  if (resp) {
+    showToast(resp);
+    sysNotice.value = resp;
+  }
+  refreshQuestViewAfterChain();
+}
 function onChainRetry(id: string): void { runSysCmd("sys_chain_retry", { id }); refreshQuestViewAfterChain(); }
-/** ★ 主线节点寻路：链节点已注入委托系统，questGoToDest 按 questId 就能查到目的地，
- *  直接复用委托寻路（同图自动走 / 跨图先传送再走）。 */
-function onChainGo(questId: string): void { questGoToDest(questId); }
+/** ★ 主线节点寻路：链节点已注入委托系统，questGoToDest 按 questId 就能查到目的地。
+ *  ★ 2026-12-10 修「车队残骸进行中点寻路报没有可寻路的目的地」：refreshQuestViewAfterChain
+ *    是异步的，用户立刻点寻路时 questView.active 还没有链节点。这里把 chainView 节点
+ *    作为 extraQuest 透传，强制补刷目标并直接走路标。
+ *  ★ 2026-12-12 第三轮：QuestPanel 透传 chainId/nodeId/node，三级回退防旧会话扑空。 */
+function onChainGo(questId: string, chainId?: string, nodeId?: string, nodeArg?: any): void {
+  runSysCmd("sys_quest_board", {});
+  const node = resolveChainNode(questId, chainId, nodeId, nodeArg);
+  questGoToDest(questId, normalizeChainExtraQuest(node, questId));
+}
 
 /* ---------------- ★ game.md 对话功能：靠近角色触发出聊按钮 ---------------- */
 /** 可对话的最近角色（非敌人），随 tick 10Hz 刷新 */
@@ -12889,8 +13022,10 @@ watch(() => state.value?.phase, (p) => {
   // ★ 选人数据回填（本地路径）：游戏内「退出」exitOver 本地把 phase 改成 select，
   //   不经过 onHostState。这里补上触发，退出回选人页也能回填上次选择。
   //   防重入由 enterSelectPhase 内部的 selectPhaseHandled 保证。
-  if (p === "select") enterSelectPhase();
-  else selectPhaseHandled = false;
+  if (p === "select") {
+    enterSelectPhase();
+    if (segLoading.value) segLoading.value = false;   // 退出回选人：闸门残留遮罩一并清掉
+  } else selectPhaseHandled = false;
   if (p === "playing") {
     requestAnimationFrame(() => { fitCanvas(); applyCanvasSmoothing(); render(); drawMinimap(); });
     // ★ 车队模式：开局首图仍是 fs 默认图（onMounted 先于 start 加载）→ 进入 playing 时
@@ -12899,9 +13034,22 @@ watch(() => state.value?.phase, (p) => {
     if (!isSegmentLevel(currentLevelName.value)) {
       void (async () => {
         segLoading.value = true;
-        const ok = await waitSegmentReady(segmentLevelName(1), () => state.value, 45000);
+        // ★ 2026-12-10 修「遮罩久 / 玩家死了遮罩还在」：
+        //   waitSegmentReady 内部 ensureSegmentMeta / pluginData 读图都是无超时 await，
+        //   任一挂住就让外层 45s 上限形同虚设 → 用 race 做硬超时兜底；
+        //   phase 变 over（死亡/退出）时由下面的 watch 立即关遮罩，不等闸门。
+        const lv1 = segmentLevelName(1);
+        let ok = false;
+        try {
+          ok = await Promise.race([
+            waitSegmentReady(lv1, () => state.value, 45000),
+            new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 46000)),
+          ]);
+        } catch { ok = false; }
         segLoading.value = false;
-        void switchLevel(segmentLevelName(1));
+        // ★ 玩家已在等待期间倒下/退出 → 不要再把画面切进路段（会盖住死亡面板）
+        if (state.value?.phase !== "playing") return;
+        void switchLevel(lv1);
         if (!ok) showToast("路段生成较慢，已先用兜底画面进入");
       })();
     }
@@ -12924,7 +13072,12 @@ watch(() => state.value?.phase, (p) => {
     }
   }
   // ★ 进入 over 立刻同步一次（玩家最终态要落库）
-  if (p === "over") savePlayerCardNow();
+  if (p === "over") {
+    savePlayerCardNow();
+    // ★ 2026-12-10：玩家在开局闸门等待期间倒下 → 立刻关掉「正在生成路段」遮罩，
+    //   否则死亡面板与遮罩同框，还要等满 45s 才消失。
+    if (segLoading.value) segLoading.value = false;
+  }
 });
 
 /* ★ ★ 玩家实体/物品/技能变化 → 防抖写 pluginData.player_card（关掉小游戏后 AI 聊天能看到）。

@@ -819,6 +819,10 @@ window.addEventListener("message", (e) => {
     const local = window.__pdGet(k);
     if (!window.__AUTH_TOKEN__) {
       result = { dataKey, value: local ? local.value : null, updatedAt: local ? local.updatedAt : 0 };
+    } else if (window.__pdMissHas(k)) {
+      // ★ 后端确认过「没有这个 key」→ 记住 miss，直到任意 set/remove 清掉。
+      //   事件脚本 1.2s 轮询空 flag 时，不再每秒重发两条 /plugin/data。
+      result = { dataKey, value: local ? local.value : null, updatedAt: local ? local.updatedAt : 0 };
     } else {
       asyncFallback = true;
       const gw = document.getElementById("game")?.contentWindow;
@@ -827,6 +831,7 @@ window.addEventListener("message", (e) => {
         let val = null;
         let updated = 0;
         let fromBackend = false;
+        let anyOk = false;
         const headers = { "Content-Type": "application/json" };
         headers["Authorization"] = "Bearer " + window.__AUTH_TOKEN__;
         const tries = [ (window.__STORY_SESSION_ID__ || sid), "all" ];
@@ -837,6 +842,7 @@ window.addEventListener("message", (e) => {
               body: JSON.stringify({ pluginId: pid, sessionId: trySid, op: "get", dataKey: dataKey || "" })
             });
             const j = await r2.json();
+            anyOk = true;
             const data = j && j.data;
             const hit = (data && typeof data === "object" && ("value" in data)) ? data.value : data;
             if (hit != null) {
@@ -848,6 +854,7 @@ window.addEventListener("message", (e) => {
           } catch (e) { /* 下一个 sessionId / 最终落回本地 */ }
         }
         if (val == null && local) { val = local.value; updated = local.updatedAt; }  // 后端没有 → 本地兜底
+        if (val == null) { if (anyOk) window.__pdMissAdd(k); } else window.__pdMissClear(k);
         // ★ 2026-12-12 配额保护：后端命中的值若超过 512KB（如 map_visual 故事视觉包 4.7MB）
         //   **不缓存进 localStorage**（每 origin 约 5MB，一个包就撑爆 → 之后所有写入全抛
         //   QuotaExceededError → AI 生图回包/资产落库全失败）。用时直读后端即可。
@@ -1012,15 +1019,22 @@ window.__pdGet = (k) => {
   } catch { /* ignore */ }
   return null;
 };
+window.__pdMiss = new Map();
+window.__pdMissKey = (pluginId, sessionId, dataKey) => JSON.stringify({ p: pluginId || "", s: sessionId || "all", k: dataKey || "" });
+window.__pdMissHas = (k) => window.__pdMiss.has(k);
+window.__pdMissAdd = (k) => { window.__pdMiss.set(k, 1); };
+window.__pdMissClear = (k) => { window.__pdMiss.delete(k); };
 window.__pdSet = (k, value) => {
   const rec = { value, updatedAt: Date.now() };
   window.__devHostPluginData.set(k, rec);
+  window.__pdMissClear(k);
   try { localStorage.setItem(__PD_PREFIX + k, JSON.stringify(rec)); } catch { /* ignore */ }
   window.__devHostPluginEmit(JSON.parse(k).k);
   return rec;
 };
 window.__pdRemove = (k) => {
   window.__devHostPluginData.delete(k);
+  window.__pdMissClear(k);
   try { localStorage.removeItem(__PD_PREFIX + k); } catch { /* ignore */ }
   window.__devHostPluginEmit(JSON.parse(k).k);
 };
@@ -1327,11 +1341,15 @@ function buildEntryCtx() {
     tsApi: {
       pluginData: {
         get: async (k) => {
-          const rec = window.__pdGet(window.__pdKey(ENTRY_PLUGIN_ID, sessionId, k));
-          if (rec) return rec.value;
+          const pk = window.__pdKey(ENTRY_PLUGIN_ID, sessionId, k);
+          const rec = window.__pdGet(pk);
+          if (rec) { window.__pdMissClear(pk); return rec.value; }
+          // ★ 后端确认过的 miss 不再反复回源（set 时 __pdSet 会清掉）
+          if (window.__pdMissHas(pk)) return null;
           // ★ 本地 miss → 读后端（--conn 模式）：新会话 restoreSys / 切图后读旧数据
           //   必须在后端那份权威数据里找（本地只有本浏览器玩出来的）。
           if (typeof window !== "undefined" && window.__AUTH_TOKEN__) {
+            let backendOk = false;
             try {
               const headers = { "Content-Type": "application/json" };
               headers["Authorization"] = "Bearer " + window.__AUTH_TOKEN__;
@@ -1340,10 +1358,12 @@ function buildEntryCtx() {
                 body: JSON.stringify({ pluginId: ENTRY_PLUGIN_ID, sessionId: sessionId, op: "get", dataKey: k })
               });
               const j = await r.json();
+              backendOk = true;
               const data = j && j.data;
               const v = (data && typeof data === "object" && ("value" in data)) ? data.value : data;
-              if (v != null) { window.__pdSet(window.__pdKey(ENTRY_PLUGIN_ID, sessionId, k), v); return v; }
+              if (v != null) { window.__pdSet(pk, v); return v; }
             } catch (e) { /* 后端不可达 → 返回 null（本地也没有） */ }
+            if (backendOk) window.__pdMissAdd(pk);
           }
           return null;
         },

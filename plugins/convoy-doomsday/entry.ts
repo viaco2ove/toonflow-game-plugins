@@ -9031,13 +9031,39 @@ export async function handle_action(
     case "sys_chain_abandon": {
       // 放弃节点 = 失败（走 onFail 分支）
       await chainCmdPre(context, s);
-      const cid = str(params?.id).trim();
-      const nid = str(params?.node).trim();
+      let cid = str(params?.id).trim();
+      let nid = str(params?.node).trim();
+      const qid = str(params?.questId).trim();
+      // ★ 2026-12-12 第三轮实机缺陷：旧会话里的 chainId/nodeId 可能和当前链定义漂移，
+      //   只按 (cid,nid) 精确匹配会静默回「没有这条主线 / 节点不在进行中」。
+      //   前端透传 questId，这里按 quest.id 反查链与节点作为第一级回退。
+      if ((!cid || !nid || !chainById(s, cid)) && qid) {
+        const found = chainOfQuestId(s, qid);
+        if (found) { cid = found.def.id; nid = found.nid; }
+      }
       const def = chainById(s, cid);
       if (!def) return okResp("没有这条主线");
       const st = chainStateOf(s, def);
-      const nst = st.nodes[nid];
-      if (!nst || (nst.status !== "active" && nst.status !== "paused")) return okResp("只有进行中/已暂停的任务能放弃");
+      let nst = st.nodes[nid];
+      // 第二级回退：传进来的 nodeId 已经失效，但链内只有一个进行中节点 → 放弃它
+      if (!nst) {
+        const active = chainActiveNode(st);
+        if (active) {
+          const activeDef = chainNodeById(def, active.id);
+          if (!nid || !qid || String(activeDef?.quest?.id || "") === qid) {
+            nid = active.id;
+            nst = active;
+          }
+        }
+      }
+      if (!nst) return okResp("没有这个主线节点");
+      if (nst.status !== "active" && nst.status !== "paused") {
+        // 第三级自愈：节点状态与 quests[qid] 的 active 进度不一致时以进度为准
+        const ndef = chainNodeById(def, nid);
+        const p = ndef ? (s.quests || {})[String(ndef.quest.id)] : null;
+        if (p && p.status === "active") nst.status = "active";
+        else return okResp(`节点当前是 ${nst.status}，不能放弃`);
+      }
       if (nst.status === "paused") nst.status = "active";
       const msg = chainFailNode(s, def, nid, "abandon");
       buildChainView(s);

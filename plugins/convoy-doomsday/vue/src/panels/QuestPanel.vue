@@ -59,14 +59,15 @@ const emit = defineEmits<{
   (e: "generate"): void;
   /* ★ 主线链操作 */
   (e: "chain-start", id: string): void;
-  /** ★ 主线节点寻路：参数是**节点的 questId**（委托系统里的 id，questGoToDest 按它查） */
-  (e: "chain-go", questId: string): void;
+  /** ★ 主线节点寻路：questId 必传；chainId/nodeId/node 兜底——旧会话 chainView 漂移时仍能解析出目标 */
+  (e: "chain-go", questId: string, chainId?: string, nodeId?: string, node?: any): void;
   (e: "chain-choose", id: string, node: string): void;
   (e: "chain-accept", id: string, node: string): void;
   (e: "chain-turnin", id: string, node: string): void;
   (e: "chain-pause", id: string, node: string): void;
   (e: "chain-resume", id: string, node: string): void;
-  (e: "chain-abandon", id: string, node: string): void;
+  /** ★ 放弃节点：保留原 (chainId,nodeId) 口径，另透传 questId/node 供 entry 回退定位 */
+  (e: "chain-abandon", id: string, node: string, questId?: string, chainNode?: any): void;
   (e: "chain-retry", id: string): void;
 }>();
 
@@ -390,12 +391,12 @@ function lockedByNames(c: any, all: any[]): string {
                 v-if="n.status === 'active' && nodeCanNav(n)"
                 class="qp-btn qp-btn--nav"
                 :title="navTitle(n.questId, '自动走到任务目的地')"
-                @click="emit('chain-go', n.questId)"
+                @click="emit('chain-go', n.questId, c.id, n.id, n)"
               >🧭 寻路</button>
               <button v-if="n.status === 'active' && n.canTurnIn" class="qp-btn qp-btn--ok" @click="emit('chain-turnin', c.id, n.id)">交任务</button>
               <button v-if="n.status === 'active'" class="qp-btn qp-btn--pause" title="暂停任务（进度保留，限时计时冻结）" @click="emit('chain-pause', c.id, n.id)">⏸ 暂停</button>
               <button v-if="n.status === 'paused'" class="qp-btn qp-btn--go" title="继续任务" @click="emit('chain-resume', c.id, n.id)">▶ 继续</button>
-              <button v-if="n.status === 'active' || n.status === 'paused'" class="qp-btn qp-btn--bad" title="放弃任务（视为失败）" @click="emit('chain-abandon', c.id, n.id)">放弃</button>
+              <button v-if="n.status === 'active' || n.status === 'paused'" class="qp-btn qp-btn--bad" title="放弃任务（视为失败）" @click="emit('chain-abandon', c.id, n.id, n.questId, n)">放弃</button>
             </div>
           </div>
         </div>
@@ -428,7 +429,7 @@ function lockedByNames(c: any, all: any[]): string {
                 v-if="n.status === 'active' && nodeCanNav(n)"
                 class="qp-btn qp-btn--nav"
                 :title="navTitle(n.questId, '自动走到任务目的地')"
-                @click="emit('chain-go', n.questId)"
+                @click="emit('chain-go', n.questId, c.id, n.id, n)"
               >🧭 寻路</button>
               <button v-if="n.status === 'active' && n.canTurnIn" class="qp-btn qp-btn--ok" @click="emit('chain-turnin', c.id, n.id)">交任务</button>
               <button v-if="n.status === 'active'" class="qp-btn qp-btn--pause" @click="emit('chain-pause', c.id, n.id)">⏸ 暂停</button>

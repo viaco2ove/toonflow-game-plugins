@@ -6,7 +6,7 @@
  *        ②「已生成」列表（形象/名称/等级/实体类型 +【修改】5 金币）
  *   差异：普通用预制形象；扩充可 AI 生成（会话维度）；入侵种形象由 AI 生成（属路段）。
  */
-import { computed, ref, watch, onMounted } from "vue";
+import { computed, ref, watch, onMounted, onBeforeUnmount } from "vue";
 import { resolveAssetPath, loadSpriteAssetData } from "../assets";
 import { sendTick } from "../bridge";
 import {
@@ -271,7 +271,14 @@ const gallery = computed<any[]>(() => {
   return [...entitySide, ...extra];
 });
 // ★ 面板挂载 + 图库条目数变化时各修一次（修完资产已透明，重复调用是空操作）
-onMounted(() => { void repairEntitySprites(); });
+onMounted(() => {
+  void repairEntitySprites();
+  window.addEventListener("keydown", onSpritePickKey);
+});
+onBeforeUnmount(() => window.removeEventListener("keydown", onSpritePickKey));
+function onSpritePickKey(e: KeyboardEvent): void {
+  if (e.key === "Escape" && spritePickFor.value) closeSpritePick();
+}
 watch(() => (Array.isArray(props.spriteGallery) ? props.spriteGallery.length : 0), () => {
   void repairEntitySprites();
 });
@@ -520,7 +527,7 @@ async function flipGalleryItem(g: any): Promise<void> {
   };
   img.src = src;
 }
-/** 【召唤】：把该条目生成/拉到玩家身边（App 实现，复用落地+防重+形象补贴） */
+/** 【召唤】：生成并叫到玩家旁边；已在场也移动到身边（App 实现，复用落地+防重+形象补贴） */
 function summonRow(r: NpcEntry): void {
   if (typeof props.summon === "function") props.summon(r);
 }
@@ -632,16 +639,20 @@ function summonRow(r: NpcEntry): void {
       <!-- ★ 2026-12-12 用户要求：行内【实体形象】+【召唤】按钮 -->
       <button class="npcp__edit" @click="openSpritePick(r)">【实体形象】</button>
       <!-- ★ 2026-12-10 用户报「普通档缺召唤按钮」：三档共用召唤（App 侧按 tier 落地） -->
-      <button class="npcp__edit npcp__summon" @click="summonRow(r)">【召唤】</button>
+      <button class="npcp__edit npcp__summon" title="生成并叫到玩家旁边；已在场也会移动到身边" @click="summonRow(r)">【召唤】</button>
       <!-- ★ 2026-12-12：失败/卡「生成中」都可重试 AI 生成（不扣费；也可【实体形象】里改选预制形象） -->
       <button v-if="tier === 'fresh' && !r.sprite && (r.spriteState === 'fail' || r.spriteState === 'pending')" class="npcp__edit" @click="retrySprite(r)">重新生成形象</button>
       <button class="npcp__edit" @click="openEdit(r)">【修改】（花费{{ NPC_COST.edit }}金币）</button>
       <button class="npcp__del" @click="del(r)">删除</button>
     </div>
 
-    <!-- ★ 2026-12-12【实体形象】面板（原型=img.png/AppearanceModal 同构）：预选形象 / AI 生成 / 我的生成 -->
-    <div v-if="spritePickFor" class="npcp__pick">
-      <div class="npcp__formhead">
+  </div>
+
+  <!-- ★ 2026-12-10 用户要求：实体形象改成弹窗，不再堆在列表底部（Teleport 到 body 防被面板滚动裁切） -->
+  <Teleport to="body">
+    <div v-if="spritePickFor" class="npcp__mask" @pointerdown.self="closeSpritePick()">
+      <div class="npcp__pick">
+        <div class="npcp__formhead npcp__pickhead">
         <span>实体形象</span>
         <select class="npcp__targetsel" :value="spritePickId" @change="onPickTarget">
           <option v-for="t in spritePickTargets" :key="t.id" :value="t.id">{{ t.name }}（{{ t.tier === 'common' ? '普通' : t.tier === 'ex' ? '扩充' : '入侵种' }}）</option>
@@ -746,9 +757,10 @@ function summonRow(r: NpcEntry): void {
         </div>
       </div>
 
-      <div class="npcp__pickfoot">形象只影响外观，不改变实体的数值与阵营；扩充随会话保存、入侵种随路段保存（刷新不丢）。</div>
+        <div class="npcp__pickfoot">形象只影响外观，不改变实体的数值与阵营；扩充随会话保存、入侵种随路段保存（刷新不丢）。</div>
+      </div>
     </div>
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -775,7 +787,11 @@ function summonRow(r: NpcEntry): void {
 .npcp__dice { background: rgba(255,215,106,0.16); border: 1px solid rgba(255,215,106,0.5); color: #ffe79e; border-radius: 5px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .npcp__dice:hover { background: rgba(255,215,106,0.3); }
 .npcp__empty { color: #7d8b9b; font-size: 12px; padding: 6px 0; }
-.npcp__pick { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,231,158,0.4); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.npcp__mask { position: fixed; inset: 0; z-index: 9999; background: rgba(6,10,16,0.72); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.npcp__pick { width: min(640px, 96vw); max-height: min(720px, 92vh); overflow-y: auto; overflow-x: hidden; background: #141b24; border: 1px solid rgba(255,231,158,0.5); border-radius: 10px; box-shadow: 0 18px 48px rgba(0,0,0,0.55); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; color: #e8eef5; }
+.npcp__pickhead { justify-content: flex-start; gap: 8px; }
+.npcp__pickhead > span { font-weight: 600; }
+.npcp__pickhead .npcp__x { margin-left: auto; font-size: 16px; }
 .npcp__pickgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 180px; overflow-y: auto; }
 .npcp__pickitem { display: flex; flex-direction: column; align-items: center; gap: 3px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; padding: 5px 4px; font-size: 11px; color: #cfd8e3; cursor: pointer; }
 .npcp__pickitem--on { border-color: #ffe79e; color: #ffe79e; }
