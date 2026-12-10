@@ -216,19 +216,42 @@ const reqToNpc = new Map<string, string>();
  * 走宿主 ai_fresh_sprite（target = NPC 条目 id，宿主不校验其是否场上实体），
  * 回包 state.convoyFreshSprite 带 target/ref → 抠透明后写回条目。
  */
-export function requestNpcSprite(npcId: string, prompt: string): void {
+export function requestNpcSprite(npcId: string, prompt: string, refs?: string[], opts?: { programmatic?: boolean }): void {
   const rid = `npcsp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   spriteWaiters.set(rid, npcId);
   reqToNpc.set(npcId, rid);
   updateNpc(npcId, { spriteState: "pending", spriteReqId: rid, spriteError: undefined });
   try {
-    sendTick("ai_fresh_sprite", { reqId: rid, target: npcId, prompt });
+    sendTick("ai_fresh_sprite", { reqId: rid, target: npcId, prompt, refs: (refs || []).slice(0, 3), programmatic: opts?.programmatic === true });
   } catch (e) {
     spriteWaiters.delete(rid);
     updateNpc(npcId, { spriteState: "fail", spriteError: "发送失败（宿主通道异常）" });
     return;
   }
   pollNpcSpriteStatus();
+}
+
+/** 默认提示词（程序拼装，设计原文示例口径；面板里可改） */
+export function defaultSpritePrompt(e: { name?: string; desc?: string; kind?: NpcKind } | null | undefined): string {
+  const kindTxt = e?.kind === "boss" ? "头目" : e?.kind === "neutral" ? "中立人物" : "敌意活物";
+  return `末世废土风格${kindTxt}「${e?.name || "无名存在"}」：${e?.desc || "残破的幸存者"}。2.5D 俯视角像素风单实体全身像。`;
+}
+
+/** 会话内「已生成的实体形象图」列表（普通/扩充/入侵种三档库里所有有形象的条目）——
+ *  npc面板.md「实体形象面板 → 参考图候选」与「预选」页签用。 */
+export function allGeneratedSprites(): Array<{ id: string; name: string; tier: NpcTier; sprite: string }> {
+  const out: Array<{ id: string; name: string; tier: NpcTier; sprite: string }> = [];
+  for (const tier of ["common", "ex", "fresh"] as NpcTier[]) {
+    for (const e of npcLib[tier]) {
+      if (e.sprite) out.push({ id: e.id, name: e.name, tier, sprite: e.sprite });
+    }
+  }
+  return out;
+}
+
+/** 「我的生成」：会话内 AI 生成过的形象图（sprite 是 dataURL 即 AI 抠透明产物；预制是路径） */
+export function myGeneratedSprites(): Array<{ id: string; name: string; tier: NpcTier; sprite: string }> {
+  return allGeneratedSprites().filter((x) => x.sprite.startsWith("data:"));
 }
 
 /** 回包统一处理（state 镜像与 pluginData 轮询共用）：done → 拉资产写回条目；failed → 记原因 */

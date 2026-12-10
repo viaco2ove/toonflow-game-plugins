@@ -7,8 +7,11 @@
  *   差异：普通用预制形象；扩充可 AI 生成（会话维度）；入侵种形象由 AI 生成（属路段）。
  */
 import { computed, ref, watch } from "vue";
+import { resolveAssetPath, loadSpriteAssetData } from "../assets";
+import { sendTick } from "../bridge";
 import {
-  NPC_COST, addNpc, loadNpcPresets, npcLib, npcRev, removeNpc, requestNpcSprite, updateNpc,
+  NPC_COST, addNpc, allGeneratedSprites, defaultSpritePrompt, loadNpcPresets, myGeneratedSprites,
+  npcLib, npcRev, removeNpc, requestNpcSprite, updateNpc,
   type NpcEntry, type NpcKind, type NpcRange, type NpcTier,
 } from "../convoy/npcStore";
 
@@ -22,6 +25,8 @@ const props = defineProps<{
   afterSave?: (entry: NpcEntry) => void;
   /** ★ 召唤到地图（App 注入：入侵种实体拉到玩家身边，设计原文「生成到地图」） */
   summon?: (entry: NpcEntry) => void;
+  /** ★ 会话共享图库（= s.spriteGallery，与角色侧 AppearanceModal「我的生成」同源，拆解开放问题 1 裁决：共享） */
+  spriteGallery?: any[];
 }>();
 
 const emit = defineEmits<{
@@ -157,24 +162,76 @@ function spriteStateText(r: NpcEntry): string {
 
 /** ★ 2026-12-12：失败重试（不扣费，重新发起 AI 生图；悬停状态文字可看失败原因） */
 function retrySprite(r: NpcEntry): void {
-  aiSpriteFor(r);
+  requestNpcSprite(r.id, defaultSpritePrompt(r), []);
 }
 
-/* ---------- ★【实体形象】按钮（2026-12-12 用户要求）：行内直接管理形象 ---------- */
-/** 正在给哪个条目选形象（浮层） */
+/* ---------- ★【实体形象】面板（npc面板.md 细化稿，原型=img.png/AppearanceModal 同构） ---------- */
+/** 面板目标条目（id → 条目，供头部下拉切换） */
 const spritePickFor = ref<NpcEntry | null>(null);
-/** 浮层里的预制池：普通档=common；扩充/入侵种=ex（monsters+boss） */
+const spritePickId = ref("");
+const pickTab = ref<"preset" | "ai" | "mine">("preset");
+/** 面板目标候选：三档全部条目（下拉切换=换一个条目编辑形象） */
+const spritePickTargets = computed(() => {
+  const out: NpcEntry[] = [];
+  for (const tier of ["common", "ex", "fresh"] as NpcTier[]) out.push(...npcLib[tier]);
+  return out;
+});
+/** 预选池：普通档=common；扩充/入侵种=ex（monsters+boss） */
 const spritePickPresets = computed(() => {
   const kind: NpcTier = spritePickFor.value?.tier === "common" ? "common" : "ex";
   return presets.value.filter((p) => p.kind === kind);
 });
+/** 会话内已生成的实体形象图（参考图候选；普通/扩充/入侵种三档） */
+const generatedSprites = computed(() => allGeneratedSprites());
+/** ai生成页签：提示词（可改，默认程序拼装）+ 参考图（0~3） */
+const aiPrompt = ref("");
+const aiRefs = ref<string[]>([]);
+const showRefPool = ref(false);
+/** ★ 我的生成（拆解开放问题 1 裁决：与角色侧共享 s.spriteGallery） */
+const gallery = computed<any[]>(() => Array.isArray(props.spriteGallery) ? props.spriteGallery : []);
+/** 生成中（本条目 pending）：按钮禁用+busy 文案（本地信号，不等回包） */
+const genBusy = computed(() => spritePickFor.value?.spriteState === "pending");
+
+/** img src 统一解析：asset:<id> 异步取数（图库条目），其它走 resolveAssetPath */
+const assetUrls = ref<Record<string, string>>({});
+function imgSrc(p: string): string {
+  const key = String(p || "");
+  if (!key) return "";
+  if (key.startsWith("asset:")) {
+    const id = key.slice("asset:".length);
+    if (!assetUrls.value[id]) {
+      void loadSpriteAssetData(id).then((dd) => {
+        if (dd) assetUrls.value = { ...assetUrls.value, [id]: dd };
+      });
+    }
+    return assetUrls.value[id] || "";
+  }
+  return resolveAssetPath(key);
+}
+const curImage = computed(() => imgSrc(spritePickFor.value?.sprite || ""));
+
 function openSpritePick(r: NpcEntry): void {
   spritePickFor.value = r;
+  spritePickId.value = r.id;
+  pickTab.value = "preset";
+  aiPrompt.value = defaultSpritePrompt(r);
+  aiRefs.value = [];
+  showRefPool.value = false;
+}
+/** 头部下拉切换面板目标条目 */
+function onPickTarget(ev: Event): void {
+  const id = (ev.target as HTMLSelectElement).value;
+  const t = spritePickTargets.value.find((x) => x.id === id);
+  if (!t) return;
+  spritePickFor.value = t;
+  spritePickId.value = t.id;
+  aiPrompt.value = defaultSpritePrompt(t);
+  aiRefs.value = [];
 }
 function closeSpritePick(): void {
   spritePickFor.value = null;
 }
-/** 浮层里点了某个形象（value 传空 = 清掉形象）→ 写回条目并通知 App（补贴/落地） */
+/** 预选/我的生成「选用」：写回条目 → 通知 App（补贴/落地） */
 function pickSpriteFor(r: NpcEntry, sprite: string): void {
   const merged = updateNpc(r.id, {
     sprite: sprite || undefined,
@@ -184,12 +241,136 @@ function pickSpriteFor(r: NpcEntry, sprite: string): void {
   if (merged && typeof props.afterSave === "function") props.afterSave(merged);
   closeSpritePick();
 }
-/** AI 生成形象（不扣费）——浮层按钮与失败重试共用 */
-function aiSpriteFor(r: NpcEntry): void {
-  const kindTxt = r.kind === "boss" ? "头目" : r.kind === "neutral" ? "中立人物" : "敌意活物";
-  const prompt = `末世废土风格${kindTxt}「${r.name || "无名存在"}」：${r.desc || "残破的幸存者"}。2.5D 俯视角像素风单实体全身像。`;
-  requestNpcSprite(r.id, prompt);
-  closeSpritePick();
+/** 「我的生成」选用：图库条目可能是 asset: 引用 → 先解析成 dataURL 再写条目 */
+async function useGalleryItem(r: NpcEntry, g: any): Promise<void> {
+  const img = String(g && g.image || "");
+  if (!img) return;
+  let data = img;
+  if (img.startsWith("asset:")) {
+    data = await loadSpriteAssetData(img.slice("asset:".length)).then((dd) => dd || "");
+  } else if (!img.startsWith("data:")) {
+    data = imgSrc(img);
+  }
+  if (!data) { alert("形象数据读取失败"); return; }
+  pickSpriteFor(r, data);
+}
+/** 恢复默认形象：清掉条目 sprite（入侵种可再点「重新生成形象」重出） */
+function restoreDefault(): void {
+  const r = spritePickFor.value;
+  if (!r) return;
+  pickSpriteFor(r, "");
+}
+/* --- ai生成页签：参考图 0~3（来源：预选形象/当前的形象/上传/已生成图库） --- */
+/** 路径形象（npc_ex 预制 png）→ 拉取转 dataURL（参考图必须内联 base64 才能随包传宿主走 i2i） */
+async function toDataUrl(sprite: string): Promise<string> {
+  if (sprite.startsWith("data:")) return sprite;
+  try {
+    const r = await fetch(sprite.startsWith("http") ? sprite : resolveAssetPath(sprite));
+    const blob = await r.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(new Error("参考图读取失败"));
+      fr.readAsDataURL(blob);
+    });
+  } catch { return ""; }
+}
+async function toggleRef(sprite: string): Promise<void> {
+  const i = aiRefs.value.indexOf(sprite);
+  if (i >= 0) { aiRefs.value.splice(i, 1); return; }
+  if (aiRefs.value.length >= 3) { alert("参考图最多 3 张"); return; }
+  const dupe = aiRefs.value.some((x) => x === sprite || sprite.startsWith("npc_ex/") && x.endsWith(sprite));
+  if (dupe) return;
+  const data = await toDataUrl(sprite);
+  if (!data || !data.startsWith("data:image/")) { alert("参考图读取失败"); return; }
+  if (aiRefs.value.length >= 3) { alert("参考图最多 3 张"); return; }
+  aiRefs.value.push(data);
+}
+/** 「用当前形象作参考」（拆解开放问题 3：原型「用角色头像作参考」的 NPC 等价物） */
+function toggleCurRef(): void {
+  const sp = spritePickFor.value?.sprite || "";
+  if (!sp) { alert("该条目还没有形象"); return; }
+  void toggleRef(sp);
+}
+/** 上传本地参考图：缩到 ≤512px 转 dataURL（控制 tick 载荷体积） */
+function onUploadRef(ev: Event): void {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
+  if (aiRefs.value.length >= 3) { alert("参考图最多 3 张"); return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 512 / Math.max(img.width || 1, img.height || 1));
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round((img.width || 512) * scale));
+      cv.height = Math.max(1, Math.round((img.height || 512) * scale));
+      cv.getContext("2d")?.drawImage(img, 0, 0, cv.width, cv.height);
+      if (aiRefs.value.length < 3) aiRefs.value.push(cv.toDataURL("image/png"));
+    };
+    img.src = String(reader.result || "");
+  };
+  reader.readAsDataURL(file);
+}
+/** 📁 上传即绑定：选一张本地图片直接作为该条目的实体形象（不走 AI/参考图） */
+function onUploadBind(ev: Event): void {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 512 / Math.max(img.width || 1, img.height || 1));
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round((img.width || 512) * scale));
+      cv.height = Math.max(1, Math.round((img.height || 512) * scale));
+      cv.getContext("2d")?.drawImage(img, 0, 0, cv.width, cv.height);
+      const r = spritePickFor.value;
+      if (r) pickSpriteFor(r, cv.toDataURL("image/png"));
+    };
+    img.src = String(reader.result || "");
+  };
+  reader.readAsDataURL(file);
+}
+/** AI 生成 / 程序生成（不扣费） */
+function startAiGen(programmatic = false): void {
+  const r = spritePickFor.value;
+  if (!r) return;
+  if (genBusy.value) return;
+  if (!String(aiPrompt.value || "").trim()) { alert("请填写提示词"); return; }
+  requestNpcSprite(r.id, String(aiPrompt.value).trim(), programmatic ? [] : aiRefs.value, { programmatic });
+  // ★ 不关面板（对齐原型）：预览区 busy 行可见进度，完成后可切「我的生成」马上看到结果
+}
+/** 图库管理（与角色侧共享 s.spriteGallery，动作同 sys_sprite_*，target 无关） */
+function delGalleryItem(id: string): void {
+  if (id) sendTick("sys_sprite_gallery_del", { id });
+}
+function clearGallery(): void {
+  sendTick("sys_sprite_gallery_clear", {});
+}
+/** 反向翻转（图库条目 AI 图有时朝右）：本地 canvas 翻转后交后端替换条目 */
+async function flipGalleryItem(g: any): Promise<void> {
+  let src = String(g && g.image || "");
+  if (src.startsWith("asset:")) src = await loadSpriteAssetData(src.slice("asset:".length)).then((dd) => dd || "");
+  else src = imgSrc(src);
+  if (!src) return;
+  const img = new Image();
+  img.onload = () => {
+    const cv = document.createElement("canvas");
+    cv.width = img.naturalWidth || 1;
+    cv.height = img.naturalHeight || 1;
+    const cx = cv.getContext("2d");
+    if (!cx) return;
+    cx.translate(cv.width, 0);
+    cx.scale(-1, 1);
+    cx.drawImage(img, 0, 0);
+    if (g && g.id) sendTick("sys_sprite_flip", { id: g.id, image: cv.toDataURL("image/png") });
+  };
+  img.src = src;
 }
 /** 【召唤】：把该条目生成/拉到玩家身边（App 实现，复用落地+防重+形象补贴） */
 function summonRow(r: NpcEntry): void {
@@ -304,26 +485,114 @@ function summonRow(r: NpcEntry): void {
       <button class="npcp__del" @click="del(r)">删除</button>
     </div>
 
-    <!-- ★ 2026-12-12【实体形象】选择浮层（用户要求：点行内按钮直接换形象） -->
+    <!-- ★ 2026-12-12【实体形象】面板（原型=img.png/AppearanceModal 同构）：预选形象 / AI 生成 / 我的生成 -->
     <div v-if="spritePickFor" class="npcp__pick">
       <div class="npcp__formhead">
-        「{{ spritePickFor.name }}」的实体形象
+        <span>实体形象</span>
+        <select class="npcp__targetsel" :value="spritePickId" @change="onPickTarget">
+          <option v-for="t in spritePickTargets" :key="t.id" :value="t.id">{{ t.name }}（{{ t.tier === 'common' ? '普通' : t.tier === 'ex' ? '扩充' : '入侵种' }}）</option>
+        </select>
+        <label class="npcp__pickai npcp__upbind">📁 上传
+          <input type="file" accept="image/*" style="display: none" @change="onUploadBind" />
+        </label>
         <button class="npcp__x" @click="closeSpritePick()">✕</button>
       </div>
-      <div class="npcp__pickgrid">
+
+      <!-- 当前形象预览区 -->
+      <div class="npcp__prev">
+        <img v-if="curImage" class="npcp__previmg" :src="curImage" alt="" />
+        <div v-else class="npcp__previmg npcp__previmg--ph">?</div>
+        <div class="npcp__prevmain">
+          <div class="npcp__prevname">{{ spritePickFor.name }}</div>
+          <div class="npcp__prevtip">{{ spritePickFor.sprite ? "已使用自定义实体形象" : "当前为默认形象" }}</div>
+          <div v-if="genBusy" class="npcp__prevbusy">正在生成形象…（图片模型推理通常需要 30~90 秒）</div>
+          <div v-else-if="spritePickFor.spriteError" class="npcp__preverr">上次生成失败：{{ spritePickFor.spriteError }}</div>
+          <button v-if="spritePickFor.sprite" class="npcp__pickai npcp__ghost" @click="restoreDefault">恢复默认形象</button>
+        </div>
+      </div>
+
+      <div class="npcp__picktabs">
+        <button class="npcp__picktab" :class="{ 'npcp__picktab--on': pickTab === 'preset' }" @click="pickTab = 'preset'">预选形象</button>
+        <button class="npcp__picktab" :class="{ 'npcp__picktab--on': pickTab === 'ai' }" @click="pickTab = 'ai'">AI 生成</button>
+        <button class="npcp__picktab" :class="{ 'npcp__picktab--on': pickTab === 'mine' }" @click="pickTab = 'mine'">我的生成 ({{ gallery.length }})</button>
+      </div>
+
+      <!-- 预选形象：npc_ex 预制池，点击即写回 -->
+      <div v-if="pickTab === 'preset'" class="npcp__pickgrid">
         <button class="npcp__pickitem" :class="{ 'npcp__pickitem--on': !spritePickFor.sprite }" @click="pickSpriteFor(spritePickFor, '')">
           <span class="npcp__pickthumb npcp__pickthumb--none">✕</span>
           <span>（无形象）</span>
         </button>
         <button v-for="pt in spritePickPresets" :key="pt.id" class="npcp__pickitem"
           :class="{ 'npcp__pickitem--on': spritePickFor.sprite === pt.sprite }" @click="pickSpriteFor(spritePickFor, pt.sprite)">
-          <img class="npcp__pickthumb" :src="pt.sprite" alt="" />
+          <img class="npcp__pickthumb" :src="imgSrc(pt.sprite)" alt="" />
           <span>{{ pt.name }}</span>
         </button>
       </div>
-      <button v-if="spritePickFor.tier !== 'common'" class="npcp__pickai" @click="aiSpriteFor(spritePickFor)">
-        🤖 AI 生成形象（不扣费，覆盖当前形象）
-      </button>
+
+      <!-- AI 生成：提示词（可改，默认程序拼装）+ 参考图 0~3 + 双生成按钮 -->
+      <div v-else-if="pickTab === 'ai'" class="npcp__aigen">
+        <textarea v-model="aiPrompt" rows="3" maxlength="300" class="npcp__prompt"
+          placeholder="人物形象参考图1，面部朝左，2.5D 俯视像素风"></textarea>
+        <div class="npcp__refshead">参考图（最多 3 张：可点预选形象、用当前形象、或上传）</div>
+        <div class="npcp__pickgrid npcp__pickgrid--refs">
+          <button v-for="pt in spritePickPresets" :key="'r' + pt.id" class="npcp__pickitem"
+            :class="{ 'npcp__pickitem--on': aiRefs.includes(pt.sprite) }" :title="'作为参考：' + pt.name"
+            @click="toggleRef(pt.sprite)">
+            <img class="npcp__pickthumb" :src="imgSrc(pt.sprite)" alt="" />
+          </button>
+          <button v-for="g in generatedSprites" :key="'rg' + g.id" class="npcp__pickitem"
+            :class="{ 'npcp__pickitem--on': aiRefs.includes(g.sprite) }" :title="'作为参考：' + g.name"
+            @click="toggleRef(g.sprite)">
+            <img class="npcp__pickthumb" :src="imgSrc(g.sprite)" alt="" />
+          </button>
+        </div>
+        <div v-if="aiRefs.length" class="npcp__refrow">
+          <div v-for="(r, i) in aiRefs" :key="i" class="npcp__refthumb">
+            <img :src="r" alt="" />
+            <button class="npcp__refdel" title="移除" @click="aiRefs.splice(i, 1)">×</button>
+          </div>
+        </div>
+        <div class="npcp__aiops">
+          <button class="npcp__pickai npcp__ghost" :disabled="!spritePickFor.sprite || aiRefs.length >= 3"
+            title="把该条目当前的形象作为外观参考发给图片模型" @click="toggleCurRef">用当前形象作参考</button>
+          <label class="npcp__pickai npcp__ghost">上传参考图
+            <input type="file" accept="image/*" style="display: none" @change="onUploadRef" />
+          </label>
+          <span class="npcp__count">{{ aiRefs.length }}/3</span>
+          <button class="npcp__pickai npcp__genbtn" :disabled="genBusy" @click="startAiGen(false)">
+            {{ genBusy ? "生成中…" : "AI 生成" }}
+          </button>
+          <button class="npcp__pickai npcp__ghost" :disabled="genBusy"
+            title="不调用图片模型，按提示词本地程序化画一张（免费、秒出、效果简单）"
+            @click="startAiGen(true)">程序生成</button>
+        </div>
+        <div class="npcp__tip npcp__tip--dim">参考图会作为「实体外观参考」发给图片模型；只用文字也能生成。</div>
+      </div>
+
+      <!-- 我的生成：会话共享图库（与角色侧同源），选用/反向/删除/清空 -->
+      <div v-else class="npcp__mine">
+        <div v-if="!gallery.length" class="npcp__muted">还没有生成过形象。切到「AI 生成」试试。</div>
+        <div v-else class="npcp__pickgrid">
+          <div v-for="g in gallery" :key="g.id" class="npcp__gitem">
+            <img class="npcp__pickthumb" :src="imgSrc(g.image)" alt="" />
+            <div class="npcp__gops">
+              <button class="npcp__pickai npcp__mini" :disabled="genBusy" @click="useGalleryItem(spritePickFor, g)">选用</button>
+              <button class="npcp__pickai npcp__mini" title="面部左右翻转（AI 生成有时面向右边）" @click="flipGalleryItem(g)">反向</button>
+              <button class="npcp__pickai npcp__mini npcp__del" @click="delGalleryItem(g.id)">删除</button>
+            </div>
+            <div class="npcp__gprompt" :title="g.prompt">
+              <span v-if="g.matting && g.matting !== 'skipped'" class="npcp__mat" title="背景已透明化">透明底</span>
+              {{ g.prompt }}
+            </div>
+          </div>
+        </div>
+        <div v-if="gallery.length" class="npcp__minefoot">
+          <button class="npcp__pickai npcp__del" @click="clearGallery">清空全部</button>
+        </div>
+      </div>
+
+      <div class="npcp__pickfoot">形象只影响外观，不改变实体的数值与阵营；扩充随会话保存、入侵种随路段保存（刷新不丢）。</div>
     </div>
   </div>
 </template>
@@ -356,6 +625,41 @@ function summonRow(r: NpcEntry): void {
 .npcp__pickthumb { width: 40px; height: 40px; object-fit: contain; background: #10131a; border-radius: 4px; }
 .npcp__pickthumb--none { display: inline-flex; align-items: center; justify-content: center; color: #7d8b9b; }
 .npcp__pickai { background: rgba(255,231,158,0.12); border: 1px solid rgba(255,231,158,0.4); color: #ffe79e; border-radius: 6px; padding: 5px 8px; font-size: 12px; cursor: pointer; }
+.npcp__picktabs { display: flex; gap: 6px; }
+.npcp__picktab { flex: 1; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.14); color: #93a2b3; border-radius: 6px; padding: 4px 0; font-size: 12px; cursor: pointer; }
+.npcp__picktab--on { border-color: #ffe79e; color: #ffe79e; background: rgba(255,231,158,0.08); }
+.npcp__aigen { display: flex; flex-direction: column; gap: 6px; }
+.npcp__prompt { background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.16); color: #e8eef5; border-radius: 5px; padding: 4px 6px; font-size: 12px; font-family: inherit; resize: vertical; }
+.npcp__refrow { display: flex; gap: 6px; flex-wrap: wrap; }
+.npcp__refthumb { position: relative; width: 44px; height: 44px; border: 1px solid rgba(255,231,158,0.5); border-radius: 5px; overflow: hidden; }
+.npcp__refthumb img { width: 100%; height: 100%; object-fit: cover; }
+.npcp__refdel { position: absolute; right: 0; top: 0; background: rgba(0,0,0,0.6); color: #ff9a9a; border: none; font-size: 10px; width: 16px; height: 16px; cursor: pointer; }
+.npcp__refbtns { display: flex; gap: 6px; }
+.npcp__genbtn { padding: 6px 8px; }
+.npcp__targetsel { flex: 1 1 auto; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.16); color: #e8eef5; border-radius: 5px; padding: 3px 6px; font-size: 12px; min-width: 120px; }
+.npcp__upbind { margin-left: 8px; }
+.npcp__prev { display: flex; gap: 10px; align-items: flex-start; background: rgba(0,0,0,0.25); border-radius: 8px; padding: 8px; }
+.npcp__previmg { width: 64px; height: 64px; object-fit: contain; background: #10131a; border: 1px solid rgba(255,231,158,0.35); border-radius: 6px; flex: 0 0 auto; }
+.npcp__previmg--ph { display: inline-flex; align-items: center; justify-content: center; color: #7d8b9b; font-size: 24px; }
+.npcp__prevmain { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.npcp__prevname { color: #ffe79e; font-size: 13px; }
+.npcp__prevtip { color: #93a2b3; font-size: 12px; }
+.npcp__prevbusy { color: #7ee2a8; font-size: 11px; }
+.npcp__preverr { color: #ff9a9a; font-size: 11px; }
+.npcp__ghost { background: transparent; border: 1px solid rgba(255,255,255,0.2); color: #cfd8e3; }
+.npcp__pickgrid--refs .npcp__pickitem { padding: 3px; }
+.npcp__aiops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.npcp__count { color: #93a2b3; font-size: 12px; }
+.npcp__genbtn { background: rgba(94,158,255,0.18); border: 1px solid rgba(94,158,255,0.55); color: #9cc4ff; }
+.npcp__tip { font-size: 11px; color: #93a2b3; }
+.npcp__tip--dim { color: #6f7d8d; }
+.npcp__minefoot { display: flex; justify-content: flex-end; }
+.npcp__gops { display: flex; gap: 4px; justify-content: center; }
+.npcp__mini { padding: 2px 4px; font-size: 11px; }
+.npcp__del { border-color: rgba(255,120,120,0.4); color: #ff9a9a; }
+.npcp__gprompt { font-size: 10px; color: #6f7d8d; max-height: 28px; overflow: hidden; text-align: center; }
+.npcp__mat { color: #7ee2a8; margin-right: 4px; }
+.npcp__pickfoot { font-size: 11px; color: #6f7d8d; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.08); }
 .npcp__summon { border-color: rgba(255,231,158,0.55); color: #ffe79e; }
 .npcp__row { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
 .npcp__avatar { width: 24px; height: 24px; border-radius: 50%; background: #10131a; border: 1px solid rgba(255,231,158,0.4); overflow: hidden; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: #ffe79e; flex: 0 0 auto; }

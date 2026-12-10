@@ -5457,7 +5457,10 @@ function buildQuestView(s: FieldSurvivalState): void {
       failReason: p ? str((p as any).failReason) : "",
       objectives,
       reward: def.reward || { exp: 0, money: 0, items: [] },
-      canTurnIn: status === "done",
+      // ★ 2026-12-12 修「完成的任务无法提交」：gather 满（objectivesMet）但 status 因
+      //   存量数据未转 done 时，也放行交任务（sys_quest_turnin 后端已有 done 闸，这里只管亮按钮；
+      //   前端按钮直接调 turnin，后端 objectivesMet 校验兜底拒绝异常情况）。
+      canTurnIn: status === "done" || (status === "active" && objectivesMet(def, p)),
       canArrive: status === "active" && (def.objectives || []).some((o) => (o.kind === "arrive" || o.kind === "explore") && o.confirm === true),
       /** 当前位置是否已满足 arrive 判定（前端据此点亮「到达」） */
       atDest: status === "active" ? questArriveOk(s, def).ok : false,
@@ -6574,6 +6577,51 @@ function syncCardFromContext(s: FieldSurvivalState, ctx?: PluginGameContext): vo
    · 关键词上色（发色/衣服/肤色）+ 提示词种子随机（同词同图，异词异图）
    · 用于「程序生成」按钮；AI 生成失败不再有 mock 兜底 → 直接报错
    ============================================================ */
+
+/** ★ 2026-12-12 Buffer 浏览器垫片：dev-host 的 handle_action 跑在**页面上下文**（无 Node Buffer），
+ *  renderSpriteProgrammatically 的 PNG 编码器整套依赖 Buffer → 程序生成报「Buffer is not defined」。
+ *  这里补一个最小垫片（alloc、from、concat、subarray、writeUInt 系列、copy、toString base64）；
+ *  Node 环境（部署机后端）有真 Buffer，垫片不生效，零影响。 */
+if (typeof (globalThis as any).Buffer === "undefined") {
+  class MiniBuffer extends Uint8Array {
+    static alloc(n: number): any { return new MiniBuffer(n); }
+    static concat(list: any[]): any {
+      const total = list.reduce((n: number, x: any) => n + x.length, 0);
+      const out = new MiniBuffer(total);
+      let off = 0;
+      for (const x of list) { out.set(x, off); off += x.length; }
+      return out;
+    }
+    static from(src: any, enc?: any, off?: any): any {
+      if (typeof src === "string") {
+        const arr = new Uint8Array(src.length);
+        for (let i = 0; i < src.length; i++) arr[i] = src.charCodeAt(i) & 0xff;
+        return new MiniBuffer(arr);
+      }
+      return new MiniBuffer(src, enc || 0, off === undefined ? src.byteLength : off);
+    }
+    subarray(a: number, b?: number): any {
+      return new MiniBuffer(this.buffer, this.byteOffset + a, (b === undefined ? this.length : b) - a);
+    }
+    writeUInt16LE(v: number, off: number): void { this[off] = v & 0xff; this[off + 1] = (v >>> 8) & 0xff; }
+    writeUInt32BE(v: number, off: number): void {
+      this[off] = (v >>> 24) & 0xff; this[off + 1] = (v >>> 16) & 0xff;
+      this[off + 2] = (v >>> 8) & 0xff; this[off + 3] = v & 0xff;
+    }
+    copy(target: any, targetOff: number): number { target.set(this, targetOff); return this.length; }
+    toString(enc: string): string {
+      if (enc !== "base64") return "";
+      let bin = "";
+      const CH = 0x8000;
+      for (let i = 0; i < this.length; i += CH) {
+        const sub = this.subarray(i, Math.min(i + CH, this.length));
+        for (let j = 0; j < sub.length; j++) bin += String.fromCharCode(sub[j]);
+      }
+      return btoa(bin);
+    }
+  }
+  (globalThis as any).Buffer = MiniBuffer;
+}
 
 /** zlib store 格式（deflate BTYPE=00 不压缩）：zlib header + stored blocks + adler32。
  *  PNG IDAT 允许 store deflate → 免去 node:zlib / CompressionStream 依赖，
@@ -10776,7 +10824,19 @@ export async function handle_action(
       const spTarget = str(params?.target, "");
       const spPrompt = str(params?.prompt, "");
       const spReqId = str(params?.reqId, "");
+      // ★ 2026-12-12 npc面板.md「参考角色的实体形象 的ai生成」：参考图（data:image/…，0~3 张）
+      const spRefs = Array.isArray(params?.refs)
+        ? (params.refs as unknown[]).filter((r) => typeof r === "string" && r.startsWith("data:image/")).slice(0, 3) as string[]
+        : [];
       if (!spTarget || !spPrompt) return okResp("形象生成失败：缺参数");
+      // ★ 2026-12-12 防重入（对齐 sys_sprite_generate 8866）：连点会并行烧额度。
+      const spProgrammatic = params?.programmatic === true;
+      if ((s as any).npcSpriteRunning === true) {
+        // ★ 拒绝也要写 failed 回包键：否则前端轮询永远等不到终态，条目卡「生成中」
+        void context?.tsApi?.pluginData?.set?.(spKey, { reqId: spReqId, target: spTarget, status: "failed", error: "上一张 NPC 形象还在生成中，请点「重新生成形象」稍候再试", at: Date.now() });
+        return okResp("上一张 NPC 形象还在生成中，请稍候…");
+      }
+      (s as any).npcSpriteRunning = true;
       (s as any).convoyFreshSprite = { reqId: spReqId, target: spTarget, status: "pending", at: Date.now() };
       // ★ 2026-12-12 修「入侵种一创建就生成失败」：本分支是 fire-and-forget，回包写 s
       //   **推不出去**（handle_action 返回那一刻 state 快照已推给前端）→ 前端 watch
@@ -10787,13 +10847,44 @@ export async function handle_action(
       void context?.tsApi?.pluginData?.set?.(spKey, { reqId: spReqId, target: spTarget, status: "pending", at: Date.now() });
       void (async () => {
         try {
-          const img = await generateFreshSpriteAI(context?.tsApi?.agent, spPrompt);
-          if (!img.ok || !img.image) throw new Error(img.error || "形象生图失败");
+          // ★ 2026-12-12 程序生成分支（AppearanceModal 同款）：本地像素画法，免费秒出、不消费参考图
+          let image = "";
+          let matting = "";
+          if (spProgrammatic) {
+            image = renderSpriteProgrammatically(spPrompt);
+            matting = "local";
+          } else {
+            const img = await generateFreshSpriteAI(context?.tsApi?.agent, spPrompt, spRefs);
+            if (!img.ok || !img.image) throw new Error(img.error || "形象生图失败");
+            image = img.image;
+          }
           const aid = `sp_fresh_${Date.now().toString(36)}`;
-          if (!(await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "fresh", createdAt: Date.now() }))) {
+          if (!(await putSpriteAsset(context?.tsApi?.pluginData, aid, image, { source: "fresh", createdAt: Date.now() }))) {
             throw new Error("sprite 资产落库失败");
           }
-          const done = { reqId: spReqId, target: spTarget, status: "done", ref: `asset:${aid}`, at: Date.now() };
+          // ★ 产物入会话共享图库（s.spriteGallery，AppearanceModal「我的生成」同源）——
+          //   NPC 生成一次，角色侧也能选用；大图存 asset 引用；超上限淘汰最旧未绑定条目。
+          const galEntry: any = {
+            id: aid, image: `asset:${aid}`, prompt: spPrompt.slice(0, 200), refCount: spRefs.length,
+            source: spProgrammatic ? "npc_program" : "npc_ai", createdAt: Date.now(), matting,
+          };
+          const gal = Array.isArray(s.spriteGallery) ? s.spriteGallery.slice() : [];
+          gal.unshift(galEntry);
+          const boundImages = new Set(Object.values(s.spriteBinds || {}).map((v: any) => v && v.image).filter(Boolean));
+          while (gal.length > SPRITE_GALLERY_MAX) {
+            let dropAt = -1;
+            for (let i = gal.length - 1; i >= 0; i--) {
+              if (!boundImages.has(gal[i].image)) { dropAt = i; break; }
+            }
+            if (dropAt < 0) break;
+            const dropEntry = gal[dropAt];
+            gal.splice(dropAt, 1);
+            if (isSpriteAssetRef(dropEntry.image)) {
+              void dropSpriteAsset(context?.tsApi?.pluginData, spriteAssetIdOf(dropEntry.image));
+            }
+          }
+          s.spriteGallery = gal;
+          const done = { reqId: spReqId, target: spTarget, status: "done", ref: `asset:${aid}`, matting, at: Date.now() };
           (s as any).convoyFreshSprite = done;
           await context?.tsApi?.pluginData?.set?.(spKey, done);
         } catch (e: any) {
@@ -10801,6 +10892,8 @@ export async function handle_action(
           const failed = { reqId: spReqId, target: spTarget, status: "failed", error: String(e?.message || e), at: Date.now() };
           (s as any).convoyFreshSprite = failed;
           await context?.tsApi?.pluginData?.set?.(spKey, failed);
+        } finally {
+          (s as any).npcSpriteRunning = false;
         }
       })();
       return okResp("新鲜实体形象生图已发起…");

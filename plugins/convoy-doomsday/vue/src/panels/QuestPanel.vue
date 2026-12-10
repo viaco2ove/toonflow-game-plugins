@@ -241,7 +241,7 @@ function gatherNavable(x: any): boolean {
 function questCanNav(q: any): boolean {
   if (!q) return false;
   // ★ 车队路段同 nodeCanNav：目标由 questGoToDest 在本段当场生成 → 一律可寻路。
-  if (/^convoySeg/i.test(String(props.currentMap || "")) && q.status === "active") return true;
+  if ((q.status === "active" || q.status === "away" || q.status === "available") && (/^convoySeg/i.test(String(props.currentMap || "")) || typeof q.destX === "number")) return true;
   if (typeof q.destX === "number" && typeof q.destY === "number") return true;
   if ((props.navTargets || {})[String(q.id)]) return true;
   return gatherNavable(q);
@@ -249,6 +249,8 @@ function questCanNav(q: any): boolean {
 /** ★ 链节点是否可寻路：自带坐标，或目标 NPC 已被解析出来，或为可解析的采集任务 */
 function nodeCanNav(n: any): boolean {
   if (!n) return false;
+  // ★ 2026-12-12 放宽：active/away/available 一律显示寻路（目标由 questGoToDest 当场生成/兜底解析）
+  if (n.status === "active" || n.status === "away" || n.status === "available") return true;
   // ★ 车队路段（2026-12-12 实测缺口）：支线/主线节点的 gather/talk/kill 目标**不在事件文件里**
   //   （路段无事件文件 → gatherZonesFromEvents 恒空 → gatherNavable=false），按钮就不显示，
   //   玩家接了任务却没法寻路。实际 questGoToDest 会调 ensureQuestTargetsInSegment 在本段

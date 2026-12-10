@@ -138,13 +138,19 @@ export const PROMPT_FRESH_SPRITE = `你是「末日车队实体形象生图 agen
 - 贴合实体的名字与描述（人物要有人味、活物要有生物感、头目要有压迫感）
 - 背景必须是**纯品红色 #FF00FF 单色**（后期抠透明用），无阴影、无文字、无边框`;
 
-/** 形象生成：走通用通道 image 契约（桩/真宿主同按 channel==="image" 路由到图像模型） */
+/** 形象生成：走通用通道 image 契约（桩/真宿主同按 channel==="image" 路由到图像模型）。
+ *  ★ 2026-12-12 npc面板.md「参考角色的实体形象 的ai生成」：refs=参考图 base64（data:image/…，最多 3 张），
+ *    走宿主 image 通道内部字段 imageBase64（agnes 等厂商自动转 i2i extra_body.image）。 */
 export async function generateFreshSpriteAI(
   llm: GroupLlmRunner | undefined,
   prompt: string,
+  refs?: string[],
 ): Promise<{ ok: boolean; image?: string; error?: string }> {
   if (!llm?.run) return { ok: false, error: "宿主 agent 通道不可用" };
-  const input = {
+  const refList = (Array.isArray(refs) ? refs : [])
+    .filter((r) => typeof r === "string" && r.startsWith("data:image/"))
+    .slice(0, 3);
+  const input: Record<string, unknown> = {
     prompt: prompt.slice(0, 800),
     channel: "image",
     style: "2.5d-topdown-pixel",
@@ -152,6 +158,7 @@ export async function generateFreshSpriteAI(
     aspectRatio: "1:1",
     systemPrompt: PROMPT_FRESH_SPRITE,
   };
+  if (refList.length) input.imageBase64 = refList;
   try {
     const r = await llm.run(PLUGIN_LLM_AGENT_NAME, input, FRESH_IMAGE_MODEL_KEY);
     if (!r?.ok) return { ok: false, error: String(r?.error || "形象生图失败") };

@@ -1264,7 +1264,26 @@ async function onQuestSummonBoard(): Promise<void> {
   // ★ 阶段闸门（2026-12-12 实测）：玩家阵亡（phase=over）时按钮仍可点 → 金币照扣、
   //   板立在尸体旁，玩家却没法用。阵亡/选人阶段一律不扣费。
   if (state.value?.phase !== "playing") { showToast("⚠ 角色倒下时不能召唤任务板"); return; }
-  if (segmentHasBoard(state.value)) { showToast("⚠ 本段已经有任务板了"); return; }
+  if (segmentHasBoard(state.value)) {
+    // ★ 2026-12-12（用户要求「你管有没有？放到我面前」）：本段已有板 → **把板挪到玩家
+    //   面前**（不收费——没有新板产生），而不是弹一句提示让玩家自己去找板在哪。
+    const st0 = state.value;
+    const meNow = (st0?.entities || []).find((e: any) => e.side === "player" && e.alive !== false);
+    const segKey0 = windowKeyOf(parseSegmentLevel(lv));
+    const boardNow = (st0?.entities || []).find((e: any) => String(e?.id) === `mapnpc_board_${segKey0}`);
+    if (meNow && boardNow) {
+      const bx = Number(meNow.x) + 1.6;
+      const by = Math.max(-5, Math.min(9, Number(meNow.y) + 1.0));   // 与召唤同一落点口径（交互半径 2.8m 内）
+      boardNow.x = bx; boardNow.y = by;
+      boardNow.homeX = bx; boardNow.homeY = by;
+      registerClientEntity(boardNow);   // 账本快照同步新坐标（否则回补仍是旧位置）
+      bumpLocalMobsEpoch();
+      showToast("📜 任务板已移到你身边（本段已有的板，不收费）");
+      return;
+    }
+    showToast("⚠ 本段已经有任务板了");
+    return;
+  }
   // ★ 扣费是 await（等宿主回执）——期间宿主会推新 state 覆盖引用，且新 state 里
   //   可能还没有 player 实体（实测：await 后 spawn 找不到玩家 → 板刷不出来、金币白扣）。
   //   所以**扣费前**先捕获玩家坐标，await 后用捕获值刷板。
@@ -2821,8 +2840,15 @@ function questGoToDest(id: string): void {
     return;
   }
   // 本图没有 → 找跨图目的地：先传送，落地后 pendingQuestWalk 接着走
-  for (const q of (questView.value.active || [])) {
-    if (String(q.id) !== id || q.status !== "active") continue;
+  // ★ 2026-12-12 修「这个任务没有可寻路的目的地」：未接取（可接/别处发布 away）的任务点寻路
+  //   也必须能走——旧实现只遍历 active，away 任务直接落进兜底拒绝。现在命中未接取 →
+  //   自动接取再按目的地走（用户口径：点寻路就要能生成目标并走过去）。
+  for (const q of [...(questView.value.active || []), ...(questView.value.available || [])]) {
+    if (String(q.id) !== id) continue;
+    if (q.status !== "active") {
+      if (q.status !== "available" && q.status !== "away") continue;
+      runSysCmd("sys_quest_accept", { id: String(q.id) });
+    }
     // ★ 任务栏（2026-12-08）：车队路段内不跨图传送——用当场生成留下的本段虚拟目的地
     if (inSeg) {
       const segRef2 = parseSegmentLevel(currentLevelName.value);
@@ -2876,8 +2902,16 @@ function questGoToDest(id: string): void {
 
     // ── arrive / explore 类（原有逻辑）──
     const o = (q.objectives || []).find((x: any) => (x.kind === "arrive" || x.kind === "explore"));
-    if (!o || o.x === undefined || o.y === undefined) { showToast("这个任务没有可寻路的目的地"); return; }
-    if (!o.map && !o.mapRaw && !q.destMapRaw) { showToast("目的地没有地图信息，先打开地图看看"); return; }
+    // ★ 2026-12-12 desc 坐标兜底：AI 生成委托常把目的坐标只写进描述文本
+    //   （「走进 Mulberry Forest (58, -24, 7m 内)」）——objectives 无 x/y 时从 desc 提取。
+    let ox = o ? Number(o.x) : NaN;
+    let oy = o ? Number(o.y) : NaN;
+    if (!o || !Number.isFinite(ox) || !Number.isFinite(oy)) {
+      const m = String(q.desc || "").match(/[(（]\s*(-?\d+)\s*[,，]\s*(-?\d+)/);
+      if (m) { ox = Number(m[1]); oy = Number(m[2]); }
+    }
+    if (!Number.isFinite(ox) || !Number.isFinite(oy)) { showToast("这个任务没有可寻路的目的地"); return; }
+    if (!o || (!o.map && !o.mapRaw && !q.destMapRaw)) { showToast("目的地没有地图信息，先打开地图看看"); return; }
     // ★ 目的地解析成**真实关卡 key**：老存档的 mapRaw 可能是英文名/中文名，甚至丢了层号
     //   （"Mulberry Dungeon" 其实是 mulberryDungeon1）—— 只有 key 才能被 switchLevel 加载
     const travelMap = levelKeyOf(String(o.mapRaw || q.destMapRaw || o.map));
@@ -2886,15 +2920,26 @@ function questGoToDest(id: string): void {
     if (sameLevel(travelMap, currentLevelName.value)) {
       input.value.dx = 0;
       input.value.dy = 0;
-      input.value.moveTo = { x: Number(o.x), y: Number(o.y) };
-      recomputeMoveToPath(Number(o.x), Number(o.y));
+      input.value.moveTo = { x: ox, y: oy };
+      recomputeMoveToPath(ox, oy);
       showToast(`自动寻路中：${q.title || ""}`);
       return;
     }
     // pendingQuestWalk.map 必须和 switchLevel 的 levelName 参数（关卡 key）完全一致，才能落地后接着走
-    pendingQuestWalk = { x: Number(o.x), y: Number(o.y), map: travelMap, title: String(q.title || "") };
+    pendingQuestWalk = { x: ox, y: oy, map: travelMap, title: String(q.title || "") };
     showToast(`目的地在「${getLevelDisplayName(travelMap) || travelMap}」，先传送过去再走`);
     onSysTravel(travelMap);
+    return;
+  }
+  // ★ 2026-12-12 kill/无坐标任务跨图（用户在别的图时）：目标怪在任务路段当场生成
+  //   （ensureQuestTargetsInSegment）→ 切回任务板所在路段，落地后目标自动生成可打。
+  const boardEnt2 = (state.value?.entities || []).find((e: any) => String(e?.id || "").startsWith("mapnpc_board_"));
+  const boardSeg2 = boardEnt2 ? String(boardEnt2.id).replace("mapnpc_board_", "").split("#")[0] : "";
+  const backMap2 = boardSeg2 ? levelKeyOf("convoySeg" + boardSeg2) : "";
+  if (backMap2 && !sameLevel(backMap2, currentLevelName.value)) {
+    pendingQuestWalk = { x: 0, y: 0, map: backMap2, title: "任务目标路段" };
+    showToast(`目标在任务路段，先传送回去（落地后目标会当场生成）`);
+    onSysTravel(backMap2);
     return;
   }
   showToast("这个任务没有可寻路的目的地");
@@ -5713,7 +5758,15 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
   try {
     // ★ 车队模式：任何非路段关卡 → 重定向到当前路段；路段切图前先把该段地图生成并注册进地图包
     const redirect = convoyRedirectLevel(levelName, state.value);
-    if (redirect) levelName = redirect;
+    // ★ 2026-12-12 跨图任务寻路豁免（用户报「这个任务没有可寻路的目的地」的第二道锁）：
+    //   任务目的地在别的图时（questGoToDest 已挂 pendingQuestWalk 指向该图），放行出段——
+    //   否则车队模式把非段关卡一律重定向回当前段，跨图任务永远到不了目的地。
+    //   出段后任务做完走回 convoySeg<current> 仍是段关卡，正常进段不受影响。
+    if (redirect && pendingQuestWalk && sameLevel(pendingQuestWalk.map, levelName)) {
+      console.info("[quest] 跨图任务寻路：放行出段 →", levelName);
+    } else if (redirect) {
+      levelName = redirect;
+    }
     if (isSegmentLevel(levelName)) {
       // ★ 修正2 用户定稿：岔路不弹窗选择——地图右端并排多个岔路传送门（带名称+感应圈），
       //   玩家走过去即进入对应路段。forkPick 选择遮罩弃用（UI 代码保留不再触发）。
@@ -13427,6 +13480,7 @@ watch(() => state.value?.phase, (p) => {
         :npc-pay-gold="onSysNpcPay"
         :npc-after-save="onSysNpcSaved"
         :npc-summon="onSysNpcSummon"
+        :npc-sprite-gallery="appearanceGallery"
         :plot-log="sysPlotLog"
         :plot-line="sysPlotLine"
         :plot-current-seg="sysPlotCurrentSeg"
@@ -13460,6 +13514,8 @@ watch(() => state.value?.phase, (p) => {
         @reload-events="onSysReloadEvents"
         @quest-go="questGoToDest"
         @quest-summon-board="onQuestSummonBoard"
+        @quest-turnin="onQuestTurnin"
+        @quest-accept="onQuestAccept"
         @quest-recover="questRecoverCargo"
         @quest-arrive="onQuestArriveAtDest"
         @quest-abandon="onQuestAbandon"

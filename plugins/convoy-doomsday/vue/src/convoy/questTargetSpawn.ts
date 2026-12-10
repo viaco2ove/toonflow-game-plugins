@@ -126,6 +126,17 @@ export function ensureQuestTargetsInSegment(state: any, segKey: string): EnsureR
           if (i === 0) markDest(segKey, q.id, p.x, p.y, target);
         }
       } else if (kind === "arrive" || kind === "explore") {
+        // ★ 2026-12-12 修「寻路去错地方」：目的地在**别的图**（带 mapRaw + 有效坐标）的任务
+        //   不生成段内假路标——旧逻辑一律 markDest 在段内玩家 8m 外放个假点，寻路会把玩家
+        //   引向错误位置（用户点「黑雾路标」寻路被带到段内空点，而非 Mulberry Forest）。
+        //   跨图目的地交给 questGoToDest 的跨图分支：切图 → 落地 → 走真实坐标。
+        const crossMap = String(o.mapRaw || o.map || "");
+        const hasXY = Number.isFinite(Number(o.x)) && Number.isFinite(Number(o.y))
+          && (Number(o.x) !== 0 || Number(o.y) !== 0);
+        if (crossMap && hasXY) {
+          res.spawned.push(`arrive-cross:${q.id}:${crossMap}`);
+          continue;
+        }
         if (!segTargetMark(segKey, q.id)) {
           const p = spotAt(me, 8, 2);
           markDest(segKey, q.id, p.x, p.y, target || String(q.title || "目的地"));
