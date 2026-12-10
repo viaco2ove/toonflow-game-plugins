@@ -1345,25 +1345,82 @@ function onSysNpcSaved(entry: NpcEntry): void {
   spawnPanelFreshInSegment(state.value, segKey, ref);
 }
 /**
- * ★ 2026-12-12（用户要求行内【召唤】按钮）：把入侵种条目生成/拉到玩家身边。
- *   场上已有同名实体 → 只做形象补贴 + 提示（不刷双份，防重在 spawn 函数里）；
- *   归属别的段的条目召唤到当前段时把归属一并改过来（后续进段钩子口径一致）。
+ * ★ 2026-12-12（用户要求行内【召唤】按钮）：把面板条目生成/拉到玩家身边。
+ *   ★ 2026-12-10 修「普通档缺召唤按钮」：三档共用本入口——
+ *     入侵种 → 复用 spawnPanelFreshInSegment（按段落地，进段钩子会自动补刷）；
+ *     普通/扩充 → 会话维度条目，按条目数据单独落地当前段（不写进 freshOfSeg，
+ *     否则进段钩子会把会话 NPC 当成路段入侵种反复刷）。
+ *   场上已有同名/同条目实体 → 只做形象补贴 + 提示（不刷双份）。
  */
 function onSysNpcSummon(entry: NpcEntry): void {
-  if (!entry || entry.tier !== "fresh") return;
+  if (!entry) return;
   const ref = parseSegmentLevel(currentLevelName.value);
   if (!ref) { showToast("当前不在路段上，无法召唤"); return; }
   const segKey = windowKeyOf(ref);
-  if (String(entry.segKey) !== segKey) updateNpc(entry.id, { segKey });
-  const exist = ((state.value?.entities || []) as any[]).some(
-    (x) => String(x?.id || "").startsWith("mapnpc_pfresh_") && x.name === entry.name && x.alive !== false,
+  const s = state.value as any;
+  if (!s || !Array.isArray(s.entities)) { showToast("场上数据未就绪，无法召唤"); return; }
+
+  if (entry.tier === "fresh") {
+    if (String(entry.segKey) !== segKey) updateNpc(entry.id, { segKey });
+    const exist = (s.entities as any[]).some(
+      (x) => !x?.panelEntryId && String(x?.id || "").startsWith("mapnpc_pfresh_")
+        && x.name === entry.name && x.alive !== false,
+    );
+    spawnPanelFreshInSegment(s, segKey, ref);   // 形象补贴（无新增 → 不弹现身 toast）
+    if (exist) showToast(`「${entry.name}」已在场上，形象已同步`);
+    return;
+  }
+
+  // 普通/扩充档：按 panelEntryId 精确定位，避免与同名入侵种互相误判
+  const existing = (s.entities as any[]).find(
+    (x) => x?.panelEntryId === entry.id && x.alive !== false,
   );
-  if (exist) {
-    spawnPanelFreshInSegment(state.value, segKey, ref);   // 形象补贴（无新增 → 不弹现身 toast）
+  if (existing) {
+    if (entry.sprite && existing.exSprite !== entry.sprite) {
+      existing.exSprite = entry.sprite;
+      existing.customSprite = { image: entry.sprite, source: "npc_panel" };
+    }
     showToast(`「${entry.name}」已在场上，形象已同步`);
     return;
   }
-  spawnPanelFreshInSegment(state.value, segKey, ref);
+  const me = (s.entities as any[]).find((e) => e?.side === "player");
+  if (!me) { showToast("找不到玩家位置，无法召唤"); return; }
+  const side = entry.kind === "mob" || entry.kind === "boss" ? "enemy" : "neutral";
+  const hp = 30 + entry.lv * (entry.tier === "ex" ? 12 : 10);
+  const ang = Math.random() * Math.PI * 2;
+  const dist = 3 + Math.random() * 2;
+  const pos = { x: me.x + Math.cos(ang) * dist, y: me.y + Math.sin(ang) * dist * 0.6 };
+  // ★ 用 mapnpc_pfresh_ 前缀：直接复用账本回补 / 宿主收编 / 金色召唤环三套现成机制
+  //   （panelEntryId 用来跟路段入侵种隔离，见 mergeClientEntities / spawnPanelFreshInSegment）
+  const ent = {
+    id: `mapnpc_pfresh_panel_${entry.id}_${Date.now().toString(36)}`,
+    side, name: entry.name,
+    x: pos.x, y: pos.y, vx: 0, vy: 0,
+    hp, maxHp: hp, mp: 0, maxMp: 0,
+    level: entry.lv,
+    atk: (entry.tier === "ex" ? 5 : 3) + entry.lv * (entry.tier === "ex" ? 3 : 2),
+    def: 1 + Math.round(entry.lv * (entry.tier === "ex" ? 1.2 : 0.8)),
+    facing: 180, cooldown: 0, alive: true,
+    homeX: pos.x, homeY: pos.y, wanderTimer: 0,
+    description: entry.desc,
+    camp: side === "enemy" ? "hostile" : "neutral",
+    entity_type: entry.kind === "boss" ? "GOBLIN" : "NPC",
+    full_name: entry.name,
+    ...(entry.kind === "boss" ? { is_boss: true, bossScale: 1.4, bounty: { exp: 120 + entry.lv * 8, money: 90 + entry.lv * 6 } } : {}),
+    ...(side === "neutral" ? { wanders: false } : {}),
+    panelEntryId: entry.id,
+    panelTier: entry.tier,
+    fresh: false,
+    spriteScale: 1.4,
+    pfreshSeg: segKey,
+    ...(entry.sprite ? { exSprite: entry.sprite, customSprite: { image: entry.sprite, source: "npc_panel" } } : {}),
+    ...(entry.weapon ? { weapon: entry.weapon } : {}),
+    ...(entry.skills && entry.skills.length ? { skills: entry.skills } : {}),
+  } as any;
+  (s.entities as any[]).push(ent);
+  registerClientEntity(ent);
+  bumpLocalMobsEpoch();
+  showToast(`👤 已召唤「${entry.name}」到身边（${entry.tier === "ex" ? "扩充" : "普通"}）`);
 }
 /** 删除 NPC（面板内已改库，这里只做提示） */
 function onSysNpcDel(id: string): void {
@@ -1957,7 +2014,8 @@ function spawnPanelFreshInSegment(s: any, segKey: string, ref: { seg: number; va
     // ★ 2026-12-12 防重：同段已有同名 pfresh 实体（保存即落地 + 进段钩子都会调本函数）
     //   → 不刷双份。实体 id 是 mapnpc_pfresh_<ts>_<i>（时间戳会变），按名字+前缀判。
     const existing = (s.entities as any[]).find(
-      (x) => String(x?.id || "").startsWith("mapnpc_pfresh_") && x.name === e.name && x.alive !== false,
+      (x) => !x?.panelEntryId && String(x?.id || "").startsWith("mapnpc_pfresh_")
+        && x.name === e.name && x.alive !== false,
     );
     if (existing) {
       // ★ 形象补贴（用户要求「选择实体形象后再次生成到地图上」）：实体落地时形象还没生成

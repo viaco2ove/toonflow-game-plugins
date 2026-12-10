@@ -10,9 +10,9 @@ import { computed, ref, watch, onMounted } from "vue";
 import { resolveAssetPath, loadSpriteAssetData } from "../assets";
 import { sendTick } from "../bridge";
 import {
-  NPC_COST, addNpc, allGeneratedSprites, defaultSpritePrompt, loadNpcPresets, myGeneratedSprites, repairGalleryMagenta,
+  NPC_COST, addNpc, allGeneratedSprites, defaultSpritePrompt, loadEntityRoster, loadNpcPresets, myGeneratedSprites, repairGalleryMagenta,
   npcLib, npcRev, removeNpc, requestNpcSprite, updateNpc,
-  type NpcEntry, type NpcKind, type NpcRange, type NpcTier,
+  type EntityRoster, type NpcEntry, type NpcKind, type NpcRange, type NpcTier,
 } from "../convoy/npcStore";
 
 const props = defineProps<{
@@ -84,6 +84,62 @@ function pickPreset(sprite: string): void {
 function openAdd(): void {
   resetForm();
   showAdd.value = true;
+}
+
+/* ---------- ★ 骰子：一键随机填入参数（2026-12-10 用户要求） ---------- */
+/** 故事实体名册（npc_ex/entities.json，名字/描述都取自这里，不硬编码剧情文案） */
+const roster = ref<EntityRoster | null>(null);
+/** 名册条目的描述（按名字反查；只存非空的，骰子抽到名册名时用它当描述） */
+const rosterDesc = new Map<string, string>();
+void loadEntityRoster().then(async (r) => {
+  roster.value = r;
+  try {
+    const j = await (await fetch("/npc_ex/entities.json")).json();
+    for (const e of (j?.entities || []) as any[]) {
+      if (e?.name && e?.desc) rosterDesc.set(String(e.name), String(e.desc));
+    }
+  } catch { /* 读不到名册详情就用本地兜底描述 */ }
+});
+
+const R = {
+  first: ["蚀骨", "灰烬", "锈血", "残响", "断信", "枯骨", "幽噬", "裂风", "暮鸦", "寒雾", "烬余", "拾荒", "祭血", "无面", "碎镜", "蚀神"],
+  last: ["信使", "游猎者", "拾荒客", "司祭", "守夜人", "渡鸦", "残兵", "啸者", "医师", "裁决者", "织梦人", "掘墓人", "哨兵", "幽灵", "使徒", "编年史"],
+  desc: [
+    "在废土上独自游荡，见车队便追，嘴里念着无人听懂的旧语。",
+    "从塌陷的地下设施爬出，浑身缠满锈蚀的管线，见光就躲。",
+    "守着一处早已无人的路站，把每个路过的人当成旧识。",
+    "靠解析残缺的神纹存活，追逐一切还带着微光的活物。",
+    "曾是车队的一员，如今只剩执念，在公路上反复巡视当年走过的路段。",
+    "披着拼凑的甲片，语言只剩片段，唯独对燃油的气味异常敏感。",
+  ],
+  skills: ["撕裂", "剧毒", "扑咬", "蚀甲", "崩解", "碎骨", "疾行", "神纹灼烧", "暗影潜行", "震地", "吸血", "幻惑"],
+  weapons: ["骨刃", "锈铁棍", "碎石斧", "残弩", "废钢管", "腐蚀爪", "铁蒺藜", "链锯"],
+};
+function pickOne<T>(arr: T[]): T { return arr[Math.floor(Math.random() * arr.length)]; }
+function pickN<T>(arr: T[], n: number): T[] {
+  const pool = arr.slice();
+  const out: T[] = [];
+  while (out.length < n && pool.length) out.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  return out;
+}
+function rollInt(min: number, max: number): number { return min + Math.floor(Math.random() * (max - min + 1)); }
+
+/** 随机填表：名字/描述优先取名册（现有故事数据），技能/武器用废土词库组合。
+ *  ★ 不覆盖用户已选的实体形象（sprite）——骰子只填参数，形象仍由用户自己选/AI 生成。 */
+function rollNpc(): void {
+  const r = roster.value;
+  const tierPool = tier.value === "common" ? r?.npcs : tier.value === "ex" ? [...(r?.monsters || []), ...(r?.bosses || [])] : null;
+  const names = tierPool?.length ? tierPool : [...R.first.flatMap((a) => R.last.map((b) => `${a}${b}`))];
+  const kind: NpcKind = tier.value === "common" ? "neutral" : pickOne<NpcKind>(["mob", "mob", "boss", "neutral"]);
+  const f = form.value;
+  f.name = String(pickOne(names)).slice(0, 20);
+  f.lv = kind === "boss" ? rollInt(6, 15) : rollInt(1, 8);
+  f.desc = (rosterDesc.get(f.name) || pickOne(R.desc)).slice(0, 60);
+  f.range = Math.random() < 0.35 ? "ranged" : "melee";
+  f.skills = pickN(R.skills, rollInt(1, 3)).join("、");
+  f.weapon = pickOne(R.weapons);
+  f.kind = kind;
+  say(`[骰子] 已随机：${f.name} · Lv${f.lv} · ${KIND_TEXT[kind]}（形象未改，可继续选）`);
 }
 function openEdit(r: NpcEntry): void {
   editing.value = r;
@@ -553,6 +609,8 @@ function summonRow(r: NpcEntry): void {
       <div class="npcp__fbtns">
         <button class="npcp__ok" @click="submit">{{ editing ? "保存修改" : "确认增加" }}</button>
         <button class="npcp__cancel" @click="closeForm()">取消</button>
+        <!-- ★ 2026-12-10 用户要求：骰子一键随机填入参数（不改已选形象） -->
+        <button class="npcp__dice" title="随机填入名称/等级/描述/技能/武器/类型，形象保持当前选择" @click="rollNpc">掷骰子</button>
       </div>
     </div>
 
@@ -573,7 +631,8 @@ function summonRow(r: NpcEntry): void {
       <span class="npcp__spacer" />
       <!-- ★ 2026-12-12 用户要求：行内【实体形象】+【召唤】按钮 -->
       <button class="npcp__edit" @click="openSpritePick(r)">【实体形象】</button>
-      <button v-if="tier === 'fresh'" class="npcp__edit npcp__summon" @click="summonRow(r)">【召唤】</button>
+      <!-- ★ 2026-12-10 用户报「普通档缺召唤按钮」：三档共用召唤（App 侧按 tier 落地） -->
+      <button class="npcp__edit npcp__summon" @click="summonRow(r)">【召唤】</button>
       <!-- ★ 2026-12-12：失败/卡「生成中」都可重试 AI 生成（不扣费；也可【实体形象】里改选预制形象） -->
       <button v-if="tier === 'fresh' && !r.sprite && (r.spriteState === 'fail' || r.spriteState === 'pending')" class="npcp__edit" @click="retrySprite(r)">重新生成形象</button>
       <button class="npcp__edit" @click="openEdit(r)">【修改】（花费{{ NPC_COST.edit }}金币）</button>
@@ -713,6 +772,8 @@ function summonRow(r: NpcEntry): void {
 .npcp__fbtns { display: flex; gap: 8px; }
 .npcp__ok { background: rgba(90,155,255,0.28); border: 1px solid #5a9bff; color: #cfe3ff; border-radius: 5px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .npcp__cancel { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.14); color: #c8d4e0; border-radius: 5px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+.npcp__dice { background: rgba(255,215,106,0.16); border: 1px solid rgba(255,215,106,0.5); color: #ffe79e; border-radius: 5px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+.npcp__dice:hover { background: rgba(255,215,106,0.3); }
 .npcp__empty { color: #7d8b9b; font-size: 12px; padding: 6px 0; }
 .npcp__pick { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,231,158,0.4); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .npcp__pickgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 180px; overflow-y: auto; }

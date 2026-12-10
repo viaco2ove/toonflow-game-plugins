@@ -17,7 +17,7 @@ import { compose, ComposeError, defaultBlueprint } from "./terrainCompose";
 import { allowedGids, applyMaterialA, composeLayers, type Palette } from "./terrainMaterials";
 export { isSegmentLevel, segmentLevelName, segmentIndexOf, parseSegmentLevel, nextSegmentLevel } from "./segmentMap";
 import { segmentIndexOf } from "./segmentMap";
-import { segImageState } from "./segImage.mjs";
+import { segImageState, restoreSegmentImage } from "./segImage.mjs";
 import { loadConvoyPack, packToBackendParams } from "./tbgPack";
 
 const built = new Map<string, BuiltSegment>();
@@ -229,12 +229,15 @@ const SKY_COMPOSE = "。构图要求：地平线位于画面高度50%处，上�
 /** 触发路段背景生图（有 meta 且无图时；分叉变体带 "#k" key）
  *  ★ 2026-12-12 路段.生成模式.md：背景模式 fallback = 「用已生成的背景图」→ 不发 AI 请求，
  *    画面走**预置天空图**（sky-{day,dusk,night,wasteland}.jpg，见 getSegmentBackground）。 */
-export function requestSegmentBackground(levelName: string): void {
+export async function requestSegmentBackground(levelName: string): Promise<void> {
   const key = imgKey(levelName);
   if (!key) return;
   const st = segImageState.status[key];
   if (segImageState.cache[key] || st === "pending" || st === "failed") return;
   if (getSegmentBgMode() === "fallback") return;      // 兜底：不调 AI，用预置天空图
+  // ★ 2026-12-10：所有生图入口统一先读一次旧图（pluginData convoy_img:<seg>）。
+  //   刷新/重进后 cache 是内存态全空，不恢复就会把已存的图当没图、重发 AI 生图。
+  if (await restoreSegmentImage(key)) return;
   const spec = getBuiltSegment(levelName)?.spec;
   if (!spec) return;
   segImageState.status[key] = "pending";
@@ -346,6 +349,9 @@ export function isSegmentReady(levelName: string, getS: () => any, withImage: bo
   if (!getSegMeta(s, ref.seg, ref.variant)) return false;
   if (!built.has(levelName)) return false;
   if (!withImage) return true;
+  // ★ 2026-12-10：兜底模式（用预置天空图，根本不发 AI 生图）不该等图——
+  //   旧逻辑这里死等 cache/status，而 fallback 下两者永远为空 → 白等满 45s。
+  if (getSegmentBgMode() === "fallback") return true;
   const key = windowKey(ref.seg, ref.variant);
   const st = segImageState.status[key] || (ref.variant > 0 ? segImageState.status[String(ref.seg)] : undefined);
   return !!segImageState.cache[key] || st === "failed" || !!segImageState.cache[String(ref.seg)];
@@ -362,7 +368,9 @@ export async function waitSegmentReady(levelName: string, getS: () => any, timeo
   // meta+地图先就绪
   const b = await ensureSegmentMeta(levelName, getS);
   if (!b) return false;
-  requestSegmentBackground(levelName);
+  // ★ 2026-12-10：requestSegmentBackground 内部已先读旧图（见该函数），命中则不再发 AI 生图。
+  //   兜底模式下 isSegmentReady 跳过图判定，立即放行。
+  await requestSegmentBackground(levelName);
   while (Date.now() - t0 < timeoutMs) {
     if (isSegmentReady(levelName, getS, true)) return true;
     await new Promise((r) => setTimeout(r, 250));

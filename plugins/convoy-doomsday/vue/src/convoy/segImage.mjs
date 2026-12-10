@@ -83,12 +83,29 @@ async function fetchGenerated(ref, segKey) {
     if (dataUrl) {
       segImageState.cache[segKey] = dataUrl;
       segImageState.status[segKey] = "done";
+      segImageState.rev++;
       if (convoy.segment && String(convoy.segment.seg) === segKey) {
         segImageState.current = dataUrl;
       }
     }
   } catch (e) { segImageState.status[segKey] = "failed"; logSeg(`fetch ${segKey} ERR ${e}`); }
   pendingFetch.delete(ref);
+}
+
+/**
+ * ★ 2026-12-10 修「重进旧路段还重新生图」：图早落在 pluginData `convoy_img:<seg>`，
+ *   但刷新后 cache/status 是内存态全空、state.convoySegImg 又是瞬时标记 → 没人去读它。
+ *   开局闸门调本函数主动读回旧图；命中返回 true，未命中返回 false（调用方才发 AI 生图）。
+ *   与 fetchGenerated 共用去重锁，避免和 onHostState 的 done 回包重复读。
+ */
+export async function restoreSegmentImage(segKey) {
+  const key = String(segKey || "");
+  if (!key) return false;
+  if (segImageState.cache[key]) { segImageState.status[key] = "done"; return true; }
+  const ref = `convoy_img:${key}`;
+  if (pendingFetch.has(ref)) return false;
+  await fetchGenerated(ref, key);
+  return !!segImageState.cache[key];
 }
 
 onHostState(({ state }) => {
