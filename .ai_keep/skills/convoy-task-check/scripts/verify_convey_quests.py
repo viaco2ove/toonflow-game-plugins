@@ -131,6 +131,19 @@ def load_roster(pack):
     return npc, mob, boss, False
 
 
+def load_story_roles(pack):
+    """宿主故事角色名册（可选）：events/任务事件/story-roles.json
+     *  这些角色不在 npc_ex 图鉴里（属宿主故事人物），talk 目标命中它们不算「观感不对齐」。"""
+    f = os.path.join(pack, "events", "任务事件", "story-roles.json")
+    if not os.path.isfile(f):
+        return []
+    try:
+        d = json.load(open(f, encoding="utf-8-sig"))
+    except Exception:
+        return []
+    return [s(x) for x in (d.get("roles") or []) if s(x)]
+
+
 def name_hit(name, roster):
     """双向 includes（运行时计数口径）"""
     return any(name == r or name in r or r in name for r in roster)
@@ -208,6 +221,7 @@ def verify_pack(pack, label, rep, with_flags):
     if tbg_diff is True:
         rep.add(W, f"{label}/main-quests.tbg", "tbg 内嵌 json 与本地 main-quests.json 内容不一致——上传/安装生效的是 tbg 那份，记得重打 tbg")
     npc_r, mob_r, boss_r, roster_err = load_roster(pack)
+    roles_r = load_story_roles(pack)   # 宿主故事角色（不在 npc_ex 图鉴内）
     if roster_err:
         rep.add(W, f"{label}/npc_ex/entities.json", f"名册缺失或不可读（{roster_err}），kill/talk 观感核对跳过")
     wait_f, write_f = scan_events(pack)
@@ -302,7 +316,7 @@ def verify_pack(pack, label, rep, with_flags):
                 if kind == "talk":
                     if BOARD_NAME_RE.search(tgt):
                         rep.add(P, loc, f"「{title}」talk 目标「{tgt}」命中任务板名（BOARD_NAME_RE）——走近弹的是任务板不是聊天，talk 不计数")
-                    if roster_err is False and not name_hit(tgt, npc_r + boss_r):
+                    if roster_err is False and not name_hit(tgt, npc_r + boss_r + roles_r):
                         rep.add(W, loc, f"「{title}」talk 目标「{tgt}」未命中 npc_ex 名册（common/boss）——运行时会按目标名当场生成任务 NPC，可完成；但非故事名册角色，观感对不上图鉴")
                 elif kind == "kill":
                     if roster_err is False and not name_hit(tgt, mob_r + boss_r):

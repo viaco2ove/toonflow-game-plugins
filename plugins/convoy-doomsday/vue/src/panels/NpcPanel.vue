@@ -6,11 +6,11 @@
  *        ②「已生成」列表（形象/名称/等级/实体类型 +【修改】5 金币）
  *   差异：普通用预制形象；扩充可 AI 生成（会话维度）；入侵种形象由 AI 生成（属路段）。
  */
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, onMounted } from "vue";
 import { resolveAssetPath, loadSpriteAssetData } from "../assets";
 import { sendTick } from "../bridge";
 import {
-  NPC_COST, addNpc, allGeneratedSprites, defaultSpritePrompt, loadNpcPresets, myGeneratedSprites,
+  NPC_COST, addNpc, allGeneratedSprites, defaultSpritePrompt, loadNpcPresets, myGeneratedSprites, repairGalleryMagenta,
   npcLib, npcRev, removeNpc, requestNpcSprite, updateNpc,
   type NpcEntry, type NpcKind, type NpcRange, type NpcTier,
 } from "../convoy/npcStore";
@@ -187,8 +187,43 @@ const generatedSprites = computed(() => allGeneratedSprites());
 const aiPrompt = ref("");
 const aiRefs = ref<string[]>([]);
 const showRefPool = ref(false);
-/** ★ 我的生成（拆解开放问题 1 裁决：与角色侧共享 s.spriteGallery） */
-const gallery = computed<any[]>(() => Array.isArray(props.spriteGallery) ? props.spriteGallery : []);
+/** ★ 我的生成（会话共享图库 s.spriteGallery，但**按用途分区**）：
+ *   共享图库同时装着两类图——
+ *     · 角色侧形象（source=ai / upload）：角色头像「人物形象参考图1…」那类
+ *     · 实体侧形象（source=npc_ai / npc_program）：入侵种/扩充/新鲜实体的 AI 形象
+ *   之前不分区 → 入侵种的「我的生成」里看到的是**角色的脸像**（用户 2026-12-12 报 bug）。
+ *   现在实体面板只显示实体用途的条目 + NPC 三档库里已生成的 dataURL 形象。 */
+const NPC_SPRITE_SOURCES = ["npc_ai", "npc_program"];
+const gallery = computed<any[]>(() => {
+  const all = Array.isArray(props.spriteGallery) ? props.spriteGallery : [];
+  const entitySide = all.filter((g: any) => NPC_SPRITE_SOURCES.includes(String(g?.source || "")));
+  // NPC 库（普通/扩充/入侵种）里已生成的 dataURL 形象也并进来（不在共享图库里的那些）
+  const known = new Set(entitySide.map((g: any) => String(g?.id || "")));
+  const extra = myGeneratedSprites()
+    .filter((x) => !known.has(String(x.id)))
+    .map((x) => ({ id: x.id, image: x.sprite, prompt: "", source: "npc_ai", name: x.name }));
+  return [...entitySide, ...extra];
+});
+// ★ 面板挂载 + 图库条目数变化时各修一次（修完资产已透明，重复调用是空操作）
+onMounted(() => { void repairEntitySprites(); });
+watch(() => (Array.isArray(props.spriteGallery) ? props.spriteGallery.length : 0), () => {
+  void repairEntitySprites();
+});
+
+/** ★ 存量修复：打开面板时把图库里实体用途的品红底形象抠透明（覆盖资产），
+ *  修完清掉对应图片缓存 → 缩略图/预览立刻变透明（用户 2026-12-12 报「粉红背景」）。 */
+async function repairEntitySprites(): Promise<void> {
+  const all = Array.isArray(props.spriteGallery) ? props.spriteGallery : [];
+  if (!all.length) return;
+  try {
+    const fixed = await repairGalleryMagenta(all);
+    if (!fixed.length) return;
+    const urls = { ...assetUrls.value };
+    for (const id of fixed) delete urls[id];
+    assetUrls.value = urls;
+    console.info(`[npc] 已修复 ${fixed.length} 张品红底实体形象`);
+  } catch { /* 修复失败不阻断面板 */ }
+}
 /** 生成中（本条目 pending）：按钮禁用+busy 文案（本地信号，不等回包） */
 const genBusy = computed(() => spritePickFor.value?.spriteState === "pending");
 

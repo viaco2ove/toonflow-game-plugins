@@ -5117,6 +5117,10 @@ function syncQuestArriveAuto(s: FieldSurvivalState): void {
       }
     }
     if (p.status !== "active") continue;
+    // ★ 2026-12-12 车队段内免疫：段关卡里 arrive/explore 一律按「当前路段的路标」完成，
+    //   绝不用别的图的 map/坐标判定——历史委托数据（带 map=Mulberry Town 之类）在段内
+    //   永远走不到那个图，导致 syncQuestArriveAuto 永不置 arrived、点「到达」永远失败。
+    if (isConvoySegLevel(lv)) continue;
     for (const o of def.objectives || []) {
       if (o.kind !== "arrive" && o.kind !== "explore") continue;
       if (o.confirm === true) continue;      // 要点按钮的交给 sys_quest_arrive
@@ -5169,6 +5173,13 @@ function checkQuestTimeouts(s: FieldSurvivalState): void {
   }
 }
 
+/** ★ 车队段关卡判定：convoySeg0 / convoySeg1 / convoySeg-1 …（含 #1/#2/#3 变体）
+ *  段内任务口径（2026-12-12 任务栏.md）：目标一律在玩家当前路段当场生成，
+ *  委托数据里带的 map/x/y（历史数据的跨图坐标）一律忽略。 */
+function isConvoySegLevel(lv: string): boolean {
+  return /^convoySeg/i.test(String(lv || ""));
+}
+
 /** 判定玩家当前是否满足某个 arrive/explore 目标（点「到达」时校验） */
 function questArriveOk(s: FieldSurvivalState, def: QuestDef): { ok: boolean; msg: string } {
   const me = playerEntity(s);
@@ -5177,6 +5188,10 @@ function questArriveOk(s: FieldSurvivalState, def: QuestDef): { ok: boolean; msg
   // ★ 2026-10-18：纯 gather 任务没有 arrive 目标 → 永不 atDest（之前循环跑空就 ok:true，误弹「到达」）
   const hasArrive = (def.objectives || []).some((o) => o.kind === "arrive" || o.kind === "explore");
   if (!hasArrive) return { ok: false, msg: "无 arrive 目标" };
+  // ★ 2026-12-12 车队段内免疫（跳图文案/到达失败的根因）：段关卡里目的地=当前路段的路标，
+  //   距离由前端 checkSegmentQuestArrive（≤3m）判定后才发 sys_quest_arrive。
+  //   这里若还按 o.map 校验 → 历史委托的 map=Mulberry Town 在 convoySeg1 永远「还没到」。
+  if (isConvoySegLevel(lv)) return { ok: true, msg: "" };
   for (const o of def.objectives || []) {
     if (o.kind !== "arrive" && o.kind !== "explore") continue;
     const r = Math.max(0.5, num(o.radius, QUEST_ARRIVE_DEFAULT_R));
@@ -5569,6 +5584,65 @@ interface ChainState {
   finishedTick?: number;
 }
 
+/** ★ 链定义载入后，把委托板里**链来源**的旧定义用链定义覆盖（含写回 quest_defs）。
+ *  背景（2026-12-12 实测）：链定义已更新为新版主线，但 quest_defs 里还留着历史链节点
+ *  委托（旧版带 map=Mulberry Town + 坐标 + confirm）——「注入已存在就跳过」+
+ *  quest_defs「既有优先」合并 → 旧定义永久残留：面板显示跳图文案、段内永远完不成。
+ *  链定义是链节点任务的唯一权威源 → 这里无条件以链定义为准。 */
+async function syncChainQuestsToBoard(ctx: PluginGameContext | undefined, s: FieldSurvivalState): Promise<number> {
+  const board = Array.isArray(s.questBoard) ? s.questBoard : [];
+  const chains = Array.isArray((s as any).chainBoard) ? (s as any).chainBoard : [];
+  if (!board.length || !chains.length) return 0;
+  // ★ 按**链节点 quest.id**匹配（不靠 from 字段——quest_defs 里旧委托的 from 可能已丢，
+  //   靠 from 会漏掉真正的旧定义，实测 MCQ101 一直残留旧版「扫帚与石阶」）
+  const byChainQuestId = new Map<string, QuestDef>();
+  for (const c of chains) {
+    for (const n of (c.nodes || [])) {
+      const nq = n.quest as QuestDef | undefined;
+      const qid = str((nq as any)?.id);
+      if (!qid) continue;
+      byChainQuestId.set(qid, { ...(nq as any), from: `chain:${str(c.id)}:${str(n.id)}` } as QuestDef);
+    }
+  }
+  if (!byChainQuestId.size) return 0;
+  let changed = 0;
+  const next = board.map((q) => {
+    const nq = byChainQuestId.get(str((q as any)?.id));
+    if (!nq) return q;                       // 不是链节点任务 → 不动（AI 委托等照旧）
+    const same = str((q as any)?.title) === str(nq.title) &&
+      JSON.stringify((q as any)?.objectives || []) === JSON.stringify(nq.objectives || []);
+    if (same) return q;
+    changed++;
+    return nq;
+  });
+  if (!changed) return 0;
+  s.questBoard = next;
+  // 写回 quest_defs：链来源的旧定义一并覆盖（否则下次会话又被旧数据盖回）
+  const api = ctx?.tsApi?.pluginData;
+  if (api?.set && api?.get) {
+    try {
+      const raw = await api.get("quest_defs");
+      const existing: any[] = Array.isArray(raw) ? raw
+        : Array.isArray((raw as any)?.quests) ? (raw as any).quests
+        : Array.isArray((raw as any)?.defs) ? (raw as any).defs
+        : [];
+      const upd = next.filter((q) => str((q as any)?.from).startsWith("chain:"));
+      let dirty = false;
+      const merged = existing.map((x: any) => {
+        const nx = upd.find((u) => str((u as any)?.id) === str(x?.id));
+        if (!nx) return x;
+        if (str((x as any)?.title) === str((nx as any)?.title) &&
+          JSON.stringify((x as any)?.objectives || []) === JSON.stringify((nx as any)?.objectives || [])) return x;
+        dirty = true;
+        return nx;
+      });
+      if (dirty) await api.set("quest_defs", { version: 1, quests: merged });
+    } catch { /* 落库失败不阻断玩法 */ }
+  }
+  console.log(`[chain] 已用链定义覆盖委托板里的旧链节点委托: ${changed} 条`);
+  return changed;
+}
+
 /** 规范化链定义（宽松校验：id/nodes/quest.id 必须在，其余给缺省） */
 function normalizeChainDef(raw: any): StoryChainDef | null {
   const id = str(raw?.id).trim();
@@ -5654,6 +5728,8 @@ async function ensureChainDefs(ctx: PluginGameContext | undefined, s: FieldSurvi
         const defs = arr.map((x: any) => normalizeChainDef(x)).filter(Boolean) as StoryChainDef[];
         if (!defs.length) continue;
         (s as any).chainBoard = defs;
+        // ★ 2026-12-12 链定义载入后立刻校正委托板里的旧链节点定义（历史 quest_defs 残留）
+        await syncChainQuestsToBoard(context, s);
         console.log(`[chain] 链定义已载入 key=${k}（${getters.indexOf(g) === 0 ? "会话" : "模板/all"}通道）: ${defs.length} 条`);
         return defs.length;
       } catch { /* 换下一个通道 */ }
@@ -5786,9 +5862,22 @@ async function injectChainQuest(context: PluginGameContext | undefined, s: Field
   const qdef = ndef.quest;
   const marked: QuestDef = { ...qdef, from: `chain:${def.id}:${nid}` };
   const board = Array.isArray(s.questBoard) ? s.questBoard : [];
-  if (board.some((q) => String(q.id) === String(qdef.id))) return; // 已注入
-  s.questBoard = [...board, marked];
-  // 回写 quest_defs（与 AI 生成同路，按 id 合并既有优先）
+  const boardIdx = board.findIndex((q) => String(q.id) === String(qdef.id));
+  // ★ 2026-12-12 链定义是链节点任务的**唯一权威源**：已注入的旧定义必须用链定义覆盖。
+  //   旧行为「已注入就 return」+ quest_defs「既有优先」合并 → 链定义更新后旧定义永久残留
+  //   （实测：链已换成「醒在废土上」，quest_defs 里 MCQ101 仍是旧版「扫帚与石阶」
+  //    带 map=Mulberry Town + 坐标 + confirm → 面板出现跳图文案、段内永远完不成）。
+  const stale = boardIdx >= 0 && (
+    String((board[boardIdx] as any)?.title || "") !== String(qdef.title || "") ||
+    JSON.stringify((board[boardIdx] as any)?.objectives || []) !== JSON.stringify(qdef.objectives || [])
+  );
+  if (boardIdx >= 0 && !stale) return;               // 已是最新 → 不动
+  if (boardIdx >= 0) {
+    s.questBoard = board.map((q, i) => (i === boardIdx ? marked : q));
+  } else {
+    s.questBoard = [...board, marked];
+  }
+  // 回写 quest_defs（与 AI 生成同路，按 id 合并；**链来源以链定义为准**——旧定义要被覆盖）
   const api = context?.tsApi?.pluginData;
   const set = api?.set;
   if (set) {
@@ -5801,8 +5890,16 @@ async function injectChainQuest(context: PluginGameContext | undefined, s: Field
           : Array.isArray((raw as any)?.defs) ? (raw as any).defs
           : [];
       }
-      if (!existing.some((x: any) => String(x?.id) === String(qdef.id))) {
+      const idx = existing.findIndex((x: any) => String(x?.id) === String(qdef.id));
+      const oldFrom = idx >= 0 ? String((existing[idx] as any)?.from || "") : "";
+      // 既有项是链来源（from=chain:…）→ 用链定义覆盖；否则保留「既有优先」（AI 委托不被覆盖）
+      if (idx < 0) {
         await set("quest_defs", { version: 1, quests: [...existing, marked] });
+      } else if (oldFrom.startsWith("chain:") || stale) {
+        await set("quest_defs", {
+          version: 1,
+          quests: existing.map((x: any, i: number) => (i === idx ? marked : x)),
+        });
       }
     } catch { /* 落库失败不阻断玩法 */ }
   }
@@ -6053,6 +6150,9 @@ async function chainCmdPre(context: PluginGameContext | undefined, s: FieldSurvi
   if (!Array.isArray((s as any).chainBoard) || !(s as any).chainBoard.length) {
     await ensureChainDefs(context, s);
   }
+  // ★ 每次链命令前校正一次：quest_defs 里残留的旧链节点委托一律以链定义为准
+  //   （链定义更新后旧委托不会自动刷新——面板跳图文案/段内不可完成的根源）
+  await syncChainQuestsToBoard(context, s);
 }
 
 /** 找链任务所属链+节点（从 questBoard 里 chain 标记反查） */
@@ -6118,8 +6218,18 @@ async function ensureQuestDefs(ctx: PluginGameContext | undefined, s: FieldSurvi
       : [];
     const defs = arr.map((x: any, i: number) => normalizeQuestDef(x, i)).filter(Boolean) as QuestDef[];
     if (!defs.length) return 0;
-    s.questBoard = defs;
-    return defs.length;
+    // ★ 2026-12-12 清理**过期 AI 委托**：AI 委托 id 已统一到 QAI 命名空间，
+    //   历史版本用模型自造 id（Q101 / Q101_7260 …）并带 map/坐标 → 长期堆在「可接」列表里，
+    //   目标名还是名册外的自造名（灰雾鼠/黑雾残响…）。from=ai 且 id 非 QAI 前缀 = 旧版本 → 丢弃。
+    const fresh = defs.filter((d) => !(str((d as any).from) === "ai" && !/^QAI/.test(str(d.id))));
+    if (fresh.length !== defs.length) {
+      console.log(`[quest] 清理过期 AI 委托 ${defs.length - fresh.length} 条（旧 id 命名空间）`);
+    }
+    s.questBoard = fresh;
+    // ★ quest_defs 里可能残留**旧链节点委托**（链定义更新后不会自动刷新它）→
+    //   载入后立刻以链定义为准校正（链定义先载入则此处生效，链定义后载入则由 ensureChainDefs 校正）
+    await syncChainQuestsToBoard(ctx, s);
+    return fresh.length;
   } catch { return 0; }
 }
 
@@ -6140,7 +6250,9 @@ async function persistQuestDefs(ctx: PluginGameContext | undefined, newDefs: Que
         : [];
     }
     const seen = new Set(existing.map((x: any) => String(x?.id ?? "")));
-    const merged = [...existing];
+    // ★ 写回时顺手**剔除过期 AI 委托**（from=ai 且 id 非 QAI 前缀 = 旧命名空间版本），
+    //   否则它们下次会话又被读回板上，「可接」列表一直堆着带 map 的旧委托。
+    const merged = existing.filter((x: any) => !(str((x as any)?.from) === "ai" && !/^QAI/.test(str(x?.id))));
     for (const d of newDefs) {
       const id = String(d.id || "");
       if (!id || seen.has(id)) continue;
@@ -6155,7 +6267,37 @@ async function persistQuestDefs(ctx: PluginGameContext | undefined, newDefs: Que
 /** ★ AI 生成可接任务：调 field-survival-quest-gener（后端专用「只输出 JSON」agent），
  *   输出收敛成 QuestDef[] 并入 board，并回写 pluginData["quest_defs"] 长期保留。
  *   agent 缺失 / 超时 / 输出不合法 → 兜底 3 条不同类型委托（保证面板永远可用）。 */
-async function generateQuestsByAI(s: FieldSurvivalState, ctx: PluginGameContext | undefined, n = 3): Promise<number> {
+/** ★ 本故事实体名册摘要（前端传入）——AI 委托的目标名必须从这里取，
+ *  否则模型只能瞎编（实测生成出「灰雾鼠/黑雾残响/失败败草」这类名册里没有的目标）。 */
+function buildRosterDigest(roster: any): string {
+  const r = roster && typeof roster === "object" ? roster : {};
+  const pick = (v: any, n: number) => (Array.isArray(v) ? v.map(String).map((x) => x.trim()).filter(Boolean).slice(0, n) : []);
+  const npcs = pick(r.npcs, 20);
+  const roles = pick(r.roles, 12);
+  const mons = pick(r.monsters, 20);
+  const bosses = pick(r.bosses, 10);
+  if (!npcs.length && !roles.length && !mons.length && !bosses.length) return "";
+  const lines: string[] = ["[本故事实体名册 —— 委托的目标名必须从这里原样取，禁止自造/改写]"];
+  if (roles.length) lines.push("故事角色: " + roles.join("、"));
+  if (npcs.length) lines.push("路边NPC: " + npcs.join("、"));
+  if (mons.length) lines.push("野怪: " + mons.join("、"));
+  if (bosses.length) lines.push("BOSS: " + bosses.join("、"));
+  return "\n\n" + lines.join("\n");
+}
+
+/** ★ AI 委托 desc 泄坐标兜底：模型爱写「走进 Mulberry Forest (58, -24, 7m 内)」——
+ *  车队锁段根本出不去，照 desc 走是死路；prompt 已禁，这里再兜一层：
+ *  剥掉括号坐标与「走进/前往/抵达 + 专名」短语。 */
+function stripDescCoords(desc: any): string {
+  let s = str(desc);
+  if (!s) return s;
+  s = s.replace(/[(（]\s*-?\d+\s*[,，]\s*-?\d+[^)）]*[)）]/g, "");
+  s = s.replace(/[(（][^)）]*\d+\s*米[^)）]*[)）]/g, "");
+  s = s.replace(/(走进|前往|抵达|到达)\s*[^\s，。；、,;]{2,14}/g, "");
+  return s.replace(/\s{2,}/g, " ").trim();
+}
+
+async function generateQuestsByAI(s: FieldSurvivalState, ctx: PluginGameContext | undefined, n = 3, roster?: any): Promise<number> {
   const count = Math.max(1, Math.min(6, Math.round(num(n, 3))));
   const me = playerEntity(s);
   const lv = Math.max(1, Math.round(num(me?.level, 1)));
@@ -6168,7 +6310,7 @@ async function generateQuestsByAI(s: FieldSurvivalState, ctx: PluginGameContext 
     if (run) {
       const r: any = await withTimeout(
         run("field-survival-quest-gener", {
-          storyDigest: buildStoryDigest(ctx),
+          storyDigest: buildStoryDigest(ctx) + buildRosterDigest(roster),
           mapName: str(s.levelName),
           playerLevel: lv,
           count,
@@ -6205,6 +6347,14 @@ async function generateQuestsByAI(s: FieldSurvivalState, ctx: PluginGameContext 
   const existIds = new Set(questList(s).map((q) => String(q.id)));
   const existTitles = new Set(questList(s).map((q) => str(q.title)));
   const addedDefs: QuestDef[] = [];
+  // ★ AI 委托 id 统一走 QAI<序号> 命名空间（2026-12-12 修「可接列表越积越多」）：
+  //   模型给的 "Q101" 会与故事委托 id 撞；旧逻辑撞了加时间戳后缀 → 每次生成都是新 id
+  //   → 同一批委托无限堆积（实测板上出现 Q101_7260 / Q102_7260 这类后缀 id）。
+  let aiSeq = 0;
+  for (const q of questList(s)) {
+    const m = /^QAI(\d+)/.exec(String(q.id));
+    if (m) aiSeq = Math.max(aiSeq, Number(m[1]));
+  }
   for (const item of arr) {
     // ★ 2026-12-12 段内口径强制：剥掉 AI 惯性输出的跨图字段（map/mapRaw/x/y/radius/confirm）——
     //   任务栏.md 定稿「任务目标一律在玩家当前路段当场生成」，带 map 的委托会显示
@@ -6216,11 +6366,17 @@ async function generateQuestsByAI(s: FieldSurvivalState, ctx: PluginGameContext 
           if (o && typeof o === "object") { delete o.map; delete o.mapRaw; delete o.x; delete o.y; delete o.radius; }
         }
       }
+      // ★ desc 泄坐标 + 限时过短兜底：限时委托 10 分钟就超时失败，玩家中途离开必失败；
+      //   下限 30 分钟（18000 tick）。
+      if (item.desc) item.desc = stripDescCoords(item.desc);
+      const tl = Math.round(num(item.timeLimitTicks, 0));
+      if (tl > 0 && tl < 18000) item.timeLimitTicks = 18000;
     }
     // 兜底委托标记 ai-fallback：故事任务表（quest_defs）可用时应被 ensureQuestDefs 让位
     const def = normalizeQuestDef({ ...(item || {}), from: fallbackUsed ? "ai-fallback" : "ai" }, addedDefs.length);
     if (!def) continue;
-    if (existIds.has(String(def.id))) def.id = `${def.id}_${Date.now() % 10000}`;
+    // id 统一 QAI 命名空间（递增，不撞故事委托）
+    def.id = `QAI${String(++aiSeq).padStart(2, "0")}`;
     existIds.add(String(def.id));
     // 同标题已在板上（含兜底委托重复点击）→ 跳过，不再堆一模一样的任务
     if (existTitles.has(str(def.title))) continue;
@@ -8712,8 +8868,9 @@ export async function handle_action(
 
     case "sys_quest_generate": {
       // AI 按故事生成本图可接任务（并入 questBoard）
+      // ★ 2026-12-12：前端把本故事实体名册（npc_ex + 故事角色）传进来 —— 模型没名册就会瞎编目标名
       const n = Math.round(num(params?.n, num(params?.count, 3)));
-      const added = await generateQuestsByAI(s, context, n);
+      const added = await generateQuestsByAI(s, context, n, params?.roster);
       buildQuestView(s);
       await persistSys(context, s);
       return okResp(added > 0 ? `任务板新增 ${added} 条委托` : "AI 没能生成新委托（可稍后再试）");
@@ -8731,6 +8888,7 @@ export async function handle_action(
       const map = new Map(((Array.isArray((s as any).chainBoard) ? (s as any).chainBoard : []) as StoryChainDef[]).map((c) => [c.id, c]));
       defs.forEach((d) => map.set(d.id, d));
       (s as any).chainBoard = Array.from(map.values());
+      await syncChainQuestsToBoard(context, s);   // ★ 旧链节点委托一律以链定义为准
       buildChainView(s);
       await persistSys(context, s);
       return okResp(`链池已更新（共 ${(s as any).chainBoard.length} 条，本次 ${defs.length} 条）`);

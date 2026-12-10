@@ -121,6 +121,12 @@ function rewardText(q: any): string {
 function objText(o: any): string {
   const t = o.target || o.kind;
   if (o.kind === "arrive" || o.kind === "explore") {
+    // ★ 2026-12-12 车队段内：目标一律在当前路段生成，**不显示别图名与坐标**
+    //   （历史委托数据带 map=Mulberry Town/坐标 → 面板出现「到达 Mulberry Town」跳图文案，
+    //    而车队锁段根本出不去，玩家照着找永远到不了）。
+    if (/^convoySeg/i.test(String(props.currentMap || ""))) {
+      return `${o.confirm ? "到达" : "走进"} 目标点${o.confirm ? "（需点「到达」）" : ""}`;
+    }
     const where = o.map || "本图";
     // ★ 有坐标就把坐标写出来（玩家知道往哪走；寻路按钮也会带过去）
     const pos = (o.x !== undefined && o.y !== undefined)

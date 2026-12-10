@@ -17,6 +17,7 @@ import { reactive, ref } from "vue";
 import { toonflowJsApi } from "../toonflowJsApi";
 import { onHostState, sendTick } from "../bridge";
 import { loadSpriteAssetData } from "../assets";
+import { keyOutMagenta } from "./freshStore";
 
 /** 实体类型（设计原文「实体类型：野怪/中立npc/boss」） */
 export type NpcKind = "mob" | "neutral" | "boss";
@@ -178,6 +179,44 @@ export interface PresetSprite {
 }
 let presetsCache: PresetSprite[] | null = null;
 
+/** 本故事实体名册（供 AI 委托生成用）——目标名必须取自这里，否则模型会瞎编
+ *  （2026-12-12 实测：模型编出「灰雾鼠/黑雾残响/失败败草」这类名册外目标）。
+ *  · npcs     = 路边 NPC（npc_ex kind=common）
+ *  · monsters = 野怪（kind=monster）
+ *  · bosses   = BOSS（kind=boss）
+ *  · roles    = 宿主故事角色（events/任务事件/story-roles.json，可选） */
+export interface EntityRoster {
+  npcs: string[];
+  monsters: string[];
+  bosses: string[];
+  roles: string[];
+}
+let rosterCache: EntityRoster | null = null;
+
+export async function loadEntityRoster(): Promise<EntityRoster> {
+  if (rosterCache) return rosterCache;
+  const out: EntityRoster = { npcs: [], monsters: [], bosses: [], roles: [] };
+  try {
+    const r = await fetch("/npc_ex/entities.json");
+    const j = await r.json();
+    for (const e of (j.entities || []) as any[]) {
+      const nm = String(e.name || "").trim();
+      if (!nm) continue;
+      const kind = String(e.kind || "").toLowerCase();
+      if (kind === "monster") out.monsters.push(nm);
+      else if (kind === "boss") out.bosses.push(nm);
+      else out.npcs.push(nm);
+    }
+  } catch { /* 读不到就空名册（AI 仍能生成，只是目标名可能自造） */ }
+  try {
+    const r2 = await fetch("/events/任务事件/story-roles.json");
+    const j2 = await r2.json();
+    out.roles = (j2.roles || []).map((x: any) => String(x || "").trim()).filter(Boolean);
+  } catch { /* 没有故事角色名册就算了 */ }
+  rosterCache = out;
+  return out;
+}
+
 /** 读 npc_ex/entities.json（普通/扩充预制形象池） */
 export async function loadNpcPresets(): Promise<PresetSprite[]> {
   if (presetsCache) return presetsCache;
@@ -234,7 +273,7 @@ export function requestNpcSprite(npcId: string, prompt: string, refs?: string[],
 /** 默认提示词（程序拼装，设计原文示例口径；面板里可改） */
 export function defaultSpritePrompt(e: { name?: string; desc?: string; kind?: NpcKind } | null | undefined): string {
   const kindTxt = e?.kind === "boss" ? "头目" : e?.kind === "neutral" ? "中立人物" : "敌意活物";
-  return `末世废土风格${kindTxt}「${e?.name || "无名存在"}」：${e?.desc || "残破的幸存者"}。2.5D 俯视角像素风单实体全身像。`;
+  return `末世废土风格${kindTxt}「${e?.name || "无名存在"}」：${e?.desc || "残破的幸存者"}。2.5D 俯视角像素风单实体全身像。面部朝向向左。`;
 }
 
 /** 会话内「已生成的实体形象图」列表（普通/扩充/入侵种三档库里所有有形象的条目）——
@@ -254,6 +293,57 @@ export function myGeneratedSprites(): Array<{ id: string; name: string; tier: Np
   return allGeneratedSprites().filter((x) => x.sprite.startsWith("data:"));
 }
 
+/** 图里是否含品红底（检测用，避免对已透明图重复覆盖资产） */
+async function hasMagenta(dataUrl: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = im.naturalWidth || 1;
+        c.height = im.naturalHeight || 1;
+        const ctx = c.getContext("2d");
+        if (!ctx) return resolve(false);
+        ctx.drawImage(im, 0, 0);
+        const px = ctx.getImageData(0, 0, c.width, c.height).data;
+        let cnt = 0;
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i], g = px[i + 1], b = px[i + 2];
+          if (r > 150 && b > 150 && g < 130 && Math.abs(r - b) < 90) cnt++;
+        }
+        resolve(cnt > Math.max(30, (px.length / 4) * 0.002));
+      } catch { resolve(false); }
+    };
+    im.onerror = () => resolve(false);
+    im.src = dataUrl;
+  });
+}
+
+/** ★ 存量修复：图库里**实体用途**的形象若是品红底 → 抠透明并覆盖同名资产。
+ *  （新生成的已由 applySpriteResult 抠好；这条修历史遗留——用户面板上看到的粉红底巫妖图）
+ *  返回被修复的条目 id 列表（调用方据此清掉图片缓存）。 */
+export async function repairGalleryMagenta(entries: any[]): Promise<string[]> {
+  const fixed: string[] = [];
+  for (const g of (Array.isArray(entries) ? entries : [])) {
+    const src = String(g?.source || "");
+    if (src !== "npc_ai" && src !== "npc_program") continue;   // 只修实体用途（角色形象不抠）
+    const ref = String(g?.image || "");
+    if (!ref.startsWith("asset:")) continue;
+    const aid = ref.slice("asset:".length);
+    try {
+      const raw = await loadSpriteAssetData(aid);
+      const dataUrl = String(raw || "");
+      if (!dataUrl.startsWith("data:")) continue;
+      if (!(await hasMagenta(dataUrl))) continue;
+      const cut = await keyOutMagenta(dataUrl);
+      if (!cut.startsWith("data:")) continue;
+      await pdSet(`sprite_asset:${aid}`, { dataUrl: cut, source: "npc_cut", createdAt: Date.now() });
+      fixed.push(aid);
+    } catch { /* 单张失败不阻断其余 */ }
+  }
+  return fixed;
+}
+
 /** 回包统一处理（state 镜像与 pluginData 轮询共用）：done → 拉资产写回条目；failed → 记原因 */
 function applySpriteResult(npcId: string, sp: any): void {
   if (sp.status !== "done" || !sp.ref) {
@@ -262,10 +352,21 @@ function applySpriteResult(npcId: string, sp: any): void {
   }
   void (async () => {
     try {
-      const raw = await loadSpriteAssetData(String(sp.ref).slice("asset:".length));
+      const aid = String(sp.ref).slice("asset:".length);
+      const raw = await loadSpriteAssetData(aid);
       const dataUrl = String(raw || "");
       if (!dataUrl.startsWith("data:")) throw new Error("资产数据非 dataURL");
-      updateNpc(npcId, { sprite: dataUrl, spriteState: "ok", spriteError: undefined });
+      // ★ 2026-12-12 修「生成的实体形象没有抠图，有粉红色背景」：
+      //   ai_fresh_sprite 的产物是**品红底**图（品红底是为了前端抠），此前这条路径直接写回原图
+      //   → 预览/实体全是粉红底（freshStore 那条链有抠图，NPC 面板这条漏了）。
+      //   抠完顺便**覆盖同名资产**（sprite_asset:<id>），图库条目与已绑定实体的引用不用改，
+      //   全部引用处一起变透明。
+      const cut = await keyOutMagenta(dataUrl);
+      const finalUrl = cut.startsWith("data:") ? cut : dataUrl;
+      try {
+        await pdSet(`sprite_asset:${aid}`, { dataUrl: finalUrl, source: "npc_cut", createdAt: Date.now() });
+      } catch { /* 资产覆盖失败不阻断：本地条目仍用抠后图 */ }
+      updateNpc(npcId, { sprite: finalUrl, spriteState: "ok", spriteError: undefined });
     } catch (e: any) {
       updateNpc(npcId, { spriteState: "fail", spriteError: String(e?.message || e) });
     }

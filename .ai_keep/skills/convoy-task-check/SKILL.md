@@ -18,6 +18,7 @@ convoy-doomsday 的任务目标**不预置在地图层**——运行时 `ensureQ
 | gather | PICKUP 协议实体当场生成（剩余需求数=实体个数上限 6），入包即计数（questGatherMatch：精确/双向 includes → 别名表 → 类型兜底） |
 | arrive/explore | **无坐标=段内虚拟路标**（正确口径，走到标记点自动 sys_quest_arrive）；**带 map/x/y=违背段内设计**，questArriveOk/syncQuestArriveAuto 按图 key 校验可能提示「还没到 xx」（警告） |
 | 链结构 | lockedBy 必须指向存在的链（否则整链永锁）；onSuccess/onFail 必须指向链内节点；沿 onSuccess 必须可达终局节点（onSuccess 空）否则链永远 completed 不了 |
+| 故事角色 | 宿主故事角色（林羽/老雷/苏晚晴/赵大川/陈阿姨）**不在 npc_ex 图鉴里**——地图集可放 `events/任务事件/story-roles.json` 声明名册，脚本会读它消除「观感不对齐」误报（本技能已支持） |
 | quest.id | 必须唯一（s.quests 进度容器按 id 存，重复互踩）；链节点 quest.id 建议 MCQ/MSQ 前缀（isChainQuestId 不认则注入的委托会出现在任务板「可接」页签与主线重复） |
 
 名册核对（npc_ex/entities.json）只是**观感警告**：talk/kill 目标不在图鉴名册 → 运行时生成的是无名册形象的任务实体，**可完成**（宿主故事角色如「陈阿姨/苏晚晴」本就不在 npc_ex，属预期）。
@@ -64,11 +65,48 @@ python -I -X utf8 "$SCRIPT" --pack "<包目录>"
 | kill×N 杀一只后不刷下一只 | 要反复点寻路/进出段才补给 | ensure 只挂在接取/寻路/进段三个时机 | runNearScans 每拍幂等补刷（目标在场不重复生成，零副作用） |
 | AI 把跨图坐标泄进 desc 文本 | 委托显示「走进 Mulberry Forest (58, -24, 7m 内)」，玩家照着走是死路（车队锁段） | AI prompt 只禁了 objectives 的 map/x/y 字段，desc 文本没约束 | 脚本已加 desc 泄坐标静态检查（W 级）；修数据/改 prompt 双管 |
 
+### V10 缺陷模式（2026-12-12 第二轮用户截图）
+
+| 缺陷 | 现象 | 根因模式 | 修复记录 |
+|---|---|---|---|
+| 面板残留跳图文案 | 系统-任务/任务板显示「到达 Mulberry Town（需点「到达」）」，玩家照着找永远到不了（车队锁段） | 两处叠加：①面板 objText 直出 `o.map`（旧委托带 map）②**quest_defs 里残留旧链节点委托**——链定义已更新为新版「醒在废土上」，但 quest_defs 里的 MCQ101 仍是旧版「扫帚与石阶」(map=Mulberry Town + 坐标 + confirm)；injectChainQuest「已注入就跳过」+ quest_defs「既有优先」合并 → 旧定义永久不被覆盖 | 面板 objText 段内化（「到达 目标点」）；injectChainQuest 同 id 且内容不同则**用链定义覆盖**（链定义是链节点任务唯一权威源）；新增 syncChainQuestsToBoard（链定义载入后校正委托板并写回 quest_defs） |
+| 走到路标旁没有「到达」按钮、任务无法完成 | 玩家站在段内路标上，系统面板该任务仍 active | **questDestinations 段内条目写的是 `r: 3`，而 updateQuestArriveBtn 判定用 `dist <= d.radius`** → radius 为 undefined → 恒 false → 按钮永不出现 | 段内条目补 `radius: 3`（字段名与其余分支统一） |
+| 段内点「到达」永远失败 | 点按钮/自动到达都提示「还没到 Mulberry Town」 | entry.ts `questArriveOk` 在车队段仍按 `o.map` 校验图 key；`syncQuestArriveAuto` 也按图跳过 | entry.ts 新增 `isConvoySegLevel(lv)`：段内 arrive/explore 一律按段内路标判定，忽略 map/x/y；前端 `checkSegmentQuestArrive` 段内放宽（带坐标的目标也按路标完成）；`questGoToDest` 段内**优先**走路标（不再走跨图分支） |
+
+**★ 关键教训：静态验数据 ≠ 会话里生效的数据就是新数据。** 会话/模板里的 `quest_defs`（链来源委托）是**独立于磁盘 main-quests.json 的一份历史数据**，链定义更新不会自动刷新它——静态检查磁盘文件永远查不出这类残留。技能因此补一条实机项：改任务数据后**刷新页面**再验收（面板标题/目标是否新口径）。
+
 ### 实机验证清单（改任务链路后必走）
 
 1. 任务板「可接」区对**每种类型**（kill/gather/arrive/explore/talk）各点一次「寻路」→ 断言：不报「没有可寻路的目的地」，toast「自动寻路中…」且目标实体（mapmob_qt_*/mapnpc_qt_*/PICKUP/路标）在本段出现、玩家自动走。
 2. kill×N：杀掉一只后不点任何按钮 → 下一拍目标怪自动补刷。
-3. 接取→目标生成→完成→回板交付全链（参照 V3 九步闭环口径）。
+3. **arrive/explore 走完一段**：走到路标旁 → 断言「到达」浮钮出现（needConfirm 目的地 + radius 判定）→ 点它 → 任务变 done（验证 questArriveOk 段内放行）。
+4. **旧数据兼容**：若会话里存的是带 map/坐标的历史委托，段内寻路必须仍走路标（不跳图）、到达必须能确认。
+5. 接取→目标生成→完成→回板交付全链（参照 V3 九步闭环口径）。
+6. **改完任务数据后刷新页面**再验收（会话里的 quest_defs 是历史副本，磁盘改了不代表会话生效）。
+
+
+## 过期数据清理规则（2026-12-12 重写时定）
+
+任务数据改了以后，会话里可能残留**旧版本**的委托定义——静态检查磁盘文件永远看不到它们：
+
+| 残留类型 | 判定 | 处理（entry.ts 已实现） |
+|---|---|---|
+| 旧链节点委托 | quest_defs 里某 id 与链节点 quest.id 相同，但标题/目标不同 | **以链定义为准覆盖**（syncChainQuestsToBoard 按 quest.id 匹配，不靠 from 字段——旧数据的 from 可能已丢）；injectChainQuest 同 id 且内容不同也覆盖 |
+| 过期 AI 委托 | `from=ai` 且 id 不以 `QAI` 开头（旧命名空间，如 Q101 / Q101_7260） | ensureQuestDefs 载入时丢弃；persistQuestDefs 写回时剔除。AI 委托 id 已统一到 `QAI<序号>` 命名空间（避免与故事委托 id 撞 + 避免每次生成都产生新 id 造成堆积） |
+
+**验收提示**：改任务数据后必须**刷新页面**再验收（旧定义在会话里，不是磁盘上）。
+
+## AI 生成委托的体检清单（运行时产物，静态查不到）
+
+AI 委托不落盘（存 quest_defs，会话级），所以只能实机体检。看「可接」区的委托时逐条对：
+
+| 检查项 | 合格标准 | 兜底实现（entry.ts / prompts.ts） |
+|---|---|---|
+| 目标名 | **必须能在本故事名册里找到**（npc_ex 实体 + story-roles.json） | 前端把名册传给 agent（sys_quest_generate 的 roster 参数）；prompt 强制「目标名从名册原样取，禁止自造」 |
+| desc | 不含坐标/图名/距离（「走进 Mulberry Forest (58,-24)」= 死路） | prompt 禁；代码 stripDescCoords 兜底剥坐标与「走进+专名」 |
+| 限时 | 默认 0（不限时）；限时 ≥30 分钟 | prompt 规定下限 18000 tick；代码把过短限时提到 30 分钟 |
+| id | `QAI01` 递增、无时间戳后缀 | 代码统一分配 QAI 命名空间；同标题跳过 |
+| 奖励物品 | 物品名取自已有道具表 | prompt 约束（模型自造的物品会变成背包里的无用道具） |
 
 ## 判定口径来源（运行时锚点，改规则先改这里）
 

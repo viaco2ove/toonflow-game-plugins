@@ -74,6 +74,11 @@ function rewardText(q: any): string {
 function objText(o: any): string {
   const t = o.target || o.kind;
   if (o.kind === "arrive" || o.kind === "explore") {
+    // ★ 2026-12-12 车队段内：目标一律在当前路段生成，不显示别图名
+    //   （历史委托带 map=Mulberry Town → 面板出现「到达 Mulberry Town（需点「到达」）」跳图文案）
+    if (/^convoySeg/i.test(String(props.currentMap || ""))) {
+      return `${o.confirm ? "到达" : "走进"} 目标点${o.confirm ? "（需点「到达」）" : ""}`;
+    }
     return `${o.confirm ? "到达" : "走进"} ${o.map || "本图"}${o.confirm ? "（需点「到达」）" : ""}`;
   }
   return `${KIND_LABEL[o.kind] || o.kind} ${t} ${o.have}/${o.need}`;

@@ -3,22 +3,22 @@
   "chains": [
     {
       "id": "MC1",
-      "title": "醒在废土上",
-      "chapter": "第 1 章 · 车队启程",
+      "title": "车队启程",
+      "chapter": "第 1 章 · 引擎熄火",
       "order": 1,
       "lockedBy": [],
-      "desc": "引擎熄火，天光从废土的缝隙里漏下来。你睁开眼——车队还在，路已经不是原来的路。",
+      "desc": "引擎熄火，识海里第一次响起低语。你睁开眼——车队还在，路已经不是原来的路。",
       "giver": "任务板",
       "nodes": [
         {
           "id": "MC1_1",
           "quest": {
             "id": "MCQ101",
-            "title": "先站起来",
+            "title": "车队残骸",
             "type": "explore",
             "giver": "任务板",
             "level": 1,
-            "desc": "你从塌陷的车厢里爬出来，引擎盖还压着半边身子。挪到车队残骸旁边，先让自己站稳。",
+            "desc": "你从塌陷的车厢里爬出来，引擎盖还压着半边身子。先走到车队残骸旁，让自己站稳。",
             "objectives": [
               {
                 "kind": "explore",
@@ -31,7 +31,7 @@
               "money": 20
             },
             "flags": {
-              "done": "mc1_wake_up"
+              "done": "mc1_wake"
             }
           },
           "onSuccess": [
@@ -43,15 +43,15 @@
           "id": "MC1_2",
           "quest": {
             "id": "MCQ102",
-            "title": "路边的幸存者",
+            "title": "老雷的路",
             "type": "talk",
             "giver": "任务板",
             "level": 1,
-            "desc": "不远处有人影在动。一个自称「幸存者队长」的家伙缩在废车后——他知道这条路还能不能走。",
+            "desc": "老雷敲着车门：「这条路变了。前头有人见过神明从天上掉下来。」听听他知道多少。",
             "objectives": [
               {
                 "kind": "talk",
-                "target": "幸存者队长",
+                "target": "老雷",
                 "count": 1
               }
             ],
@@ -60,7 +60,7 @@
               "money": 30
             },
             "flags": {
-              "done": "mc1_met_survivor"
+              "done": "mc1_lei"
             }
           },
           "onSuccess": [
@@ -76,7 +76,7 @@
             "type": "gather",
             "giver": "任务板",
             "level": 1,
-            "desc": "水管里还剩一点能喝的水。找到净水源，把水分一分，车队才有得救。",
+            "desc": "水管里还剩一点能喝的水。找够净水源，把水分一分，车队才有得救。",
             "objectives": [
               {
                 "kind": "gather",
@@ -89,7 +89,7 @@
               "money": 40
             },
             "flags": {
-              "done": "mc1_first_water"
+              "done": "mc1_water"
             }
           },
           "onSuccess": [],
@@ -99,28 +99,28 @@
     },
     {
       "id": "MC2",
-      "title": "清出通路",
-      "chapter": "第 1 章 · 车队启程",
+      "title": "析文初现",
+      "chapter": "第 1 章 · 引擎熄火",
       "order": 2,
       "lockedBy": [
         "MC1"
       ],
-      "desc": "路面塌了一半，还有东西在路两边游荡。清出通路，车队才动得了。",
+      "desc": "路边的傀儡胸腔里刻满析文。老亨说，那天他亲眼看见一尊神明坠亡。",
       "giver": "任务板",
       "nodes": [
         {
           "id": "MC2_1",
           "quest": {
             "id": "MCQ201",
-            "title": "挡路的獠牙",
+            "title": "噬文傀",
             "type": "kill",
             "giver": "任务板",
             "level": 1,
-            "desc": "腐化野狗在塌方处围着一堆血肉。打掉它们，路才干净。",
+            "desc": "被析文蚀空胸腔的傀儡追着车队啃读记忆里的字句。打掉它们，路才干净。",
             "objectives": [
               {
                 "kind": "kill",
-                "target": "腐化野狗",
+                "target": "蚀经傀·噬文傀",
                 "count": 2
               }
             ],
@@ -129,7 +129,7 @@
               "money": 45
             },
             "flags": {
-              "done": "mc2_clear_dogs"
+              "done": "mc2_puppet"
             }
           },
           "onSuccess": [
@@ -141,15 +141,15 @@
           "id": "MC2_2",
           "quest": {
             "id": "MCQ202",
-            "title": "老雷的清单",
+            "title": "坠亡的那天",
             "type": "talk",
             "giver": "任务板",
             "level": 1,
-            "desc": "老雷敲着车门：「想要活路，先把路上的东西清干净。」听听他的打算。",
+            "desc": "坠亡见证者·老亨蹲在废车后，讲起那天的天光就停不下来。",
             "objectives": [
               {
                 "kind": "talk",
-                "target": "老雷",
+                "target": "坠亡见证者·老亨",
                 "count": 1
               }
             ],
@@ -158,7 +158,7 @@
               "money": 50
             },
             "flags": {
-              "done": "mc2_lei_plan"
+              "done": "mc2_laoheng"
             }
           },
           "onSuccess": [
@@ -170,15 +170,15 @@
           "id": "MC2_3",
           "quest": {
             "id": "MCQ203",
-            "title": "搬开路障",
+            "title": "析文刻井",
             "type": "explore",
             "giver": "任务板",
             "level": 1,
-            "desc": "半塌的桥面压住了车道。走到塌方路障前，把能挪的都挪开。",
+            "desc": "废土上有口枯井，井壁刻满析文。靠近时识海里的金字发烫——走到井边看看。",
             "objectives": [
               {
                 "kind": "explore",
-                "target": "塌方路障",
+                "target": "析文刻井",
                 "count": 1
               }
             ],
@@ -187,7 +187,7 @@
               "money": 55
             },
             "flags": {
-              "done": "mc2_road_clear"
+              "done": "mc2_well"
             }
           },
           "onSuccess": [],
@@ -197,28 +197,28 @@
     },
     {
       "id": "MC3",
-      "title": "废墟拾荒",
+      "title": "救经人",
       "chapter": "第 2 章 · 废墟拾荒",
       "order": 3,
       "lockedBy": [
         "MC2"
       ],
-      "desc": "废铁、零件、还能用的东西——废墟里有的是，也有人守着。",
+      "desc": "废墟药库还能翻出几味药。抱着经匣逃难的少女也在废墟里——顺手把她带出来。",
       "giver": "任务板",
       "nodes": [
         {
           "id": "MC3_1",
           "quest": {
             "id": "MCQ301",
-            "title": "拆点零件",
+            "title": "药库残药",
             "type": "gather",
             "giver": "任务板",
             "level": 1,
-            "desc": "翻几辆废车，凑够三块还能用的零件。",
+            "desc": "废药库里还能翻出几味能用的药材。凑够三份，路上有人会需要。",
             "objectives": [
               {
                 "kind": "gather",
-                "target": "废铁零件",
+                "target": "药材",
                 "count": 3
               }
             ],
@@ -227,7 +227,7 @@
               "money": 60
             },
             "flags": {
-              "done": "mc3_scrap"
+              "done": "mc3_herb"
             }
           },
           "onSuccess": [
@@ -239,15 +239,15 @@
           "id": "MC3_2",
           "quest": {
             "id": "MCQ302",
-            "title": "零件贩子的情报",
+            "title": "抱经匣的少女",
             "type": "talk",
             "giver": "任务板",
             "level": 1,
-            "desc": "一个倒卖零件的拾荒者认出了你手里的东西。他知道附近哪台机械兽还活着。",
+            "desc": "护经少女·照露抱着经匣蜷在塌楼底下，被搭救后愿跟着车队走。",
             "objectives": [
               {
                 "kind": "talk",
-                "target": "零件贩子",
+                "target": "护经少女·照露",
                 "count": 1
               }
             ],
@@ -256,7 +256,7 @@
               "money": 65
             },
             "flags": {
-              "done": "mc3_dealer"
+              "done": "mc3_zhaolu"
             }
           },
           "onSuccess": [
@@ -268,15 +268,15 @@
           "id": "MC3_3",
           "quest": {
             "id": "MCQ303",
-            "title": "守卫的獠牙",
+            "title": "崩解的追兵",
             "type": "kill",
             "giver": "任务板",
             "level": 1,
-            "desc": "锈蚀机械兽守着零件堆。干掉它们，零件才拿得安稳。",
+            "desc": "护送途中撞上解析仪式失败的残体，碰者皆被剥离。挡路的东西得清掉。",
             "objectives": [
               {
                 "kind": "kill",
-                "target": "锈蚀机械兽",
+                "target": "解析残体·崩解者",
                 "count": 2
               }
             ],
@@ -285,7 +285,7 @@
               "money": 80
             },
             "flags": {
-              "done": "mc3_kill_machines"
+              "done": "mc3_bengjie"
             }
           },
           "onSuccess": [],
@@ -301,22 +301,22 @@
       "lockedBy": [
         "MC3"
       ],
-      "desc": "识海里的金光第一次亮起来。它说：解析。解析什么？先从这口井开始。",
+      "desc": "识海里的金字第一次亮起来。它说：解析。解析什么？先站到祭坛前。",
       "giver": "任务板",
       "nodes": [
         {
           "id": "MC4_1",
           "quest": {
             "id": "MCQ401",
-            "title": "井里的回声",
+            "title": "析文祭坛",
             "type": "explore",
             "giver": "任务板",
             "level": 1,
-            "desc": "废土上有口枯井，靠近时识海里的金字会发烫。走到回声井边看看。",
+            "desc": "废墟中央立着一座刻满析文的祭坛，车轮碾过石阶就停住了。走上去，看清它。",
             "objectives": [
               {
                 "kind": "explore",
-                "target": "回声井",
+                "target": "析文祭坛",
                 "count": 1
               }
             ],
@@ -325,7 +325,7 @@
               "money": 70
             },
             "flags": {
-              "done": "mc4_well"
+              "done": "mc4_altar"
             }
           },
           "onSuccess": [
@@ -337,11 +337,11 @@
           "id": "MC4_2",
           "quest": {
             "id": "MCQ402",
-            "title": "解析一下",
+            "title": "解析的代价",
             "type": "talk",
             "giver": "任务板",
             "level": 1,
-            "desc": "苏晚晴盯着那口井：「你要解析它？先说清楚代价。」",
+            "desc": "苏晚晴盯着祭坛上的金字：「你要解析它？先说清楚代价。」",
             "objectives": [
               {
                 "kind": "talk",
@@ -354,7 +354,7 @@
               "money": 75
             },
             "flags": {
-              "done": "mc4_parse_talk"
+              "done": "mc4_cost"
             }
           },
           "onSuccess": [
@@ -366,16 +366,16 @@
           "id": "MC4_3",
           "quest": {
             "id": "MCQ403",
-            "title": "代价",
+            "title": "狂信拦路",
             "type": "kill",
             "giver": "任务板",
             "level": 1,
-            "desc": "解析引来的东西比想象中多——腐化祭司已经站到了井口。",
+            "desc": "析文引来的信徒把车队围在祭坛外，他们高喊解析的名字，不许任何人靠近。",
             "objectives": [
               {
                 "kind": "kill",
-                "target": "腐化祭司",
-                "count": 2
+                "target": "坠信者·狂信战士",
+                "count": 3
               }
             ],
             "reward": {
@@ -383,7 +383,7 @@
               "money": 100
             },
             "flags": {
-              "done": "mc4_priests"
+              "done": "mc4_believers"
             }
           },
           "onSuccess": [],
@@ -399,22 +399,22 @@
       "lockedBy": [
         "MC4"
       ],
-      "desc": "解析不是免费的。药草、夜里的东西、还有一个必须一起决定的人。",
+      "desc": "解析不是免费的：神纹残片要凑齐，装备要重铸，夜里还有东西循着血腥味来。",
       "giver": "任务板",
       "nodes": [
         {
           "id": "MC5_1",
           "quest": {
             "id": "MCQ501",
-            "title": "止血草药",
+            "title": "神纹残片",
             "type": "gather",
             "giver": "任务板",
             "level": 1,
-            "desc": "队伍里有人受伤了。废墟边采够止血草药。",
+            "desc": "祭坛塌下的碎块里嵌着神纹残片，凑够两块，铸文才肯出手。",
             "objectives": [
               {
                 "kind": "gather",
-                "target": "止血草药",
+                "target": "神纹残片",
                 "count": 2
               }
             ],
@@ -423,7 +423,7 @@
               "money": 85
             },
             "flags": {
-              "done": "mc5_herbs"
+              "done": "mc5_shard"
             }
           },
           "onSuccess": [
@@ -435,15 +435,15 @@
           "id": "MC5_2",
           "quest": {
             "id": "MCQ502",
-            "title": "大川的判断",
+            "title": "铸文的炉火",
             "type": "talk",
             "giver": "任务板",
             "level": 1,
-            "desc": "赵大川难得主动开口：「这一步，你一个人扛不住。」",
+            "desc": "神纹铁匠·铸文把残片敲进装甲：「这火我替你烧，账记着。」",
             "objectives": [
               {
                 "kind": "talk",
-                "target": "赵大川",
+                "target": "神纹铁匠·铸文",
                 "count": 1
               }
             ],
@@ -452,7 +452,7 @@
               "money": 90
             },
             "flags": {
-              "done": "mc5_zhao"
+              "done": "mc5_zhuwen"
             }
           },
           "onSuccess": [
@@ -464,15 +464,15 @@
           "id": "MC5_3",
           "quest": {
             "id": "MCQ503",
-            "title": "夜里的围猎",
+            "title": "夜里的腺光",
             "type": "kill",
             "giver": "任务板",
             "level": 1,
-            "desc": "入夜后，夜行掠食者循着血腥味围了上来。",
+            "desc": "皮下神纹外露的蚀兽循着血腥味围了上来，夜里跑得比白天更快。",
             "objectives": [
               {
                 "kind": "kill",
-                "target": "夜行掠食者",
+                "target": "神纹蚀兽·露腺兽",
                 "count": 3
               }
             ],
@@ -481,7 +481,7 @@
               "money": 120
             },
             "flags": {
-              "done": "mc5_night_hunt"
+              "done": "mc5_luxian"
             }
           },
           "onSuccess": [],
@@ -497,22 +497,22 @@
       "lockedBy": [
         "MC5"
       ],
-      "desc": "能做的都做了。陈阿姨在车边等你，物资清点完，就上路。",
+      "desc": "能做的都做了。苏叶配好最后一瓶药，陈阿姨清点完物资，就上路。",
       "giver": "任务板",
       "nodes": [
         {
           "id": "MC6_1",
           "quest": {
             "id": "MCQ601",
-            "title": "陈阿姨的叮嘱",
+            "title": "最后一瓶药",
             "type": "talk",
             "giver": "任务板",
             "level": 1,
-            "desc": "陈阿姨把药包塞给你：「别逞强，到了下一个路口先停。」",
+            "desc": "末世药师·苏叶把针剂塞进药箱：「别逞强，到了下一个路口先停。」",
             "objectives": [
               {
                 "kind": "talk",
-                "target": "陈阿姨",
+                "target": "末世药师·苏叶",
                 "count": 1
               }
             ],
@@ -521,7 +521,7 @@
               "money": 100
             },
             "flags": {
-              "done": "mc6_chen"
+              "done": "mc6_suye"
             }
           },
           "onSuccess": [
@@ -533,15 +533,15 @@
           "id": "MC6_2",
           "quest": {
             "id": "MCQ602",
-            "title": "最后一批物资",
+            "title": "路上补给",
             "type": "gather",
             "giver": "任务板",
             "level": 1,
-            "desc": "启程前再补两包医疗用品——路上没有回头路。",
+            "desc": "启程前再补两份燃料——路远，没有回头路。",
             "objectives": [
               {
                 "kind": "gather",
-                "target": "医疗包",
+                "target": "燃油",
                 "count": 2
               }
             ],
@@ -550,7 +550,7 @@
               "money": 110
             },
             "flags": {
-              "done": "mc6_supplies"
+              "done": "mc6_fuel"
             }
           },
           "onSuccess": [
@@ -562,7 +562,7 @@
           "id": "MC6_3",
           "quest": {
             "id": "MCQ603",
-            "title": "上路",
+            "title": "车队启程点",
             "type": "explore",
             "giver": "任务板",
             "level": 1,
@@ -589,28 +589,28 @@
     },
     {
       "id": "MS1",
-      "title": "拾荒者的交易",
+      "title": "符页换粮",
       "chapter": "支线 · 交易",
       "order": 90,
       "lockedBy": [],
       "side": true,
-      "desc": "拾荒者用情报换零件。这笔买卖，做不做？",
+      "desc": "行脚僧背着一箱解读过的符页，只换口粮。这笔买卖，做不做？",
       "giver": "任务板",
       "nodes": [
         {
           "id": "MS1_1",
           "quest": {
             "id": "MSQ101",
-            "title": "三块零件",
+            "title": "两袋干粮",
             "type": "gather",
             "giver": "任务板",
             "level": 1,
-            "desc": "拾荒者只要三块废铁零件——废墟里翻一翻就有。",
+            "desc": "析符僧要两袋干粮换符页。废墟里翻一翻就有。",
             "objectives": [
               {
                 "kind": "gather",
-                "target": "废铁零件",
-                "count": 3
+                "target": "干粮",
+                "count": 2
               }
             ],
             "reward": {
@@ -618,7 +618,7 @@
               "money": 40
             },
             "flags": {
-              "done": "ms1_parts"
+              "done": "ms1_food"
             }
           },
           "onSuccess": [
@@ -630,15 +630,15 @@
           "id": "MS1_2",
           "quest": {
             "id": "MSQ102",
-            "title": "交货",
+            "title": "符页到手",
             "type": "talk",
             "giver": "任务板",
             "level": 1,
-            "desc": "把零件交给拾荒者。他说前面那条路，「别在夜里走」。",
+            "desc": "把干粮交给行脚僧。他塞给你一页符：「前面那段路，别在夜里走。」",
             "objectives": [
               {
                 "kind": "talk",
-                "target": "拾荒者",
+                "target": "析符僧·残卷",
                 "count": 1
               }
             ],
@@ -647,7 +647,7 @@
               "money": 60
             },
             "flags": {
-              "done": "ms1_deal"
+              "done": "ms1_scroll"
             }
           },
           "onSuccess": [],
@@ -657,27 +657,27 @@
     },
     {
       "id": "MS2",
-      "title": "随队医师",
+      "title": "末世药师",
       "chapter": "支线 · 同行",
       "order": 91,
       "lockedBy": [],
       "side": true,
-      "desc": "队伍里多了一个会配药的人。她的药要药材，也要点信任。",
+      "desc": "废药库里有个还在配药的人。她的药要药材，也要点信任。",
       "giver": "任务板",
       "nodes": [
         {
           "id": "MS2_1",
           "quest": {
             "id": "MSQ201",
-            "title": "止血草药",
+            "title": "配药的药材",
             "type": "gather",
             "giver": "任务板",
             "level": 1,
-            "desc": "随队医师要两株止血草药配药。",
+            "desc": "末世药师要两味药材配药。废墟边采够。",
             "objectives": [
               {
                 "kind": "gather",
-                "target": "止血草药",
+                "target": "药材",
                 "count": 2
               }
             ],
@@ -686,7 +686,7 @@
               "money": 45
             },
             "flags": {
-              "done": "ms2_herbs"
+              "done": "ms2_herb"
             }
           },
           "onSuccess": [
@@ -698,7 +698,7 @@
           "id": "MS2_2",
           "quest": {
             "id": "MSQ202",
-            "title": "配药",
+            "title": "药配好了",
             "type": "talk",
             "giver": "任务板",
             "level": 1,
@@ -706,7 +706,7 @@
             "objectives": [
               {
                 "kind": "talk",
-                "target": "随队医师",
+                "target": "末世药师·苏叶",
                 "count": 1
               }
             ],
@@ -715,7 +715,7 @@
               "money": 65
             },
             "flags": {
-              "done": "ms2_potion"
+              "done": "ms2_pharmacy"
             }
           },
           "onSuccess": [],

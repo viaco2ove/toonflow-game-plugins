@@ -219,7 +219,7 @@ import { runPlotChain, continuePlotChat, PLOT_ROLL_P, plotBox, plotLog, plotRev,
 import { buildFullCast } from "./convoy/segCast";
 import { runFreshChain, watchFreshSprite, FRESH_ROLL_P } from "./convoy/freshStore";
 // ★ NPC 面板（2026-12-12 npc面板.md）：普通/扩充/入侵种三档管理
-import { ensureNpcStore, requestNpcSprite, updateNpc, watchNpcSprite, freshOfSeg, type NpcEntry } from "./convoy/npcStore";
+import { ensureNpcStore, requestNpcSprite, updateNpc, watchNpcSprite, freshOfSeg, loadEntityRoster, type NpcEntry } from "./convoy/npcStore";
 import { loadConvoyPack } from "./convoy/tbgPack";
 // ★ 任务栏（2026-12-08 任务栏.md）：进段刷任务板 + 任务目标当场生成
 import {
@@ -1328,7 +1328,7 @@ async function onSysNpcPay(cost: number): Promise<boolean> {
  */
 function onSysNpcGenSprite(entry: NpcEntry): void {
   const kindTxt = entry.kind === "boss" ? "头目" : entry.kind === "neutral" ? "中立人物" : "敌意活物";
-  const prompt = `末世废土风格${kindTxt}「${entry.name || "无名存在"}」：${entry.desc || "残破的幸存者"}。2.5D 俯视角像素风单实体全身像。`;
+  const prompt = `末世废土风格${kindTxt}「${entry.name || "无名存在"}」：${entry.desc || "残破的幸存者"}。2.5D 俯视角像素风单实体全身像。面部朝向向左。`;
   requestNpcSprite(entry.id, prompt);
 }
 /**
@@ -2649,6 +2649,9 @@ const questDestinations = computed<any[]>(() => {
     if (q.status !== "active") continue;
     const o = (q.objectives || []).find((x: any) => (x.kind === "arrive" || x.kind === "explore"));
     if (!o || o.x === undefined || o.y === undefined) continue;
+    // ★ 2026-12-12 段内：带坐标的 arrive/explore 一律由「段内路标」条目接管
+    //   （历史数据的坐标属于别的图，画出来会把玩家引去不可达的点）
+    if (isSegmentLevel(currentLevelName.value)) continue;
     if (o.map && !sameLevel(o.map, currentLevelName.value)) continue;   // 目的地不在这张图
     const key = String(q.id);
     if (seen.has(key)) continue;
@@ -2764,6 +2767,10 @@ const questDestinations = computed<any[]>(() => {
         x: mk.x,
         y: mk.y,
         r: 3,
+        // ★ 2026-12-12 修「到达按钮永不出现」：updateQuestArriveBtn 用 `dist <= d.radius`
+        //   判定进圈——段内条目只写了 r，radius 为 undefined → 恒 false → 玩家站在路标旁
+        //   也没有「到达」按钮，任务无法确认完成。字段名与其它分支统一为 radius。
+        radius: 3,
         // ★ 2026-12-12：段内虚拟目的地必须能「完成」——needConfirm=true 才会弹「到达」按钮
         //   （没有坐标的 arrive/explore 目标，宿主 syncQuestArriveAuto 不会自动判定，
         //    只能靠 sys_quest_arrive 到达回执 → 按钮 + 自动到达双通道）。
@@ -2942,6 +2949,25 @@ function questGoToDest(id: string): void {
     //   坐标缺失的 arrive/explore 一律走段内虚拟目的地（ensureQuestTargetsInSegment 已在
     //   当前路段生成路标对象 + questDestinations/segTargetMark 兜底），到达即完成。
     const o = (q.objectives || []).find((x: any) => (x.kind === "arrive" || x.kind === "explore"));
+    // ★ 2026-12-12 段内优先（跳图文案/寻路失败的根因）：车队段里 arrive/explore 一律按
+    //   「当前路段的路标」寻路——历史委托数据带别的图的 map/坐标（如 map=Mulberry Town）时，
+    //   走跨图分支会解析失败或把玩家引去不可达的点，段内一律先走路标。
+    if (inSeg) {
+      const segRef3 = parseSegmentLevel(currentLevelName.value);
+      const vdSeg = (questDestinations.value || []).find((x) => x.id === id)
+        || (() => {
+          const mk = segRef3 ? segTargetMark(windowKeyOf(segRef3), id) : null;
+          return mk ? { id, x: mk.x, y: mk.y, title: mk.label } : null;
+        })();
+      if (vdSeg) {
+        input.value.dx = 0;
+        input.value.dy = 0;
+        input.value.moveTo = { x: vdSeg.x, y: vdSeg.y };
+        recomputeMoveToPath(vdSeg.x, vdSeg.y);
+        showToast(vdSeg.title ? `自动寻路中：${vdSeg.title}` : `自动寻路中：${q.title || ""}`);
+        return;
+      }
+    }
     if (!o || o.x === undefined || o.y === undefined) {
       // 无坐标 → 段内虚拟目的地兜底（questDestinations 已含 segTargetMark 项）
       const vd = (questDestinations.value || []).find((x) => x.id === id);
@@ -3077,8 +3103,10 @@ function checkSegmentQuestArrive(): void {
   for (const q of actives) {
     if (!q || q.status !== "active") continue;
     const objs = (q.objectives || []) as any[];
+    // ★ 2026-12-12 段内放宽：段关卡里 arrive/explore 一律按「当前路段的路标」完成，
+    //   不再要求目标无坐标——历史委托数据带 x/y（别的图的坐标）时，走到路标旁也要能完成。
     const hasCoordLess = objs.some(
-      (o) => (o.kind === "arrive" || o.kind === "explore") && (o.x === undefined || o.y === undefined),
+      (o) => (o.kind === "arrive" || o.kind === "explore"),
     );
     if (!hasCoordLess) continue;
     const mk = segTargetMark(segKey, String(q.id));
@@ -3385,7 +3413,23 @@ const appearanceTargets = computed<any[]>(() => {
   }
   return out;
 });
-const appearanceGallery = computed(() => Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : []);
+/** ★ 共享图库按用途分区（2026-12-12 修「入侵种我的生成看到的是角色形象」）：
+ *   source=npc_ai / npc_program = 实体侧形象（入侵种/扩充/新鲜实体）
+ *   source=ai / upload           = 角色侧形象（角色头像）
+ *   角色弹窗只给角色用途，NPC 面板只给实体用途——两边不再串味。 */
+const isNpcSideSprite = (g: any): boolean => {
+  const s = String(g?.source || "");
+  return s === "npc_ai" || s === "npc_program";
+};
+const appearanceGallery = computed(() => {
+  const all = Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : [];
+  return all.filter((g: any) => !isNpcSideSprite(g));
+});
+/** 实体侧形象图库（给 NPC 面板「我的生成」） */
+const npcSpriteGallery = computed(() => {
+  const all = Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : [];
+  return all.filter((g: any) => isNpcSideSprite(g));
+});
 const appearanceBinds = computed<Record<string, { image: string; prompt?: string; source?: string; createdAt?: number }>>(() => { const b = (state.value as any)?.spriteBinds; return (b && typeof b === "object") ? b : {}; });
 const appearanceGen = computed(() => (state.value as any)?.spriteGen || null);
 
@@ -10648,7 +10692,7 @@ function onQuestOpen(): void {
   const avail = ((state.value as any)?.questView?.available || []) as any[];
   if (!avail.length && !questGenTried) {
     questGenTried = true;
-    runSysCmd("sys_quest_generate", { n: 3 });
+    void requestAiQuests(3);
     window.setTimeout(() => runSysCmd("sys_quest_board", {}), 2500);
   }
 }
@@ -10668,7 +10712,14 @@ function onQuestTurnin(id: string): void { sfx.questDone(); runSysCmd("sys_quest
 function onQuestAbandon(id: string): void { runSysCmd("sys_quest_abandon", { id }); }
 function onQuestArrive(id: string): void { runSysCmd("sys_quest_arrive", { id }); }
 function onQuestAsk(id: string, question: string): void { runSysCmd("sys_quest_ask", { id, question }); }
-function onQuestGenerate(): void { runSysCmd("sys_quest_generate", { n: 3 }); }
+/** ★ AI 生成委托：把本故事实体名册（npc_ex + 故事角色）一起传给后端 ——
+ *  没名册时模型只能瞎编目标名（实测编出「灰雾鼠/失败败草」这类名册外目标）。 */
+async function requestAiQuests(n: number): Promise<void> {
+  let roster: any = undefined;
+  try { roster = await loadEntityRoster(); } catch { /* 名册读不到就不带 */ }
+  runSysCmd("sys_quest_generate", { n, roster });
+}
+function onQuestGenerate(): void { void requestAiQuests(3); }
 
 /* ---- 主线链操作 ---- */
 /**
@@ -13541,7 +13592,7 @@ watch(() => state.value?.phase, (p) => {
         :npc-pay-gold="onSysNpcPay"
         :npc-after-save="onSysNpcSaved"
         :npc-summon="onSysNpcSummon"
-        :npc-sprite-gallery="appearanceGallery"
+        :npc-sprite-gallery="npcSpriteGallery"
         :plot-log="sysPlotLog"
         :plot-line="sysPlotLine"
         :plot-current-seg="sysPlotCurrentSeg"

@@ -40,8 +40,10 @@ function mobStats(lv: number, isBoss: boolean, segDepth: number): { hp: number; 
   return { hp: 26 + lv * 12, atk: 5 + lv * 3, def: 1 + Math.round(lv * 1.2) };
 }
 
-/** 品红键控抠图：#FF00FF 底 → 透明 + 裁切实体包围盒 → dataURL（128 内） */
-function keyOutMagenta(dataUrl: string): Promise<string> {
+/** 品红键控抠图：#FF00FF 底 → 透明 + 裁切实体包围盒 → dataURL（128 内）
+ *  ★ 2026-12-12 export：NPC 面板的 AI 生成形象（npcStore.applySpriteResult）也要抠——
+ *    那条路此前直接写回原图 → 预览是品红底（用户报 bug「生成的实体形象没有抠图，有粉红色背景」）。 */
+export function keyOutMagenta(dataUrl: string): Promise<string> {
   return new Promise((resolve) => {
     const im = new Image();
     im.onload = () => {
