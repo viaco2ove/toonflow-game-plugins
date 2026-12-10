@@ -117,8 +117,8 @@ function timerLow(q: any): boolean {
  *  ★ 2026-10-18 新增：gather 类任务 —— 目标物品在映射表里且本图有对应采集区 */
 function hasNavigableDest(q: any): boolean {
   if (!q) return false;
-  // ★ 2026-12-12 修「系统-任务里没有寻路」：kill 类目标怪由任务路段当场生成
-  //   （ensureQuestTargetsInSegment 保底必刷），questGoToDest 有跨图切回任务路段的兜底。
+  // ★ 系统任务页签只显示已接任务（任务栏.md 定稿）；寻路只给进行中的：
+  //   kill 类目标怪由任务路段当场生成（questGoToDest 有跨图切回任务路段的兜底）。
   if (q.type === "kill" && q.status === "active") return true;
   // ★ talk 任务：目标 NPC 已从「当前图实体 / 故事地图包」解析出坐标（含跨图）
   if ((props.navTargets || {})[String(q.id)]) return true;
@@ -216,30 +216,7 @@ function navTitle(q: any): string {
           <span class="ql-obj__t">{{ objText(o) }}</span>
           <span class="ql-obj__bar"><i :style="{ width: '100%' }"></i></span>
         </div>
-        <div class="ql-ops">
-          <!-- ★ 2026-12-12 修「完成的任务无法提交」：待交付直接可交（无需走回任务板） -->
-          <button class="ql-btn ql-btn--arrive" @click="emit('turnin', q.id)">✅ 交付领奖</button>
-        </div>
-      </div>
-    </template>
-
-    <!-- ★ 2026-12-12 可接（此前完全没渲染：可接任务在系统任务页签里无法接取/寻路） -->
-    <template v-if="avail.length">
-      <div class="ql-sec">📜 可接</div>
-      <div v-for="q in avail" :key="q.id" class="ql-row">
-        <div class="ql-head">
-          <span class="ql-type">{{ TYPE_ICON[q.type] || "📋" }}{{ TYPE_LABEL[q.type] || q.type }}</span>
-          <span class="ql-title">{{ q.title }}</span>
-          <span v-if="q.status === 'away'" class="ql-badge ql-badge--away">别处发布</span>
-        </div>
-        <div v-if="q.desc" class="ql-desc">{{ q.desc }}</div>
-        <div class="ql-giver">发布：{{ q.giver }} · 奖励 {{ rewardText(q) }}</div>
-        <div class="ql-ops">
-          <button class="ql-btn" @click="emit('accept', q.id)">接取</button>
-          <!-- ★ 寻路：未接取的自动接取再按目的地走（questGoToDest available 分支） -->
-          <button v-if="hasNavigableDest(q) || typeof q.destX === 'number'"
-                  class="ql-btn ql-btn--nav" :title="navTitle(q)" @click="emit('go', q.id)">🧭 寻路</button>
-        </div>
+        <div class="ql-hint">目标已达成，回任务板交付领奖</div>
       </div>
     </template>
 

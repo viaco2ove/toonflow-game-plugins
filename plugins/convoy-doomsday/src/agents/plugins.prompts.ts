@@ -138,11 +138,9 @@ export const PROMPT_FIELD_SURVIVAL_QUEST_GENER = `你是「末日车队任务板
       "giver": "发布者（故事里的势力/角色/机构）",
       "desc": "一句话描述（不超过 40 字，带故事口吻）",
       "level": 1,
-      "map": "发布地图（可选，用英文 slug，如 mulberryTown / mulberryForest / mulberryGraveyard / mulberryDungeon1）",
       "timeLimitTicks": 0,
       "objectives": [
-        { "kind": "kill | gather | arrive | talk | explore", "target": "目标名", "count": 1,
-          "map": "目标地图 slug（arrive/explore 用）", "x": 0, "y": 0, "radius": 4, "confirm": false }
+        { "kind": "kill | gather | arrive | talk | explore", "target": "目标名", "count": 1 }
       ],
       "reward": { "exp": 60, "money": 40, "items": [ { "name": "物品名", "count": 1 } ] },
       "repeat": false
@@ -155,8 +153,9 @@ export const PROMPT_FIELD_SURVIVAL_QUEST_GENER = `你是「末日车队任务板
 - **不要与输入里「已发布任务标题」重复**，也不要与故事任务表已有委托重名
 - type 与 objectives[0].kind 必须匹配：
   kill→kill；gather→gather；talk→talk；explore→explore；deliver→gather+arrive；escort→arrive（且 type=escort）
-- objectives 至少 1 条，最多 3 条；kill/gather/talk 必须给 count（1-12）；arrive/explore 必须给 map + x + y + radius
-- map 一律用英文 slug（不要写中文地名）
+- objectives 至少 1 条，最多 3 条；kill/gather/talk 必须给 count（1-12）
+- ★ **不要输出 map/x/y/radius 字段**：游戏会在玩家当前路段自动生成任务对象（NPC/野怪/采集点/路标），
+  委托全部按「当前路段可完成」口径生成（2026-12-12 任务栏.md 设计定稿）
 - timeLimitTicks：0 表示不限时；要限时则填 10 的倍数（1 tick = 100ms，如 6000 = 10 分钟）
 - reward：exp 20-400；money 10-300；items 0-2 件；等级越高奖励越高
 - level 参考输入的玩家等级 ±2，避免出现远超玩家等级的委托

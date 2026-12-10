@@ -46,15 +46,19 @@ function livingEnemyByName(s: any, name: string): any {
 
 export interface EnsureResult { spawnedMob: boolean; spawned: string[] }
 
-/** 遍历进行中任务，把不在本段的目标当场生成；返回是否刷了战斗怪（调用方据此 bump epoch） */
-export function ensureQuestTargetsInSegment(state: any, segKey: string): EnsureResult {
+/** 遍历进行中任务，把不在本段的目标当场生成；返回是否刷了战斗怪（调用方据此 bump epoch）。
+ *  extraQuests：指定这批任务强制按 active 处理（如「可接→寻路」刚自动接取的那条——
+ *  questView 还是 available，顶部对 active 的常规 ensure 覆盖不到它，2026-12-12 实机缺陷）。 */
+export function ensureQuestTargetsInSegment(state: any, segKey: string, extraQuests?: any[]): EnsureResult {
   const s = state;
   const res: EnsureResult = { spawnedMob: false, spawned: [] };
   if (!s || !Array.isArray(s.entities)) return res;
   const me = s.entities.find((e: any) => e.side === "player");
   if (!me) return res;
   const qv = (s as any).questView;
-  const actives: any[] = Array.isArray(qv?.active) ? qv.active : [];
+  const actives: any[] = Array.isArray(extraQuests) && extraQuests.length
+    ? extraQuests
+    : (Array.isArray(qv?.active) ? qv.active : []);
   let seq = 0;
   for (const q of actives) {
     if (q?.status !== "active") continue;
@@ -126,17 +130,10 @@ export function ensureQuestTargetsInSegment(state: any, segKey: string): EnsureR
           if (i === 0) markDest(segKey, q.id, p.x, p.y, target);
         }
       } else if (kind === "arrive" || kind === "explore") {
-        // ★ 2026-12-12 修「寻路去错地方」：目的地在**别的图**（带 mapRaw + 有效坐标）的任务
-        //   不生成段内假路标——旧逻辑一律 markDest 在段内玩家 8m 外放个假点，寻路会把玩家
-        //   引向错误位置（用户点「黑雾路标」寻路被带到段内空点，而非 Mulberry Forest）。
-        //   跨图目的地交给 questGoToDest 的跨图分支：切图 → 落地 → 走真实坐标。
-        const crossMap = String(o.mapRaw || o.map || "");
-        const hasXY = Number.isFinite(Number(o.x)) && Number.isFinite(Number(o.y))
-          && (Number(o.x) !== 0 || Number(o.y) !== 0);
-        if (crossMap && hasXY) {
-          res.spawned.push(`arrive-cross:${q.id}:${crossMap}`);
-          continue;
-        }
+        // ★ 设计口径（任务栏.md 原文）：「点击寻路会检测任务对象是否在当前路段，没有会在
+        //   当前路段直接生成」——**所有 arrive/explore（含跨图任务）都在当前路段生成
+        //   路标/地点对象**，寻路走过去到达即完成（2026-12-12 曾误改成跨图切图传送，违背
+        //   设计被用户否决，已回退）。玩家 8m 外落一个路标点，needConfirm 走「到达」确认。
         if (!segTargetMark(segKey, q.id)) {
           const p = spotAt(me, 8, 2);
           markDest(segKey, q.id, p.x, p.y, target || String(q.title || "目的地"));

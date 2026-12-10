@@ -6206,6 +6206,17 @@ async function generateQuestsByAI(s: FieldSurvivalState, ctx: PluginGameContext 
   const existTitles = new Set(questList(s).map((q) => str(q.title)));
   const addedDefs: QuestDef[] = [];
   for (const item of arr) {
+    // ★ 2026-12-12 段内口径强制：剥掉 AI 惯性输出的跨图字段（map/mapRaw/x/y/radius/confirm）——
+    //   任务栏.md 定稿「任务目标一律在玩家当前路段当场生成」，带 map 的委托会显示
+    //   「别处发布」且 arrive 校验指向别的图永远不通过。prompt 已改，这里兜底剥。
+    if (item && typeof item === "object") {
+      delete item.map;
+      if (Array.isArray(item.objectives)) {
+        for (const o of item.objectives) {
+          if (o && typeof o === "object") { delete o.map; delete o.mapRaw; delete o.x; delete o.y; delete o.radius; }
+        }
+      }
+    }
     // 兜底委托标记 ai-fallback：故事任务表（quest_defs）可用时应被 ensureQuestDefs 让位
     const def = normalizeQuestDef({ ...(item || {}), from: fallbackUsed ? "ai-fallback" : "ai" }, addedDefs.length);
     if (!def) continue;

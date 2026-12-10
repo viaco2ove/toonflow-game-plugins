@@ -446,7 +446,8 @@ function lockedByNames(c: any, all: any[]): string {
           <span v-if="timerText(q)" class="qp-timer" :class="{ 'qp-timer--low': timerLow(q) }" title="限时任务剩余时间">{{ timerText(q) }}</span>
           <span v-if="q.status === 'failed'" class="qp-badge qp-badge--fail">{{ failText(q) }}</span>
           <span v-if="q.repeat" class="qp-badge qp-badge--rep">可重复</span>
-          <span v-if="q.status === 'away'" class="qp-badge qp-badge--away">别处发布</span>
+          <!-- ★ 2026-12-12 口径统一：任务目标一律在玩家当前路段生成（任务栏.md），
+               「别处发布」不再成立，徽章移除 -->
         </div>
 
         <div v-if="q.desc" class="qp-desc">{{ q.desc }}</div>

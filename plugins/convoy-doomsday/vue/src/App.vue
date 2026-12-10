@@ -2849,10 +2849,17 @@ function questGoToDest(id: string): void {
       if (q.status !== "available" && q.status !== "away") continue;
       runSysCmd("sys_quest_accept", { id: String(q.id) });
     }
-    // ★ 任务栏（2026-12-08）：车队路段内不跨图传送——用当场生成留下的本段虚拟目的地
+    // ★ 2026-12-12 修「点寻路报没有可寻路的目的地」（AI 委托 kill/gather/explore 全中招）：
+    //   顶部那次 ensure 在 accept 之前跑、只遍历已 active 的任务——「可接→寻路」刚自动接取
+    //   的任务怪/采集点/路标全都没生成，后面 mark/实体查找全空 → 落兜底拒绝。
+    //   这里对这一条任务**立即补刷**（强制按 active 处理），生成完再找目的地。
     if (inSeg) {
       const segRef2 = parseSegmentLevel(currentLevelName.value);
-      const mk = segRef2 ? segTargetMark(windowKeyOf(segRef2), id) : null;
+      const sk2 = segRef2 ? windowKeyOf(segRef2) : "0";
+      const ensured2 = ensureQuestTargetsInSegment(state.value, sk2, [{ ...q, status: "active" }]);
+      if (ensured2.spawnedMob) bumpLocalMobsEpoch();
+      // 路标/采集点/护送目的地（ensure 刚落的 mark，本段虚拟目的地口径）
+      const mk = segTargetMark(sk2, id);
       if (mk) {
         input.value.dx = 0;
         input.value.dy = 0;
@@ -2861,6 +2868,36 @@ function questGoToDest(id: string): void {
         showToast(`自动寻路中：${mk.label}`);
         return;
       }
+    }
+    // talk：NPC 刚由上面 ensure 生成，talkNavTargets（computed）此刻已能解析——顶部那次查不到
+    const talk2 = talkNavTargets.value[id];
+    if (talk2) {
+      input.value.dx = 0;
+      input.value.dy = 0;
+      input.value.moveTo = { x: talk2.x, y: talk2.y };
+      recomputeMoveToPath(talk2.x, talk2.y);
+      showToast(`自动寻路中：去找 ${talk2.label}`);
+      return;
+    }
+    // ── kill 类（★ 2026-12-12 新增分支：此前根本没有，落到 arrive 兜底被拒「没有可寻路的目的地」）──
+    //   目标怪已由 ensure 在本段生成（同段一次 1 只，杀完 runNearScans 每拍补给），直接走过去打。
+    if (q.type === "kill") {
+      const tgt = String(((q.objectives || []).find((x: any) => x.kind === "kill") || {}).target || "");
+      const mob = tgt
+        ? ((state.value?.entities || []) as any[]).find(
+            (e: any) => e.side === "enemy" && e.alive !== false && String(e.name || "").includes(tgt),
+          )
+        : null;
+      if (mob) {
+        input.value.dx = 0;
+        input.value.dy = 0;
+        input.value.moveTo = { x: mob.x, y: mob.y };
+        recomputeMoveToPath(mob.x, mob.y);
+        showToast(`自动寻路中：${tgt}（已在本路段生成）`);
+        return;
+      }
+      showToast(`「${tgt || "目标怪"}」正在生成到本路段，稍候再点一次寻路`);
+      return;
     }
 
     // ── gather 类（★ 新增）：目标物品 → 采集区，可能跨图 ──
@@ -2900,33 +2937,54 @@ function questGoToDest(id: string): void {
       return;
     }
 
-    // ── arrive / explore 类（原有逻辑）──
+    // ── arrive / explore 类 ──
+    // ★ 2026-12-12 回退：跨图切图传送违背设计（任务栏.md「没有会在当前路段直接生成」）。
+    //   坐标缺失的 arrive/explore 一律走段内虚拟目的地（ensureQuestTargetsInSegment 已在
+    //   当前路段生成路标对象 + questDestinations/segTargetMark 兜底），到达即完成。
     const o = (q.objectives || []).find((x: any) => (x.kind === "arrive" || x.kind === "explore"));
-    // ★ 2026-12-12 desc 坐标兜底：AI 生成委托常把目的坐标只写进描述文本
-    //   （「走进 Mulberry Forest (58, -24, 7m 内)」）——objectives 无 x/y 时从 desc 提取。
-    let ox = o ? Number(o.x) : NaN;
-    let oy = o ? Number(o.y) : NaN;
-    if (!o || !Number.isFinite(ox) || !Number.isFinite(oy)) {
-      const m = String(q.desc || "").match(/[(（]\s*(-?\d+)\s*[,，]\s*(-?\d+)/);
-      if (m) { ox = Number(m[1]); oy = Number(m[2]); }
+    if (!o || o.x === undefined || o.y === undefined) {
+      // 无坐标 → 段内虚拟目的地兜底（questDestinations 已含 segTargetMark 项）
+      const vd = (questDestinations.value || []).find((x) => x.id === id);
+      if (vd) {
+        input.value.dx = 0;
+        input.value.dy = 0;
+        input.value.moveTo = { x: vd.x, y: vd.y };
+        recomputeMoveToPath(vd.x, vd.y);
+        showToast(vd.title ? `自动寻路中：${vd.title}` : "自动寻路中…");
+        return;
+      }
+      showToast("这个任务没有可寻路的目的地");
+      return;
     }
-    if (!Number.isFinite(ox) || !Number.isFinite(oy)) { showToast("这个任务没有可寻路的目的地"); return; }
-    if (!o || (!o.map && !o.mapRaw && !q.destMapRaw)) { showToast("目的地没有地图信息，先打开地图看看"); return; }
-    // ★ 目的地解析成**真实关卡 key**：老存档的 mapRaw 可能是英文名/中文名，甚至丢了层号
-    //   （"Mulberry Dungeon" 其实是 mulberryDungeon1）—— 只有 key 才能被 switchLevel 加载
+    if (!o.map && !o.mapRaw && !q.destMapRaw) { showToast("目的地没有地图信息，先打开地图看看"); return; }
     const travelMap = levelKeyOf(String(o.mapRaw || q.destMapRaw || o.map));
     if (!travelMap) { showToast("目的地地图无法识别，请在地图面板手动传送"); return; }
-    // 解析后其实就是本图 → 直接走（questDestinations 因写法差异漏判时会落到这里）
     if (sameLevel(travelMap, currentLevelName.value)) {
       input.value.dx = 0;
       input.value.dy = 0;
-      input.value.moveTo = { x: ox, y: oy };
-      recomputeMoveToPath(ox, oy);
+      input.value.moveTo = { x: Number(o.x), y: Number(o.y) };
+      recomputeMoveToPath(Number(o.x), Number(o.y));
       showToast(`自动寻路中：${q.title || ""}`);
       return;
     }
-    // pendingQuestWalk.map 必须和 switchLevel 的 levelName 参数（关卡 key）完全一致，才能落地后接着走
-    pendingQuestWalk = { x: ox, y: oy, map: travelMap, title: String(q.title || "") };
+    // 段内（车队模式）：目的地即使写的是别的图，也在当前路段生成对象寻路（任务栏.md 设计原文）
+    if (inSeg) {
+      const segRef3 = parseSegmentLevel(currentLevelName.value);
+      const vd2 = (questDestinations.value || []).find((x) => x.id === id)
+        || (() => {
+          const mk = segRef3 ? segTargetMark(windowKeyOf(segRef3), id) : null;
+          return mk ? { id, x: mk.x, y: mk.y, title: mk.label } : null;
+        })();
+      if (vd2) {
+        input.value.dx = 0;
+        input.value.dy = 0;
+        input.value.moveTo = { x: vd2.x, y: vd2.y };
+        recomputeMoveToPath(vd2.x, vd2.y);
+        showToast(vd2.title ? `自动寻路中：${vd2.title}` : `自动寻路中：${q.title || ""}`);
+        return;
+      }
+    }
+    pendingQuestWalk = { x: Number(o.x), y: Number(o.y), map: travelMap, title: String(q.title || "") };
     showToast(`目的地在「${getLevelDisplayName(travelMap) || travelMap}」，先传送过去再走`);
     onSysTravel(travelMap);
     return;
@@ -5758,15 +5816,8 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
   try {
     // ★ 车队模式：任何非路段关卡 → 重定向到当前路段；路段切图前先把该段地图生成并注册进地图包
     const redirect = convoyRedirectLevel(levelName, state.value);
-    // ★ 2026-12-12 跨图任务寻路豁免（用户报「这个任务没有可寻路的目的地」的第二道锁）：
-    //   任务目的地在别的图时（questGoToDest 已挂 pendingQuestWalk 指向该图），放行出段——
-    //   否则车队模式把非段关卡一律重定向回当前段，跨图任务永远到不了目的地。
-    //   出段后任务做完走回 convoySeg<current> 仍是段关卡，正常进段不受影响。
-    if (redirect && pendingQuestWalk && sameLevel(pendingQuestWalk.map, levelName)) {
-      console.info("[quest] 跨图任务寻路：放行出段 →", levelName);
-    } else if (redirect) {
-      levelName = redirect;
-    }
+    // ★ 2026-12-12 回退：车队模式锁段是设计口径（任务目标永远在当前路段生成，不出段做任务）；
+    //   曾为跨图任务加过出段豁免，违背任务栏.md 设计原文，撤回。
     if (isSegmentLevel(levelName)) {
       // ★ 修正2 用户定稿：岔路不弹窗选择——地图右端并排多个岔路传送门（带名称+感应圈），
       //   玩家走过去即进入对应路段。forkPick 选择遮罩弃用（UI 代码保留不再触发）。
@@ -11199,6 +11250,16 @@ function runNearScans(): void {
   updateNearInteraction();
   updateQuestArriveBtn();
   checkSegmentQuestArrive();
+  // ★ 2026-12-12 kill 任务怪补给：任务怪同段一次只刷 1 只，杀掉一只后下一拍自动补刷下一只
+  //   （此前只在接取/寻路/进段时 ensure，kill×N 要反复点寻路才刷下一只）。
+  //   ensure 幂等（目标在场不重复生成），ensure 没刷东西零副作用；仅在车队路段。
+  if (isSegmentLevel(currentLevelName.value)) {
+    const segRef9 = parseSegmentLevel(currentLevelName.value);
+    if (segRef9) {
+      const ensured9 = ensureQuestTargetsInSegment(state.value, windowKeyOf(segRef9));
+      if (ensured9.spawnedMob) bumpLocalMobsEpoch();
+    }
+  }
 }
 
 function loop(ts: number) {
