@@ -26,6 +26,8 @@ export interface VehicleSkill {
   cd?: number;
   range?: "melee" | "range";
   attack_shape?: "circle" | "cone";
+  /** ★ 2026-12-12 属性特效（SkillPanel/EffectTypeSelect 同枚举：thunder/fire/heal/shield…空=默认小跳+飘字） */
+  effects_type?: string;
 }
 
 export interface VehicleCard {

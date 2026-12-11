@@ -3614,6 +3614,21 @@ function onSysEditItem(p: any) {
   runSysCmd("sys_item_edit", p);
 }
 
+/** ★ 2026-12-12 载具参数卡-背包：货舱物品属性编辑。
+ *  不走 sys_item_edit（它要求物品在玩家背包里定位，货舱物品不在，且会误改背包 items 列表）——
+ *  走专用 sys_item_meta_edit：宿主按 name 直接覆盖全局 itemMeta（不动背包、不要求在背包）。 */
+function onVehEditItem(name: string, patch: Record<string, any>) {
+  if (!name) return;
+  sysNotice.value = `修改载具物品 ${name}`;
+  void runSysCmd("sys_item_meta_edit", { name, patch });
+  // 本地镜像即时合并（等宿主 tick 回包前的乐观更新，字段口径同宿主 ItemMeta）
+  const st = state.value as any;
+  if (st) {
+    st.itemMeta = { ...(st.itemMeta || {}) };
+    st.itemMeta[String(patch?.name || name)] = { ...(st.itemMeta[name] || {}), ...patch };
+  }
+}
+
 function onSysTeleport(card: SysRole) {
   // game.md 传送到角色身边：仅排除用户自己，敌对角色也允许传送
   if (!card || card.side === "player") return;
@@ -11882,6 +11897,8 @@ function castSkill(i: number) {
         atk: Math.max(0, Math.round(Number(sk.atk) || 0)),
         range: sk.range === "range" ? "range" : "melee",
         attack_shape: sk.attack_shape === "cone" ? "cone" : "circle",
+        // ★ 2026-12-12 属性特效（参数卡可调）：宿主 attack 结算按此选特效（effectIcon）
+        effects_type: String((sk as any).effects_type || ""),
       } : undefined,
       player: lastLocalPose ? { ...lastLocalPose } : undefined,
     });
@@ -14074,7 +14091,7 @@ watch(() => state.value?.phase, (p) => {
         @veh-set-leader="onSysVehSetLeader"
         @veh-kick="onSysVehKick"
         @veh-member-op="onSysVehMemberOp"
-        @veh-edit-item="onSysEditItem"
+        @veh-edit-item="onVehEditItem"
         @plot-send="onSysPlotSend"
         @plot-open-box="openPlotBox"
         @close="() => { sysFullscreen = false; showSystemPanel = false; }"

@@ -8862,7 +8862,8 @@ export async function handle_action(
       const mainItem = mainItem0;
       pushVfx(s, { kind: "slash_arc", entityId: player.id, x: player.x, y: player.y, facing: player.facing, life: 12, total: 12, color: effectColor(mainItem?.effects_type, "#fff"), size: 1.2 });
       // ★ V2：致伤来源 = 主手武器（无武器 effects_type → 徽章圈内兜底「伤」）
-      damage(s, target, dmg, player, { icon: effectIcon(mainItem?.effects_type), label: vs ? atkLabel : "普攻" });
+      // ★ 2026-12-12：载具技能特效优先（参数卡「属性特效」）→ 普攻武器特效
+      damage(s, target, dmg, player, { icon: effectIcon(vs ? (str(vs.effects_type, "") || mainItem?.effects_type) : mainItem?.effects_type), label: vs ? atkLabel : "普攻" });
       // ★ 2026-12-12：载具技能结算文案带技能名（此前恒为「普攻命中」→ 用户看不出技能生效）
       pushEvent(s, vs ? `${atkLabel}命中 ${target.name}，伤害 ${dmg}` : `普攻命中 ${target.name}，伤害 ${dmg}`);
       return okResp(`${atkLabel} → ${target.name} -${dmg}`);
@@ -10016,6 +10017,48 @@ export async function handle_action(
       const tLabel2 = it.type === "heal" ? "治疗" : it.type === "buff" ? `强化(${it.buff_type || "-"})` : it.type === "attribute" ? `属性(${it.attribute_type || "-"})` : it.range === "ranged" ? "远程" : "近战";
       const dLabel = it.durability! < 0 ? "永久" : `耐久${it.durability}`;
       return okResp(`「${nm}」已保存（${tLabel2}·${dLabel}·×${qty}）`);
+    }
+
+    // ★ 2026-12-12 载具参数卡-背包：货舱物品属性 → 全局 itemMeta（按 name 权威覆盖）。
+    //  不用 sys_item_edit：那条要求物品在玩家背包里定位（货舱物品不在），且会改写背包 items 列表。
+    case "sys_item_meta_edit": {
+      const nm0 = str(params?.name).trim();
+      if (!nm0) return okResp("缺少物品名");
+      const p = (params?.patch && typeof params.patch === "object") ? params.patch : {};
+      // base：背包同名条目 → 现有 itemMeta → 默认（保证整条覆盖不丢字段）
+      const card = (s.playerCard || {}) as Record<string, any>;
+      const bagIt = mergeBag(itemsFromCard(card), s.bagMeta, s.bagOrder, s.itemMeta).find((x) => x.name === nm0);
+      const meta0 = s.itemMeta?.[nm0] || {};
+      const base = bagIt || {
+        name: nm0, power: 0, cost: 0, cd: 0, type: "heal", range: "melee", lv: 1,
+        buff_type: "", durability: -1, durabilityLeft: -1, attribute_type: "", attribute_value: 0,
+        quantity: 1, description: "", effects_type: "", attack_shape: "circle",
+      };
+      const out: ItemMeta = {
+        power: Math.max(0, Math.round(num(p.power, num(bagIt?.power ?? meta0.power, 0)))),
+        cost: Math.max(0, Math.round(num(p.cost, num(bagIt?.cost ?? meta0.cost, 0)))),
+        cd: Math.max(0, Math.round(num(p.cd, num(bagIt?.cd ?? meta0.cd, 0)))),
+        type: ((ITEM_TYPES as readonly string[]).includes(str(p.type)) ? str(p.type) : str(bagIt?.type ?? meta0.type, "heal")) as ItemType,
+        range: (p.range != null ? (str(p.range) === "ranged" ? "ranged" : "melee") : (str(bagIt?.range ?? meta0.range, "melee") === "ranged" ? "ranged" : "melee")) as "melee" | "ranged",
+        lv: Math.max(1, Math.round(num(p.lv, num(bagIt?.lv ?? meta0.lv, 1)))),
+        buff_type: (BUFF_TYPES as readonly string[]).includes(str(p.buff_type)) ? str(p.buff_type) : str(bagIt?.buff_type ?? meta0.buff_type, ""),
+        durability: clamp(Math.round(num(p.durability, num(bagIt?.durability ?? meta0.durability, -1))), -1, 99999),
+        attribute_type: (ITEM_ATTR_TYPES as readonly string[]).includes(str(p.attribute_type)) ? str(p.attribute_type) : str(bagIt?.attribute_type ?? meta0.attribute_type, ""),
+        attribute_value: Math.round(num(p.attribute_value, num(bagIt?.attribute_value ?? meta0.attribute_value, 0))),
+        quantity: Math.max(1, Math.round(num(meta0.quantity, 1))),
+        description: p.description != null ? str(p.description).slice(0, 60) : str(meta0.description, ""),
+        effects_type: (typeof p.effects_type === "string") ? p.effects_type : str(meta0.effects_type, ""),
+        attack_shape: (p.attack_shape != null) ? attackShapeOf(p) : attackShapeOf((bagIt as any) || meta0),
+      };
+      // 改名：换 key（itemMeta 按 name 索引）
+      const nm = str(p.name, nm0).trim().slice(0, 20) || nm0;
+      s.itemMeta = { ...(s.itemMeta || {}) };
+      if (nm !== nm0) delete s.itemMeta[nm0];
+      s.itemMeta[nm] = out;
+      pushEvent(s, `物品「${nm}」参数已修改（载具货舱）`);
+      await persistSys(context, s);
+      const tL = out.type === "heal" ? "治疗" : out.type === "buff" ? `强化(${out.buff_type || "-"})` : out.type === "attribute" ? `属性(${out.attribute_type || "-"})` : (out.range === "ranged" ? "远程" : "近战");
+      return okResp(`「${nm}」已保存（${tL}·威力${out.power}）`);
     }
 
     case "sys_shop_refresh": {

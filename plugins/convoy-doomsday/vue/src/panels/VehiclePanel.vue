@@ -6,6 +6,7 @@
 import { computed, ref, watch } from "vue";
 import { resolveAssetPath, loadSpriteAssetData } from "../assets";
 import BlueprintModal from "../components/BlueprintModal.vue";
+import EffectTypeSelect from "./EffectTypeSelect.vue";
 import { VEHICLE_PRESETS, VEHICLE_COST, VEHICLE_BP_SELL_PRICE, loadBpPool, bpStatusOf, startBpPoolWatch, updateVehicleSkill, updateVehicleCargoCount } from "../convoy/vehicleStore";
 import type { VehicleCard, VehicleBlueprint, SquadState, VehicleSkill } from "../convoy/vehicleStore";
 
@@ -136,9 +137,9 @@ const cardVehicle = computed(() => list.value.find((v) => v.id === cardOpenFor.v
 /** 载具战斗速度口径（用户 2026-12-12 定）：25 km/h（角色基础 10 km/h）；米/秒换算与 App.vue 驾驶积分同口径 */
 const VEH_SPEED_KMH = 25;
 
-// —— 技能编辑表单（SkillPanel 同款内联展开）——
+// —— 技能编辑表单（SkillPanel 同款内联展开；★ 2026-12-12 补「属性特效」对齐系统-技能）——
 const skillEditing = ref(-1);
-const skillForm = ref({ name: "", desc: "", power: 0, cost: 0, cd: 24, range: "melee", attack_shape: "circle" });
+const skillForm = ref({ name: "", desc: "", power: 0, cost: 0, cd: 24, range: "melee", attack_shape: "circle", effects_type: "" });
 function startEditSkill(v: VehicleCard, i: number): void {
   if (skillEditing.value === i) { skillEditing.value = -1; return; }
   const s = v.skills[i];
@@ -150,6 +151,7 @@ function startEditSkill(v: VehicleCard, i: number): void {
     cd: Math.max(0, Math.round(Number(s.cd) || 0)),
     range: s.range === "range" ? "range" : "melee",
     attack_shape: s.attack_shape === "cone" ? "cone" : "circle",
+    effects_type: String((s as any).effects_type || ""),
   };
 }
 function saveSkill(v: VehicleCard, i: number): void {
@@ -159,6 +161,7 @@ function saveSkill(v: VehicleCard, i: number): void {
     power: Math.max(0, Math.round(f.power)), cost: Math.max(0, Math.round(f.cost)),
     cd: Math.max(0, Math.round(f.cd)),
     range: f.range as VehicleSkill["range"], attack_shape: f.attack_shape as VehicleSkill["attack_shape"],
+    effects_type: f.effects_type,
   });
   skillEditing.value = -1;
 }
@@ -174,31 +177,60 @@ function skillParamText(s: VehicleSkill): string {
   return parts.join(" · ");
 }
 
-// —— 背包（货舱）物品编辑表单（BagPanel 同款字段；属性走 sys_item_edit 全局 itemMeta）——
+// —— 背包（货舱）物品编辑表单（★ 2026-12-12 对齐系统-背包 BagPanel 全字段：名称/威力/耗MP/冷却/
+//    特效类型/距离/形状/buff/等级/耐久/被动属性/被动数值/数量/属性特效/描述；
+//    属性走 sys_item_meta_edit（宿主 itemMeta 按 name 权威覆盖，不动背包 items）；数量走货舱本地）——
+const BUFF_TYPES = ["Defense", "Attack", "Sustained_Damage", "Stunning", "Invincible", "Accelerate"] as const;
+const BUFF_LABEL: Record<string, string> = {
+  Defense: "防御", Attack: "攻击", Sustained_Damage: "持续伤害", Stunning: "晕眩", Invincible: "无敌", Accelerate: "加速",
+};
+const ATTR_TYPES = ["Defense", "Attack", "Life", "Blue"] as const;
+const ATTR_LABEL: Record<string, string> = { Defense: "防御", Attack: "攻击", Life: "生命", Blue: "蓝量" };
 const cargoEditing = ref(-1);
-const cargoForm = ref({ power: 0, cost: 0, cd: 0, type: "heal", range: "melee" });
+const cargoForm = ref({
+  name: "", power: 0, cost: 0, cd: 0, type: "heal", range: "melee",
+  lv: 1, buff_type: "", durability: -1, attribute_type: "", attribute_value: 0,
+  quantity: 1, description: "", effects_type: "", attack_shape: "circle",
+});
 function startEditCargo(v: VehicleCard, i: number): void {
   if (cargoEditing.value === i) { cargoEditing.value = -1; return; }
   const it = v.cargo[i];
   if (!it) return;
   cargoEditing.value = i;
-  // 读现有 itemMeta（全局权威）填表单——保存时 sys_item_edit 按 name 覆盖
+  // 读现有 itemMeta（全局权威）填表单——保存时 sys_item_meta_edit 按 name 覆盖
   const meta = (props.itemMeta || {})[String(it.name)] || {};
   cargoForm.value = {
+    name: String(it.name || ""),
     power: Math.round(Number(meta.power) || 0),
     cost: Math.round(Number(meta.cost) || 0),
     cd: Math.max(0, Math.round(Number(meta.cd) || 0)),
     type: ["atk", "heal", "buff", "attribute"].includes(meta.type) ? meta.type : "heal",
     range: meta.range === "ranged" ? "ranged" : "melee",
+    lv: Math.max(1, Math.round(Number(meta.lv) || 1)),
+    buff_type: (BUFF_TYPES as readonly string[]).includes(meta.buff_type) ? meta.buff_type : "",
+    durability: Math.round(Number(meta.durability ?? -1)),
+    attribute_type: (ATTR_TYPES as readonly string[]).includes(meta.attribute_type) ? meta.attribute_type : "",
+    attribute_value: Math.round(Number(meta.attribute_value) || 0),
+    quantity: Math.max(1, Math.round(Number(it.count) || 1)),
+    description: String(meta.description || ""),
+    effects_type: String(meta.effects_type || ""),
+    attack_shape: meta.attack_shape === "cone" ? "cone" : "circle",
   };
-  void v;
 }
 function saveCargoMeta(v: VehicleCard, it: { key: string; name: string }): void {
   const f = cargoForm.value;
+  // 数量 → 货舱本地（载具权威，不进全局 itemMeta）
+  const q = Math.max(1, Math.round(Number(f.quantity) || 1));
+  if (q !== Math.round(Number(it.count) || 0)) setCargoCount(v, it.key, q);
+  // 属性 → 全局 itemMeta（宿主 sys_item_meta_edit 按 name 权威覆盖，不要求在背包）
   emit("edit-item", it.name, {
-    name: it.name,
+    name: f.name.trim() || it.name,
     power: Math.max(0, Math.round(f.power)), cost: Math.max(0, Math.round(f.cost)),
     cd: Math.max(0, Math.round(f.cd)), type: f.type, range: f.range,
+    lv: Math.max(1, Math.round(f.lv)), buff_type: f.buff_type,
+    durability: Math.round(f.durability),
+    attribute_type: f.attribute_type, attribute_value: Math.round(f.attribute_value),
+    description: f.description.trim(), effects_type: f.effects_type, attack_shape: f.attack_shape,
   });
   cargoEditing.value = -1;
 }
@@ -472,6 +504,9 @@ async function openPoolModal(): Promise<void> {
                   <option value="cone">扇形</option>
                 </select>
               </label>
+              <label>属性特效
+                <EffectTypeSelect v-model="skillForm.effects_type" />
+              </label>
               <div class="vhp__skedit--wide" style="display:flex; gap:6px; justify-content:flex-end">
                 <button class="vhp__mini" @click="skillEditing = -1">取消</button>
                 <button class="vhp__btn" @click="saveSkill(cardVehicle, i)">💾 保存</button>
@@ -492,23 +527,50 @@ async function openPoolModal(): Promise<void> {
               <button class="vhp__mini" style="margin-left: auto" @click="startEditCargo(cardVehicle, i)">{{ cargoEditing === i ? "收起" : "✏️ 改属性" }}</button>
             </div>
             <div v-if="cargoEditing === i" class="vhp__skedit">
+              <label>名称<input v-model="cargoForm.name" maxlength="20" /></label>
               <label>威力<input v-model.number="cargoForm.power" type="number" min="0" /></label>
-              <label>耗 MP<input v-model.number="cargoForm.cost" type="number" min="0" /></label>
-              <label>冷却（tick，10=1秒）<input v-model.number="cargoForm.cd" type="number" min="0" /></label>
-              <label>类型
+              <label>消耗MP<input v-model.number="cargoForm.cost" type="number" min="0" /></label>
+              <label>冷却(tick)<input v-model.number="cargoForm.cd" type="number" min="0" /></label>
+              <label>特效类型
                 <select v-model="cargoForm.type">
-                  <option value="heal">回复</option>
-                  <option value="atk">攻击</option>
-                  <option value="buff">增益</option>
-                  <option value="attribute">属性</option>
+                  <option value="atk">攻击 (atk)</option>
+                  <option value="heal">治疗 (heal)</option>
+                  <option value="buff">强化 (buff)</option>
+                  <option value="attribute">属性 (attribute)</option>
                 </select>
               </label>
-              <label>射程
+              <label v-if="cargoForm.type === 'atk'">距离
                 <select v-model="cargoForm.range">
-                  <option value="melee">近战</option>
-                  <option value="ranged">远程</option>
+                  <option value="melee">近战·2米（冲斩特效）</option>
+                  <option value="ranged">远程·4米（火球特效）</option>
                 </select>
               </label>
+              <label v-if="cargoForm.type === 'atk'">攻击形状
+                <select v-model="cargoForm.attack_shape">
+                  <option value="circle">圆形（周围一圈）</option>
+                  <option value="cone">朝向扇形（只打面前）</option>
+                </select>
+              </label>
+              <label v-if="cargoForm.type === 'buff'">buff 类型
+                <select v-model="cargoForm.buff_type">
+                  <option value="">无</option>
+                  <option v-for="b in BUFF_TYPES" :key="b" :value="b">{{ BUFF_LABEL[b] }}（{{ b }}）</option>
+                </select>
+              </label>
+              <label>等级 lv<input v-model.number="cargoForm.lv" type="number" min="1" /></label>
+              <label>耐久 durability<input v-model.number="cargoForm.durability" type="number" min="-1" />（-1 永久）</label>
+              <label>被动属性 attribute_type
+                <select v-model="cargoForm.attribute_type">
+                  <option value="">无</option>
+                  <option v-for="a in ATTR_TYPES" :key="a" :value="a">{{ ATTR_LABEL[a] }}（{{ a }}）</option>
+                </select>
+              </label>
+              <label>被动数值 attribute_value<input v-model.number="cargoForm.attribute_value" type="number" /></label>
+              <label>数量 quantity<input v-model.number="cargoForm.quantity" type="number" min="1" /></label>
+              <label>属性特效
+                <EffectTypeSelect v-model="cargoForm.effects_type" />
+              </label>
+              <label style="grid-column: 1 / -1">描述 description<input v-model="cargoForm.description" maxlength="60" placeholder="保留参数卡原注记，可改写" /></label>
               <div class="vhp__skedit--wide" style="display:flex; gap:6px; justify-content:flex-end">
                 <button class="vhp__mini" @click="cargoEditing = -1">取消</button>
                 <button class="vhp__btn" @click="saveCargoMeta(cardVehicle, it)">💾 保存（全局生效）</button>
