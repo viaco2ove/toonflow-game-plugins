@@ -1631,6 +1631,8 @@ const MOB_DETECT_M = 6;
 const MOB_DISENGAGE_M = 6;
 /** 离出生点超过此距离 → 归位（game.md：超过 4 米回出生点） */
 const MOB_LEASH_R_M = 4;
+/** ★ 2026-12-11 召唤怪（fresh/mapnpc_pfresh_）跟随车队：探测/脱战半径放宽 + 巢点=玩家 */
+const MOB_SUMMON_DETECT_M = 30;
 /** 巢点周围游荡半径（必须在 MOB_LEASH_R_M 之内，否则游荡本身就触发归位抖动） */
 const MOB_WANDER_R_M = 3;
 /** 野怪落点距城镇边界的最小缓冲（保证城镇安全区内部无野怪） */
@@ -3723,12 +3725,19 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       t && t.alive && !((t as any).trainingDummy === true && String((t as any).dummyMode || "") === "stand"),
     ) as Entity[];
     const prey = preyPool.reduce<Entity | null>((best, t) => (!best || dist(e, t) < dist(e, best) ? t : best), null);
-    const home = { x: num(ex.homeX, e.x), y: num(ex.homeY, e.y) };   // 巢点（无则取当前位）
+    // ★ 2026-12-11 召唤怪跟随车队：召唤怪的「家」= 玩家当前位置（不再是固定召唤点）。
+    //   固定巢点 + 车队行进 → 玩家走远后怪被 ②探测半径/①脱战半径/③归位 三重机制
+    //   拉回召唤点站桩（用户实测：同名两只召唤怪一只追击一只不动）。
+    const summonedMob = (ex as any).fresh === true || String(e.id || "").startsWith("mapnpc_pfresh_");
+    let home = { x: num(ex.homeX, e.x), y: num(ex.homeY, e.y) };   // 巢点（无则取当前位）
+    if (summonedMob && player) home = { x: player.x, y: player.y };
+    const detectM2 = summonedMob ? MOB_SUMMON_DETECT_M : MOB_DETECT_M;
     const preyIn = prey ? dist(e, prey) : Infinity;
     const reach = mobAttackReach(e);
     // ① 追击态：超出脱战半径 → 停止追击（转归位）；否则走到出手距离再攻击
+    //    ★ 召唤怪脱战半径放宽（MOB_SUMMON_DETECT_M），车队开出 6m 不中断追击
     if (ex.aiState === "chase") {
-      if (!prey || preyIn > MOB_DISENGAGE_M) {
+      if (!prey || preyIn > detectM2) {
         ex.aiState = "return";
         e.vx = 0; e.vy = 0;
         return;
@@ -3738,8 +3747,8 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       if (e.cooldown <= 0) { damage(s, prey, e.atk, e); e.cooldown = 45; }
       return;
     }
-    // ② 巡逻态：探测半径内发现玩家/盟友 → 进入追击
-    if (prey && preyIn <= MOB_DETECT_M) {
+    // ② 巡逻态：探测半径内发现玩家/盟友 → 进入追击（★ 召唤怪用放宽半径）
+    if (prey && preyIn <= detectM2) {
       ex.aiState = "chase";
       if (preyIn > reach) { const t = clampToBound(s, prey.x, prey.y); moveTowards(e, t.x, t.y, speed * 0.72); return; }
       e.vx = 0; e.vy = 0;

@@ -70,6 +70,21 @@ export const MOB_THRESHOLDS = {
   leashM: 4,
 } as const;
 
+/* ★ 2026-12-11 召唤怪跟随车队：
+ *   召唤怪（fresh/mapnpc_pfresh_）的「家」固定在召唤点，而车队一直在行进——
+ *   玩家走远后：离玩家 >detectM → chase=0 不发意图 → 宿主摘牌回内置 FSM；
+ *   离召唤点 >leashM*2 → retreat +20；离巢 >4m → 内置 FSM 归位回召唤点。
+ *   三者叠加 = 用户实测「同名两只召唤怪，一只追击一只站桩不动」。
+ *   修法：召唤怪的 home = 玩家当前位置 + 探测/保底放宽（下面两常量）。 */
+/** 召唤怪探测半径（米）：车队开出多远都追 */
+export const MOB_SUMMON_DETECT_M = 30;
+/** 召唤怪 chase 保底分：压过距离惩罚与 retreat 的离巢加成（retreat 脱巢 +20） */
+export const MOB_SUMMON_CHASE_FLOOR = 40;
+/** 召唤怪识别：面板召唤/30% 新鲜实体 */
+export function isSummonedMob(m: { id?: string; fresh?: boolean }): boolean {
+  return m.fresh === true || String(m.id || "").startsWith("mapnpc_pfresh_");
+}
+
 /* ============================================================
    意图快照（调试面板消费）
    ============================================================ */
@@ -125,6 +140,10 @@ interface MobScoreInput {
   lowestPreyId?: string;
   /** 巢点 */
   home: { x: number; y: number };
+  /** ★ 2026-12-11 探测半径覆盖（召唤怪放宽，默认 T.detectM） */
+  detectM?: number;
+  /** ★ 2026-12-11 chase 保底分（召唤怪用：距离惩罚再大也要追玩家） */
+  chaseFloor?: number;
 }
 
 /**
@@ -139,16 +158,21 @@ export function scoreMobActions(input: MobScoreInput): {
   const { mob, preyList, home } = input;
   const W = MOB_WEIGHTS;
   const T = MOB_THRESHOLDS;
+  // ★ 2026-12-11：探测半径/保底分覆盖（召唤怪传入，普通怪 undefined 走默认）
+  const detectM = input.detectM ?? T.detectM;
 
   const hpPct = mob.maxHp > 0 ? (mob.hp / mob.maxHp) * 100 : 100;
   const distHomeM = Math.hypot(mob.x - home.x, mob.y - home.y);
   const nearest = preyList[0];
 
   /* --- chase：贴身欲望 ------------------------------------
-     基础分 - 距离惩罚；目标超出探测半径 → 0（沿用 game.md 口径） */
-  const chase = nearest && nearest.distM <= T.detectM
-    ? Math.max(0, W.chaseBase - (nearest.distM - T.atkM) * W.chaseDistPenalty)
-    : 0;
+     基础分 - 距离惩罚；目标超出探测半径 → 0（沿用 game.md 口径）
+     ★ 召唤怪有保底分：chaseFloor > 基础分时取保底（距离再远也追玩家） */
+  let chase = 0;
+  if (nearest && nearest.distM <= detectM) {
+    chase = Math.max(0, W.chaseBase - (nearest.distM - T.atkM) * W.chaseDistPenalty);
+    if (input.chaseFloor != null) chase = Math.max(input.chaseFloor, chase);
+  }
 
   /* --- flank：包抄 ----------------------------------------
      依赖「目标身边已缠着几个其他怪」的 engager 计数，需要全场视野，
@@ -167,7 +191,7 @@ export function scoreMobActions(input: MobScoreInput): {
   let focusTarget: Entity | undefined;
   if (input.lowestPreyHpRatio < W.focusHpRatio) {
     const low = preyList.find((p) => p.id === input.lowestPreyId);
-    if (low && low.distM <= T.detectM) {
+    if (low && low.distM <= detectM) {
       focusTarget = low;
       const gap = hpPct > 0 ? Math.max(0, (low.hp / low.maxHp) - input.lowestPreyHpRatio) : 0;
       focus = Math.max(0, W.focusBase - gap * 100 * (W.focusDecay / 10));
@@ -217,12 +241,17 @@ export function tickMobBrains(state: GameState): void {
     const anyMob = mob as any;
     if (anyMob.trainingDummy === true && String(anyMob.dummyMode || "") === "stand") continue;
 
+    // ★ 2026-12-11 召唤怪：home 跟随玩家 + 探测半径/保底分放宽（见顶部常量注释）
+    const summoned = isSummonedMob(mob);
+    const detectM = summoned ? MOB_SUMMON_DETECT_M : MOB_THRESHOLDS.detectM;
+    const home = summoned && player
+      ? { x: player.x, y: player.y }
+      : { x: Number(anyMob.homeX ?? mob.x), y: Number(anyMob.homeY ?? mob.y) };
+
     const preyList = preyAll
       .map((p) => ({ ...p, distM: Math.hypot(p.x - mob.x, p.y - mob.y) }))
-      .filter((p) => p.distM <= MOB_THRESHOLDS.detectM)
+      .filter((p) => p.distM <= detectM)
       .sort((a, b) => a.distM - b.distM);
-
-    const home = { x: Number(anyMob.homeX ?? mob.x), y: Number(anyMob.homeY ?? mob.y) };
 
     // flank 的 engager 数：其他怪与最近目标的距离
     let flankScore = 0;
@@ -250,7 +279,15 @@ export function tickMobBrains(state: GameState): void {
       }
     }
 
-    const { scores } = scoreMobActions({ mob, preyList, lowestPreyHpRatio: lowestRatio, lowestPreyId: lowestId, home });
+    const { scores } = scoreMobActions({
+      mob,
+      preyList,
+      lowestPreyHpRatio: lowestRatio,
+      lowestPreyId: lowestId,
+      home,
+      detectM,
+      chaseFloor: summoned ? MOB_SUMMON_CHASE_FLOOR : undefined,
+    });
     scores.flank = flankScore; // scoreMobActions 里 flank 置 0，由这里注入 engager 版本
 
     let best: MobIntentType = "chase";
