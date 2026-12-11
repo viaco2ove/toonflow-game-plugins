@@ -4439,6 +4439,8 @@ const autoApproachTarget = ref<null | { id: string; x: number; y: number; skillI
 const keys = new Set<string>();
 
 function onKeyDown(e: KeyboardEvent) {
+  // ★ 空格 = 跳跃（与右下角「跳」按钮同入口；避免页面滚动，preventDefault）
+  if (e.key === " ") { e.preventDefault(); doJump(); }
   keys.add(e.key.toLowerCase());
   syncKeys();
 }
@@ -4506,6 +4508,39 @@ function stickEnd() {
   stick.value.y = 0;
   input.value.dx = 0;
   input.value.dy = 0;
+}
+
+/* ★ 跳跃（2026-12-12 用户要求：右下角「跳」按钮 + 方向键移动式跳跃）：
+ *  - 视觉：抛物线抬升（sprite 上移、影子留地面且随高度缩小变淡）；
+ *  - 位移：滞空期间摇杆/方向键仍可水平移动，速度 ×1.35（移动式跳跃）；
+ *  - 碰撞：滞空位移仍走统一网格碰撞（分轴拒绝/沿墙滑行）→ 不穿墙、落地不卡墙；
+ *  - 同步：玩家坐标前端本地权威（localTick 积分 → sendTick 上报宿主镜像），无需宿主改动。 */
+const JUMP_DUR_MS = 520;      // 滞空时长
+const JUMP_H_M = 1.1;         // 跳跃视觉高度（米）
+const JUMP_SPEED_MUL = 1.35;  // 滞空水平速度倍率
+const jump = ref({ active: false, t0: 0 });
+/** 跳跃进度 t∈[0,1]；结束自动复位 */
+function jumpT(now: number): number {
+  const j = jump.value;
+  if (!j.active) return 0;
+  const t = (now - j.t0) / JUMP_DUR_MS;
+  if (t >= 1) { j.active = false; return 0; }
+  return t;
+}
+/** 当前跳跃抬升（米）：抛物线 4h·t·(1-t) */
+function jumpLiftM(now: number): number {
+  const t = jumpT(now);
+  return t <= 0 ? 0 : 4 * JUMP_H_M * t * (1 - t);
+}
+/** 滞空水平速度倍率（localTick 积分用） */
+function jumpSpeedMul(): number {
+  return jump.value.active ? JUMP_SPEED_MUL : 1;
+}
+function doJump(): void {
+  if (jump.value.active) return;          // 滞空中不能再跳（无二段跳）
+  if (rideState.mode === "ride") return;  // 乘坐载具不跳
+  jump.value.active = true;
+  jump.value.t0 = performance.now();
 }
 
 /* ---------------- 画布渲染 ---------------- */
@@ -6967,8 +7002,10 @@ function localTick(): void {
     if (dx !== 0 || dy !== 0) {
       // 斜向归一化：任意方向速度一致
       const len = Math.hypot(dx, dy) || 1;
-      me.x += (dx / len) * LOCAL_MOVE_SPEED_M * TICK_DT;
-      me.y += (dy / len) * LOCAL_MOVE_SPEED_M * TICK_DT;
+      // ★ 跳跃（2026-12-12）：滞空期间水平速度 ×1.35（移动式跳跃）；仍走统一网格碰撞
+      const jMul = rideState.mode === "ride" ? 1 : jumpSpeedMul();
+      me.x += (dx / len) * LOCAL_MOVE_SPEED_M * jMul * TICK_DT;
+      me.y += (dy / len) * LOCAL_MOVE_SPEED_M * jMul * TICK_DT;
       // ★ 验收修复（2026-11-14）：facing 改八方向 snap（原实现量化四方向，斜向移动时
       //   扇形指示区/朝向判定只有 0/90/180/270 → 用户实测「只有四方向没有八方向」）。
       //   0=右 90=下 180=左 270=上（与渲染层 dirIndex / facingLeft 一致）
@@ -7713,22 +7750,27 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
     bobOffset = -Math.sin(t * Math.PI) * 4; // 0 → -4 → 0
   }
   const hs = hitShakeOffset(e);            // ★ 被打实体震动（替代全屏震动）
+  // ★ 跳跃抬升（2026-12-12，仅玩家）：render() 每帧挂的抛物线像素高度
+  const jumpLiftPx = Number((e as any)._jumpLiftPx) || 0;
   const dx = px - dw / 2 + hs.ox;
-  const dy = py - dh + 4 + bobOffset + hs.oy;
+  const dy = py - dh + 4 + bobOffset + hs.oy - jumpLiftPx;
 
   // ★ 朝向：facing 在 135-315（朝左）时水平翻转 sprite
   const facingLeft = (e.facing >= 135 && e.facing < 315);
 
   applyPixelPerfect(ctx);
 
-  // 阴影（脚底）
-  ctx.save();
-  ctx.globalAlpha = 0.35;
-  ctx.fillStyle = "#000";
-  ctx.beginPath();
-  ctx.ellipse(px, py + 4, dw * 0.55, dw * 0.2, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+  // 阴影（脚底）—— ★ 跳跃中影子留地面且随高度缩小变淡（起跳观感）
+  {
+    const _shScale = jumpLiftPx > 0 ? Math.max(0.5, 1 - jumpLiftPx / 60) : 1;
+    ctx.save();
+    ctx.globalAlpha = 0.35 * (jumpLiftPx > 0 ? Math.max(0.35, _shScale) : 1);
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    ctx.ellipse(px, py + 4, dw * 0.55 * _shScale, dw * 0.2 * _shScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 
   // ★ 自定义立绘：data:URL（用户 AI 生成/上传/预选内置）→ 优先于 tileset，整张图覆盖 sprite
   //   内置预选走 assetUrl（http/./ 都会被 drawAvatarCustomSprite 解析成 loadAvatar 缓存）
@@ -9574,6 +9616,14 @@ function render() {
     .forEach(({ e, drawX, drawY }) => {
       const ex = wx2px(drawX);
       const ey = wz2py(drawY);
+      // ★ 跳跃（2026-12-12）：玩家当前抛物线抬升（米→像素）挂实体临时字段，drawEntity 消费
+      //   （sprite 上移 + 影子缩淡）；非玩家实体清零防残留。
+      if (e.side === "player") {
+        const _ppm = isSegmentLevel(currentLevelName.value) ? Math.max(sx, 26) : sx;
+        (e as any)._jumpLiftPx = jumpLiftM(_nowMs) * _ppm;
+      } else {
+        (e as any)._jumpLiftPx = 0;
+      }
       // ★ 迷雾外但近身的敌人：半透明显形（保留迷雾观感，同时让玩家看清是谁在打）
       const fogHidden = !(e.side === "player" || (e.side as string) === "vehicle" || isVisibleAt(e.x, e.y));
       if (fogHidden) { ctx.save(); ctx.globalAlpha = 0.55; }
@@ -13729,8 +13779,17 @@ watch(() => state.value?.phase, (p) => {
         </button>
       </div>
 
+      <!-- ★ 跳跃按钮（2026-12-12 用户要求）：右下角物品栏上方；点击跳起，
+           滞空期间摇杆/方向键可水平移动（移动式跳跃）；桌面端空格同效 -->
+      <button
+        class="jump-btn"
+        :class="{ 'jump-btn--air': jump.active }"
+        title="跳跃（滞空中可用方向键移动 · 桌面端空格同效）"
+        @pointerdown.stop.prevent="doJump"
+      >跳</button>
+
       <div v-if="state?.axeMode" class="axe-hint">🪓 斧头破坏模式：点击前方障碍物进行破坏</div>
-      <div class="tips">方向键 / WASD 移动，点击空地指定目标，摇杆可拖动</div>
+      <div class="tips">方向键 / WASD 移动，空格或「跳」按钮跳跃，滞空可移动；点击空地指定目标，摇杆可拖动</div>
     </section>
 
     <!-- ===== 结算 ===== -->
@@ -15501,6 +15560,29 @@ body {
   right: 2px;
   bottom: 4rem;
 }
+
+/* ★ 跳跃按钮（2026-12-12）：右下角物品栏（bottom:4rem 高3rem）上方 */
+.jump-btn {
+  position: absolute;
+  right: 10px;
+  bottom: 7.6rem;
+  width: 3.4rem;
+  height: 3.4rem;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 231, 158, 0.55);
+  background: rgba(30, 24, 12, 0.72);
+  color: #ffe79e;
+  font-size: 15px;
+  font-weight: 700;
+  z-index: 7;
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  transition: transform 0.08s, background 0.15s;
+}
+.jump-btn:active { transform: scale(0.92); background: rgba(255, 231, 158, 0.22); }
+.jump-btn--air { background: rgba(255, 231, 158, 0.14); border-color: rgba(255, 231, 158, 0.9); }
 
 .slot {
   width: 2.5rem;
