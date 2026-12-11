@@ -6213,6 +6213,8 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
       //   进段瞬间宿主要重建敌怪表、镜像玩家出生位姿——追击链路最繁忙的时刻，
       //   玩家站着不动（看弹幕/剧情）也绝不能掉进挂机档拖慢怪启动。
       segBoostUntil = Date.now() + 8000;
+      // ★ 进段预备期（用户需求 2）：黄色透明闪烁提示「还不能被追击」的过渡窗
+      segPrepUntil = Date.now() + SEG_PREP_MS;
       // ★ 剧情·路段·发言（2026-12-07）：弹幕 50% / 剧情框 30% / boss 30% 三掷骰
       onSegmentEntered(levelName);
     }
@@ -7959,6 +7961,26 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
   ctx.ellipse(px, py + 4, dw * 0.55, dw * 0.2, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+
+  // ★ 2026-12-11 进段预备期提示（用户需求）：进路段后、怪能追击之前，
+  //   玩家脚下**黄色透明脉动环**（纯视觉，不改游戏逻辑）——预备期结束即消失。
+  if (e.side === "player" && segPrepUntil > 0 && Date.now() < segPrepUntil) {
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 220);
+    const r = dw * 0.9 + 4 + pulse * 5;
+    ctx.save();
+    ctx.globalAlpha = 0.10 + 0.14 * pulse;          // 透明填充（「透明期」的体感）
+    ctx.fillStyle = "#ffe36e";
+    ctx.beginPath();
+    ctx.ellipse(px, py + 4, r, r * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.18 + 0.30 * pulse;          // 闪烁描边
+    ctx.strokeStyle = "#ffe36e";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(px, py + 4, r, r * 0.42, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // ★ 2026-12-12 入侵种脚下金色脉动召唤环：面板召唤/新鲜实体在暗色路段上辨识度差
   //   （用户报「隐形怪」），脚下光环让位置随时可辨（任务板/拾取物脉动光环同款手法）。
@@ -10461,6 +10483,13 @@ let wasActive = true;
  *   进段瞬间宿主要重建敌怪表、镜像玩家出生位姿，这是追击链路最繁忙的时刻，
  *   绝不允许掉进挂机档拖慢。见 currentSendMs 与 switchLevel 完成处。 */
 let segBoostUntil = 0;
+/** ★ 进段预备期（2026-12-11 用户需求）：进路段后到怪能追击之前的过渡窗。
+ *   窗口内玩家脚下画**黄色透明闪烁环**（纯视觉提示，不改任何游戏逻辑）——
+ *   告诉玩家「现在是进段预备期，怪马上开始活动」。窗口结束 = 能被追击。
+ *   用户原话：「在能被追击前 用户有个黄色透明闪烁期」。 */
+let segPrepUntil = 0;
+/** 进段预备期时长（ms） */
+const SEG_PREP_MS = 3000;
 
 /** 当前应使用的上报间隔（ms） */
 function currentSendMs(ts: number): number {
