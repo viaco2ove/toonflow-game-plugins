@@ -70,15 +70,15 @@ export const MOB_THRESHOLDS = {
   leashM: 4,
 } as const;
 
-/* ★ 2026-12-11 召唤怪跟随车队：
- *   召唤怪（fresh/mapnpc_pfresh_）的「家」固定在召唤点，而车队一直在行进——
- *   玩家走远后：离玩家 >detectM → chase=0 不发意图 → 宿主摘牌回内置 FSM；
- *   离召唤点 >leashM*2 → retreat +20；离巢 >4m → 内置 FSM 归位回召唤点。
- *   三者叠加 = 用户实测「同名两只召唤怪，一只追击一只站桩不动」。
- *   修法：召唤怪的 home = 玩家当前位置 + 探测/保底放宽（下面两常量）。 */
-/** 召唤怪探测半径（米）：车队开出多远都追 */
+/* ★ 2026-12-11 召唤怪纳入追击判断池：
+ *   召唤怪（fresh/mapnpc_pfresh_）就是被召唤出来的敌对野怪——发现目标就持续追击，
+ *   没有「巢点/归位」「跟随玩家」这类宠物行为。玩家步行走远后，固定巢点 + 三重半径
+ *   （离玩家 >detectM chase=0 不发意图 / 离召唤点 >leashM*2 retreat+20 / 离巢 >4m 内置
+ *   FSM 归位）叠加 = 用户实测「同名两只召唤怪，一只追击一只站桩不动」。
+ *   修法：探测半径放宽 + chase 保底分（下面两常量）+ noRetreat；无目标时原地活动。 */
+/** 召唤怪探测半径（米）：步行走远也在感知范围内，持续追击 */
 export const MOB_SUMMON_DETECT_M = 30;
-/** 召唤怪 chase 保底分：压过距离惩罚与 retreat 的离巢加成（retreat 脱巢 +20） */
+/** 召唤怪 chase 保底分：压过距离惩罚（55-(d-2)×9 在 ~8m 就衰减到 0）与 retreat 加成 */
 export const MOB_SUMMON_CHASE_FLOOR = 40;
 /** 召唤怪识别：面板召唤/30% 新鲜实体 */
 export function isSummonedMob(m: { id?: string; fresh?: boolean }): boolean {
@@ -144,8 +144,8 @@ interface MobScoreInput {
   detectM?: number;
   /** ★ 2026-12-11 chase 保底分（召唤怪用：距离惩罚再大也要追玩家） */
   chaseFloor?: number;
-  /** ★ 2026-12-11 禁用撤退意图（召唤怪=伙伴：残血也不丢下玩家跑路；
-   *  且探测放宽到 30m 后「被围 preyList≥3」会因玩家+盟友误判频发） */
+  /** ★ 2026-12-11 禁用撤退意图（召唤类野怪是战斗单位不搞撤退游荡；且探测放宽到 30m 后
+   *  「被围 preyList≥3」会因玩家+盟友误判频发） */
   noRetreat?: boolean;
 }
 
@@ -183,7 +183,7 @@ export function scoreMobActions(input: MobScoreInput): {
 
   /* --- retreat：撤退 --------------------------------------
      血量危急 / 被围 / 离巢过远（归位冲动）。被围和危急可叠加。
-     ★ 召唤怪（noRetreat）不撤退——伙伴不丢下玩家跑路。 */
+     ★ 召唤类野怪（noRetreat）不撤退——它们是战斗单位，不搞游荡野怪的脱离行为。 */
   let retreat = 0;
   if (hpPct < T.criticalHpPct) retreat += W.retreatHpScore * (1 - hpPct / T.criticalHpPct) + 10;
   if (preyList.length >= T.surroundedCount) retreat += W.retreatSurroundBonus;
@@ -246,12 +246,12 @@ export function tickMobBrains(state: GameState): void {
     const anyMob = mob as any;
     if (anyMob.trainingDummy === true && String(anyMob.dummyMode || "") === "stand") continue;
 
-    // ★ 2026-12-11 召唤怪：home 跟随玩家 + 探测半径/保底分放宽（见顶部常量注释）
+    // ★ 2026-12-11 召唤怪：探测半径/保底分放宽 + 禁撤退（见顶部常量注释）。
+    //   注意：不把 home 改成玩家位置——召唤怪没有「跟随玩家」行为，
+    //   无目标时就在原地活动；noRetreat 已让巢点距离不参与打分。
     const summoned = isSummonedMob(mob);
     const detectM = summoned ? MOB_SUMMON_DETECT_M : MOB_THRESHOLDS.detectM;
-    const home = summoned && player
-      ? { x: player.x, y: player.y }
-      : { x: Number(anyMob.homeX ?? mob.x), y: Number(anyMob.homeY ?? mob.y) };
+    const home = { x: Number(anyMob.homeX ?? mob.x), y: Number(anyMob.homeY ?? mob.y) };
 
     const preyList = preyAll
       .map((p) => ({ ...p, distM: Math.hypot(p.x - mob.x, p.y - mob.y) }))

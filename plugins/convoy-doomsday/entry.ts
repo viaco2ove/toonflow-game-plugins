@@ -1631,7 +1631,7 @@ const MOB_DETECT_M = 6;
 const MOB_DISENGAGE_M = 6;
 /** 离出生点超过此距离 → 归位（game.md：超过 4 米回出生点） */
 const MOB_LEASH_R_M = 4;
-/** ★ 2026-12-11 召唤怪（fresh/mapnpc_pfresh_）跟随车队：探测/脱战半径放宽 + 巢点=玩家 */
+/** ★ 2026-12-11 召唤怪（fresh/mapnpc_pfresh_）：无巢点——脱战/探测半径放宽 + 原地活动 */
 const MOB_SUMMON_DETECT_M = 30;
 /** 巢点周围游荡半径（必须在 MOB_LEASH_R_M 之内，否则游荡本身就触发归位抖动） */
 const MOB_WANDER_R_M = 3;
@@ -3725,17 +3725,20 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       t && t.alive && !((t as any).trainingDummy === true && String((t as any).dummyMode || "") === "stand"),
     ) as Entity[];
     const prey = preyPool.reduce<Entity | null>((best, t) => (!best || dist(e, t) < dist(e, best) ? t : best), null);
-    // ★ 2026-12-11 召唤怪跟随车队：召唤怪的「家」= 玩家当前位置（不再是固定召唤点）。
-    //   固定巢点 + 车队行进 → 玩家走远后怪被 ②探测半径/①脱战半径/③归位 三重机制
-    //   拉回召唤点站桩（用户实测：同名两只召唤怪一只追击一只不动）。
+    // ★ 2026-12-11 召唤怪无巢点：召唤怪（fresh/mapnpc_pfresh_）是被召唤出来的敌对
+    //   战斗单位——发现目标就持续追击，没有「归位回召唤点」「跟随玩家」的宠物行为。
+    //   固定巢点会让玩家走远后被 ②探测半径/①脱战半径/③归位 三重机制拉回召唤点
+    //   站桩（用户实测：同名两只召唤怪一只追击一只不动）。
+    //   修法：①脱战/②探测半径放宽到 MOB_SUMMON_DETECT_M(30m)；③巢点取当前位置
+    //   = 无目标时在原地附近游荡，既不回巢也不贴身跟随。
     const summonedMob = (ex as any).fresh === true || String(e.id || "").startsWith("mapnpc_pfresh_");
     let home = { x: num(ex.homeX, e.x), y: num(ex.homeY, e.y) };   // 巢点（无则取当前位）
-    if (summonedMob && player) home = { x: player.x, y: player.y };
+    if (summonedMob) home = { x: e.x, y: e.y };
     const detectM2 = summonedMob ? MOB_SUMMON_DETECT_M : MOB_DETECT_M;
     const preyIn = prey ? dist(e, prey) : Infinity;
     const reach = mobAttackReach(e);
     // ① 追击态：超出脱战半径 → 停止追击（转归位）；否则走到出手距离再攻击
-    //    ★ 召唤怪脱战半径放宽（MOB_SUMMON_DETECT_M），车队开出 6m 不中断追击
+    //    ★ 召唤怪脱战半径放宽（MOB_SUMMON_DETECT_M），玩家步行走远不中断追击
     if (ex.aiState === "chase") {
       if (!prey || preyIn > detectM2) {
         ex.aiState = "return";
