@@ -864,6 +864,11 @@ export interface FieldSurvivalState {
   mapBounds?: { lx: number; ly: number } | null;
   /** ★ fix⑤：前端 localEnemies 世代号（同世代重复上报视为宿主状态回推，直接忽略） */
   localMobsEpoch?: number;
+  /** ★ 2026-12-12「杀不死的野怪」（与 convoy-doomsday 同款）：本局已被击杀过的本地敌怪 id。
+   *  死亡淡出窗口（400ms，alive 仍 true）内前端 payload 持续上报，重建循环会把 0 血尸体
+   *  重建成活怪（满血/1 血僵尸 → 杀不死+反复掉宝箱 / 回扣血+锁血）。击杀即记账、重建跳过；
+   *  epoch 变化与新开局时清空。 */
+  killedLocalMobIds?: string[];
   /** ★ v5：系统面板 —— 当前地图名（前端上报） */
   levelName?: string;
   /** ★ v5：纳戒（存物品与技能） */
@@ -1974,6 +1979,16 @@ function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?
   //   deathMs 归零时同帧会置 alive=false，所以死亡后不会再进来。
   if (target.hp <= 0 && target.alive && !(target as any).deathMs) {
     (target as any).deathMs = 400;   // ★ P1 打击感：死亡淡出 400ms（alive 不清，等淡出结束后 tick 循环清）
+    // ★ 2026-12-12「杀不死的野怪」（与 convoy-doomsday 同款）：击杀即记账，重建循环跳过，
+    //   防止淡出窗口内到达的 payload 把 0 血尸体重建成活怪（僵尸循环）。
+    {
+      const arr = (s.killedLocalMobIds ||= []);
+      const tid = String(target.id);
+      if (!arr.includes(tid)) {
+        arr.push(tid);
+        if (arr.length > 500) arr.splice(0, arr.length - 500);
+      }
+    }
     // target.alive = false;           // ← 不清！alive=false 会让前端不渲染实体，看不到淡出
     // ★ 任务板：护送货物被打掉 → 对应任务判失败（玩家可在任务板放弃后重接）
     if (String(target.id).startsWith(QUEST_CARGO_PREFIX)) {
@@ -2497,6 +2512,8 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     if ((raw as any).alive === false) continue;                      // 已阵亡的不重建
     const id = str((raw as any).id);
     if (!id) continue;
+    // ★ 2026-12-12「杀不死的野怪」（与 convoy-doomsday 同款）：已击杀过的 id 不再重建。
+    if ((s.killedLocalMobIds || []).includes(id)) continue;
     const lv = Math.max(1, Math.round(num((raw as any).level, 1)));
     const maxHp = Math.max(1, Math.round(num((raw as any).maxHp, num((raw as any).hp, 60)) || 60));
     const at = clampToBound(s, num((raw as any).x, 0), num((raw as any).y, 0));
@@ -2542,6 +2559,8 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     s.entities.push(e);
     built += 1;
   }
+  // ★ 2026-12-12「杀不死的野怪」：世代变化（重新召唤/切图）清空击杀记账。
+  if (epoch > 0 && epoch !== num(s.localMobsEpoch, 0)) s.killedLocalMobIds = [];
   s.localMobsEpoch = epoch > 0 ? epoch : num(s.localMobsEpoch, 0);
   return built;
 }
@@ -7119,6 +7138,8 @@ export async function handle_action(
       //   epoch 一并恢复，若不清，前端继续发同一 epoch 会被 applyLocalEnemies 当作
       //   "已接管"忽略 → 敌怪表死锁为空（配合 fix⑦ 的丢失重建兜底，双保险）。
       s.localMobsEpoch = 0;
+      // ★ 2026-12-12「杀不死的野怪」：新开局同时清击杀记账。
+      s.killedLocalMobIds = [];
       // ★ fix: 玩家/ally/spectator 统一归属 start_map（不依赖 map?.theme）
       // ★ 玩家出生点：优先读 ctx.tiledSpawn（dev-host 端从 Tiled JSON 的 entity_type=PLAYER|SPAWN_POINT
       //   对象解析出来的 { x, y }，编辑地图时挪动 SPAWN_POINT 即可改玩家出现位置），

@@ -3775,6 +3775,13 @@ function localEnemiesPayload(): { epoch: number; bounds: { lx: number; ly: numbe
   const list = ((state.value?.entities || []) as Array<any>).filter(
     (e) =>
       typeof e?.id === "string" &&
+      // ★ 2026-12-12「杀不死的野怪」（与 convoy-doomsday 同款）：死亡淡出中的尸体
+      //   （hp<=0/alive=false）与已判定死亡的本地敌怪不再上报 —— 防止淡出窗口内
+      //   payload 持续到达，宿主重建循环把 0 血尸体重建成活怪（僵尸循环）。
+      //   宿主侧铁底线是 killedLocalMobIds（见 entry.ts damage() 击杀记账），此处为流量兜底。
+      (e as any).alive !== false &&
+      !((Number(e?.hp) <= 0 && e?.side === "enemy")) &&
+      !deadLocalEnemyIds.has(e.id) &&
       ((e as any)?.trainingDummy === true ||
         (e?.side === "enemy" &&
           (isCurrentMapMob(e.id) || e.id.startsWith("localmob_") || e.id.startsWith("zone_")))),
