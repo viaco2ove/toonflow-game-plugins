@@ -12652,11 +12652,16 @@ onMounted(async () => {
         // ★ 2026-12-08：宿主侧队友快照（npc_ ally/spectator）——队友 hp（敌人 AI 打队友）
         //   与 x/y（跟随玩家的移动）都在宿主结算，回补时必须以宿主为准（同假人口径）。
         const hostAllyStates = new Map<string, any>();
+        const hostMobStates = new Map<string, any>();
+        // ★ 2026-12-11 面板召唤的敌对怪（mapnpc_pfresh_* 且 side=enemy）的宿主副本快照
         for (const h of incoming.entities) {
           if (typeof h?.id !== "string") continue;
           if ((h as any).trainingDummy === true) {
             hostDummyStates.set(h.id, h);
             continue;
+          }
+          if (h.id.startsWith("mapnpc_pfresh_") && (h as any).side === "enemy") {
+            hostMobStates.set(h.id, h);
           }
           if (h.id.startsWith("npc_") && ((h as any)?.side === "ally" || (h as any)?.side === "spectator")) {
             hostAllyStates.set(h.id, h);
@@ -12679,6 +12684,22 @@ onMounted(async () => {
               hp: hostA.hp, maxHp: hostA.maxHp, alive: hostA.alive, deathMs: hostA.deathMs,
               x: hostA.x, y: hostA.y, facing: hostA.facing,
             };
+          }
+          // ★ 2026-12-11 面板召唤的敌对怪（mapnpc_pfresh_*）：宿主收编后由宿主 AI 驱动，
+          //   坐标/朝向/血量/存活必须跟宿主。此前它落到下面的 `return e`，屏幕上永远是
+          //   召唤落点的前端快照——宿主那份在走、在打人，画面上这只站着不动。
+          //   原地写回同一个对象：客户端权威实体账本登记的就是这个对象。
+          if (typeof e?.id === "string" && e.id.startsWith("mapnpc_pfresh_") && (e as any).side === "enemy") {
+            const hostM = hostMobStates.get(e.id);
+            if (!hostM) return e;
+            e.x = hostM.x;
+            e.y = hostM.y;
+            e.facing = hostM.facing;
+            e.hp = hostM.hp;
+            e.maxHp = hostM.maxHp;
+            e.alive = hostM.alive;
+            if ((hostM as any).deathMs != null) (e as any).deathMs = (hostM as any).deathMs;
+            return e;
           }
           if ((e as any).trainingDummy !== true) return e;
           const hostSame = hostDummyStates.get(String(e.id));
