@@ -94,7 +94,9 @@ section("① 普通野怪（前端意图驱动）必须追上来");
   const s = mkState();
   addPlayer(s, 0, 0);
   const mobId = "mapmob_5_1";
-  await reportEnemies(s, [mkMobPayload(mobId, 10, 0)]);
+  // ★ 2026-12-12 口径：全部 4m 探测 / 6m 脱战 —— 怪放在 5m（脱战半径内），
+  //   放 10m 的话按新口径本就不该追（见 ⑥ 硬闸门测试）。
+  await reportEnemies(s, [mkMobPayload(mobId, 5, 0)]);
 
   const m0 = find(s, mobId);
   ok(!!m0, `敌怪已被宿主收编（${mobId}）`);
@@ -132,7 +134,7 @@ section("② 召唤怪（mapnpc_pfresh_*）意图执行后 aiState=chase");
   const s = mkState();
   addPlayer(s, 0, 0);
   const id = "mapnpc_pfresh_panel_abc_1";
-  await reportEnemies(s, [mkMobPayload(id, 6, 0)]);
+  await reportEnemies(s, [mkMobPayload(id, 5, 0)]);
 
   await call("ai_command", { roleId: id, action: "mob_intent", intent: "chase", targetId: PLAYER_ID }, s);
   const m = find(s, id);
@@ -141,32 +143,35 @@ section("② 召唤怪（mapnpc_pfresh_*）意图执行后 aiState=chase");
 }
 
 /* ═══════════════════════════════════════════════════
-   ③ 过度追击：召唤怪追出放弃距离(18m)必须放手
+   ③ 过度追击：召唤怪追出 6m 必须放手（意图每拍续发也不许追）
    ═══════════════════════════════════════════════════ */
-section("③ 召唤怪超出 18m 必须停止追击（修过度追击）");
+section("③ 召唤怪超出 6m 必须停止追击（修过度追击）");
 
 {
   const s = mkState();
   addPlayer(s, 0, 0);
   const id = "mapnpc_pfresh_panel_xyz_1";
-  // 怪在 12m（探测半径内，放弃距离外 → 追）
-  await reportEnemies(s, [mkMobPayload(id, 12, 0)]);
+  await reportEnemies(s, [mkMobPayload(id, 6, 0)]);
 
-  // 推进到 chase 态
+  // 进 chase（6m 内）
   await call("ai_command", { roleId: id, action: "mob_intent", intent: "chase", targetId: PLAYER_ID }, s);
   s.tick += 1;
   await call("tick", { input: {} }, s);
-  ok(find(s, id)?.aiState === "chase", "12m 内召唤怪进入 chase");
+  ok(find(s, id)?.aiState === "chase", "6m 内召唤怪进入 chase");
 
-  // 玩家瞬移到 40m 外（> 放弃距离 18m）
+  // 玩家瞬移到 20m 外，且前端**每拍都续发 chase**（最坏情况：意图永远新鲜）
   const pl = find(s, PLAYER_ID);
-  pl.x = 40; pl.y = 0;
-  // 让意图过期（宿主 30 tick 过期），触发内置 FSM 的脱战判据
-  s.tick += 40;
-  await call("tick", { input: {} }, s);
-
+  pl.x = 20;
+  let maxX = -Infinity;
+  for (let i = 0; i < 20; i++) {
+    s.tick += 1;
+    await call("ai_command", { roleId: id, action: "mob_intent", intent: "chase", targetId: PLAYER_ID }, s);
+    await call("tick", { input: {} }, s);
+    maxX = Math.max(maxX, find(s, id).x);
+  }
   const m = find(s, id);
-  ok(m?.aiState !== "chase", `★ 玩家撤到 40m 后召唤怪放弃追击（aiState=${m?.aiState}）—— 不放手就是过度追击`);
+  ok(m?.aiState !== "chase", `★ 玩家撤到 20m 后召唤怪放弃追击（aiState=${m?.aiState}）—— 不放手就是过度追击`);
+  ok(maxX < 8, `★ 意图新鲜也不得向 20m 外的玩家推进（最远 x=${maxX.toFixed(2)}，召唤点 x=6）`);
 }
 
 /* ═══════════════════════════════════════════════════
@@ -202,7 +207,8 @@ section("⑤ 重建敌怪实体不得抹掉 AI 状态/意图");
   const s = mkState();
   addPlayer(s, 0, 0);
   const id = "mapmob_11_1";
-  await reportEnemies(s, [mkMobPayload(id, 8, 0)]);
+  // 5m（脱战半径内）—— 放 8m 会被 2026-12-12 的硬脱战闸门摘牌，测不到重建保留
+  await reportEnemies(s, [mkMobPayload(id, 5, 0)]);
 
   await call("ai_command", { roleId: id, action: "mob_intent", intent: "chase", targetId: PLAYER_ID }, s);
   const before = find(s, id);
@@ -212,11 +218,105 @@ section("⑤ 重建敌怪实体不得抹掉 AI 状态/意图");
   // ★ 同 epoch 再报一次清单 → applyLocalEnemies 早退，不该重建；
   //   但 epoch 变化时宿主会重建 —— 重建后 aiState / _aiOwner 必须还在。
   const epoch = s.localMobsEpoch + 1;
-  await call("tick", { localEnemies: { epoch, bounds: { lx: 200, ly: 200 }, list: [mkMobPayload(id, 8, 0)] }, input: {} }, s);
+  await call("tick", { localEnemies: { epoch, bounds: { lx: 200, ly: 200 }, list: [mkMobPayload(id, 5, 0)] }, input: {} }, s);
 
   const after = find(s, id);
   ok(after?.aiState === "chase", `★ 重建后 aiState 仍是 chase（实际 ${after?.aiState}）—— 被抹掉就是「普通野怪也不追」`);
   ok(after?._aiOwner === "client", `★ 重建后 _aiOwner 仍是 client（实际 ${after?._aiOwner}）`);
+}
+
+/* ═══════════════════════════════════════════════════
+   ⑥ 意图分支硬脱战闸门（普通怪）：意图再新鲜，6m 外不得追
+   ═══════════════════════════════════════════════════ */
+section("⑥ 意图新鲜但目标 >6m → 宿主必须自己放手");
+
+{
+  const s = mkState();
+  addPlayer(s, 0, 0);
+  const id = "mapmob_gate_1";
+  await reportEnemies(s, [mkMobPayload(id, 12, 0)]);
+  const before = { x: find(s, id).x, y: find(s, id).y };
+
+  for (let i = 0; i < 10; i++) {
+    s.tick += 1;
+    await call("ai_command", { roleId: id, action: "mob_intent", intent: "chase", targetId: PLAYER_ID }, s);
+    await call("tick", { input: {} }, s);
+  }
+  const m = find(s, id);
+  ok(m?.aiState !== "chase", `★ 12m 外不得进入 chase（aiState=${m?.aiState}）`);
+  const moved = Math.hypot(m.x - before.x, m.y - before.y);
+  ok(moved < 0.5, `★ 12m 外不得向玩家移动（实际位移 ${moved.toFixed(2)}m）`);
+}
+
+/* ═══════════════════════════════════════════════════
+   ⑦ 召唤怪「落地逼近」：4~9m 落地 → 走进 4m → 转 chase
+   ═══════════════════════════════════════════════════ */
+section("⑦ 召唤怪落地逼近（4m 探测 vs 4~9m 落地的冲突解法）");
+
+{
+  const s = mkState();
+  addPlayer(s, 0, 0);
+  const id = "mapnpc_pfresh_approach_1";
+  await reportEnemies(s, [mkMobPayload(id, 8, 0)]);
+  const m0 = find(s, id);
+  ok(m0?.aiState === "approach", `召唤怪落地进逼近态（实际 ${m0?.aiState}）`);
+
+  // 不下发任何意图，纯宿主驱动：怪应朝「落地瞬间的玩家位置」走
+  for (let i = 0; i < 40; i++) { s.tick += 1; await call("tick", { input: {} }, s); }
+  const m1 = find(s, id);
+  const d = Math.hypot(m1.x - 0, m1.y - 0);
+  ok(d < 4.5, `逼近后进入 4m 探测半径（实际 ${d.toFixed(2)}m）`);
+  ok(m1.aiState === "chase", `★ 进 4m 后转 chase（实际 ${m1.aiState}）—— 否则回到「不追击」`);
+}
+
+/* ═══════════════════════════════════════════════════
+   ⑧ 玩家跑开 → 逼近到固定点即停（不得变成无限追击）
+   ═══════════════════════════════════════════════════ */
+section("⑧ 玩家跑开 → 逼近点即停，不得无限追");
+
+{
+  const s = mkState();
+  addPlayer(s, 0, 0);
+  const id = "mapnpc_pfresh_runaway_1";
+  await reportEnemies(s, [mkMobPayload(id, 8, 0)]);
+  const pl = find(s, PLAYER_ID);
+  pl.x = 40;                                   // 落地瞬间玩家就跑了
+  let maxX = -Infinity;
+  for (let i = 0; i < 60; i++) {
+    s.tick += 1;
+    await call("tick", { input: {} }, s);
+    maxX = Math.max(maxX, find(s, id).x);
+  }
+  const m = find(s, id);
+  ok(maxX <= 8.01, `★ 不得朝 40m 外的玩家推进（最远 x=${maxX.toFixed(2)}，召唤点 x=8）`);
+  ok(Math.hypot(m.x - 40, m.y - 0) > 30, `★ 怪与玩家保持远距离（实际 ${Math.hypot(m.x - 40, m.y - 0).toFixed(1)}m）`);
+}
+
+/* ═══════════════════════════════════════════════════
+   ⑨ 脱战后回召唤点（用户 2026-12-12 定）
+   ═══════════════════════════════════════════════════ */
+section("⑨ 脱战后回召唤点");
+
+{
+  const s = mkState();
+  addPlayer(s, 0, 0);
+  const id = "mapnpc_pfresh_home_1";
+  await reportEnemies(s, [mkMobPayload(id, 8, 0)]);          // 召唤点 = (8,0)
+  for (let i = 0; i < 40; i++) { s.tick += 1; await call("tick", { input: {} }, s); }
+  ok(find(s, id)?.aiState === "chase", "逼近后进入 chase");
+
+  const pl = find(s, PLAYER_ID);
+  pl.x = 40;                                                  // 玩家撤到 40m 外
+  for (let i = 0; i < 10; i++) { s.tick += 1; await call("tick", { input: {} }, s); }
+  const m2 = find(s, id);
+  ok(m2?.aiState !== "chase", `脱战（aiState=${m2?.aiState}）`);
+
+  const d0 = Math.hypot(m2.x - 8, m2.y - 0);
+  for (let i = 0; i < 80; i++) { s.tick += 1; await call("tick", { input: {} }, s); }
+  const m3 = find(s, id);
+  const d1 = Math.hypot(m3.x - 8, m3.y - 0);
+  ok(d1 < d0, `★ 脱战后往召唤点走（离召唤点 ${d0.toFixed(2)} → ${d1.toFixed(2)}）`);
+  ok(d1 <= 4.01, `回到召唤点 4m 归位半径内（实际 ${d1.toFixed(2)}m）`);
 }
 
 /* ── 汇总 ───────────────────────────────────────── */

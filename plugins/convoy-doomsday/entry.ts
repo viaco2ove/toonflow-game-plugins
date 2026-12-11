@@ -1627,23 +1627,20 @@ const REGION_RESPAWN_TICKS = REGION_RESPAWN_SEC * 10;    // TICK_DT_S = 0.1
  *  —— 进段后长时间无追击的根因在**启动链路延迟**，不在探测半径（详见 bugs/20261211_1526.md）。
  *  脱战半径仍是 6m（> 探测）→ 有迟滞带，追出 6m 才放弃，不会「探测到又立刻脱战」抖动。 */
 const MOB_DETECT_M = 4;
-/** ★ 脱战半径：玩家走出 6 米野怪放弃追击、回到出生点（比探测小 → 有迟滞带） */
+/** ★ 脱战半径：玩家走出 6 米野怪放弃追击、回到出生点（比探测大 2m → 有迟滞带，防抖动） */
 const MOB_DISENGAGE_M = 6;
 /** 离出生点超过此距离 → 归位（game.md：超过 4 米回出生点） */
 const MOB_LEASH_R_M = 4;
-/** ★ 2026-12-11 召唤怪（fresh/mapnpc_pfresh_）：无巢点——脱战/探测半径放宽 + 原地活动
- *  · 召唤怪是**战斗单位**：发现目标就持续追击，不回巢、不贴身跟随玩家。
- *  · 但「持续追击」不等于「无限远追」：用户实测「脱离追击范围依然狂追用户」，
- *    怪一路把玩家逼到下一路段（游戏根本没法玩）。
- *  · 口径：探测半径（发现多远的目标）可以放宽，但**脱战半径**（追到多远就放弃）
- *    必须有上限 —— 玩家走出 MOB_SUMMON_LEASH_M 之外，怪转入原地游荡。
- *  · 30m 太宽（镜头宽 52m，等于半屏），取 18m：跨大半个屏幕能发现，
- *    但玩家撤退一段距离就能甩掉。
- *  · 前端 mobBrain.MOB_SUMMON_DETECT_M 必须同值（18m）——
- *    两边不一致就会出现「前端发意图 / 宿主已放手」的拉锯战。 */
-const MOB_SUMMON_DETECT_M = 18;
-/** ★ 召唤怪的**放弃追击**距离（玩家走出这个范围就不再追，回到原地活动） */
-const MOB_SUMMON_LEASH_M = 18;
+/** ★ 2026-12-12 召唤怪（fresh/mapnpc_pfresh_）口径**统一为普通怪**：
+ *  · 上一轮为修「一只追一只不动」给召唤怪单独放宽到 18m 探测 + 18m 脱战，
+ *    并加了前端 chase 保底分 —— 实测后果：玩家离开 4m 主动攻击半径后怪仍一路追到 ~21m
+ *    （用户实测「过度追逐」，被逼进下个路段）。18m 是 AI 私自加的，用户从未批准。
+ *  · 用户 2026-12-12 定口径：**全部 4m 探测 / 6m 脱战**，召唤怪不再特殊。
+ *  · 冲突处理：召唤怪在玩家 4~9m 外落地（freshStore dist = 4 + rand*5），
+ *    纯 4m 探测会「落地即探测不到」→ 回到不追击。解法是**落地逼近态**（见 step() 的
+ *    aiState==="approach" 分支）：朝落地瞬间的玩家位置（固定点，不跟随）走到 4m 内，
+ *    之后严格按 4m/6m 规则；脱战后**回召唤点**（homeX/homeY）游荡。
+ *  · 前端 mobBrain 已同步：召唤怪不再用 18m 探测与 chase 保底分。 */
 /** 巢点周围游荡半径（必须在 MOB_LEASH_R_M 之内，否则游荡本身就触发归位抖动） */
 const MOB_WANDER_R_M = 3;
 /** 野怪落点距城镇边界的最小缓冲（保证城镇安全区内部无野怪） */
@@ -3004,6 +3001,11 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
   const prevAiState = new Map<string, string>();
   const prevAiOwner = new Map<string, string>();
   const prevIntent = new Map<string, any>();
+  // ★ 2026-12-12：召唤怪的**召唤点**与**落地逼近目标**也要跨重建保留 ——
+  //   重建会把位置重置成前端上报的当前坐标，若巢点跟着漂移，
+  //   「脱战后回召唤点」就永远回不到真正的落地点。
+  const prevHome = new Map<string, { x: number; y: number }>();
+  const prevApproach = new Map<string, { x: number; y: number }>();
   for (const old of s.entities) {
     if (!old || typeof old.id !== "string") continue;
     if (!isLocalEnemyId(old.id)) continue;
@@ -3015,7 +3017,18 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     if (ow) prevAiOwner.set(old.id, ow);
     const it = (old as any)._mobIntent;
     if (it) prevIntent.set(old.id, it);
+    if (Number.isFinite((old as any).homeX) && Number.isFinite((old as any).homeY)) {
+      prevHome.set(old.id, { x: Number((old as any).homeX), y: Number((old as any).homeY) });
+    }
+    if (Number.isFinite((old as any)._approachX) && Number.isFinite((old as any)._approachY)) {
+      prevApproach.set(old.id, { x: Number((old as any)._approachX), y: Number((old as any)._approachY) });
+    }
+  }
   // ② 清旧（幂等：重建前先清，避免跨图 / 跨世代残留）
+  //   ★ 2026-12-12 修结构 bug：这段「清旧」原本被包在上面的 for 循环体里
+  //   （循环的右花括号在「③ 重建」注释之后）→ 清旧/②b 只在**存在旧本地怪**时
+  //   才执行，且会重复执行 N 次；场上没有旧本地怪时**完全跳过**，宿主 mob_ 怪
+  //   永远清不掉（与本段注释声明的意图相反）。右花括号移到这里。
   //   ★ 假人无论 side 都按 id 清 —— 否则中立假人（side=neutral）绕过过滤，
   //   每次 epoch 重建都再 push 一份 → 假人越积越多（实测 4 个变 12 个）。
   s.entities = s.entities.filter((e) =>
@@ -3034,7 +3047,6 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     });
   }
   // ③ 重建
-  }
   let built = 0;
   for (const raw of list) {
     if (!raw || typeof raw !== "object") continue;
@@ -3104,9 +3116,18 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     const home = clampToBound(s, num((raw as any).homeX, at.x), num((raw as any).homeY, at.y));
     ex.isLocal = true;                                               // 标记：AI 受 bounds 约束
     ex.regionId = str((raw as any).regionId, "local");
-    ex.homeX = home.x;
-    ex.homeY = home.y;
-    ex.aiState = prevAiState.get(id) || "idle";
+    // ★ 2026-12-12：召唤怪的巢点必须是**召唤点**（首次被宿主收编时的落地坐标），
+    //   且跨重建不漂移 —— 脱战后要回召唤点（用户 2026-12-12 定）。
+    const summonedNew = (raw as any).fresh === true || id.startsWith("mapnpc_pfresh_");
+    const keepHome = prevHome.get(id);
+    if (summonedNew && keepHome) { ex.homeX = keepHome.x; ex.homeY = keepHome.y; }
+    else if (summonedNew) { ex.homeX = at.x; ex.homeY = at.y; }      // 首次收编：落地坐标即召唤点
+    else { ex.homeX = home.x; ex.homeY = home.y; }
+    const keepApproach = prevApproach.get(id);
+    if (keepApproach) { ex._approachX = keepApproach.x; ex._approachY = keepApproach.y; }
+    // ★ 2026-12-12：召唤怪首次收编进「落地逼近」态（4m 探测 vs 4~9m 落地的冲突解法，
+    //   见 step() 的 aiState==="approach" 分支）；普通怪仍是 idle。
+    ex.aiState = prevAiState.get(id) || (summonedNew ? "approach" : "idle");
     ex.wanderTimer = 0;
     // ★ 恢复宿主的意图驱动状态（重建前的 _aiOwner / _mobIntent）
     const prevOwner = prevAiOwner.get(id);
@@ -3725,6 +3746,22 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       } else {
         const preyList2 = [rideVeh, player, ...allies, ...neutrals].filter((t) => t && t.alive) as Entity[];
         const tgt2 = it!.targetId ? preyList2.find((t) => t.id === it!.targetId) : undefined;
+        // ★ 2026-12-12 硬脱战闸门（修「已经离开主动攻击半径，为啥还追着用户」）：
+        //   意图执行分支原本**没有任何距离上限** —— 前端只要还在发 chase，宿主就
+        //   moveTowards 一路追（实测召唤怪追到 ~21m，把玩家逼进下个路段）。
+        //   前端口径只决定「发不发意图」，**脱战距离必须宿主自己把关**：
+        //   目标超出 MOB_DISENGAGE_M(6m) → 摘牌、本拍停步，下一拍落回内置 FSM
+        //   （脱战 → 归位/游荡）。4m 探测 / 6m 脱战的迟滞带由此生效。
+        const gateDist2 = tgt2
+          ? dist(e, tgt2)
+          : preyList2.reduce((m2, t) => Math.min(m2, dist(e, t)), Infinity);
+        if (it!.intent !== "retreat" && gateDist2 > MOB_DISENGAGE_M) {
+          delete ex._aiOwner;
+          delete ex._mobIntent;
+          ex.aiState = "return";
+          e.vx = 0; e.vy = 0;
+          return;
+        }
         // ★ 2026-12-11 修「没有红色感叹号」：意图执行分支**从不设置 aiState**，
         //   而前端画仇恨感叹号的唯一判据就是 aiState==="chase"（headStatus.ts
         //   recordHeadBadge）→ 怪在追但头顶没感叹号，用户看着像"没开始追击"。
@@ -3789,14 +3826,45 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     //   修法：①脱战/②探测半径放宽到 MOB_SUMMON_DETECT_M(30m)；③巢点取当前位置
     //   = 无目标时在原地附近游荡，既不回巢也不贴身跟随。
     const summonedMob = (ex as any).fresh === true || String(e.id || "").startsWith("mapnpc_pfresh_");
-    let home = { x: num(ex.homeX, e.x), y: num(ex.homeY, e.y) };   // 巢点（无则取当前位）
-    if (summonedMob) home = { x: e.x, y: e.y };
-    const detectM2 = summonedMob ? MOB_SUMMON_DETECT_M : MOB_DETECT_M;
-    // ★ 脱战半径与探测半径**分开**：召唤怪能发现 30m 外的目标，
-    //   但追到 18m 外就放手（否则玩家一直被逼着跑，见 MOB_SUMMON_LEASH_M）。
-    const disengageM2 = summonedMob ? MOB_SUMMON_LEASH_M : MOB_DISENGAGE_M;
+    // ★ 2026-12-12：召唤怪巢点 = **召唤点**（homeX/homeY），不再取当前位置。
+    //   旧实现 home=当前位置 → dist(e,home) 恒为 0 → 归位分支永远不触发，
+    //   脱战后怪就地游荡、没有任何东西把它拉回去（用户定：脱战后回召唤点）。
+    const home = { x: num(ex.homeX, e.x), y: num(ex.homeY, e.y) };
+    // ★ 2026-12-12 口径统一：召唤怪与普通怪同为 4m 探测 / 6m 脱战（见常量区注释）。
+    const detectM2 = MOB_DETECT_M;
+    const disengageM2 = MOB_DISENGAGE_M;
     const preyIn = prey ? dist(e, prey) : Infinity;
     const reach = mobAttackReach(e);
+
+    // ★ 2026-12-12 召唤怪「落地逼近」态 —— 解决「4m 探测 vs 召唤怪 4~9m 落地」的冲突：
+    //   逼近目标是**落地瞬间的玩家位置**（固定点，不跟随玩家）——
+    //   玩家站着不动 → 怪走进 4m → 转 chase 正常开打；
+    //   玩家已跑开 → 怪走到那个点就停（**不会变成无限追击**）。
+    //   逼近只发生一次（状态机自限），之后严格按 4m 探测 / 6m 脱战。
+    if (summonedMob && ex.aiState === "approach") {
+      if (prey && preyIn <= detectM2) {
+        ex.aiState = "chase";           // 进 4m → 交回正常规则（下面 ①）
+      } else {
+        if (!Number.isFinite(ex._approachX) || !Number.isFinite(ex._approachY)) {
+          const p0 = player && player.alive ? player : null;
+          if (!p0) { ex.aiState = "idle"; ex.wanderTimer = 0; e.vx = 0; e.vy = 0; return; }
+          ex._approachX = p0.x;
+          ex._approachY = p0.y;
+        }
+        const ax = num(ex._approachX, e.x);
+        const ay = num(ex._approachY, e.y);
+        if (Math.hypot(ax - e.x, ay - e.y) > 0.5) {
+          const ta = clampToBound(s, ax, ay);
+          moveTowards(e, ta.x, ta.y, speed * 0.72);
+          return;
+        }
+        // 到达逼近点仍够不到玩家 → 逼近结束，原地游荡（等玩家进 4m 探测半径）
+        ex.aiState = "idle";
+        ex.wanderTimer = 0;
+        e.vx = 0; e.vy = 0;
+        return;
+      }
+    }
     // ① 追击态：超出脱战半径 → 停止追击（转归位）；否则走到出手距离再攻击
     //    ★ 召唤怪脱战半径放宽（MOB_SUMMON_DETECT_M），玩家步行走远不中断追击
     if (ex.aiState === "chase") {

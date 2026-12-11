@@ -79,17 +79,26 @@ section("③ 探测半径外不得发 chase");
 }
 
 /* ═══════════════════════════════════════════════════ */
-section("④ 召唤怪探测半径(18m)与宿主放弃距离一致");
+section("④ 召唤怪与普通怪同为 4m 探测（18m 放宽已撤销）");
 
 {
-  // 20m 处：召唤怪仍应打 chase（探测半径内）
-  const mob = mk("mapnpc_pfresh_panel_x_1", 15, 0);
+  // 2026-12-12 用户定口径：全部 4m 探测 / 6m 脱战。
+  // 5m 处（>4m 探测）→ chase 必须为 0；4m 内 → chase > 0。
+  const mob = mk("mapnpc_pfresh_panel_x_1", 5, 0);
   const pl = mkPlayer(0, 0);
-  const { scores } = scoreMobActions({
-    mob, preyList: [{ ...pl, distM: 15 }], lowestPreyHpRatio: 1,
-    home: { x: mob.x, y: mob.y }, detectM: 30, chaseFloor: 40, noRetreat: true,
+  const far = scoreMobActions({
+    mob, preyList: [{ ...pl, distM: 5 }], lowestPreyHpRatio: 1,
+    home: { x: mob.x, y: mob.y }, detectM: 4, noRetreat: true,
   });
-  ok(scores.chase >= 40, `召唤怪在探测半径内仍打 chase（实际 ${scores.chase}）`);
+  ok(far.scores.chase === 0, `召唤怪 5m 处 chase=0（实际 ${far.scores.chase}）—— 18m 放宽已撤销`);
+
+  const mob2 = mk("mapnpc_pfresh_panel_x_1", 3, 0);
+  const near = scoreMobActions({
+    mob: mob2, preyList: [{ ...pl, distM: 3 }], lowestPreyHpRatio: 1,
+    home: { x: mob2.x, y: mob2.y }, detectM: 4, noRetreat: true,
+  });
+  ok(near.scores.chase > 0, `召唤怪 3m 处 chase > 0（实际 ${near.scores.chase}）`);
+  ok(near.scores.retreat === 0, `召唤怪不撤退（retreat=${near.scores.retreat}）`);
 }
 
 /* ── 汇总 ───────────────────────────────────────── */

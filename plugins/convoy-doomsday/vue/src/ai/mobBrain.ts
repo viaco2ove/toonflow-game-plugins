@@ -71,20 +71,18 @@ export const MOB_THRESHOLDS = {
   leashM: 4,
 } as const;
 
-/* ★ 2026-12-11 召唤怪纳入追击判断池：
- *   召唤怪（fresh/mapnpc_pfresh_）就是被召唤出来的敌对野怪——发现目标就持续追击，
- *   没有「巢点/归位」「跟随玩家」这类宠物行为。玩家步行走远后，固定巢点 + 三重半径
- *   （离玩家 >detectM chase=0 不发意图 / 离召唤点 >leashM*2 retreat+20 / 离巢 >4m 内置
- *   FSM 归位）叠加 = 用户实测「同名两只召唤怪，一只追击一只站桩不动」。
- *   修法：探测半径放宽 + chase 保底分（下面两常量）+ noRetreat；无目标时原地活动。 */
-/** 召唤怪探测半径（米）：步行走远也在感知范围内，持续追击
- *  ★ 2026-12-11 与宿主 MOB_SUMMON_LEASH_M(18) 对齐：
- *   前端探测半径必须 == 宿主放弃追击的距离，否则两头不一致 ——
- *   前端在 30m 仍发 chase 意图，宿主 18m 已放手 → 怪被反复拉回 chase，
- *   表现为「脱离追击范围依然狂追用户」（用户实测：被逼进下个路段）。
- *   探测半径只管「发不发意图」，宿主放手后怪转入原地游荡。 */
-export const MOB_SUMMON_DETECT_M = 18;
-/** 召唤怪 chase 保底分：压过距离惩罚（55-(d-2)×9 在 ~8m 就衰减到 0）与 retreat 加成 */
+/* ★ 2026-12-12 召唤怪追击口径**统一为普通怪**（用户定：全部 4m 探测 / 6m 脱战）：
+ *   上一轮为修「一只追一只不动」给召唤怪单独放宽到 18m 探测 + chase 保底分 40，
+ *   实测后果：玩家离开 4m 主动攻击半径后怪仍一路追到 ~21m（过度追击，被逼进下个路段）。
+ *   18m 是 AI 私自加的，用户从未批准 —— 现已撤销：
+ *     · tickMobBrains 里召唤怪与普通怪同为 detectM = T.detectM(4)
+ *     · 不再传 chaseFloor（4m 内 chase 分本就不为 0：55-(4-2)*9=37）
+ *   召唤怪在玩家 4~9m 外落地（freshStore dist = 4 + rand*5）的「落地即探测不到」冲突，
+ *   由**宿主侧「落地逼近」态**解决（entry.ts aiState==="approach"：朝落地瞬间的
+ *   玩家位置走，进 4m 转 chase；玩家跑开则走到该点即停，不会无限追）。
+ *   下面两个常量保留仅为兼容显式传参的纯函数调用，tickMobBrains 已不再使用。 */
+export const MOB_SUMMON_DETECT_M = 4;
+/** @deprecated 2026-12-12 起不再用于召唤怪（保底分会把 4m 口径重新放宽） */
 export const MOB_SUMMON_CHASE_FLOOR = 40;
 /** 召唤怪识别：面板召唤/30% 新鲜实体 */
 export function isSummonedMob(m: { id?: string; fresh?: boolean }): boolean {
@@ -256,11 +254,10 @@ export function tickMobBrains(state: GameState): void {
     const anyMob = mob as any;
     if (anyMob.trainingDummy === true && String(anyMob.dummyMode || "") === "stand") continue;
 
-    // ★ 2026-12-11 召唤怪：探测半径/保底分放宽 + 禁撤退（见顶部常量注释）。
-    //   注意：不把 home 改成玩家位置——召唤怪没有「跟随玩家」行为，
-    //   无目标时就在原地活动；noRetreat 已让巢点距离不参与打分。
+    // ★ 2026-12-12：召唤怪与普通怪**同为 4m 探测**（18m 放宽已撤销，见顶部注释）。
+    //   召唤怪 4~9m 落地的冲突由宿主「落地逼近」态解决，前端不做特殊处理。
     const summoned = isSummonedMob(mob);
-    const detectM = summoned ? MOB_SUMMON_DETECT_M : MOB_THRESHOLDS.detectM;
+    const detectM = MOB_THRESHOLDS.detectM;
     const home = { x: Number(anyMob.homeX ?? mob.x), y: Number(anyMob.homeY ?? mob.y) };
 
     const preyList = preyAll
@@ -301,7 +298,8 @@ export function tickMobBrains(state: GameState): void {
       lowestPreyId: lowestId,
       home,
       detectM,
-      chaseFloor: summoned ? MOB_SUMMON_CHASE_FLOOR : undefined,
+      // ★ 2026-12-12：不再给召唤怪 chase 保底分（会把 4m 口径重新放宽成"必追"）
+      chaseFloor: undefined,
       noRetreat: summoned,
     });
     scores.flank = flankScore; // scoreMobActions 里 flank 置 0，由这里注入 engager 版本
