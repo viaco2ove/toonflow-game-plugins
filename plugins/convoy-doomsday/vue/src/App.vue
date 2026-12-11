@@ -6209,6 +6209,10 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
       forkPick.value = null;
       requestSegmentBackground(levelName);
       pregenNextSegment(levelName, () => state.value);
+      // ★ 进段加速窗（2026-12-11）：切段完成 → 8 秒内强制活跃档上报（100ms）。
+      //   进段瞬间宿主要重建敌怪表、镜像玩家出生位姿——追击链路最繁忙的时刻，
+      //   玩家站着不动（看弹幕/剧情）也绝不能掉进挂机档拖慢怪启动。
+      segBoostUntil = Date.now() + 8000;
       // ★ 剧情·路段·发言（2026-12-07）：弹幕 50% / 剧情框 30% / boss 30% 三掷骰
       onSegmentEntered(levelName);
     }
@@ -10441,17 +10445,28 @@ const TICK_MS = 100;
  * 但"有变化的帧仍回 48KB 全量"——挂机时野怪微动会让变化帧持续出现，
  * 请求次数本身就是成本，所以在前端把挂机档的上报频率直接降下来）。
  *   ACTIVE  100ms（移动端 200ms）：有移动输入 / moveTo 寻路中
- *   IDLE    1000ms：3 秒无输入且无寻路（挂机）
+ *   IDLE     300ms：3 秒无输入且无寻路（挂机）
  * 切换规则：进入 IDLE 需持续 3s 无输入；任何输入立刻回 ACTIVE（本帧即发）。
- */
-const SEND_IDLE_MS = 1000;
+ * ★ 2026-12-11 修「进路段后很长时间没有任何追击行为」：
+ *   IDLE 档 1000ms → **300ms**。旧值下玩家站着不动（看弹幕/剧情/等怪）时，
+ *   前端 1 秒才上报一次 tick —— 宿主侧镜像的玩家位姿、localEnemies 敌怪清单
+ *   全部 1 秒才更新 → 怪的启动与追击目标整体慢放（用户观察：入侵种落地后
+ *   金色召唤环闪烁了很久才开始追，怀疑「弹幕剧情阻塞」——实际是挂机档降频）。
+ *   300ms（3.3Hz）保住降频收益（O1 无变化帧 112B），体验不再「卡半天」。 */
+const SEND_IDLE_MS = 300;
 const IDLE_ENTER_MS = 3000;
 let lastInputAt = 0;
 let wasActive = true;
+/** ★ 进段加速窗（2026-12-11）：切段完成后的 8 秒内**强制活跃档**（100ms）——
+ *   进段瞬间宿主要重建敌怪表、镜像玩家出生位姿，这是追击链路最繁忙的时刻，
+ *   绝不允许掉进挂机档拖慢。见 currentSendMs 与 switchLevel 完成处。 */
+let segBoostUntil = 0;
 
 /** 当前应使用的上报间隔（ms） */
 function currentSendMs(ts: number): number {
   const s = state.value as any;
+  // ★ 进段加速窗：切段后 8 秒内一律按活跃档发（见 segBoostUntil 注释）
+  if (ts < segBoostUntil) { lastInputAt = ts; wasActive = true; return SEND_MS; }
   const active = !!(s && (s.phase === "playing")
     && (input.value.dx !== 0 || input.value.dy !== 0 || input.value.moveTo));
   if (active) {
