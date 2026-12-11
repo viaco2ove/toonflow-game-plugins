@@ -1622,12 +1622,15 @@ const QUEST_GATHER_ALIAS: Record<string, string[]> = {
 /** 区域刷新间隔：玩家离开该区域 45 秒后刷新一次（45s / 0.1s = 450 tick） */
 const REGION_RESPAWN_SEC = 45;
 const REGION_RESPAWN_TICKS = REGION_RESPAWN_SEC * 10;    // TICK_DT_S = 0.1
-/** ★ 野怪探测半径（进入战斗）= **6 米**（2026-12-12 由 4 调大）
+/** ★ 野怪探测半径（进入战斗）= **10 米**
  *  · 4m 太短：路段视野大（镜头 52m 宽），玩家常常在 5~8m 外看到怪，怪却毫无反应 →
- *    「进路段后有一段很长反应期，站在怪面前都不打我」。
- *  · 6m 与脱战半径同值（无迟滞带，避免"探测到又立刻脱战"的抖动）。 */
-const MOB_DETECT_M = 6;
-/** ★ 超过 6 米野怪自己回到出生点（脱战归位；与探测同值，无迟滞带） */
+ *    「进路段后有一段很长反应期，站在怪面前都不打我」（2026-12-12 由 4 调到 6）。
+ *  · 6m 仍不够：用户再次反馈「依然又一个很长的没追击时间」
+ *    （实测怪就在旁边却迟迟不打）。→ 2026-12-11 调到 10m。
+ *  · ★ 与脱战半径**分开**（10 / 6）形成迟滞带：探测到之后不会因为轻微移动
+ *    就立刻「探测到又立刻脱战」地抖动（早期 6/6 同值有这个抖动）。 */
+const MOB_DETECT_M = 10;
+/** ★ 脱战半径：玩家走出 6 米野怪放弃追击、回到出生点（比探测小 → 有迟滞带） */
 const MOB_DISENGAGE_M = 6;
 /** 离出生点超过此距离 → 归位（game.md：超过 4 米回出生点） */
 const MOB_LEASH_R_M = 4;
@@ -3709,8 +3712,17 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
         | undefined;
       const fresh = !!it && typeof it.atTick === "number" && s.tick - (it.atTick as number) <= 30;
       if (!fresh) {
+        // ★ 2026-12-11 修「很长的没追击时间」：**意图过期不回退成 idle 游荡**。
+        //   旧行为：意图一过期就摘牌 → 落到下面内置 FSM 的 ③「离巢归位/原地游荡」→
+        //   怪站着不动，直到前端下一次下发意图（心跳 2s、挂机档上报 1s）
+        //   → 用户看到「怪长时间不追」，且现象随机（取决于 tick 相位）。
+        //   新行为：意图过期只摘牌，**继续走内置 FSM 的追击判据** ——
+        //   内置 FSM 有自己的探测半径，玩家在半径内就继续追（不依赖前端心跳）。
+        //   代价：前端决策（focus/flank/retreat）在这 1.5s 空窗里失效，
+        //   但「追上去打人」这个底线行为不再中断 —— 用户要的是「别阻塞」。
         delete ex._aiOwner;
         delete ex._mobIntent;
+        ex.aiState = ex.aiState === "chase" ? "chase" : ex.aiState;
       } else {
         const preyList2 = [rideVeh, player, ...allies, ...neutrals].filter((t) => t && t.alive) as Entity[];
         const tgt2 = it!.targetId ? preyList2.find((t) => t.id === it!.targetId) : undefined;
