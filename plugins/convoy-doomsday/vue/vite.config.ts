@@ -1842,7 +1842,13 @@ async function tryEntryAction(action, params) {
     log("entry→ " + action + " ok" + (res.response ? " / " + res.response : ""));
     return true;
   } catch (err) {
-    entryFailCount++;
+    // ★ 2026-12-12 判死只统计核心链路 action：进段 30% fresh chain 会对多个新实体
+    //   **连发** ai_fresh_sprite 生图请求，其中防重入被拒/参数缺失等本属「丢一张形象、
+    //   图集兜底」的静默设计；它们此前也计入 entryFailCount → 3 连败判死 →
+    //   tick 走旧桩无野怪 AI → 全场不追击（用户实测「进段后长时间不追击」真因之一，
+    //   配合 entry.ts spKey TDZ 一起爆发）。生成类 action 失败不再计入判死。
+    const CORE_ACTIONS = new Set(["tick", "skill", "item", "start", "start_init", "sys_travel"]);
+    if (CORE_ACTIONS.has(action)) entryFailCount++;
     log("! entry.js 执行失败(" + entryFailCount + "/3) action=" + action + "：" + (err && err.message ? err.message : err));
     if (entryFailCount >= 3) {
       entryBroken = true;

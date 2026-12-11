@@ -11243,6 +11243,13 @@ export async function handle_action(
         ? (params.refs as unknown[]).filter((r) => typeof r === "string" && r.startsWith("data:image/")).slice(0, 3) as string[]
         : [];
       if (!spTarget || !spPrompt) return okResp("形象生成失败：缺参数");
+      // ★ 2026-12-12 修「Cannot access 'spKey' before initialization」（TDZ）：
+      //   spKey 原来声明在防重入 guard **之后**，而 guard 里要写 failed 回包键。
+      //   一旦「已有生图在跑 + 又来请求」（fresh chain 连发多条 ai_fresh_sprite 必现），
+      //   guard 引用未初始化的 spKey → 抛 TDZ → handle_action 整体失败。
+      //   dev-host 侧 3 连败把 entry 判死 → tick 无野怪 AI → 全场不追击。
+      //   修法：声明提到 guard 之前。
+      const spKey = `convoy_fresh_sprite_status:${spReqId}`;
       // ★ 2026-12-12 防重入（对齐 sys_sprite_generate 8866）：连点会并行烧额度。
       const spProgrammatic = params?.programmatic === true;
       if ((s as any).npcSpriteRunning === true) {
@@ -11257,7 +11264,7 @@ export async function handle_action(
       //   只能收到发起时的 pending 快照，把它当失败 → 一创建就「生成失败」。
       //   修法与 convoy_proto_status 同款：结果落 pluginData（convoy_fresh_sprite_status:<reqId>），
       //   前端轮询取回包；state 镜像保留（真宿主 tick 循环里可能被顺带带上）。
-      const spKey = `convoy_fresh_sprite_status:${spReqId}`;
+      //   （spKey 声明已提前到防重入 guard 之前，见上方 TDZ 修复注释。）
       void context?.tsApi?.pluginData?.set?.(spKey, { reqId: spReqId, target: spTarget, status: "pending", at: Date.now() });
       void (async () => {
         try {
