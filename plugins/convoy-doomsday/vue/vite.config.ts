@@ -1803,7 +1803,13 @@ async function loadTiledSpawn(levelName) {
 }
 
 /** 把 action 交给 entry.js 执行；成功返回 true，失败（只报一次）返回 false 交给旧逻辑兜底 */
+let entryFailCount = 0;
 async function tryEntryAction(action, params) {
+  // ★ 2026-12-11 自愈改造：旧实现一次异常就 entryBroken=true 永久禁用 → 之后所有
+  //   skill/item/tick 走旧桩模拟：物品→假 buff_ring(#FFCC55) 不回血、tick→无野怪 AI。
+  //   用户表现为「治疗无效、技能/物品全是黄色六边形、野怪不追击」且无任何提示。
+  //   改为：连续 3 次失败才判死（偶发异常——网络抖动/竞态——下一拍自动恢复），
+  //   判死时 showError 醒目提示，不再静默退化。
   if (entryBroken) return false;
   try {
     const mod = await loadEntryModule();
@@ -1826,6 +1832,7 @@ async function tryEntryAction(action, params) {
     log("[dev-host] handle_action: " + action + " " + JSON.stringify(Object.keys(params || {})).slice(0, 80));
     const res = await mod.handle_action(action, params || {}, entryState, entryCtx);
     if (!res || !res.state) return false;
+    entryFailCount = 0;
     entryState = res.state;
     // 反向同步参数卡：entry 内部 patchCard 改过的 card 要成为后续 tick 的 ctx 来源，
     // 否则下一个 tick 的 syncCardFromContext 会用旧 card 覆盖（卖出/购买结果丢失）
@@ -1835,8 +1842,13 @@ async function tryEntryAction(action, params) {
     log("entry→ " + action + " ok" + (res.response ? " / " + res.response : ""));
     return true;
   } catch (err) {
-    entryBroken = true;
-    log("! entry.js 执行失败，回退桩内本地模拟：" + (err && err.message ? err.message : err));
+    entryFailCount++;
+    log("! entry.js 执行失败(" + entryFailCount + "/3) action=" + action + "：" + (err && err.message ? err.message : err));
+    if (entryFailCount >= 3) {
+      entryBroken = true;
+      log("!! entry.js 连续失败已判死：skill/item 无真实结算、tick 无野怪 AI（不再静默退化）。");
+      try { showError("entry.js 连续执行失败：" + (err && err.message ? err.message : err)); } catch { /* ignore */ }
+    }
     return false;
   }
 }
@@ -2530,99 +2542,24 @@ window.addEventListener("message", async (e) => {
       };
       lastState.events.push("[mock] 玩家主动退出（末日车队结束）");
     }
-    // 简化：skill/item 直接给个回包（同步，不走 setTimeout）
-    if (d.action === "skill" && d.params) {
-      const me2 = lastState.entities.find((e) => e.side === "player");
-      const sk = lastState.skills?.[d.params.index];
-      if (me2 && sk) {
-        if (!lastState.vfx) lastState.vfx = [];
-        const id = "vfx_" + lastState.tick + "_" + Math.random().toString(36).slice(2, 6);
-        // ★ V2（2026-11-13）：攻击形状（circle=圆形 V1 行为 / cone=朝向扇形只打面前）
-        //   命中判定与指示区**共用** v2InAttackRange + 同一组常量 → 指示区 = 判定区
-        // ★ V2_2 射程分离：近战技能 2m / 远程技能 4m（判定与指示区同源）
-        const _shape = v2AttackShape(sk);
-        const _range = v2AttackRangeOf(sk);
-        const _facing = Number(me2.facing) || 0;
-        // ★ V2：施放即出现攻击范围指示区（circle=粉红圆形 / cone=粉红扇形）
-        v2PushRangeIndicator(lastState, {
-          shape: _shape, x: me2.x, y: me2.y, radius: _range,
-          facing: _facing, halfAngleDeg: V2_CONE_HALF_ANGLE_DEG,
-        });
-        if (sk.name === "冲斩") {
-          lastState.vfx.push({
-            id, kind: "slash_arc", entityId: me2.id,
-            x: me2.x, y: me2.y,
-            facing: me2.facing, life: 12, total: 12,
-            color: "#fff", size: 1.6,
-          });
-        } else if (sk.name === "火球") {
-          // ★ 火球目标 = 射程内最近的敌人（★ V2_2 远程 4m）；打过去产生 dmg/飘字/命中特效
-          let target = null, minD = Infinity;
-          for (const e2 of lastState.entities) {
-            if (e2.side !== "enemy" || !e2.alive) continue;
-            const dd = Math.hypot(e2.x - me2.x, e2.y - me2.y);
-            if (dd < minD && dd < _range) { minD = dd; target = e2; }
-          }
-          // ★ V2：cone 形状时按朝向扇形筛目标（扇形外的怪不受影响）
-          if (target && _shape === "cone") {
-            const ok = v2InAttackRange(_shape, me2.x, me2.y, _facing,
-              V2_CONE_HALF_ANGLE_DEG, (target).x, (target).y, _range);
-            if (!ok) target = null;
-          }
-          const tx = target ? target.x : me2.x + Math.cos((me2.facing || 0) * Math.PI / 180) * 10;
-          const ty = target ? target.y : me2.y - Math.sin((me2.facing || 0) * Math.PI / 180) * 10;
-          lastState.vfx.push({
-            id, kind: "fireball", entityId: me2.id,
-            targetEntityId: target?.id,
-            x: me2.x, y: me2.y,
-            targetX: tx, targetY: ty,
-            facing: me2.facing, life: 16, total: 16,
-            color: "#ff6a00", size: 1.0,
-          });
-          // ★ 命中伤害（弹体到达后）
-          if (target) {
-            const dmg = Math.max(1, (sk.power || 20) + Math.floor((me2.atk || 30) * 0.5) - (target.def || 0));
-            target.hp = Math.max(0, target.hp - dmg);
-            target.hitFlashMs = 250;
-            // ★ V2：带色飘字 + 头顶 hurt 徽章（敌怪受击=红色）
-            v2ApplyHurt(lastState, target, dmg);
-            lastState.vfx.push({ id: "vfx_" + lastState.tick + "_" + Math.random().toString(36).slice(2, 6), kind: "explosion", entityId: target.id, x: target.x, y: target.y, life: 6, total: 6, color: "#ff8c3a" });
-          }
-        } else if (sk.name === "治疗") {
-          lastState.vfx.push({
-            id, kind: "heal_ring", entityId: me2.id,
-            x: me2.x, y: me2.y,
-            facing: 0, life: 18, total: 18,
-            color: "#7CFFB2", size: 1.0,
-          });
-        } else if (sk.name === "护盾") {
-          lastState.vfx.push({
-            id, kind: "buff_ring", entityId: me2.id,
-            x: me2.x, y: me2.y,
-            facing: 0, life: 30, total: 30,
-            color: "#9CCFFF", size: 1.0,
-          });
-          // ★ V2：施加 buff → 头顶绿色徽章（圈内=技能图标，无则「buff」）
-          v2ApplyBuff(lastState, me2, { name: sk.name, icon: (sk).icon });
-        }
-        sk.cdLeft = sk.cd || 0;
-      }
+    // ★ 2026-12-11：entry.js 失败时不再走旧桩假结算——旧桩技能只认
+    //   「冲斩/火球/治疗/护盾」四个硬编码名，其余技能无任何反馈；且旧桩
+    //   物品假结算让用户看到「治疗无效、全是黄色六边形」的错误反馈。
+    //   改为仅回推现状（UI 无反应好过错误反馈），真实结算等 entry.js
+    //   自愈（tryEntryAction 连续 3 次失败才判死，偶发异常下一拍自动恢复）。
+    if (d.action === "skill") {
+      log("[dev-host] entry.js 未接管，skill 已跳过旧桩假结算");
+      post(lastState);
+      return;
     }
     post(lastState);
   }
-  // ★ item：磨刀石/开山刀/暮光佩剑/仪式长剑 → buff 给玩家（命中+atk），配 buff_ring vfx
+  // ★ item（2026-12-11）：entry.js 失败时不再走旧桩假结算——旧桩把所有物品
+  //   推成 buff_ring(#FFCC55) 且不回血，表现为「治疗无效、黄色六边形」。
+  //   改为仅回推现状，真实结算等 entry.js 自愈恢复。
   if (d.type === "tf_plugin_tick" && d.action === "item") {
     if (!lastState) return;
-    const me3 = lastState.entities.find((e) => e.side === "player");
-    const it = lastState.items?.[d.params?.index];
-    if (me3 && it) {
-      if (!lastState.vfx) lastState.vfx = [];
-      const id = "vfx_" + lastState.tick + "_" + Math.random().toString(36).slice(2, 6);
-      lastState.vfx.push({ id, kind: "buff_ring", entityId: me3.id, x: me3.x, y: me3.y, facing: 0, life: 24, total: 24, color: "#FFCC55", size: 1.0 });
-      // ★ buff：临时增加 atk（30 tick），叠加在 me3.atk
-      if (!me3._atkBuffLeftMs) me3._atkBuffLeftMs = 0;
-      me3._atkBuffLeftMs = 30;
-    }
+    log("[dev-host] entry.js 未接管，item 已跳过旧桩假结算");
     post(lastState);
     return;
   }

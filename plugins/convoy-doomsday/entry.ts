@@ -4772,7 +4772,9 @@ function initPlayerFromCard(s: FieldSurvivalState, playerRole: any): void {
   me.maxMp = st.maxMp;
   me.atk = st.atk;
   me.def = st.def;
-  me.hp = clamp(num(card.hp, st.maxHp), 0, st.maxHp);
+  // ★ 2026-12-11 满血复活：卡面 hp<=0（死亡存档/异常卡）不夹取为 0 血开局，置满血
+  const cardHp = num(card.hp, st.maxHp);
+  me.hp = cardHp <= 0 ? st.maxHp : clamp(cardHp, 0, st.maxHp);
   const cardMp = num(card.mp, NaN);
   me.mp = clamp(Number.isFinite(cardMp) ? cardMp : st.maxMp, 0, st.maxMp);
   refreshPlayerExpFields(s);
@@ -6837,7 +6839,18 @@ function syncCardFromContext(s: FieldSurvivalState, ctx?: PluginGameContext): vo
   if (me) {
     if (card.level != null) me.level = Math.max(1, Math.round(num(card.level, me.level)));
     if (card.exp != null) s.exp = Math.max(0, Math.round(num(card.exp, s.exp)));
-    if (card.hp != null) me.hp = Math.max(0, Math.round(num(card.hp, me.hp)));
+    if (card.hp != null) {
+      // ★ 2026-12-11 满血复活：宿主卡 hp<=0（死亡残留）不回灌 0 血——否则会把
+      //   initPlayerFromCard 的满血覆盖回 0，玩家卡死在 alive=true/hp=0/phase=playing。
+      //   检测到残留时反向 patchCard（走 s.writeback 回写宿主卡）把残留修掉，
+      //   下一拍 syncCardFromContext 的 sig 对账即稳定，不再反复触发。
+      const chp = Math.round(num(card.hp, me.hp));
+      if (chp > 0) {
+        me.hp = Math.max(0, chp);
+      } else {
+        patchCard(s, { hp: Math.round(me.hp), maxHp: Math.round(me.maxHp), mp: Math.round(me.mp), maxMp: Math.round(me.maxMp) });
+      }
+    }
     if (card.mp != null) me.mp = Math.max(0, Math.round(num(card.mp, me.mp)));
     refreshPlayerExpFields(s);
   }
@@ -7764,7 +7777,11 @@ async function restoreSys(context: PluginGameContext | undefined, s: FieldSurviv
       if (typeof d.card.money === "number") next.money = d.card.money;
       if (typeof d.card.level === "number") next.level = d.card.level;
       if (typeof d.card.exp === "number") next.exp = d.card.exp;
-      if (typeof d.card.hp === "number") next.hp = d.card.hp;
+      if (typeof d.card.hp === "number" && d.card.hp > 0) next.hp = d.card.hp;
+      // ★ 2026-12-11 满血复活（用户定夺）：死亡瞬间持久化的 hp=0 原样恢复会卡死在
+      //   alive=true/hp=0/phase=playing——entry 的 revive 分支（要求 alive=false）直接忽略，
+      //   玩家永远 0 血。hp<=0 的存档视为「死亡存档」，不带 hp 字段恢复 →
+      //   下游 initPlayerFromCard 取默认 st.maxHp，等价满血复活。
       if (typeof d.card.mp === "number") next.mp = d.card.mp;
       if (Array.isArray(d.card.skills)) next.skills = d.card.skills.map((x: any) => x);
       s.playerCard = next;
@@ -10978,7 +10995,9 @@ export async function handle_action(
       const player = s.entities.find((e) => e.side === "player");
       if (!player) return okResp("");
       // 仅死亡/结算态可复活；仍在战斗中且存活时忽略（避免当作回血道具滥用）
-      if (s.phase === "playing" && player.alive) return okResp("");
+      // ★ 2026-12-11：hp<=0 但 alive 未翻转的异常态（存档恢复残留等）也允许复活，
+      //   否则玩家卡死在 0 血且 revive 被忽略。复活一律满血。
+      if (s.phase === "playing" && player.alive && player.hp > 0) return okResp("");
       player.alive = true;
       player.hp = player.maxHp;
       player.vx = 0;

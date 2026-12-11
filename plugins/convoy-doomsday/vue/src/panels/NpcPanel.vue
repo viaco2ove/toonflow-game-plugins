@@ -49,6 +49,8 @@ const RANGE_TEXT: Record<NpcRange, string> = { melee: "近程", ranged: "远程"
 /* ---------- 增加表单 ---------- */
 const showAdd = ref(false);
 const editing = ref<NpcEntry | null>(null);
+/** ★ 2026-12-11：支付失败行内提示——payGold 只有一次性 toast，用户实际感受是「点了没反应」 */
+const payErr = ref("");
 const form = ref({
   sprite: "",
   name: "",
@@ -157,6 +159,7 @@ function openEdit(r: NpcEntry): void {
 }
 function closeForm(): void {
   showAdd.value = false;
+  payErr.value = "";
   resetForm();
 }
 
@@ -165,9 +168,14 @@ async function submit(): Promise<void> {
   const f = form.value;
   if (!String(f.name || "").trim()) { alert("请填写名称"); return; }
   const cost = editing.value ? NPC_COST.edit : NPC_COST.add;
+  payErr.value = "";
   if (typeof props.payGold === "function") {
     const ok = await props.payGold(cost);
-    if (!ok) return;          // 金币不足/宿主无回执 → 不写库
+    if (!ok) {
+      // ★ 2026-12-11：表单不关闭 + 行内红字提示（toast 太短易漏），余额从金币栏可见
+      payErr.value = `金币不足：本次需 ${cost} 金。战斗拾取/出售物资可获得金币，余额充足后再试。`;
+      return;
+    }
   }
   const skills = String(f.skills || "").split(/[、,，\n]/).map((s) => s.trim()).filter(Boolean);
   const base = {
@@ -644,6 +652,7 @@ function summonRow(r: NpcEntry): void {
             <option value="boss">boss</option>
           </select>
         </div>
+        <div v-if="payErr" class="npcp__payerr">{{ payErr }}</div>
         <div class="npcp__fbtns">
           <button class="npcp__ok" @click="submit">{{ editing ? "保存修改" : "确认增加" }}</button>
           <button class="npcp__cancel" @click="closeForm()">取消</button>
@@ -790,6 +799,8 @@ function summonRow(r: NpcEntry): void {
 .npcp__frow input, .npcp__frow select { background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.16); color: #e8eef5; border-radius: 5px; padding: 3px 6px; font-size: 12px; min-width: 120px; }
 .npcp__muted { color: #8b98a8; font-size: 11px; }
 .npcp__fbtns { display: flex; gap: 8px; }
+/* ★ 2026-12-11：支付失败行内提示（红字，随表单常驻直到下次提交/关闭） */
+.npcp__payerr { color: #ff7b7b; font-size: 12px; padding: 4px 2px 0; text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
 .npcp__ok { background: rgba(90,155,255,0.28); border: 1px solid #5a9bff; color: #cfe3ff; border-radius: 5px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .npcp__cancel { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.14); color: #c8d4e0; border-radius: 5px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
 .npcp__dice { background: rgba(255,215,106,0.16); border: 1px solid rgba(255,215,106,0.5); color: #ffe79e; border-radius: 5px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
