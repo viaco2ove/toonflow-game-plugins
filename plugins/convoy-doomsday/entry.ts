@@ -1631,8 +1631,19 @@ const MOB_DETECT_M = 6;
 const MOB_DISENGAGE_M = 6;
 /** 离出生点超过此距离 → 归位（game.md：超过 4 米回出生点） */
 const MOB_LEASH_R_M = 4;
-/** ★ 2026-12-11 召唤怪（fresh/mapnpc_pfresh_）：无巢点——脱战/探测半径放宽 + 原地活动 */
-const MOB_SUMMON_DETECT_M = 30;
+/** ★ 2026-12-11 召唤怪（fresh/mapnpc_pfresh_）：无巢点——脱战/探测半径放宽 + 原地活动
+ *  · 召唤怪是**战斗单位**：发现目标就持续追击，不回巢、不贴身跟随玩家。
+ *  · 但「持续追击」不等于「无限远追」：用户实测「脱离追击范围依然狂追用户」，
+ *    怪一路把玩家逼到下一路段（游戏根本没法玩）。
+ *  · 口径：探测半径（发现多远的目标）可以放宽，但**脱战半径**（追到多远就放弃）
+ *    必须有上限 —— 玩家走出 MOB_SUMMON_LEASH_M 之外，怪转入原地游荡。
+ *  · 30m 太宽（镜头宽 52m，等于半屏），取 18m：跨大半个屏幕能发现，
+ *    但玩家撤退一段距离就能甩掉。
+ *  · 前端 mobBrain.MOB_SUMMON_DETECT_M 必须同值（18m）——
+ *    两边不一致就会出现「前端发意图 / 宿主已放手」的拉锯战。 */
+const MOB_SUMMON_DETECT_M = 18;
+/** ★ 召唤怪的**放弃追击**距离（玩家走出这个范围就不再追，回到原地活动） */
+const MOB_SUMMON_LEASH_M = 18;
 /** 巢点周围游荡半径（必须在 MOB_LEASH_R_M 之内，否则游荡本身就触发归位抖动） */
 const MOB_WANDER_R_M = 3;
 /** 野怪落点距城镇边界的最小缓冲（保证城镇安全区内部无野怪） */
@@ -2984,6 +2995,26 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
   const ly = num(b.ly, 0);
   if (lx > 0 && ly > 0) s.mapBounds = { lx, ly };
   const list: any[] = incomingList;
+  // ★ 2026-12-11 修「普通野怪也不追击」：**重建会抹掉宿主自己的 AI 状态**。
+  //   重建走 makeEntity() 新建实体 → aiState 重置 "idle"、_aiOwner/_mobIntent 全丢
+  //   → 前端刚下发的 chase 意图被冲掉 → 怪退回内置 FSM 的 idle 态 →
+  //   若玩家不在探测半径内就永远不动（用户实测「普通野怪也不追了」）。
+  //   修法：重建前按 id 记下旧实体的 AI 状态，重建后原样恢复。
+  //   ⚠ 顺序很关键：清旧会把这些实体从 s.entities 里滤掉，之后就取不到了。
+  const prevAiState = new Map<string, string>();
+  const prevAiOwner = new Map<string, string>();
+  const prevIntent = new Map<string, any>();
+  for (const old of s.entities) {
+    if (!old || typeof old.id !== "string") continue;
+    if (!isLocalEnemyId(old.id)) continue;
+    const st = String((old as any).aiState || "");
+    if (st) prevAiState.set(old.id, st);
+    // ★ 意图本身也要留：重建后 _aiOwner/_mobIntent 丢失 → 宿主不再按意图执行
+    //   （前端每 2s 心跳会重发，但两次之间怪完全不动）。
+    const ow = String((old as any)._aiOwner || "");
+    if (ow) prevAiOwner.set(old.id, ow);
+    const it = (old as any)._mobIntent;
+    if (it) prevIntent.set(old.id, it);
   // ② 清旧（幂等：重建前先清，避免跨图 / 跨世代残留）
   //   ★ 假人无论 side 都按 id 清 —— 否则中立假人（side=neutral）绕过过滤，
   //   每次 epoch 重建都再 push 一份 → 假人越积越多（实测 4 个变 12 个）。
@@ -3003,6 +3034,7 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     });
   }
   // ③ 重建
+  }
   let built = 0;
   for (const raw of list) {
     if (!raw || typeof raw !== "object") continue;
@@ -3074,8 +3106,13 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     ex.regionId = str((raw as any).regionId, "local");
     ex.homeX = home.x;
     ex.homeY = home.y;
-    ex.aiState = "idle";
+    ex.aiState = prevAiState.get(id) || "idle";
     ex.wanderTimer = 0;
+    // ★ 恢复宿主的意图驱动状态（重建前的 _aiOwner / _mobIntent）
+    const prevOwner = prevAiOwner.get(id);
+    if (prevOwner) (ex as any)._aiOwner = prevOwner;
+    const prevIt = prevIntent.get(id);
+    if (prevIt) (ex as any)._mobIntent = prevIt;
     //  ★ fix（练习假人）：必须把 trainingDummy / dummyMode 一起带过来 ——
     //   前端上报的实体里有这两个字段（switchLevel 注入时打的），
     //   但重建走的是 makeEntity（只认 id/name/hp/level 等固定字段），
@@ -3677,6 +3714,15 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       } else {
         const preyList2 = [rideVeh, player, ...allies, ...neutrals].filter((t) => t && t.alive) as Entity[];
         const tgt2 = it!.targetId ? preyList2.find((t) => t.id === it!.targetId) : undefined;
+        // ★ 2026-12-11 修「没有红色感叹号」：意图执行分支**从不设置 aiState**，
+        //   而前端画仇恨感叹号的唯一判据就是 aiState==="chase"（headStatus.ts
+        //   recordHeadBadge）→ 怪在追但头顶没感叹号，用户看着像"没开始追击"。
+        //   这里把意图语义映射成 aiState：chase/focus → chase，flank → chase，
+        //   retreat → return。aiState 同时也是内置 FSM 的入参，
+        //   不设会导致下一次意图过期摘牌后怪的状态与实际行为脱节。
+        if (it!.intent === "retreat") ex.aiState = "return";
+        else if (tgt2 || it!.intent === "flank") ex.aiState = "chase";
+        else ex.aiState = "idle";
         const speedMul = it!.intent === "retreat" ? 0.85 : it!.intent === "flank" ? 0.6 : 0.72;
         let mvx: number | null = null;
         let mvy: number | null = null;
@@ -3735,12 +3781,15 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     let home = { x: num(ex.homeX, e.x), y: num(ex.homeY, e.y) };   // 巢点（无则取当前位）
     if (summonedMob) home = { x: e.x, y: e.y };
     const detectM2 = summonedMob ? MOB_SUMMON_DETECT_M : MOB_DETECT_M;
+    // ★ 脱战半径与探测半径**分开**：召唤怪能发现 30m 外的目标，
+    //   但追到 18m 外就放手（否则玩家一直被逼着跑，见 MOB_SUMMON_LEASH_M）。
+    const disengageM2 = summonedMob ? MOB_SUMMON_LEASH_M : MOB_DISENGAGE_M;
     const preyIn = prey ? dist(e, prey) : Infinity;
     const reach = mobAttackReach(e);
     // ① 追击态：超出脱战半径 → 停止追击（转归位）；否则走到出手距离再攻击
     //    ★ 召唤怪脱战半径放宽（MOB_SUMMON_DETECT_M），玩家步行走远不中断追击
     if (ex.aiState === "chase") {
-      if (!prey || preyIn > detectM2) {
+      if (!prey || preyIn > disengageM2) {
         ex.aiState = "return";
         e.vx = 0; e.vy = 0;
         return;
@@ -10418,6 +10467,13 @@ export async function handle_action(
             y: Number.isFinite(py) ? py : undefined,
             atTick: s.tick,
           };
+          // ★ 2026-12-11 修「没有红色感叹号」：**收到意图就同步 aiState**。
+          //   头顶红色感叹号的唯一判据是 aiState==="chase"（headStatus.ts
+          //   recordHeadBadge），而 aiState 原本只在 step() 里被设置 →
+          //   意图刚下发、还没走到下一次 step 的那段时间里 aiState 仍是 idle →
+          //   怪已经在追了但头顶没感叹号 → 用户看着像「追击机制没启动」。
+          //   顺带把 retreat→return / chase|focus|flank→chase 的语义对齐内置 FSM。
+          (ent as any).aiState = intent === "retreat" ? "return" : "chase";
           return okResp(`mob_intent: ${ent.name} → ${intent}`);
         }
         case "_mark_managed": {

@@ -76,8 +76,13 @@ export const MOB_THRESHOLDS = {
  *   （离玩家 >detectM chase=0 不发意图 / 离召唤点 >leashM*2 retreat+20 / 离巢 >4m 内置
  *   FSM 归位）叠加 = 用户实测「同名两只召唤怪，一只追击一只站桩不动」。
  *   修法：探测半径放宽 + chase 保底分（下面两常量）+ noRetreat；无目标时原地活动。 */
-/** 召唤怪探测半径（米）：步行走远也在感知范围内，持续追击 */
-export const MOB_SUMMON_DETECT_M = 30;
+/** 召唤怪探测半径（米）：步行走远也在感知范围内，持续追击
+ *  ★ 2026-12-11 与宿主 MOB_SUMMON_LEASH_M(18) 对齐：
+ *   前端探测半径必须 == 宿主放弃追击的距离，否则两头不一致 ——
+ *   前端在 30m 仍发 chase 意图，宿主 18m 已放手 → 怪被反复拉回 chase，
+ *   表现为「脱离追击范围依然狂追用户」（用户实测：被逼进下个路段）。
+ *   探测半径只管「发不发意图」，宿主放手后怪转入原地游荡。 */
+export const MOB_SUMMON_DETECT_M = 18;
 /** 召唤怪 chase 保底分：压过距离惩罚（55-(d-2)×9 在 ~8m 就衰减到 0）与 retreat 加成 */
 export const MOB_SUMMON_CHASE_FLOOR = 40;
 /** 召唤怪识别：面板召唤/30% 新鲜实体 */
