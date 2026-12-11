@@ -1543,6 +1543,12 @@ const MELEE_RANGE_M   = 2;
 function attackRangeOf(src: any): number {
   return String(src?.range || "") === "ranged" ? RANGED_RANGE_M : MELEE_RANGE_M;
 }
+/** ★ 2026-12-12：野怪出手距离——远程怪按 4m 停步攻击，近战怪 2m 贴身。
+ *  旧实现所有野怪都用 MOB_ATK_M(2m)，面板「攻击方式=远程」形同虚设：
+ *  远程怪要贴到 2m 才出手（用户截图「神纹铁匠·铸文 远程」站着不打/追不上）。 */
+function mobAttackReach(e: any): number {
+  return e?.isRanged === true || String(e?.range || "") === "ranged" ? RANGED_RANGE_M : MOB_ATK_M;
+}
 // ── AI 托管专用常量（移植自 cache/entry.js，确保 entry.ts 重编不丢 AI 能力）──
 const AI_MANAGED_ENGAGE_M = 13;        // AI托管角色独立索敌半径（米）
 const AI_GATHER_TICKS = 30;            // 采集中耗时（tick）
@@ -2387,6 +2393,13 @@ function standDummyRegen(s: FieldSurvivalState): void {
  */
 function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?: Entity,
                 src?: { icon?: string; label?: string }) {
+  // ★ 2026-12-12 修「脱离攻击范围还一直挨打」：野怪平A 在结算口再校验一次距离。
+  //   调用点虽然都先判距离，但宿主实体与前端可见实体可能短暂错位/被击退，
+  //   只靠调用点会出现「屏幕上看已经拉开，血还在掉」。技能/AI 技能带 src 不在此限。
+  if (attacker && attacker.side === "enemy" && !src) {
+    const reach = mobAttackReach(attacker);
+    if (dist(attacker, target) > reach + 0.75) return;
+  }
   // ★ AI 托管：玩家战斗状态打点（damage 是所有伤害的唯一入口 —— 普攻/技能/AI 攻击/怪物攻击都走这里）
   //   玩家参与（挨打或出手）即视为进入交战 → engaged。
   //   判据放在这里而不是「附近有敌人」，是因为战斗的开始必然产生一次伤害结算。
@@ -2939,6 +2952,7 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     return 0;
   }
   const epoch = num((payload as any).epoch, 0);
+  const incomingList: any[] = Array.isArray((payload as any).list) ? (payload as any).list : [];
   if (epoch > 0 && num(s.localMobsEpoch, 0) === epoch) {
     // ★ fix⑦：该世代"已接管"的前提是本地怪实体还在。start 重建 / restoreSys 恢复 /
     //   handleLevelChange 等路径会清空 entities 却保留 localMobsEpoch 标记 →
@@ -2954,13 +2968,20 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     //   ★ 正确口径：**hp 全程归宿主管**（伤害结算方），回血也必须在宿主做（见 step() 的
     //     standDummyRegen），前端只负责「站桩/实战」模式切换与 UI。
     const alive = s.entities.filter((e) => e.side === "enemy" && isLocalEnemyId(e.id)).length;
-    if (alive > 0) return 0;
+    // ★ 2026-12-12：光看「还有活着的本地怪」不够——同 epoch 里**新增**的面板实体
+    //   （【召唤】/入侵种落地）会被这条早退吞掉，宿主永远没有它 → ai_command 报
+    //   「实体不在场上」→ 野怪不追击/不攻击。这里补一次「清单里是否有宿主缺失的 id」。
+    const missingInHost = incomingList.some((raw) => {
+      const id = str((raw as any)?.id, "");
+      return !!id && !s.entities.some((x) => String(x.id) === id && x.alive !== false);
+    });
+    if (alive > 0 && !missingInHost) return 0;
   }
   const b = ((payload as any).bounds || {}) as Record<string, unknown>;
   const lx = num(b.lx, 0);
   const ly = num(b.ly, 0);
   if (lx > 0 && ly > 0) s.mapBounds = { lx, ly };
-  const list: any[] = Array.isArray((payload as any).list) ? (payload as any).list : [];
+  const list: any[] = incomingList;
   // ② 清旧（幂等：重建前先清，避免跨图 / 跨世代残留）
   //   ★ 假人无论 side 都按 id 清 —— 否则中立假人（side=neutral）绕过过滤，
   //   每次 epoch 重建都再 push 一份 → 假人越积越多（实测 4 个变 12 个）。
@@ -3096,11 +3117,93 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
     if ((raw as any).fresh === true) ex.fresh = true;
     if ((raw as any).ex_pack === true) ex.ex_pack = true;
     if ((raw as any).description) ex.description = String((raw as any).description);
+    // ★ 2026-12-12 面板实体收编：这些字段不随 makeEntity 走，必须显式透传，否则
+    //   ① spriteScale 丢 → 面板放大档失效/头顶 BOSS 判定漂移；
+    //   ② isRanged 丢 → 面板「远程」怪被当近战，贴脸才出手；
+    //   ③ panelEntryId 丢 → 【召唤】判重失效，再点会重复生成；
+    //   ④ camp/entity_type/full_name 丢 → 阵营与头顶名字退化。
+    if ((raw as any).isRanged === true) ex.isRanged = true;
+    if ((raw as any).range) ex.range = str((raw as any).range);
+    const _spriteScale = num((raw as any).spriteScale, 0);
+    if (_spriteScale > 0) ex.spriteScale = _spriteScale;
+    if ((raw as any).panelEntryId) ex.panelEntryId = str((raw as any).panelEntryId);
+    if ((raw as any).panelTier) ex.panelTier = str((raw as any).panelTier);
+    if ((raw as any).pfreshSeg) ex.pfreshSeg = str((raw as any).pfreshSeg);
+    if ((raw as any).camp) ex.camp = str((raw as any).camp);
+    if ((raw as any).entity_type) ex.entity_type = str((raw as any).entity_type);
+    if ((raw as any).full_name) ex.full_name = str((raw as any).full_name);
+    if ((raw as any).weapon) ex.weapon = str((raw as any).weapon);
+    if (Array.isArray((raw as any).skills) && (raw as any).skills.length) {
+      ex.skills = (raw as any).skills.map((x: any) => str(x)).filter(Boolean);
+    }
     s.entities.push(e);
     built += 1;
   }
   s.localMobsEpoch = epoch > 0 ? epoch : num(s.localMobsEpoch, 0);
   return built;
+}
+
+/**
+ * ★ 2026-12-12：面板实体/任务怪「意图早于实体接入」兜底。
+ *   前端 mobBrain 每 5 个本地 tick 打分后立刻发 ai_command.mob_intent，
+ *   而 localEnemies 清单走 5Hz/1Hz 的 sendTick；因此刚召唤/刚进段时，
+ *   ai_command 可能先到宿主，宿主还没有该实体 → 旧逻辑直接返回
+ *   「实体不在场上」，前端 2s 内又去重不再重发 → 怪看起来站着不动。
+ *   这里把未接入的 mob_intent 短暂排队，等下一次 tick 的
+ *   applyLocalEnemies() 建好实体后立刻补挂，再走正常客户端意图分支。
+ */
+interface QueuedMobIntent {
+  intent: string;
+  targetId?: string;
+  x?: number;
+  y?: number;
+  atTick: number;
+}
+const pendingMobIntents = new WeakMap<FieldSurvivalState, Map<string, QueuedMobIntent>>();
+
+function queueMobIntent(s: FieldSurvivalState, rid: string, params: any): void {
+  if (!rid) return;
+  const intent = str(params?.intent);
+  if (!["chase", "flank", "retreat", "focus"].includes(intent)) return;
+  let q = pendingMobIntents.get(s);
+  if (!q) {
+    q = new Map<string, QueuedMobIntent>();
+    pendingMobIntents.set(s, q);
+  }
+  const tgtId = str(params?.targetId);
+  const px = Number(params?.x);
+  const py = Number(params?.y);
+  q.set(rid, {
+    intent,
+    targetId: tgtId || undefined,
+    x: Number.isFinite(px) ? px : undefined,
+    y: Number.isFinite(py) ? py : undefined,
+    atTick: s.tick,
+  });
+}
+
+function flushQueuedMobIntents(s: FieldSurvivalState): void {
+  const q = pendingMobIntents.get(s);
+  if (!q || q.size === 0) return;
+  for (const [rid, it] of Array.from(q.entries())) {
+    // 意图最多活 30 tick（3s），与 _mobIntent 的 fresh 窗口一致；过期直接丢。
+    if (s.tick - it.atTick > 30) {
+      q.delete(rid);
+      continue;
+    }
+    const ent = s.entities.find((x: any) => String(x.id) === rid && x.alive !== false);
+    if (!ent || (ent as any).side !== "enemy") continue;
+    (ent as any)._aiOwner = "client";
+    (ent as any)._mobIntent = {
+      intent: it.intent,
+      targetId: it.targetId,
+      x: it.x,
+      y: it.y,
+      atTick: s.tick,
+    };
+    q.delete(rid);
+  }
+  if (q.size === 0) pendingMobIntents.delete(s);
 }
 
 /** 各区域野怪名称（刻意与前端 mobKeyFor 的精灵映射对齐：
@@ -3591,8 +3694,9 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
           mvx = it!.x as number;
           mvy = it!.y as number;
         } else if (tgt2) {
-          // chase / focus：贴身打，与内置 chase 分支同一条攻击结算
-          if (dist(e, tgt2) > MOB_ATK_M) {
+          // chase / focus：走到自己的出手距离（远程 4m / 近战 2m），与内置 chase 同一条结算
+          const reach2 = mobAttackReach(e);
+          if (dist(e, tgt2) > reach2) {
             const c2 = clampToBound(s, tgt2.x, tgt2.y);
             mvx = c2.x;
             mvy = c2.y;
@@ -3621,14 +3725,15 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     const prey = preyPool.reduce<Entity | null>((best, t) => (!best || dist(e, t) < dist(e, best) ? t : best), null);
     const home = { x: num(ex.homeX, e.x), y: num(ex.homeY, e.y) };   // 巢点（无则取当前位）
     const preyIn = prey ? dist(e, prey) : Infinity;
-    // ① 追击态：超出脱战半径 → 停止追击（转归位）；否则贴身攻击/继续接近
+    const reach = mobAttackReach(e);
+    // ① 追击态：超出脱战半径 → 停止追击（转归位）；否则走到出手距离再攻击
     if (ex.aiState === "chase") {
       if (!prey || preyIn > MOB_DISENGAGE_M) {
         ex.aiState = "return";
         e.vx = 0; e.vy = 0;
         return;
       }
-      if (preyIn > MOB_ATK_M) { const t = clampToBound(s, prey!.x, prey!.y); moveTowards(e, t.x, t.y, speed * 0.72); return; }
+      if (preyIn > reach) { const t = clampToBound(s, prey!.x, prey!.y); moveTowards(e, t.x, t.y, speed * 0.72); return; }
       e.vx = 0; e.vy = 0;
       if (e.cooldown <= 0) { damage(s, prey, e.atk, e); e.cooldown = 45; }
       return;
@@ -3636,7 +3741,7 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     // ② 巡逻态：探测半径内发现玩家/盟友 → 进入追击
     if (prey && preyIn <= MOB_DETECT_M) {
       ex.aiState = "chase";
-      if (preyIn > MOB_ATK_M) { const t = clampToBound(s, prey.x, prey.y); moveTowards(e, t.x, t.y, speed * 0.72); return; }
+      if (preyIn > reach) { const t = clampToBound(s, prey.x, prey.y); moveTowards(e, t.x, t.y, speed * 0.72); return; }
       e.vx = 0; e.vy = 0;
       if (e.cooldown <= 0) { damage(s, prey, e.atk, e); e.cooldown = 45; }
       return;
@@ -8339,6 +8444,9 @@ export async function handle_action(
       s.tick += 1;
       // ★ fix⑤（缺口①）：前端上报 localEnemies（{epoch,bounds,list}）时，先据此重建当前关卡敌怪表
       const localBuilt = applyLocalEnemies(s, (params as any)?.localEnemies);
+      // ★ 2026-12-12：把「意图早于实体接入」时排队的 mob_intent 补挂到刚收编的实体上。
+      flushQueuedMobIntents(s);
+      void localBuilt;
       // ★ 敌人碰撞：前端只在切图那一次带上可行走网格（tileset 属性只有 iframe 侧解过）
       applyEnemyNavPayload((params as any)?.walkGrid);
       // ★ 拿到本图碰撞网格后，把开局 / 动态生成的未校正落点推到最近可走格（防卡墙 / 卡障碍）
@@ -10183,6 +10291,12 @@ export async function handle_action(
           else delete (entM as any)._aiManaged;
         }
         return okResp(cmd === "_mark_managed" ? `AI 托管标记: ${rid}` : `AI 托管已关闭: ${rid}`);
+      }
+      // ★ 2026-12-12：mob_intent 可能早于 localEnemies 上报到达（面板召唤/进段首拍），
+      //   先排队，等实体接入后由 flushQueuedMobIntents() 补挂，避免怪站着不动。
+      if (cmd === "mob_intent" && !s.entities.some((x: any) => String(x.id) === rid && x.alive !== false)) {
+        queueMobIntent(s, rid, params);
+        return okResp(`mob_intent: ${rid} 尚未接入，已排队`);
       }
       const ent = s.entities.find((x: any) => x.id === rid);
       if (!ent) return okResp(`ai_command: 实体 ${rid} 不在场上`);

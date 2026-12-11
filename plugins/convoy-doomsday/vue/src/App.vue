@@ -1437,6 +1437,10 @@ function onSysNpcSummon(entry: NpcEntry): void {
     camp: side === "enemy" ? "hostile" : "neutral",
     entity_type: entry.kind === "boss" ? "GOBLIN" : "NPC",
     full_name: entry.name,
+    // ★ 2026-12-12：攻击方式必须透传——面板「远程」怪要按 4m 射程停步攻击，
+    //   旧实现只写 kind/level，宿主拿不到 isRanged → 远程怪被当近战贴脸。
+    isRanged: entry.range === "ranged",
+    range: entry.range,
     ...(entry.kind === "boss" ? { is_boss: true, bossScale: 1.4, bounty: { exp: 120 + entry.lv * 8, money: 90 + entry.lv * 6 } } : {}),
     ...(side === "neutral" ? { wanders: false } : {}),
     panelEntryId: entry.id,
@@ -2082,6 +2086,9 @@ function spawnPanelFreshInSegment(s: any, segKey: string, ref: { seg: number; va
       camp: side === "enemy" ? "hostile" : "neutral",
       entity_type: e.kind === "boss" ? "GOBLIN" : "NPC",
       full_name: e.name,
+      // ★ 2026-12-12：远程攻击方式随实体走（面板「远程」怪按 4m 射程停步）
+      isRanged: e.range === "ranged",
+      range: e.range,
       ...(e.kind === "boss" ? { is_boss: true, bossScale: 1.4, bounty: { exp: 120 + e.lv * 8, money: 90 + e.lv * 6 } } : {}),
       ...(side === "neutral" ? { wanders: false } : {}),
       // ★ 入侵种标记 + 形象（面板生成，状态已是 ok/fail）
@@ -8012,9 +8019,11 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
   //   带姓名的野怪放宽截断（14 字），其余维持 6 字短标签
   const mobLabel = e.name.slice(0, e.full_name ? 14 : 6);
   // ★ boss 判定（2026-12-10 用户需求「头上标识 boss，不然不知道谁是 boss」）：
-  //   口径与 trySpawnSegmentBoss 判重一致——is_boss 显式标记或 bossScale>1（放大即 boss）。
-  //   Tiled 摆放的 boss（App.vue:4880）只带 bossScale 不带 is_boss，所以两个条件都要看。
-  const isBossEnt = (e as any).is_boss === true || exScale > 1;
+  //   口径与 trySpawnSegmentBoss 判重一致——is_boss 显式标记或 **bossScale>1**。
+  //   ★ 2026-12-12 修「NPC 面板生成的野怪全部显示 BOSS」：不能用 exScale/ spriteScale
+  //     当 boss 判据——面板实体统一带 spriteScale 1.4/1.6 放大档（入侵种辨识度），
+  //     旧写法 `exScale > 1` 会把所有面板野怪误标成 BOSS。
+  const isBossEnt = (e as any).is_boss === true || Number((e as any).bossScale || 0) > 1;
   ctx.save();
   ctx.textAlign = "center";
   // 名字（血条上方；boss 用金色更醒目）

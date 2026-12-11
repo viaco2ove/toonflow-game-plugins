@@ -474,18 +474,30 @@ export function npcPanelInject(): Record<string, any> {
   const npcArch: any[] = [];
   const bossArch: any[] = [];
   for (const e of npcLib.common) {
-    // 普通档 → 路边中立 NPC
-    npcArch.push({
+    const base = {
       id: e.id, name: e.name, lv: e.lv, desc: e.desc,
-      attitude: e.kind === "neutral" ? "neutral" : "hostile",
+      // ★ 2026-12-12：攻击方式随实体注入——否则拼装出的远程怪被当近战贴脸
+      isRanged: e.range === "ranged", range: e.range,
       sprite: e.sprite, weapon: e.weapon, skills: e.skills,
       hp: 30 + e.lv * 10, atk: 3 + e.lv * 2, def: 1 + Math.round(e.lv * 0.8),
       color: "#8fa2b5",
-    });
+    };
+    // ★ 2026-12-12：按实体类型分流——旧实现把普通档的「野怪/boss」也塞进
+    //   npcArchetypes（路边 NPC 池），拼装后宿主当 NPC 处理，和面板召唤的
+    //   可见实体不是同一套 AI（出现「站着不打 / 隔空挨打」）。
+    if (e.kind === "boss") {
+      bossArch.push({ ...base, is_boss: true, bounty: { exp: 120 + e.lv * 8, money: 90 + e.lv * 6 } });
+    } else if (e.kind === "neutral") {
+      npcArch.push({ ...base, attitude: "neutral" });
+    } else {
+      arch.push({ ...base, attitude: "hostile" });
+    }
   }
   for (const e of npcLib.ex) {
     const base = {
       id: e.id, name: e.name, lv: e.lv, desc: e.desc,
+      // ★ 2026-12-12：攻击方式随实体注入（远程怪 4m 出手，不贴脸）
+      isRanged: e.range === "ranged", range: e.range,
       sprite: e.sprite, weapon: e.weapon, skills: e.skills,
       hp: 26 + e.lv * 12, atk: 5 + e.lv * 3, def: 1 + Math.round(e.lv * 1.2),
       color: "#7a5a30",

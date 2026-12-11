@@ -277,7 +277,9 @@ onMounted(() => {
 });
 onBeforeUnmount(() => window.removeEventListener("keydown", onSpritePickKey));
 function onSpritePickKey(e: KeyboardEvent): void {
-  if (e.key === "Escape" && spritePickFor.value) closeSpritePick();
+  if (e.key !== "Escape") return;
+  if (spritePickFor.value) closeSpritePick();
+  else if (showAdd.value) closeForm();
 }
 watch(() => (Array.isArray(props.spriteGallery) ? props.spriteGallery.length : 0), () => {
   void repairEntitySprites();
@@ -562,65 +564,6 @@ function summonRow(r: NpcEntry): void {
       </span>
     </div>
 
-    <!-- 增加/修改表单 -->
-    <div v-if="showAdd" class="npcp__form">
-      <div class="npcp__formhead">
-        {{ editing ? `修改「${editing.name}」（花费${NPC_COST.edit}金币）` : `增加npc（花费${NPC_COST.add}金币）` }}
-        <button class="npcp__x" @click="closeForm()">✕</button>
-      </div>
-
-      <div class="npcp__frow">
-        <label>实体形象</label>
-        <!-- ★ 2026-12-12 用户要求：入侵种也提供预制形象——「就算失败，也应该有实体形象按钮。
-             选择实体形象后再次生成到地图上」。不选 = 仍走 AI 生成。 -->
-        <select :value="form.sprite" @change="pickPreset(($event.target as HTMLSelectElement).value)">
-          <option value="">{{ tier === "fresh" ? "（不选 / 由AI生成）" : "（不选 / 稍后AI生成）" }}</option>
-          <option v-for="p in presetOptions" :key="p.id" :value="p.sprite">{{ p.name }}</option>
-        </select>
-        <span v-if="tier === 'fresh'" class="npcp__muted">不选则由AI生成（属本路段）</span>
-      </div>
-
-      <div class="npcp__frow">
-        <label>名称</label>
-        <input v-model="form.name" maxlength="20" placeholder="如 蚀骨信使" />
-      </div>
-      <div class="npcp__frow">
-        <label>等级</label>
-        <input v-model.number="form.lv" type="number" min="1" max="30" style="width:72px" />
-        <label class="npcp__lb2">攻击方式</label>
-        <select v-model="form.range">
-          <option value="melee">近程</option>
-          <option value="ranged">远程</option>
-        </select>
-      </div>
-      <div class="npcp__frow">
-        <label>描述</label>
-        <input v-model="form.desc" maxlength="60" placeholder="一句话设定" />
-      </div>
-      <div class="npcp__frow">
-        <label>技能</label>
-        <input v-model="form.skills" placeholder="多个用顿号分隔，如 撕裂、���毒" />
-      </div>
-      <div class="npcp__frow">
-        <label>武器</label>
-        <input v-model="form.weapon" maxlength="20" placeholder="如 骨刃" />
-      </div>
-      <div class="npcp__frow">
-        <label>实体类型</label>
-        <select v-model="form.kind">
-          <option value="mob">野怪</option>
-          <option value="neutral">中立npc</option>
-          <option value="boss">boss</option>
-        </select>
-      </div>
-      <div class="npcp__fbtns">
-        <button class="npcp__ok" @click="submit">{{ editing ? "保存修改" : "确认增加" }}</button>
-        <button class="npcp__cancel" @click="closeForm()">取消</button>
-        <!-- ★ 2026-12-10 用户要求：骰子一键随机填入参数（不改已选形象） -->
-        <button class="npcp__dice" title="随机填入名称/等级/描述/技能/武器/类型，形象保持当前选择" @click="rollNpc">掷骰子</button>
-      </div>
-    </div>
-
     <!-- 已生成 -->
     <div v-if="!rows.length" class="npcp__empty">还没有{{ TIER_TEXT[tier] }}npc</div>
     <div v-for="r in rows" :key="r.id" class="npcp__row">
@@ -647,6 +590,69 @@ function summonRow(r: NpcEntry): void {
     </div>
 
   </div>
+
+  <!-- ★ 2026-12-12 用户要求：增加/修改表单改成弹窗（此前内联在列表上方，会把列表往下顶） -->
+  <Teleport to="body">
+    <div v-if="showAdd" class="npcp__mask" @pointerdown.self="closeForm()">
+      <div class="npcp__form npcp__form--modal">
+        <div class="npcp__formhead">
+          {{ editing ? `修改「${editing.name}」（花费${NPC_COST.edit}金币）` : `增加npc（花费${NPC_COST.add}金币）` }}
+          <button class="npcp__x" @click="closeForm()">✕</button>
+        </div>
+
+        <div class="npcp__frow">
+          <label>实体形象</label>
+          <!-- ★ 2026-12-12 用户要求：入侵种也提供预制形象——「就算失败，也应该有实体形象按钮。
+               选择实体形象后再次生成到地图上」。不选 = 仍走 AI 生成。 -->
+          <select :value="form.sprite" @change="pickPreset(($event.target as HTMLSelectElement).value)">
+            <option value="">{{ tier === "fresh" ? "（不选 / 由AI生成）" : "（不选 / 稍后AI生成）" }}</option>
+            <option v-for="p in presetOptions" :key="p.id" :value="p.sprite">{{ p.name }}</option>
+          </select>
+          <span v-if="tier === 'fresh'" class="npcp__muted">不选则由AI生成（属本路段）</span>
+        </div>
+
+        <div class="npcp__frow">
+          <label>名称</label>
+          <input v-model="form.name" maxlength="20" placeholder="如 蚀骨信使" />
+        </div>
+        <div class="npcp__frow">
+          <label>等级</label>
+          <input v-model.number="form.lv" type="number" min="1" max="30" style="width:72px" />
+          <label class="npcp__lb2">攻击方式</label>
+          <select v-model="form.range">
+            <option value="melee">近程</option>
+            <option value="ranged">远程</option>
+          </select>
+        </div>
+        <div class="npcp__frow">
+          <label>描述</label>
+          <input v-model="form.desc" maxlength="60" placeholder="一句话设定" />
+        </div>
+        <div class="npcp__frow">
+          <label>技能</label>
+          <input v-model="form.skills" placeholder="多个用顿号分隔，如 撕裂、剧毒" />
+        </div>
+        <div class="npcp__frow">
+          <label>武器</label>
+          <input v-model="form.weapon" maxlength="20" placeholder="如 骨刃" />
+        </div>
+        <div class="npcp__frow">
+          <label>实体类型</label>
+          <select v-model="form.kind">
+            <option value="mob">野怪</option>
+            <option value="neutral">中立npc</option>
+            <option value="boss">boss</option>
+          </select>
+        </div>
+        <div class="npcp__fbtns">
+          <button class="npcp__ok" @click="submit">{{ editing ? "保存修改" : "确认增加" }}</button>
+          <button class="npcp__cancel" @click="closeForm()">取消</button>
+          <!-- ★ 2026-12-10 用户要求：骰子一键随机填入参数（不改已选形象） -->
+          <button class="npcp__dice" title="随机填入名称/等级/描述/技能/武器/类型，形象保持当前选择" @click="rollNpc">掷骰子</button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 
   <!-- ★ 2026-12-10 用户要求：实体形象改成弹窗，不再堆在列表底部（Teleport 到 body 防被面板滚动裁切） -->
   <Teleport to="body">
@@ -774,6 +780,8 @@ function summonRow(r: NpcEntry): void {
 .npcp__add { background: rgba(90,155,255,0.22); border: 1px solid #5a9bff; color: #cfe3ff; border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
 .npcp__hint { font-size: 11px; color: #93a2b3; }
 .npcp__form { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.14); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.npcp__form--modal { width: min(560px, 96vw); max-height: min(720px, 92vh); overflow-y: auto; overflow-x: hidden; background: #141b24; border-color: rgba(255,231,158,0.5); box-shadow: 0 18px 48px rgba(0,0,0,0.55); padding: 12px 14px; }
+.npcp__form--modal .npcp__frow input:not([type="number"]), .npcp__form--modal .npcp__frow select { flex: 1 1 auto; min-width: 0; }
 .npcp__formhead { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: #ffe79e; }
 .npcp__x { background: none; border: none; color: #9fb0c2; cursor: pointer; font-size: 12px; }
 .npcp__frow { display: flex; align-items: center; gap: 8px; font-size: 12px; }
