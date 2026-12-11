@@ -118,8 +118,9 @@ section("场景A 普通怪 mapmob_：payload 停报（前端份已消失）应�
   const swings = await killMob(s, id);
   const dying = find(s, id);
   ok(!!dying && dying.deathMs > 0, `击杀已触发（deathMs=${dying?.deathMs}，${swings} 刀）`);
+  // 宝箱是概率掉落（entry.ts KILL_DROP_CHEST_P，Math.random），不作硬断言——只观测
   const chests0 = chestCount(s);
-  ok(chests0 >= 1, `击杀掉宝箱（chests=${chests0}）`);
+  console.log(`    [观测] 击杀掉宝箱（概率事件）: chests=${chests0}`);
 
   // 淡出窗口：前端那份已死 → 不再上报（list=[]）
   await fadeOutWindow(s, [], 6);

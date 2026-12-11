@@ -208,7 +208,7 @@ import {
   garage, vehicleRev, rideState, ensureVehicleStore, seedGarageIfEmpty, watchFleetImport, watchVehicleAI, markFleetSold,
   getVehicle, updateVehicle, addVehicle, removeVehicle, makeCard, VEHICLE_PRESETS, VEHICLE_COST,
   VEHICLE_BP_SELL_PRICE,
-  vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake,
+  vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake, saveGarage,
   enterRide, exitRide, setSquadLeader, recruitUid, kickUid, addBlueprint, getBlueprint,
   bpPool, bpPoolRev, loadBpPool, requestBpPool, bpStatusOf, regenBp, removeBpFromPool,
 } from "./convoy/vehicleStore";
@@ -6989,6 +6989,7 @@ let zoneRespawnReady = false;                    // 是否可以刷新该区域�
 function localTick(): void {
   if (!state.value || state.value.phase !== "playing") return;
   const s = state.value;
+  vehCdTick.value = (vehCdTick.value + 1) % 1000000;   // ★ 载具技能 CD 倒计时刷新驱动（10Hz）
   // 1. 推进玩家位置（全流程唯一积分点）
   const me = s.entities.find((e) => e.side === "player");
   if (me) {
@@ -7004,8 +7005,11 @@ function localTick(): void {
       const len = Math.hypot(dx, dy) || 1;
       // ★ 跳跃（2026-12-12）：滞空期间水平速度 ×1.35（移动式跳跃）；仍走统一网格碰撞
       const jMul = rideState.mode === "ride" ? 1 : jumpSpeedMul();
-      me.x += (dx / len) * LOCAL_MOVE_SPEED_M * jMul * TICK_DT;
-      me.y += (dy / len) * LOCAL_MOVE_SPEED_M * jMul * TICK_DT;
+      // ★ 2026-12-12 速度口径（用户定）：驾驶=载具 25 km/h（≈6.94 m/s，比角色 10 km/h 快 15）；
+      //   乘坐态不走本分支（applyRidePassengerMove 跟随驾驶员 3.2 m/s）。
+      const mvSpeed = rideState.mode === "drive" ? VEHICLE_DRIVE_SPEED_M : LOCAL_MOVE_SPEED_M;
+      me.x += (dx / len) * mvSpeed * jMul * TICK_DT;
+      me.y += (dy / len) * mvSpeed * jMul * TICK_DT;
       // ★ 验收修复（2026-11-14）：facing 改八方向 snap（原实现量化四方向，斜向移动时
       //   扇形指示区/朝向判定只有 0/90/180/270 → 用户实测「只有四方向没有八方向」）。
       //   0=右 90=下 180=左 270=上（与渲染层 dirIndex / facingLeft 一致）
@@ -11717,12 +11721,22 @@ function loop(ts: number) {
 const QUICKBAR_PAGE_SIZE = 4;
 // ★ 载具（2026-12-07）：驾驶/乘坐中技能与物品切换为载具套（设计原文）——
 //   技能格=载具技能（按下=载具普攻带技能名飘字），物品格=载具货舱（使用提示取出）
+// ★ 2026-12-12 参数卡升级：载具技能有参数（power/cost/cd/range/attack_shape，车库权威）——
+//   驾驶/乘坐中点技能=带参结算（宿主 attack 认 vehSkill 加成），CD/MP 本地管（载具卡权威）。
+const vehSkillCds = ref<Record<string, number>>({});   // key=`${vehId}:${idx}` → readyAt(ms)
+const vehCdTick = ref(0);                              // localTick 每拍自增 → 驱动 HUD CD 倒计时刷新
+/** 载具战斗速度口径（用户 2026-12-12 定）：25 km/h（角色基础 10 km/h = 3 m/s）→ ≈6.94 m/s */
+const VEHICLE_DRIVE_SPEED_M = 25 / 3.6;
 const skillPage = computed(() => {
   if (rideState.mode && rideState.vehicleId) {
+    void vehCdTick.value;   // 依赖：CD 倒计时每拍刷新
     const c = getVehicle(rideState.vehicleId);
-    const slots: any[] = (c?.skills || []).slice(0, QUICKBAR_PAGE_SIZE).map((sk: any, i: number) => ({
-      name: sk.name, desc: sk.desc, cdLeft: 0, empty: false, _veh: true, _vehIdx: i,
-    }));
+    const now = Date.now();
+    const slots: any[] = (c?.skills || []).slice(0, QUICKBAR_PAGE_SIZE).map((sk: any, i: number) => {
+      const readyAt = vehSkillCds.value[`${rideState.vehicleId}:${i}`] || 0;
+      const cdLeft = readyAt > now ? Math.ceil((readyAt - now) / (TICK_DT * 1000)) : 0;
+      return { name: sk.name, desc: sk.desc, cdLeft, empty: false, _veh: true, _vehIdx: i };
+    });
     while (slots.length < QUICKBAR_PAGE_SIZE) slots.push({ empty: true, name: "" });
     return slots;
   }
@@ -11840,10 +11854,37 @@ function castSkill(i: number) {
   // ★ 空格子（补齐用的占位）点了不施放
   const slot: any = skillPage.value[i];
   if (!slot || slot.empty || !slot.name) return;
-  // ★ 载具（2026-12-07）：驾驶/乘坐中技能格=载具技能——按下=载具普攻（宿主 attack 用载具 atk）+技能名飘字
+  // ★ 载具（2026-12-07）：驾驶/乘坐中技能格=载具技能——按下=载具攻击（宿主 attack 用载具 atk）
+  // ★ 2026-12-12 参数卡生效（修「驾驶时点载具技能没效果」）：载具技能有参数了
+  //   （power/cost/cd/range/attack_shape，载具参数卡可调，车库权威）——
+  //   ① CD/MP 本地管（cd 单位 tick，100ms；MP 扣载具卡并 saveGarage）；
+  //   ② 参数随 tick 的 vehSkill 带给宿主 → case "attack" 结算加成（威力+附加攻击、射程/形状）。
   if (rideState.mode && slot._veh) {
+    const card = getVehicle(rideState.vehicleId || "");
+    const sk: any = card?.skills?.[slot._vehIdx] || null;
+    if (sk && sk.kind === "autopilot") { showToast("「自动驾驶」是乘坐巡航技能，无需施放"); return; }
+    const cdKey = `${rideState.vehicleId}:${slot._vehIdx}`;
+    const now = Date.now();
+    const cdMs = Math.max(0, Math.round(Number(sk?.cd || 0))) * (TICK_DT * 1000);
+    if ((vehSkillCds.value[cdKey] || 0) > now) return;   // 冷却中（HUD 格已显示 CD，静默拒绝）
+    const cost = Math.max(0, Math.round(Number(sk?.cost || 0)));
+    if (card && cost > 0) {
+      if ((Number(card.mp) || 0) < cost) { showToast(`MP 不足（需 ${cost}，载具当前 ${card.mp}）`); return; }
+      card.mp = (Number(card.mp) || 0) - cost;
+      saveGarage();
+    }
+    if (cdMs > 0) vehSkillCds.value = { ...vehSkillCds.value, [cdKey]: now + cdMs };
     sfx.skill();
-    sendTick("attack", { skillName: String(slot.name || "载具攻击"), player: lastLocalPose ? { ...lastLocalPose } : undefined });
+    sendTick("attack", {
+      skillName: String(slot.name || "载具攻击"),
+      vehSkill: sk ? {
+        power: Math.max(0, Math.round(Number(sk.power) || 0)),
+        atk: Math.max(0, Math.round(Number(sk.atk) || 0)),
+        range: sk.range === "range" ? "range" : "melee",
+        attack_shape: sk.attack_shape === "cone" ? "cone" : "circle",
+      } : undefined,
+      player: lastLocalPose ? { ...lastLocalPose } : undefined,
+    });
     return;
   }
   // ★ 乐观释放 ①本地 CD 门槛：冷却中点击不发包（与服务端判定一致，杜绝「冷却中」回执）
@@ -11877,9 +11918,21 @@ function useItem(i: number) {
   // ★ 空格子 / 数量为 0 的物品点了不发送
   const it: any = itemPage.value[i];
   if (!it || it.empty || !it.name || (it.count ?? 0) <= 0) return;
-  // ★ 载具（2026-12-07）：物品格=载具货舱——战斗中不可直接用，提示去载具页取出
+  // ★ 载具（2026-12-07）：物品格=载具货舱
+  // ★ 2026-12-12 用户要求：货舱物品点击**直接使用**——自动「取出到背包」+ 立即按名字使用
+  //   （sys_use_item 按 name 结算，不依赖 HUD quickbar 的 index 时序；取出失败自动放回货舱）
   if (rideState.mode && it._cargo) {
-    showToast(`货舱物品「${it.name}」需在系统面板-载具页取出后使用`);
+    void (async () => {
+      const card = getVehicle(rideState.vehicleId || "");
+      if (!card) return;
+      const r = cargoTake(card, String(it._cargo), 1);
+      if (!r.ok || !r.item) { showToast("货舱里没有这件物品"); return; }
+      const resp = await sendSysCmdAwait("sys_vehicle_cargo", { op: "take", name: r.item.name, count: 1 });
+      if (!resp || /失败/.test(resp)) { cargoStore(card, r.item); showToast(resp || "取出失败（已放回载具）"); return; }
+      sfx.itemUse();
+      showToast(`使用货舱物品「${r.item.name}」`);
+      runSysCmd("sys_use_item", { name: r.item.name });
+    })();
     return;
   }
   sfx.itemUse();
@@ -13936,6 +13989,7 @@ watch(() => state.value?.phase, (p) => {
         :veh-gold="sysGold"
         :veh-user-level="sysUserLevel"
         :veh-ride="sysRide"
+        :veh-item-meta="(state.value as any)?.itemMeta || {}"
         :npc-seg-key="sysConvoySegKey"
         :npc-pay-gold="onSysNpcPay"
         :npc-after-save="onSysNpcSaved"
@@ -14020,6 +14074,7 @@ watch(() => state.value?.phase, (p) => {
         @veh-set-leader="onSysVehSetLeader"
         @veh-kick="onSysVehKick"
         @veh-member-op="onSysVehMemberOp"
+        @veh-edit-item="onSysEditItem"
         @plot-send="onSysPlotSend"
         @plot-open-box="openPlotBox"
         @close="() => { sysFullscreen = false; showSystemPanel = false; }"

@@ -8800,8 +8800,11 @@ export async function handle_action(
       //   ⚠️ 指示区与判定必须一致：cone 时命中也受朝向限制，否则「看到扇形却打外面」比没指示更糟。
       //   ★ V2_2 射程分离：普攻射程也按主手武器（近战武器/空手 2m，远程武器 4m）。
       const mainItem0 = mergeBag(itemsFromCard(s.playerCard || {}), s.bagMeta, s.bagOrder, s.itemMeta).find((x) => (x.type || "") === "atk");
-      const atkShape = attackShapeOf(mainItem0);
-      const atkRange = attackRangeOf(mainItem0);
+      // ★ 2026-12-12 载具技能参数（vehSkill）：射程/形状按参数覆盖（melee=2m / range=4m；circle/cone）——
+      //   与下方结算加成（vsAtk/vsPower）同源，前端 castSkill 载具分支携带。
+      const vs0 = ((params as any)?.vehSkill && typeof (params as any).vehSkill === "object") ? (params as any).vehSkill : null;
+      const atkShape = (vs0 && vs0.attack_shape === "cone") ? "cone" : attackShapeOf(mainItem0);
+      const atkRange = vs0 ? (String(vs0.range) === "range" ? 4 : 2) : attackRangeOf(mainItem0);
       // ★ 2026-11-14 R5 验收修正：朝向严格 = 玩家 facing（八方向），不自动索敌转向
       const atkFacing = resolveCastFacing(params, atkRef, player.facing, null);
       const inRange = enemies.filter((e) => !e.deathMs
@@ -8833,14 +8836,22 @@ export async function handle_action(
         target = wanted;
       }
       // ★ 载具（2026-12-07）：驾驶/乘坐中攻击走载具攻击力（技能/物品切换为载具套的设计口径）
+      // ★ 2026-12-12 载具参数卡生效（修「驾驶时点载具技能没效果」）：前端 castSkill 载具分支
+      //   把技能参数（power/cost/cd/range/attack_shape/atk，载具参数卡可调，车库权威）随
+      //   vehSkill 带上来 —— 结算 = 载具攻击力 + 附加攻击，伤害再叠加威力；射程/形状按参数
+      //   覆盖（此前技能名只是飘字，伤害与普通攻击无差别、无 CD 无消耗 → 用户实测"没效果"）。
       const rideV = (s as any).vehicleRide;
       const vehAtkEnt = rideV?.vehicleId
         ? s.entities.find((e) => e.id === `veh_${rideV.vehicleId}` && e.alive !== false) || null
         : null;
-      const atkBase = vehAtkEnt ? num(vehAtkEnt.atk, player.atk) : player.atk;
-      const dmg = Math.max(1, Math.round(atkBase * 0.6));
+      const vs = vs0;
+      const vsAtk = vs ? Math.max(0, Math.round(num(vs.atk, 0))) : 0;
+      const vsPower = vs ? Math.max(0, Math.round(num(vs.power, 0))) : 0;
+      const atkBase = (vehAtkEnt ? num(vehAtkEnt.atk, player.atk) : player.atk) + vsAtk;
+      const dmg = Math.max(1, Math.round(atkBase * 0.6 + vsPower));
       (player as any).actionBobMs = 200;
-      floater(s, vehAtkEnt ? str(params?.skillName || "载具攻击") : "普攻", player.x, player.y - 1.7);
+      const atkLabel = vs ? str(params?.skillName || "载具技能") : (vehAtkEnt ? str(params?.skillName || "载具攻击") : "普攻");
+      floater(s, atkLabel, player.x, player.y - 1.7);
       // ★ V2：普攻也出攻击范围指示区（circle=圆形 / cone=扇形），与判定区完全一致
       pushRangeIndicator(s, {
         shape: atkShape, x: atkRef.x, y: atkRef.y, radius: atkRange,
@@ -8851,9 +8862,10 @@ export async function handle_action(
       const mainItem = mainItem0;
       pushVfx(s, { kind: "slash_arc", entityId: player.id, x: player.x, y: player.y, facing: player.facing, life: 12, total: 12, color: effectColor(mainItem?.effects_type, "#fff"), size: 1.2 });
       // ★ V2：致伤来源 = 主手武器（无武器 effects_type → 徽章圈内兜底「伤」）
-      damage(s, target, dmg, player, { icon: effectIcon(mainItem?.effects_type), label: "普攻" });
-      pushEvent(s, `普攻命中 ${target.name}，伤害 ${dmg}`);
-      return okResp(`普攻 → ${target.name} -${dmg}`);
+      damage(s, target, dmg, player, { icon: effectIcon(mainItem?.effects_type), label: vs ? atkLabel : "普攻" });
+      // ★ 2026-12-12：载具技能结算文案带技能名（此前恒为「普攻命中」→ 用户看不出技能生效）
+      pushEvent(s, vs ? `${atkLabel}命中 ${target.name}，伤害 ${dmg}` : `普攻命中 ${target.name}，伤害 ${dmg}`);
+      return okResp(`${atkLabel} → ${target.name} -${dmg}`);
     }
 
     case "item": {

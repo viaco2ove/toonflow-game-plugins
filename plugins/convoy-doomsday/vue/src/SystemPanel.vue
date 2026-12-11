@@ -98,6 +98,8 @@ const props = defineProps<{
   vehGold?: number;
   vehUserLevel?: number;
   vehRide?: { vehicleId: string | null; mode: "drive" | "ride" | null };
+  /** ★ 2026-12-12 载具参数卡-背包：物品元数据（itemMeta，转发 VehiclePanel 编辑表单） */
+  vehItemMeta?: Record<string, any>;
   /** ★ 剧情页（2026-12-07）：剧情记录/当前剧情线/当前段 key */
   plotLog?: any[];
   plotLine?: string;
@@ -368,6 +370,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :gold="vehGold ?? 0"
         :user-level="vehUserLevel ?? 1"
         :ride="vehRide || null"
+        :item-meta="vehItemMeta || {}"
         @summon="(id: string) => emit('veh-summon', id)"
         @desummon="(id: string) => emit('veh-desummon', id)"
         @sell="(id: string) => emit('veh-sell', id)"
@@ -389,6 +392,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @set-leader="(u: string | null) => emit('veh-set-leader', u)"
         @kick="(u: string) => emit('veh-kick', u)"
         @member-op="(u: string, op: string, vid: string) => emit('veh-member-op', u, op, vid)"
+        @edit-item="(n: string, p: any) => emit('veh-edit-item', n, p)"
       />
       <NpcPanel
         v-else-if="activeTab === 'npc'"
