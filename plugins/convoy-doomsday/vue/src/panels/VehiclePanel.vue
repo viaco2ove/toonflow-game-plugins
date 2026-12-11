@@ -419,6 +419,105 @@ async function openPoolModal(): Promise<void> {
         </div>
       </div>
     </div>
+
+    <!-- ★ 2026-12-12 载具参数卡弹窗（用户需求：顶部「🎒 背包」「⚡ 技能」页签；属性总览+改技能/物品属性）
+         ※ 此块曾整块缺失导致「📋 参数卡」点击无反应（script/CSS 在、模板不在）——补回 -->
+    <div v-if="cardVehicle" class="vhp__modal" :class="{ 'vhp__modal--fs': cardFs }">
+      <div class="vhp__modal__head">
+        <span class="vhp__modal__t">📋 参数卡 · {{ cardVehicle.name }}（{{ qualityStars(cardVehicle.quality) }} Lv.{{ cardVehicle.level }}）</span>
+        <button class="vhp__mini" :title="cardFs ? '退出全屏' : '全屏查看'" @click="cardFs = !cardFs">{{ cardFs ? '⤡ 退出全屏' : '⛶ 全屏' }}</button>
+        <button class="vhp__mini" @click="cardOpenFor = null">✕ 关闭</button>
+      </div>
+      <div class="vhp__cardtabs">
+        <button class="vhp__cardtab" :class="{ 'vhp__cardtab--on': cardTab === 'skill' }" @click="cardTab = 'skill'">⚡ 技能</button>
+        <button class="vhp__cardtab" :class="{ 'vhp__cardtab--on': cardTab === 'bag' }" @click="cardTab = 'bag'">🎒 背包</button>
+      </div>
+      <div class="vhp__modal__body">
+        <!-- 属性总览（速度口径：载具 25 km/h vs 角色 10 km/h，用户 2026-12-12 定） -->
+        <div class="vhp__statgrid">
+          <span>HP {{ cardVehicle.hp }}/{{ cardVehicle.hpMax }}</span>
+          <span>MP {{ cardVehicle.mp }}/{{ cardVehicle.mpMax }}</span>
+          <span>攻/防 {{ cardVehicle.atk }}/{{ cardVehicle.def }}</span>
+          <span>载重 {{ cardVehicle.cargo.reduce((n, it) => n + it.count, 0) }}/{{ cardVehicle.cargoCap }}</span>
+          <span>油 {{ cardVehicle.fuel }}%</span>
+          <span>耐久 {{ cardVehicle.durability }}%</span>
+          <span class="vhp__statgrid--hl">速度 {{ VEH_SPEED_KMH }} km/h（角色基础 10 km/h，快 15 km）</span>
+        </div>
+
+        <!-- ⚡ 技能页：列表 + 内联编辑（name/desc/power/cost/cd/range/attack_shape，车库权威） -->
+        <template v-if="cardTab === 'skill'">
+          <div v-if="!cardVehicle.skills.length" class="vhp__empty">这辆车还没有技能（升级弹窗里可随机技能）</div>
+          <div v-for="(sk, i) in cardVehicle.skills" :key="i" class="vhp__upsec">
+            <div class="vhp__cargorow">
+              <span class="vhp__upt">{{ sk.name }}</span>
+              <span class="vhp__upd">{{ skillParamText(sk) }}</span>
+              <button class="vhp__mini" style="margin-left: auto" @click="startEditSkill(cardVehicle, i)">{{ skillEditing === i ? "收起" : "✏️ 编辑" }}</button>
+            </div>
+            <span v-if="sk.desc" class="vhp__upd">{{ sk.desc }}</span>
+            <div v-if="skillEditing === i" class="vhp__skedit">
+              <label>名称<input v-model="skillForm.name" maxlength="10" /></label>
+              <label>描述<input v-model="skillForm.desc" maxlength="30" /></label>
+              <label>威力<input v-model.number="skillForm.power" type="number" min="0" /></label>
+              <label>耗 MP<input v-model.number="skillForm.cost" type="number" min="0" /></label>
+              <label>冷却（tick，10=1秒）<input v-model.number="skillForm.cd" type="number" min="0" /></label>
+              <label>射程
+                <select v-model="skillForm.range">
+                  <option value="melee">近战 2m</option>
+                  <option value="range">远程 4m</option>
+                </select>
+              </label>
+              <label>形状
+                <select v-model="skillForm.attack_shape">
+                  <option value="circle">圆形</option>
+                  <option value="cone">扇形</option>
+                </select>
+              </label>
+              <div class="vhp__skedit--wide" style="display:flex; gap:6px; justify-content:flex-end">
+                <button class="vhp__mini" @click="skillEditing = -1">取消</button>
+                <button class="vhp__btn" @click="saveSkill(cardVehicle, i)">💾 保存</button>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 🎒 背包页：货舱物品 + 数量调整 + 取出 + 属性编辑（sys_item_edit 全局权威） -->
+        <template v-else>
+          <div v-if="!cardVehicle.cargo.length" class="vhp__empty">货舱是空的（升级弹窗里可从背包存入）</div>
+          <div v-for="(it, i) in cardVehicle.cargo" :key="it.key" class="vhp__upsec">
+            <div class="vhp__cargorow">
+              <span class="vhp__cargoitem">{{ it.icon || "📦" }} {{ it.name }} ×{{ it.count }}</span>
+              <button class="vhp__mini" title="减一个" @click="setCargoCount(cardVehicle, it.key, it.count - 1)">−</button>
+              <button class="vhp__mini" title="加一个" @click="setCargoCount(cardVehicle, it.key, it.count + 1)">＋</button>
+              <button class="vhp__mini" @click="emit('take-item', cardVehicle.id, it.key)">取出</button>
+              <button class="vhp__mini" style="margin-left: auto" @click="startEditCargo(cardVehicle, i)">{{ cargoEditing === i ? "收起" : "✏️ 改属性" }}</button>
+            </div>
+            <div v-if="cargoEditing === i" class="vhp__skedit">
+              <label>威力<input v-model.number="cargoForm.power" type="number" min="0" /></label>
+              <label>耗 MP<input v-model.number="cargoForm.cost" type="number" min="0" /></label>
+              <label>冷却（tick，10=1秒）<input v-model.number="cargoForm.cd" type="number" min="0" /></label>
+              <label>类型
+                <select v-model="cargoForm.type">
+                  <option value="heal">回复</option>
+                  <option value="atk">攻击</option>
+                  <option value="buff">增益</option>
+                  <option value="attribute">属性</option>
+                </select>
+              </label>
+              <label>射程
+                <select v-model="cargoForm.range">
+                  <option value="melee">近战</option>
+                  <option value="ranged">远程</option>
+                </select>
+              </label>
+              <div class="vhp__skedit--wide" style="display:flex; gap:6px; justify-content:flex-end">
+                <button class="vhp__mini" @click="cargoEditing = -1">取消</button>
+                <button class="vhp__btn" @click="saveCargoMeta(cardVehicle, it)">💾 保存（全局生效）</button>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -486,17 +585,6 @@ async function openPoolModal(): Promise<void> {
 .vhp__select--wide { width: 100%; max-width: none; }
 .vhp__pooldetail { background: rgba(255, 255, 255, 0.04); border-radius: 6px; padding: 5px 7px; }
 .vhp__poolname { color: #ffe79e; font-size: 12px; font-weight: 700; }
-
-/* ★ 2026-12-12 载具参数卡：页签 + 属性网格 + 技能/物品编辑表单 */
-.vhp__cardtabs { display: flex; gap: 6px; padding: 8px 12px 0; }
-.vhp__cardtab { padding: 4px 14px; border-radius: 6px 6px 0 0; border: 1px solid rgba(255,255,255,0.15); border-bottom: none; background: rgba(255,255,255,0.04); color: #cfd8e3; font-size: 12px; cursor: pointer; }
-.vhp__cardtab--on { background: rgba(47,111,208,0.4); border-color: #5a9bff; color: #eaf3ff; }
-.vhp__statgrid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px 10px; font-size: 11px; color: #cfd8e3; }
-.vhp__statgrid--hl { color: #ffd76a; font-weight: 600; grid-column: 1 / -1; }
-.vhp__skedit { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; background: rgba(0,0,0,0.25); }
-.vhp__skedit label { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: #93a2b3; }
-.vhp__skedit input, .vhp__skedit select { background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; color: #e8eef5; font-size: 11px; padding: 3px 6px; }
-.vhp__skedit--wide { grid-column: 1 / -1; }
 
 /* ★ 2026-12-12 载具参数卡：页签 + 属性网格 + 技能/物品编辑表单 */
 .vhp__cardtabs { display: flex; gap: 6px; padding: 8px 12px 0; }
