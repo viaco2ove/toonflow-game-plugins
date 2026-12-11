@@ -121,3 +121,4 @@ null
 # ★ mob-brain 测试的临时打包产物（由 test-host/mob-brain.test.mjs 用 esbuild 现生成）
 plugins/convoy-doomsday/test-host/.mobbrain.mjs
 plugins/convoy-doomsday/test-host/.stubs/
+plugins/convoy-doomsday/test-host/.hostmerge.mjs

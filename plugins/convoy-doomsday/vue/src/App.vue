@@ -343,6 +343,8 @@ import BehaviorChainPanel from "./panels/BehaviorChainPanel.vue";
 import { setBehaviorChainStore, loadBehaviorChains } from "./ai/persistence";
 import { getAIStateSnapshot } from "./ai/brain";
 import { tickMobBrains } from "./ai/mobBrain";
+// ★ 宿主回推 → 前端实体的合并规则（纯函数，可单测，见 test-host/mob-merge.test.mjs）
+import { collectHostMobSnapshots, applyHostMobState, isHostDrivenClientMob } from "./convoy/hostMerge";
 import { predictSkillFx, type PredVfx, type PredFloater, type PredRangeIndicator } from "./skillFxPredict";
 import QuestPanel from "./panels/QuestPanel.vue";
 import {
@@ -12652,16 +12654,14 @@ onMounted(async () => {
         // ★ 2026-12-08：宿主侧队友快照（npc_ ally/spectator）——队友 hp（敌人 AI 打队友）
         //   与 x/y（跟随玩家的移动）都在宿主结算，回补时必须以宿主为准（同假人口径）。
         const hostAllyStates = new Map<string, any>();
-        const hostMobStates = new Map<string, any>();
-        // ★ 2026-12-11 面板召唤的敌对怪（mapnpc_pfresh_* 且 side=enemy）的宿主副本快照
+        // ★ 2026-12-11 面板召唤/入侵种敌对怪（mapnpc_* 且 side=enemy）的宿主副本快照。
+        //   规则见 vue/src/convoy/hostMerge.ts（单一实现，可单测）。
+        const hostMobStates = collectHostMobSnapshots(incoming.entities);
         for (const h of incoming.entities) {
           if (typeof h?.id !== "string") continue;
           if ((h as any).trainingDummy === true) {
             hostDummyStates.set(h.id, h);
             continue;
-          }
-          if (h.id.startsWith("mapnpc_pfresh_") && (h as any).side === "enemy") {
-            hostMobStates.set(h.id, h);
           }
           if (h.id.startsWith("npc_") && ((h as any)?.side === "ally" || (h as any)?.side === "spectator")) {
             hostAllyStates.set(h.id, h);
@@ -12689,17 +12689,13 @@ onMounted(async () => {
           //   坐标/朝向/血量/存活必须跟宿主。此前它落到下面的 `return e`，屏幕上永远是
           //   召唤落点的前端快照——宿主那份在走、在打人，画面上这只站着不动。
           //   原地写回同一个对象：客户端权威实体账本登记的就是这个对象。
-          if (typeof e?.id === "string" && e.id.startsWith("mapnpc_pfresh_") && (e as any).side === "enemy") {
-            const hostM = hostMobStates.get(e.id);
-            if (!hostM) return e;
-            e.x = hostM.x;
-            e.y = hostM.y;
-            e.facing = hostM.facing;
-            e.hp = hostM.hp;
-            e.maxHp = hostM.maxHp;
-            e.alive = hostM.alive;
-            if ((hostM as any).deathMs != null) (e as any).deathMs = (hostM as any).deathMs;
-            return e;
+          // ★ 2026-12-11 修「没有红色感叹号」：客户端权威的敌对怪（mapnpc_* 前缀）
+          //   走「客户端覆盖」分支 —— 宿主那份被剔除、补回客户端旧快照。
+          //   坐标/血量/存活早已跟宿主，但 **aiState 漏了** → 头顶红色感叹号
+          //   （唯一判据 aiState==="chase"，headStatus.ts）永远不出现。
+          //   规则见 vue/src/convoy/hostMerge.ts。
+          if (isHostDrivenClientMob(e?.id, (e as any)?.side)) {
+            return applyHostMobState(e, hostMobStates.get(e.id));
           }
           if ((e as any).trainingDummy !== true) return e;
           const hostSame = hostDummyStates.get(String(e.id));

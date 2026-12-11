@@ -48,6 +48,7 @@ if (!existsSync(esbuildPath)) {
 const esbuild = await import(pathToFileURL(esbuildPath).href);
 const build = esbuild.build;
 
+// ---- mobBrain.ts（依赖 vue/bridge，需打桩）----
 await esbuild.build({
   entryPoints: [join(pluginRoot, "vue/src/ai/mobBrain.ts")],
   bundle: true,
@@ -62,5 +63,14 @@ await esbuild.build({
     },
   }],
 });
-
 console.log("✓ test-host/.mobbrain.mjs 已生成");
+
+// ---- hostMerge.ts（纯函数，无外部依赖）----
+await esbuild.build({
+  entryPoints: [join(pluginRoot, "vue/src/convoy/hostMerge.ts")],
+  bundle: true,
+  format: "esm",
+  platform: "neutral",
+  outfile: join(__dirname, ".hostmerge.mjs"),
+});
+console.log("✓ test-host/.hostmerge.mjs 已生成");
