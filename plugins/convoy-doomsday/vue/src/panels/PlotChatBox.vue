@@ -112,6 +112,13 @@ function msgAvatar(m: PlotMsg): { url: string; text: string } {
   const url = avatarUrl(m.from);
   return { url, text: avatarText(m.name) };
 }
+/** ★ 历史记录头像（2026-12-12 用户要求：历史也要聊天气泡样式，不再是单行截断表格行）：
+ *  与 msgAvatar 同口径——旁白 📖 / 玩家头像 / 角色头像（roleId 查 sysSmsAvatarMap）/ 首字回退 */
+function histAvatar(h: { roleId?: string; name: string; kind?: string }): { url: string; text: string } {
+  if (h.kind === "narration" || h.name === "旁白") return { url: "", text: "📖" };
+  const url = avatarUrl(String(h.roleId || ""));
+  return { url, text: avatarText(h.name) };
+}
 
 /* ---------- ★ 聊天记录：瀑布式滚动加载（2026-12-12 用户要求删掉「📜 记录」按钮） ----------
  *   历史记录直接并入主滚动区（时间正序：旧在上、最新在下，与实时消息衔接），
@@ -267,10 +274,23 @@ function onKeydown(e: KeyboardEvent): void {
       <div v-if="histHasMore" class="pcb__hmore" @click="histShown += HIST_STEP">
         {{ histLoading ? "加载更早的记录…" : `↑ 上滑加载更早的记录（还有 ${historyAll.length - histShown} 条）` }}
       </div>
-      <div v-for="(h, i) in historyRows" :key="'h' + (h.id || i)" class="pcb__hrow">
-        <span class="pcb__hname">{{ h.name }}</span>
-        <span class="pcb__htext">{{ h.text }}</span>
-        <span class="pcb__htime">{{ fmtTime(h.at) }}</span>
+      <!-- ★ 历史记录（2026-12-12 用户要求改成聊天气泡样式）：与本次对话同款结构
+           （左头像 + 右名字/完整多行文本），只是整体略淡做年代区分；时间戳缀在名字后。
+           布幕式加载不变：滚到顶部自动加载更早一批（onBodyScroll）。 -->
+      <div
+        v-for="(h, i) in historyRows"
+        :key="'h' + (h.id || i)"
+        class="pcb__msg pcb__msg--row pcb__msg--hist"
+        :class="{ 'pcb__msg--nar': h.kind === 'narration' || h.name === '旁白' }"
+      >
+        <span class="pcb__avatar">
+          <img v-if="histAvatar(h).url" :src="histAvatar(h).url" alt="" class="pcb__avatar-img" />
+          <template v-else>{{ histAvatar(h).text }}</template>
+        </span>
+        <span class="pcb__main">
+          <span class="pcb__name">{{ h.name }}<span v-if="h.at" class="pcb__htime">{{ fmtTime(h.at) }}</span></span>
+          <span class="pcb__text">{{ h.text }}</span>
+        </span>
       </div>
       <div v-if="historyRows.length" class="pcb__hdiv">以上是历史记录 · 以下是本次对话</div>
       <!-- ★ 在场成员卡行（短信群聊同款）：头像卡片一行，点击即 @ 该角色 -->
@@ -412,10 +432,10 @@ function onKeydown(e: KeyboardEvent): void {
 .pcb__hdiv { font-size: 10px; color: #8b98a8; text-align: center; margin: 6px 0 4px; position: relative; }
 .pcb__hdiv::before, .pcb__hdiv::after { content: ""; position: absolute; top: 50%; width: 28%; height: 1px; background: rgba(255,255,255,0.12); }
 .pcb__hdiv::before { left: 0; } .pcb__hdiv::after { right: 0; }
-.pcb__hrow { display: flex; gap: 6px; align-items: baseline; padding: 2px 0; border-bottom: 1px dotted rgba(255,255,255,0.05); }
-.pcb__hname { color: #9fc4ff; font-size: 10px; flex: 0 0 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcb__htext { color: #cfd9e4; font-size: 11px; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcb__htime { color: #6c7a88; font-size: 9px; flex: 0 0 auto; }
+/* ★ 历史记录行（2026-12-12 改版）：与实时消息同款气泡结构（--row 复用），仅整体略淡
+   区分「历史 / 本次对话」；时间戳小字缀在名字右侧。旧单行截断表格行（pcb__hrow/hname/htext）已废。 */
+.pcb__msg--hist { opacity: 0.8; }
+.pcb__htime { color: #6c7a88; font-size: 9px; margin-left: 6px; font-weight: 400; }
 .pcb__x { border: none; background: none; color: #93a2b3; cursor: pointer; font-size: 12px; }
 .pcb__body { flex: 1 1 auto; overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .pcb__msg { display: flex; flex-direction: column; gap: 1px; }
