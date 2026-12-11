@@ -3701,8 +3701,10 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     }
     // ★ Step 2（2026-12-01）：前端效用意图驱动（ai_command.mob_intent 设置）。
     //   决策来源换成前端打分，执行/结算仍在这里：moveTowards + clampToBound + damage。
-    //   兜底：30 tick（3 秒）没收到新意图 → 自动摘牌回退内置 FSM
+    //   兜底：30 tick ≈ **1.5 秒**（宿主 tick 50ms 间隔，旧注释「3 秒」算错）
+    //   没收到新意图 → 自动摘牌回退内置 FSM
     //  （前端关页/断连/卡顿时怪物不会僵死，行为退化为原来的 4m 木桩）。
+    //  ★ 前端心跳 DEDUP_MS=800ms 必须短于本窗口（否则怪周期性「无主」→ 不追）。
     if (ex._aiOwner === "client") {
       const it = ex._mobIntent as
         | { intent: string; targetId?: string; x?: number; y?: number; atTick?: number }

@@ -217,8 +217,12 @@ export function scoreMobActions(input: MobScoreInput): {
    每拍入口（localTick 调用；只读不改 state）
    ============================================================ */
 
-/** 打分节流：100ms 一拍全跑太密，500ms 一次足够调试观感（也省 CPU） */
-const SCORE_INTERVAL_TICKS = 5;
+/** 打分节流：100ms 一拍全跑太密，200ms 一次（2026-12-11 由 500ms 压缩）——
+ *  ★ 修「进段后很长时间没有任何追击行为」：首次意图下发延迟 =
+ *    打分节流 + 宿主处理。500ms 让怪落地后要等半秒才有第一个意图；
+ *    200ms 配合进段加速窗（App.vue segBoostUntil）把启动压到亚秒级。
+ *    CPU 代价可忽略（打分是 O(怪数) 的距离计算）。 */
+const SCORE_INTERVAL_TICKS = 2;
 let tickCounter = 0;
 
 /**
