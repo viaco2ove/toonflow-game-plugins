@@ -463,7 +463,7 @@ function onKeydown(e: KeyboardEvent): void {
 .pcb__cursor { color: #ffe79e; animation: pcb-blink 0.8s steps(1) infinite; }
 .pcb__empty { color: #93a2b3; font-size: 11px; }
 .pcb__foot { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid rgba(255,255,255,0.08); position: relative; }
-.pcb__input { flex: 1 1 auto; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #e8eef5; font-size: 12px; padding: 4px 8px; resize: none; font-family: inherit; line-height: 1.5; min-height: 28px; max-height: 72px; }
+.pcb__input { flex: 1 1 auto; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #e8eef5; font-size: 12px; padding: 4px 8px; resize: none; font-family: inherit; line-height: 1.5; min-height: 43px; max-height: 72px; }
 .pcb__send { padding: 4px 10px; border-radius: 6px; border: 1px solid #5a9bff; background: rgba(47,111,208,0.25); color: #cfe3ff; font-size: 12px; cursor: pointer; }
 /* ★ @ 点名候选浮层（抄 SmsPanel，配色贴合剧情框暗金调） */
 .mention-pop {
