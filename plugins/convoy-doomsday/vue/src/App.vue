@@ -11944,6 +11944,23 @@ function useItem(i: number) {
     void (async () => {
       const card = getVehicle(rideState.vehicleId || "");
       if (!card) return;
+      // ★ 2026-12-12 修「耐久-1（永久）的物品使用一次也被消耗」：此前无条件 cargoTake(1)，
+      //   永久品每次都被从货舱取走一个 = 被用掉。改为按耐久三档分路（与宿主 useBagItem 同口径）：
+      //     dur<0 永久 / dur=0 一次性 / dur>0 同一件内耗 durabilityLeft；
+      //   背包里已有同名**可用件** → 直接用背包件（货舱不动）；
+      //   背包没有（或耐久件耗尽）→ 才从货舱取出 1 个再使用（取出后进背包走同三档语义）。
+      const bag = (state.value?.items || []) as any[];
+      const meta = ((((state.value as any)?.itemMeta || {}) as Record<string, any>)[String(it.name)] || {}) as any;
+      const dur = Math.round(Number(meta.durability ?? -1));
+      const inBag = bag.find((b) => String(b?.name) === String(it.name) && (b.count ?? 0) > 0);
+      const left = Math.round(Number(inBag?.durabilityLeft ?? dur));
+      const bagUsable = !!inBag && (dur < 0 || (dur > 0 && left > 0) || dur === 0);
+      if (bagUsable) {
+        sfx.itemUse();
+        showToast(`使用「${it.name}」${dur < 0 ? "（永久，不消耗）" : ""}`);
+        runSysCmd("sys_use_item", { name: String(it.name) });
+        return;
+      }
       const r = cargoTake(card, String(it._cargo), 1);
       if (!r.ok || !r.item) { showToast("货舱里没有这件物品"); return; }
       const resp = await sendSysCmdAwait("sys_vehicle_cargo", { op: "take", name: r.item.name, count: 1 });
