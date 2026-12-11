@@ -2416,6 +2416,22 @@ function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?
     const reach = mobAttackReach(attacker);
     if (dist(attacker, target) > reach + 0.75) return;
   }
+  // ★ 2026-12-12 载具代伤（用户口径）：驾驶/乘坐中玩家受伤 → 伤害整体转给载具实体（先扣载具血，
+  //   玩家不掉血）；载具血尽走 side==="vehicle" 损毁链路（convoyVehicleDown 回包 → 前端自动
+  //   回库+强制下车+toast）。载具实体已不在（收回/丢失）→ 清乘坐镜像防悬挂。
+  if (target.side === "player" && amount > 0) {
+    const _ride = (s as any).vehicleRide as { vehicleId?: string; mode?: string } | null;
+    if (_ride?.vehicleId) {
+      const _veh = s.entities.find((e) => e.id === `veh_${_ride.vehicleId}` && (e as any).side === "vehicle" && e.alive !== false);
+      if (_veh) {
+        // 递归入 veh：带 src（绕过野怪距离二次校验——该校验已按玩家位置通过，骑乘位差可误杀）
+        damage(s, _veh, amount, attacker, { icon: src?.icon, label: src?.label || "载具代伤" });
+        return;
+      }
+      (s as any).vehicleRide = null;
+      (s as any).driverMoveTo = null;
+    }
+  }
   // ★ AI 托管：玩家战斗状态打点（damage 是所有伤害的唯一入口 —— 普攻/技能/AI 攻击/怪物攻击都走这里）
   //   玩家参与（挨打或出手）即视为进入交战 → engaged。
   //   判据放在这里而不是「附近有敌人」，是因为战斗的开始必然产生一次伤害结算。
@@ -8778,6 +8794,25 @@ export async function handle_action(
       return okResp(`正在接近 ${target.name}…`);
     }
 
+    // ★ 2026-12-12 载具乘坐镜像：前端上车/下车时上报 convoy_vehicle_board（此前宿主从未
+    //   写 vehicleRide → 恒 null，damage 代伤 / driverMoveTo 指挥 / attack 载具攻击力镜像全接不上）。
+    case "convoy_vehicle_board": {
+      const op = str(params?.op, "on");
+      if (op === "off") {
+        (s as any).vehicleRide = null;
+        (s as any).driverMoveTo = null;
+        return okResp("已下车");
+      }
+      const vid = str(params?.vehicleId);
+      if (!vid) return okResp("缺少 vehicleId");
+      (s as any).vehicleRide = {
+        vehicleId: vid,
+        mode: params?.mode === "ride" ? "ride" : "drive",
+        driverNpc: params?.driverNpc ? str(params.driverNpc) : null,
+      };
+      return okResp(`乘坐载具 ${vid}`);
+    }
+
     case "attack": {
       if (s.phase !== "playing") return okResp("");
       const player = s.entities.find((e) => e.side === "player");
@@ -8853,14 +8888,27 @@ export async function handle_action(
       const atkLabel = vs ? str(params?.skillName || "载具技能") : (vehAtkEnt ? str(params?.skillName || "载具攻击") : "普攻");
       floater(s, atkLabel, player.x, player.y - 1.7);
       // ★ V2：普攻也出攻击范围指示区（circle=圆形 / cone=扇形），与判定区完全一致
+      //   ★ 2026-12-12：载具技能时图案随技能特效（vs.effects_type）
       pushRangeIndicator(s, {
         shape: atkShape, x: atkRef.x, y: atkRef.y, radius: atkRange,
         facing: atkFacing, halfAngleDeg: CONE_HALF_ANGLE_DEG,
-        icon: effectIcon(mainItem0?.effects_type),
+        icon: effectIcon(vs ? (str(vs.effects_type, "") || mainItem0?.effects_type) : mainItem0?.effects_type),
       });
       // ★ P2：普攻带当前武器/主手物品的 effects_type（从 playerCard 第一件 atk 装备推断，无则默认白）
+      // ★ 2026-12-12 载具技能属性特效（修「保存了特效没效果、图案不变」）：载具技能命中按
+      //   vs.effects_type 出专属特效——远程→火球投射 / 近战→冲斩刀光（同角色技能口径，
+      //   颜色/图标随特效类型；此前只有 damage 的 icon 换了、画面上根本没推 VFX）。
       const mainItem = mainItem0;
-      pushVfx(s, { kind: "slash_arc", entityId: player.id, x: player.x, y: player.y, facing: player.facing, life: 12, total: 12, color: effectColor(mainItem?.effects_type, "#fff"), size: 1.2 });
+      if (vs) {
+        const _eff = str(vs.effects_type, "");
+        if (String(vs.range) === "range") {
+          pushVfx(s, { kind: "fireball", entityId: player.id, targetEntityId: target.id, x: player.x, y: player.y, targetX: target.x, targetY: target.y, facing: num(player.facing, 0), life: 16, total: 16, color: effectColor(_eff, "#ff6a00"), icon: effectIcon(_eff), size: 1.0 });
+        } else {
+          pushVfx(s, { kind: "slash_arc", entityId: player.id, x: player.x, y: player.y, facing: player.facing, life: 12, total: 12, color: effectColor(_eff, "#fff"), icon: effectIcon(_eff), size: 1.6 });
+        }
+      } else {
+        pushVfx(s, { kind: "slash_arc", entityId: player.id, x: player.x, y: player.y, facing: player.facing, life: 12, total: 12, color: effectColor(mainItem?.effects_type, "#fff"), size: 1.2 });
+      }
       // ★ V2：致伤来源 = 主手武器（无武器 effects_type → 徽章圈内兜底「伤」）
       // ★ 2026-12-12：载具技能特效优先（参数卡「属性特效」）→ 普攻武器特效
       damage(s, target, dmg, player, { icon: effectIcon(vs ? (str(vs.effects_type, "") || mainItem?.effects_type) : mainItem?.effects_type), label: vs ? atkLabel : "普攻" });

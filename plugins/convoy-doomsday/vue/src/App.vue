@@ -11750,7 +11750,9 @@ const skillPage = computed(() => {
     const slots: any[] = (c?.skills || []).slice(0, QUICKBAR_PAGE_SIZE).map((sk: any, i: number) => {
       const readyAt = vehSkillCds.value[`${rideState.vehicleId}:${i}`] || 0;
       const cdLeft = readyAt > now ? Math.ceil((readyAt - now) / (TICK_DT * 1000)) : 0;
-      return { name: sk.name, desc: sk.desc, cdLeft, empty: false, _veh: true, _vehIdx: i };
+      // ★ 2026-12-12 带 effects_type → 快捷栏技能格显示属性特效图案（slotEffectIcon 读此字段，
+      //   此前漏带 → 参数卡配了特效、图案也一直不变）
+      return { name: sk.name, desc: sk.desc, cdLeft, empty: false, _veh: true, _vehIdx: i, effects_type: (sk as any).effects_type || "" };
     });
     while (slots.length < QUICKBAR_PAGE_SIZE) slots.push({ empty: true, name: "" });
     return slots;
