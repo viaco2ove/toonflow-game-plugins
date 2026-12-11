@@ -766,6 +766,8 @@ window.__devHostState = () => {
     totalEntities: (lastState.entities || []).length,
     enemyCount: enemies.length,
     enemies: enemies.slice(0, 20).map(e => ({ id: e.id, name: e.name, level: e.level, hp: e.hp, alive: e.alive, x: e.x, y: e.y })),
+    // ★ AI 探针（2026-12-11 排查「召唤怪定在原地不追击」）：暴露宿主内部 AI 字段
+    aiProbe: enemies.slice(0, 20).map(e => ({ id: e.id, aiState: e.aiState || null, aiOwner: e._aiOwner || null, intent: e._mobIntent || null, homeX: e.homeX, homeY: e.homeY, isLocal: e.isLocal === true, alive: e.alive !== false, hp: e.hp, x: Math.round(e.x * 100) / 100, y: Math.round(e.y * 100) / 100 })),
     vfxTotal: (lastState.vfx || []).length,
     vfxByEntity,
     vfxByKind,
