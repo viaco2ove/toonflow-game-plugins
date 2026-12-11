@@ -18,6 +18,14 @@ export interface VehicleSkill {
   atk?: number;
   /** 特殊标记：autopilot=自动驾驶（乘坐时自动巡航） */
   kind?: string;
+  /** ★ 2026-12-12 参数卡（用户需求：载具技能可调参数，口径同角色技能 sys_skill_edit）：
+   *  power=威力（结算时叠加伤害）；cost=消耗载具 MP；cd=冷却（tick 数，24=2.4s）；
+   *  range=melee(2m)/range(4m)；attack_shape=circle/cone（宿主 attack 判定同口径）。 */
+  power?: number;
+  cost?: number;
+  cd?: number;
+  range?: "melee" | "range";
+  attack_shape?: "circle" | "cone";
 }
 
 export interface VehicleCard {
@@ -120,13 +128,13 @@ const KIND_BASE_STATS: Record<string, { hp: number; mp: number; atk: number; def
   摩托: { hp: 70, mp: 30, atk: 24, def: 6 },
 };
 
-/** 随机技能池（20 金重掷来源；含自动驾驶） */
+/** 随机技能池（20 金重掷来源；含自动驾驶）—— ★ 2026-12-12 参数卡：全技能补战斗参数 */
 export const VEHICLE_SKILL_POOL: VehicleSkill[] = [
   { id: "autopilot", name: "自动驾驶", desc: "乘坐无人驾驶时载具自动沿路巡航。", kind: "autopilot" },
-  { id: "ram", name: "加固撞角", desc: "撞击类攻击附加伤害。", atk: 8 },
-  { id: "horn", name: "威慑汽笛", desc: "鸣笛震慑，攻击附加伤害。", atk: 5 },
-  { id: "smoke", name: "烟雾排放", desc: "被围攻时排烟掩护，攻击附加伤害。", atk: 4 },
-  { id: "turbo", name: "涡轮增压", desc: "爆发输出，攻击附加伤害。", atk: 10 },
+  { id: "ram", name: "加固撞角", desc: "撞击类攻击附加伤害。", atk: 8, power: 12, cost: 6, cd: 30, range: "melee", attack_shape: "circle" },
+  { id: "horn", name: "威慑汽笛", desc: "鸣笛震慑，攻击附加伤害。", atk: 5, power: 8, cost: 4, cd: 24, range: "melee", attack_shape: "cone" },
+  { id: "smoke", name: "烟雾排放", desc: "被围攻时排烟掩护，攻击附加伤害。", atk: 4, power: 6, cost: 5, cd: 40, range: "melee", attack_shape: "circle" },
+  { id: "turbo", name: "涡轮增压", desc: "爆发输出，攻击附加伤害。", atk: 10, power: 16, cost: 10, cd: 50, range: "melee", attack_shape: "circle" },
   { id: "plating", name: "附加装甲", desc: "夹层钢板，防御更厚（体现为 def 成长加成）。" },
   { id: "tank", name: "扩容油箱", desc: "油耗更耐（体现为 fuel 上限加成）。" },
   { id: "repairbot", name: "车载维修臂", desc: "行驶中缓慢自修耐久（体现为耐久下限保护）。" },
@@ -175,6 +183,34 @@ function bump(): void { vehicleRev.value++; }
 
 /** 落库（fire-and-forget；三个 key 各存各的） */
 export function saveGarage(): void { void pdSet(KEY_GARAGE, JSON.parse(JSON.stringify(garage.vehicles))); }
+
+/**
+ * ★ 2026-12-12 载具参数卡（用户需求）：调整载具技能参数（威力/耗MP/冷却/射程/形状）。
+ *  车库是前端 pluginData 权威（本文件头注），改卡 + saveGarage 即持久生效；
+ *  战斗结算时前端把参数随 tick 的 vehSkill 带给宿主（case "attack" 加成）。
+ *  返回是否改动成功（车不存在 / 技能序号越界 → false）。
+ */
+export function updateVehicleSkill(vehId: string, idx: number, patch: Partial<VehicleSkill>): boolean {
+  const card = garage.vehicles.find((v) => v.id === vehId);
+  if (!card || !Array.isArray(card.skills) || idx < 0 || idx >= card.skills.length) return false;
+  const sk = card.skills[idx];
+  if (!sk) return false;
+  card.skills[idx] = { ...sk, ...patch };
+  saveGarage();
+  return true;
+}
+/** 调整货舱物品数量（参数卡-背包用；count≤0 → 移除该条） */
+export function updateVehicleCargoCount(vehId: string, key: string, count: number): boolean {
+  const card = garage.vehicles.find((v) => v.id === vehId);
+  if (!card || !Array.isArray(card.cargo)) return false;
+  const it = card.cargo.find((x) => x.key === key);
+  if (!it) return false;
+  const n = Math.max(0, Math.round(Number(count) || 0));
+  if (n <= 0) card.cargo = card.cargo.filter((x) => x.key !== key);
+  else it.count = n;
+  saveGarage();
+  return true;
+}
 export function saveBlueprints(): void { void pdSet(KEY_BLUEPRINTS, JSON.parse(JSON.stringify(garage.blueprints))); }
 export function saveSquad(): void { void pdSet(KEY_SQUAD, JSON.parse(JSON.stringify(garage.squad))); }
 function saveFleetSold(): void { void pdSet(KEY_FLEET_SOLD, JSON.parse(JSON.stringify(garage.fleetSold))); }

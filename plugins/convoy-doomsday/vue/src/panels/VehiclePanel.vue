@@ -6,8 +6,8 @@
 import { computed, ref, watch } from "vue";
 import { resolveAssetPath, loadSpriteAssetData } from "../assets";
 import BlueprintModal from "../components/BlueprintModal.vue";
-import { VEHICLE_PRESETS, VEHICLE_COST, VEHICLE_BP_SELL_PRICE, loadBpPool, bpStatusOf, startBpPoolWatch } from "../convoy/vehicleStore";
-import type { VehicleCard, VehicleBlueprint, SquadState } from "../convoy/vehicleStore";
+import { VEHICLE_PRESETS, VEHICLE_COST, VEHICLE_BP_SELL_PRICE, loadBpPool, bpStatusOf, startBpPoolWatch, updateVehicleSkill, updateVehicleCargoCount } from "../convoy/vehicleStore";
+import type { VehicleCard, VehicleBlueprint, SquadState, VehicleSkill } from "../convoy/vehicleStore";
 
 const props = defineProps<{
   /** 车库全量卡（含角色持有的） */
@@ -32,6 +32,8 @@ const props = defineProps<{
   userLevel?: number;
   /** 乘坐/驾驶态 */
   ride?: { vehicleId: string | null; mode: "drive" | "ride" | null };
+  /** ★ 2026-12-12 参数卡-背包：物品元数据（state.itemMeta，读现有属性填表单，sys_item_edit 覆盖保存） */
+  itemMeta?: Record<string, any>;
 }>();
 
 const emit = defineEmits<{
@@ -57,6 +59,8 @@ const emit = defineEmits<{
   (e: "set-leader", uid: string | null): void;
   (e: "kick", uid: string): void;
   (e: "member-op", uid: string, op: string, vehicleId: string): void;
+  // ★ 2026-12-12 载具参数卡：货舱物品属性编辑（走 sys_item_edit，itemMeta 全局权威，与角色背包同链路）
+  (e: "edit-item", name: string, patch: Record<string, any>): void;
 }>();
 
 type SubTab = "mine" | "squad" | "shop";
@@ -112,6 +116,93 @@ function defaultReforgePrompt(v: VehicleCard): string {
 }
 const upgradeCard = computed(() => list.value.find((v) => v.id === upgradeFor.value) || null);
 const storePick = ref("");
+
+/* ---------- ★ 参数卡（2026-12-12 用户需求）：查看属性 + 调技能/物品属性 ----------
+ *  每张车卡【📋 参数卡】→ 弹窗；顶部「🎒 背包」「⚡ 技能」两个页签：
+ *  - 技能：列表 + 内联表单改 name/power/cost/cd/range/attack_shape（本地车库权威，saveGarage）
+ *  - 背包：货舱物品列表 + 内联表单改属性（power/cost/cd/type/range → emit edit-item
+ *    走 sys_item_edit，itemMeta 全局权威，与角色背包同链路）+ 数量（本地 cargo）+ 取出 */
+const cardOpenFor = ref<string | null>(null);
+const cardTab = ref<"bag" | "skill">("skill");
+const cardFs = ref(false);
+function openCard(id: string): void {
+  cardOpenFor.value = cardOpenFor.value === id ? null : id;
+  cardTab.value = "skill";
+  cardFs.value = false;
+  skillEditing.value = -1;
+  cargoEditing.value = -1;
+}
+const cardVehicle = computed(() => list.value.find((v) => v.id === cardOpenFor.value) || null);
+/** 载具战斗速度口径（用户 2026-12-12 定）：25 km/h（角色基础 10 km/h）；米/秒换算与 App.vue 驾驶积分同口径 */
+const VEH_SPEED_KMH = 25;
+
+// —— 技能编辑表单（SkillPanel 同款内联展开）——
+const skillEditing = ref(-1);
+const skillForm = ref({ name: "", desc: "", power: 0, cost: 0, cd: 24, range: "melee", attack_shape: "circle" });
+function startEditSkill(v: VehicleCard, i: number): void {
+  if (skillEditing.value === i) { skillEditing.value = -1; return; }
+  const s = v.skills[i];
+  if (!s) return;
+  skillEditing.value = i;
+  skillForm.value = {
+    name: String(s.name || ""), desc: String(s.desc || ""),
+    power: Math.round(Number(s.power) || 0), cost: Math.round(Number(s.cost) || 0),
+    cd: Math.max(0, Math.round(Number(s.cd) || 0)),
+    range: s.range === "range" ? "range" : "melee",
+    attack_shape: s.attack_shape === "cone" ? "cone" : "circle",
+  };
+}
+function saveSkill(v: VehicleCard, i: number): void {
+  const f = skillForm.value;
+  updateVehicleSkill(v.id, i, {
+    name: f.name.trim() || "载具技能", desc: f.desc.trim(),
+    power: Math.max(0, Math.round(f.power)), cost: Math.max(0, Math.round(f.cost)),
+    cd: Math.max(0, Math.round(f.cd)),
+    range: f.range as VehicleSkill["range"], attack_shape: f.attack_shape as VehicleSkill["attack_shape"],
+  });
+  skillEditing.value = -1;
+}
+function skillParamText(s: VehicleSkill): string {
+  if (s.kind === "autopilot") return "特殊：自动驾驶";
+  const parts: string[] = [];
+  if (s.power) parts.push(`威力 ${s.power}`);
+  if (s.atk) parts.push(`附加攻击 ${s.atk}`);
+  if (s.cost) parts.push(`耗 ${s.cost}MP`);
+  if (s.cd) parts.push(`冷却 ${(s.cd / 10).toFixed(1)}s`);
+  parts.push(s.range === "range" ? "远程 4m" : "近战 2m");
+  parts.push(s.attack_shape === "cone" ? "扇形" : "圆形");
+  return parts.join(" · ");
+}
+
+// —— 背包（货舱）物品编辑表单（BagPanel 同款字段；属性走 sys_item_edit 全局 itemMeta）——
+const cargoEditing = ref(-1);
+const cargoForm = ref({ power: 0, cost: 0, cd: 0, type: "heal", range: "melee" });
+function startEditCargo(v: VehicleCard, i: number): void {
+  if (cargoEditing.value === i) { cargoEditing.value = -1; return; }
+  const it = v.cargo[i];
+  if (!it) return;
+  cargoEditing.value = i;
+  // 读现有 itemMeta（全局权威）填表单——保存时 sys_item_edit 按 name 覆盖
+  const meta = (props.itemMeta || {})[String(it.name)] || {};
+  cargoForm.value = {
+    power: Math.round(Number(meta.power) || 0),
+    cost: Math.round(Number(meta.cost) || 0),
+    cd: Math.max(0, Math.round(Number(meta.cd) || 0)),
+    type: ["atk", "heal", "buff", "attribute"].includes(meta.type) ? meta.type : "heal",
+    range: meta.range === "ranged" ? "ranged" : "melee",
+  };
+  void v;
+}
+function saveCargoMeta(v: VehicleCard, it: { key: string; name: string }): void {
+  const f = cargoForm.value;
+  emit("edit-item", it.name, {
+    name: it.name,
+    power: Math.max(0, Math.round(f.power)), cost: Math.max(0, Math.round(f.cost)),
+    cd: Math.max(0, Math.round(f.cd)), type: f.type, range: f.range,
+  });
+  cargoEditing.value = -1;
+}
+function setCargoCount(v: VehicleCard, key: string, count: number): void { updateVehicleCargoCount(v.id, key, count); }
 
 // ---------- 队伍 ----------
 const members = computed(() => (Array.isArray(props.members) ? props.members : []));
@@ -183,6 +274,7 @@ async function openPoolModal(): Promise<void> {
         <div class="vhp__btns">
           <button v-if="!v.summoned" class="vhp__btn" :disabled="stateOf(v) === 'broken'" @click="emit('summon', v.id)">🚗 召唤</button>
           <button v-else class="vhp__btn" :disabled="ridingId === v.id" @click="emit('desummon', v.id)">收回</button>
+          <button class="vhp__btn" :class="{ 'vhp__btn--on': cardOpenFor === v.id }" @click="openCard(v.id)">📋 参数卡</button>
           <button class="vhp__btn" @click="emit('sell', v.id)">💰 卖出</button>
           <button class="vhp__btn" :class="{ 'vhp__btn--on': upgradeFor === v.id }" @click="openUpgrade(v.id)">🔧 升级</button>
           <button class="vhp__btn" @click="emit('gift', v.id)">🎁 赠送</button>
@@ -394,4 +486,26 @@ async function openPoolModal(): Promise<void> {
 .vhp__select--wide { width: 100%; max-width: none; }
 .vhp__pooldetail { background: rgba(255, 255, 255, 0.04); border-radius: 6px; padding: 5px 7px; }
 .vhp__poolname { color: #ffe79e; font-size: 12px; font-weight: 700; }
+
+/* ★ 2026-12-12 载具参数卡：页签 + 属性网格 + 技能/物品编辑表单 */
+.vhp__cardtabs { display: flex; gap: 6px; padding: 8px 12px 0; }
+.vhp__cardtab { padding: 4px 14px; border-radius: 6px 6px 0 0; border: 1px solid rgba(255,255,255,0.15); border-bottom: none; background: rgba(255,255,255,0.04); color: #cfd8e3; font-size: 12px; cursor: pointer; }
+.vhp__cardtab--on { background: rgba(47,111,208,0.4); border-color: #5a9bff; color: #eaf3ff; }
+.vhp__statgrid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px 10px; font-size: 11px; color: #cfd8e3; }
+.vhp__statgrid--hl { color: #ffd76a; font-weight: 600; grid-column: 1 / -1; }
+.vhp__skedit { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; background: rgba(0,0,0,0.25); }
+.vhp__skedit label { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: #93a2b3; }
+.vhp__skedit input, .vhp__skedit select { background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; color: #e8eef5; font-size: 11px; padding: 3px 6px; }
+.vhp__skedit--wide { grid-column: 1 / -1; }
+
+/* ★ 2026-12-12 载具参数卡：页签 + 属性网格 + 技能/物品编辑表单 */
+.vhp__cardtabs { display: flex; gap: 6px; padding: 8px 12px 0; }
+.vhp__cardtab { padding: 4px 14px; border-radius: 6px 6px 0 0; border: 1px solid rgba(255,255,255,0.15); border-bottom: none; background: rgba(255,255,255,0.04); color: #cfd8e3; font-size: 12px; cursor: pointer; }
+.vhp__cardtab--on { background: rgba(47,111,208,0.4); border-color: #5a9bff; color: #eaf3ff; }
+.vhp__statgrid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px 10px; font-size: 11px; color: #cfd8e3; }
+.vhp__statgrid--hl { color: #ffd76a; font-weight: 600; grid-column: 1 / -1; }
+.vhp__skedit { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; background: rgba(0,0,0,0.25); }
+.vhp__skedit label { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: #93a2b3; }
+.vhp__skedit input, .vhp__skedit select { background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; color: #e8eef5; font-size: 11px; padding: 3px 6px; }
+.vhp__skedit--wide { grid-column: 1 / -1; }
 </style>
