@@ -144,6 +144,9 @@ interface MobScoreInput {
   detectM?: number;
   /** ★ 2026-12-11 chase 保底分（召唤怪用：距离惩罚再大也要追玩家） */
   chaseFloor?: number;
+  /** ★ 2026-12-11 禁用撤退意图（召唤怪=伙伴：残血也不丢下玩家跑路；
+   *  且探测放宽到 30m 后「被围 preyList≥3」会因玩家+盟友误判频发） */
+  noRetreat?: boolean;
 }
 
 /**
@@ -179,11 +182,13 @@ export function scoreMobActions(input: MobScoreInput): {
      放在 tickMobBrains 里计算后注入（scoreMobActions 保持单怪纯函数）。 */
 
   /* --- retreat：撤退 --------------------------------------
-     血量危急 / 被围 / 离巢过远（归位冲动）。被围和危急可叠加。 */
+     血量危急 / 被围 / 离巢过远（归位冲动）。被围和危急可叠加。
+     ★ 召唤怪（noRetreat）不撤退——伙伴不丢下玩家跑路。 */
   let retreat = 0;
   if (hpPct < T.criticalHpPct) retreat += W.retreatHpScore * (1 - hpPct / T.criticalHpPct) + 10;
   if (preyList.length >= T.surroundedCount) retreat += W.retreatSurroundBonus;
   if (distHomeM > T.leashM * 2) retreat += 20; // 脱巢太远 → 想回家
+  if (input.noRetreat) retreat = 0;
 
   /* --- focus：集火 ----------------------------------------
      全场有残血目标（<40%）且自己够得着 → 放弃最近打最残。 */
@@ -287,6 +292,7 @@ export function tickMobBrains(state: GameState): void {
       home,
       detectM,
       chaseFloor: summoned ? MOB_SUMMON_CHASE_FLOOR : undefined,
+      noRetreat: summoned,
     });
     scores.flank = flankScore; // scoreMobActions 里 flank 置 0，由这里注入 engager 版本
 
