@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv, Plugin } from "vite";
 import { resolve, join } from "path";
-import { readFileSync, existsSync, statSync, readdirSync, writeFileSync } from "fs";
+import { readFileSync, existsSync, statSync, readdirSync, writeFileSync, unlinkSync, rmdirSync } from "fs";
 import http from "http";
 import { spawnSync } from "child_process";
 import { deflateRawSync } from "node:zlib";
@@ -2803,6 +2803,67 @@ async function runMockQuestGener(args) {
  * --conn 模式会额外注册 /__dev_host 拟真宿主桩页面：
  *   访问 http://localhost:3000/__dev_host 即可在浏览器内选人、开始游戏（无需另启服务）。
  */
+/* ============================================================
+   ★ 2026-12-12 构建前「ui/ 对齐 vue/public」清理
+   ------------------------------------------------------------
+   问题：vite build 只覆盖不删除（见下方 build.emptyOutDir:false），从
+   vue/public 里删掉的文件会**永远**留在 ui/ 里；而
+   `python -m toon_plugins plugins -i` 的打包是 os.walk(插件目录)、只跳过
+   vue/public，不跳过 ui/ —— 幽灵文件会被一直打进 .tpg 上传。
+   实测：convoy 0.2.0 包里有 23 张地图 JSON + 20 个 events JSON，源侧删掉后
+   ui/ 仍留着；field-survival 至今还有 20 个 events/maps/*.events.json 在包里
+   （eventEngine 的故事包兜底通道可能读到**别的故事**的事件）。
+
+   做法：buildStart 阶段删掉「ui/ 有、vue/public 没有」且不属于构建产物的文件，
+   并清掉因此变空的目录。publicDir 不存在时整体跳过（绝不误删）。
+   产物白名单：game.html（CLI 改名后的入口）、index.html（vite 原始产物）、
+   *.tbg / *.devcache（dev 打包缓存）。
+   ============================================================ */
+function syncUiWithPublic(publicDir: string, outDir: string): Plugin {
+  const KEEP = (rel: string): boolean =>
+    rel === "game.html" || rel === "index.html" ||
+    rel.endsWith(".tbg") || rel.endsWith(".devcache");
+  const listRel = (dir: string, base = ""): string[] => {
+    const out: string[] = [];
+    let ents: any[] = [];
+    try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+    for (const e of ents) {
+      const rel = base ? base + "/" + e.name : e.name;
+      if (e.isDirectory()) out.push(...listRel(join(dir, e.name), rel));
+      else out.push(rel);
+    }
+    return out;
+  };
+  return {
+    name: "sync-ui-with-public",
+    apply: "build",
+    buildStart() {
+      if (!existsSync(publicDir) || !existsSync(outDir)) return;
+      const want = new Set(listRel(publicDir));
+      const removed: string[] = [];
+      const prune = (dir: string, base = ""): void => {
+        let ents: any[] = [];
+        try { ents = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const e of ents) {
+          const rel = base ? base + "/" + e.name : e.name;
+          const abs = join(dir, e.name);
+          if (e.isDirectory()) {
+            prune(abs, rel);
+            try { if (!readdirSync(abs).length) rmdirSync(abs); } catch { /* 非空/占用 → 保留 */ }
+          } else if (!KEEP(rel) && !want.has(rel)) {
+            try { unlinkSync(abs); removed.push(rel); } catch { /* 占用 → 下次再删 */ }
+          }
+        }
+      };
+      prune(outDir);
+      if (removed.length) {
+        console.log("[sync-ui] ui/ 清理幽灵文件 " + removed.length + " 个（vue/public 中已不存在）: "
+          + removed.slice(0, 3).join(", ") + (removed.length > 3 ? " …" : ""));
+      }
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   // 加载 .env.<mode> 文件（debug 模式下走 .env.debug）
   // loadEnv 只读 .env.<mode> 文件，不会读到 subprocess 传入的 process.env
@@ -2815,6 +2876,8 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       vue(),
+      // ★ 2026-12-12 构建前把 ui/ 对齐 vue/public（删幽灵文件，防旧文件被打进 .tpg）
+      syncUiWithPublic(resolve(__dirname, "public"), resolve(__dirname, "..", "ui")),
       // ★ viteSingleFile 只在生产构建时启用。
       //   原因：它会把 <script type="module" src="/src/main.ts"> 内联进 HTML
       //   并把原 script 标签替换成注释（<!-- built files will be auto injected -->），

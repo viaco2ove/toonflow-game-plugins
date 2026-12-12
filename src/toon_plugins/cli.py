@@ -139,9 +139,22 @@ def ensure_entry_js(plugin_dir, label=""):
                     "--target=node18", "--outfile=entry.js"]
 
     # 优先用插件本地 node_modules 的 esbuild，回退到 npx / PATH 上的 esbuild
-    esbuild_bin = os.path.join(plugin_dir, "node_modules", ".bin",
-                               "esbuild.cmd" if sys.platform == "win32" else "esbuild")
-    if os.path.isfile(esbuild_bin):
+    # ★ 2026-12-12：插件根没有 node_modules、esbuild 只装在子工程里是常见形态
+    #   （convoy-doomsday 只有 vue/node_modules）。此前只认 <插件根>/node_modules，
+    #   于是回落到 `npx --no-install esbuild` → "npx canceled due to missing
+    #   packages and no YES option: [esbuild@x]" → 整个打包判失败。
+    #   这里按顺序找各子工程的 .bin，都找不到才回落 npx。
+    _bin_name = "esbuild.cmd" if sys.platform == "win32" else "esbuild"
+    esbuild_bin = ""
+    for _cand in (
+        os.path.join(plugin_dir, "node_modules", ".bin", _bin_name),
+        os.path.join(plugin_dir, "vue", "node_modules", ".bin", _bin_name),
+        os.path.join(plugin_dir, "web", "node_modules", ".bin", _bin_name),
+    ):
+        if os.path.isfile(_cand):
+            esbuild_bin = _cand
+            break
+    if esbuild_bin:
         cmd = [esbuild_bin] + esbuild_args
     else:
         # Windows 上 npx / esbuild 是 .cmd 包装器，CreateProcess 不走 PATHEXT，
