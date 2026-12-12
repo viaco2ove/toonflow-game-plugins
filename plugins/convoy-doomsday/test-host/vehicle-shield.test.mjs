@@ -170,6 +170,21 @@ section("场景D：载具技能带 effects_type → attack 推特效 VFX（火�
   ok(String(r.msg || "").includes("加固撞角") || (s.events || []).some((e) => String(e?.text || e || "").includes("加固撞角")), `结算文案带技能名`);
 }
 
+section("场景E：无目标空放 → 载具技能特效照常出（用户口径：周围没野怪也要有特效）");
+{
+  const s = mkState();
+  addPlayer(s, 0, 0, 100);
+  addVehicle(s, 0, 0.7, 60, 60);
+  s.vehicleRide = { vehicleId: "testbike", mode: "drive", driverNpc: null };
+  const vfxBefore = (s.vfx || []).length;
+  const r = await call("attack", { skillName: "加固撞角", vehSkill: { power: 15, atk: 8, range: "range", attack_shape: "circle", effects_type: "thunder" }, player: { x: 0, y: 0, facing: 90 } }, s);
+  const vfxNew = (s.vfx || []).slice(vfxBefore);
+  const fireball = vfxNew.find((v) => v.kind === "fireball");
+  ok(!!fireball, `空放出火球特效（color=${fireball?.color}）`);
+  ok(!!fireball && !!fireball.icon, `特效带属性图案（icon=${fireball?.icon}）`);
+  ok(String(r.msg || "").includes("空放"), `回执标注空放（msg=${r.msg}）`);
+}
+
 /* ─────────────────────────────────────────── */
 console.log(`\n═══ 结果：${passed} 过 / ${failures.length} 败 ═══`);
 if (failures.length) { failures.forEach((f) => console.log("  ✗ " + f)); process.exit(1); }

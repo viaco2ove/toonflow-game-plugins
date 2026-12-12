@@ -8884,6 +8884,28 @@ export async function handle_action(
       const inRange = enemies.filter((e) => !e.deathMs
         && inAttackRange(atkShape, atkRef.x, atkRef.y, atkFacing, CONE_HALF_ANGLE_DEG, e.x, e.y, atkRange));
       if (!inRange.length) {
+        // ★ 2026-12-12 载具技能空放（用户口径：驾驶时周围没有野怪，点技能特效也要出来）：
+        //   范围指示 + 飘字 + 专属特效照常出（远程→火球朝朝向飞满射程 / 近战→冲斩刀光），
+        //   只是没有伤害结算。普通普攻空放维持原样（只回「附近没有敌人」）。
+        if (vs0) {
+          const _eff = str(vs0.effects_type, "");
+          (player as any).actionBobMs = 200;
+          floater(s, str(params?.skillName || "载具技能"), atkRef.x, atkRef.y - 1.7);
+          pushRangeIndicator(s, {
+            shape: atkShape, x: atkRef.x, y: atkRef.y, radius: atkRange,
+            facing: atkFacing, halfAngleDeg: CONE_HALF_ANGLE_DEG,
+            icon: effectIcon(_eff || mainItem0?.effects_type),
+          });
+          const _rad = (atkFacing * Math.PI) / 180;
+          const _tx = atkRef.x + Math.cos(_rad) * atkRange;
+          const _ty = atkRef.y + Math.sin(_rad) * atkRange;
+          if (String(vs0.range) === "range") {
+            pushVfx(s, { kind: "fireball", entityId: player.id, x: atkRef.x, y: atkRef.y, targetX: _tx, targetY: _ty, facing: atkFacing, life: 16, total: 16, color: effectColor(_eff, "#ff6a00"), icon: effectIcon(_eff), size: 1.0 });
+          } else {
+            pushVfx(s, { kind: "slash_arc", entityId: player.id, x: atkRef.x, y: atkRef.y, facing: atkFacing, life: 12, total: 12, color: effectColor(_eff, "#fff"), icon: effectIcon(_eff), size: 1.6 });
+          }
+          return okResp("附近没有敌人（技能已空放）");
+        }
         // ★ M3-2：带 targetId 时优先给精确原因（不存在 / 太远），不笼统说「附近没有敌人」
         const wantId0 = str(params?.targetId);
         if (wantId0) {
