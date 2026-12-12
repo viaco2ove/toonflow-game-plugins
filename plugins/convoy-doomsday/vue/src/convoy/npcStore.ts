@@ -16,7 +16,7 @@
 import { reactive, ref } from "vue";
 import { toonflowJsApi } from "../toonflowJsApi";
 import { onHostState, sendTick } from "../bridge";
-import { loadSpriteAssetData } from "../assets";
+import { loadSpriteAssetData, invalidateSpriteAssetCache } from "../assets";
 import { keyOutMagenta, keyOutSolidBg } from "./freshStore";
 
 /** 实体类型（设计原文「实体类型：野怪/中立npc/boss」） */
@@ -362,6 +362,7 @@ export async function repairGalleryMagenta(entries: any[]): Promise<string[]> {
       const cut = await keyOutSolidBg(dataUrl);
       if (!cut.startsWith("data:")) continue;
       await pdSet(`sprite_asset:${aid}`, { dataUrl: cut, source: "npc_cut", createdAt: Date.now() });
+      invalidateSpriteAssetCache(aid);   // 本地缓存作废，否则缩略图仍是旧品红底
       fixed.push(aid);
     } catch { /* 单张失败不阻断其余 */ }
   }
@@ -389,6 +390,7 @@ function applySpriteResult(npcId: string, sp: any): void {
       const finalUrl = cut.startsWith("data:") ? cut : dataUrl;
       try {
         await pdSet(`sprite_asset:${aid}`, { dataUrl: finalUrl, source: "npc_cut", createdAt: Date.now() });
+        invalidateSpriteAssetCache(aid);   // 本地缓存作废，否则预览仍是旧品红底
       } catch { /* 资产覆盖失败不阻断：本地条目仍用抠后图 */ }
       updateNpc(npcId, { sprite: finalUrl, spriteState: "ok", spriteError: undefined });
     } catch (e: any) {

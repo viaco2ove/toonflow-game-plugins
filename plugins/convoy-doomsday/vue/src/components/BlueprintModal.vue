@@ -287,7 +287,8 @@ watch(
       if (img.startsWith("asset:")) {
         if (thumbCache.value[key] == null || thumbCache.value[key] === "") {
           thumbCache.value = { ...thumbCache.value, [key]: "" };
-          void loadSpriteAssetData(img).then((d) => {
+          // ★ assetId 要裸 id（去掉 "asset:" 前缀），否则找不到资产 → 图纸缩略图裂图
+          void loadSpriteAssetData(img.slice("asset:".length)).then((d) => {
             thumbCache.value = { ...thumbCache.value, [key]: String(d || "") };
           });
         }

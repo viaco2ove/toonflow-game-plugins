@@ -5,9 +5,11 @@
  *  载具商店=预设四车打造 + 图纸购买（AI 参数+AI 图）+ 已购图纸打造。 */
 import { computed, ref, watch } from "vue";
 import { resolveAssetPath, loadSpriteAssetData } from "../assets";
+import { keyOutSolidBg } from "../convoy/freshStore";
 import BlueprintModal from "../components/BlueprintModal.vue";
 import EffectTypeSelect from "./EffectTypeSelect.vue";
-import { VEHICLE_PRESETS, VEHICLE_COST, VEHICLE_BP_SELL_PRICE, loadBpPool, bpStatusOf, startBpPoolWatch, updateVehicleSkill, updateVehicleCargoCount, reforgeBusyId } from "../convoy/vehicleStore";
+import VehicleAppearanceModal from "./VehicleAppearanceModal.vue";
+import { VEHICLE_PRESETS, VEHICLE_COST, VEHICLE_BP_SELL_PRICE, loadBpPool, bpStatusOf, startBpPoolWatch, updateVehicleSkill, updateVehicleCargoCount, reforgeBusyId, registerStoreVehSpriteChanged } from "../convoy/vehicleStore";
 import type { VehicleCard, VehicleBlueprint, SquadState, VehicleSkill } from "../convoy/vehicleStore";
 
 const props = defineProps<{
@@ -37,8 +39,12 @@ const props = defineProps<{
   itemMeta?: Record<string, any>;
   /** ★ 2026-12-12 形象补生成：正在补图的图纸 id（BlueprintModal 按钮显示「生成中…」） */
   bpImgBusyId?: string;
-  /** ★ 2026-12-12 重铸参考图：共享形象图库（spriteGallery 全量，App.vue 传入） */
+  /** ★ 2026-12-12 重铸形象弹窗：载具侧图库（source=veh_ai 的条目，App.vue 传入） */
   gallery?: any[];
+  /** ★ 2026-12-12 重铸形象：正在进行的动作（本地 pending 信号） */
+  spriteBusyAction?: string;
+  /** ★ 2026-12-12 重铸形象：AI 生成回包状态 */
+  spriteGen?: { status?: string; message?: string } | null;
 }>();
 
 const emit = defineEmits<{
@@ -49,6 +55,17 @@ const emit = defineEmits<{
   (e: "do-upgrade", id: string): void;
   (e: "reroll", id: string): void;
   (e: "reforge", id: string, prompt: string, refImages: string[]): void;
+  // ★ 2026-12-12 重铸形象改独立弹窗（与角色实体形象同构）：打开/选车/选预设/选图库/生成/上传/删除/清空/翻转
+  (e: "open-reforge", id: string): void;
+  (e: "reforge-pick-target", id: string): void;
+  (e: "reforge-bind-preset", id: string, path: string): void;
+  (e: "reforge-bind-gallery", id: string, spriteId: string, image: string, meta?: { prompt?: string; createdAt?: number }): void;
+  (e: "reforge-upload-bind", id: string, dataUrl: string): void;
+  (e: "reforge-generate", id: string, prompt: string, refs: string[]): void;
+  (e: "reforge-generate-program", id: string, prompt: string): void;
+  (e: "reforge-delete", spriteId: string): void;
+  (e: "reforge-clear"): void;
+  (e: "reforge-flip", spriteId: string, dataUrl: string): void;
   (e: "store-item", id: string, key: string): void;
   (e: "take-item", id: string, key: string): void;
   (e: "set-driver", id: string, uid: string | null): void;
@@ -97,107 +114,83 @@ const thumbCache = ref<Record<string, string>>({});
 watch(() => list.value.map((v) => v.image).join("|"), () => {
   for (const v of list.value) {
     const img = String(v.image || "");
-    if (!img || img.startsWith("asset:")) {
-      if (img.startsWith("asset:") && !thumbCache.value[img]) {
+    if (img.startsWith("asset:")) {
+      if (!thumbCache.value[img]) {
         thumbCache.value[img] = "";
-        void loadSpriteAssetData(img).then((d) => { thumbCache.value = { ...thumbCache.value, [img]: String(d || "") }; });
+        // ★ assetId 要**裸 id**（去掉 "asset:" 前缀）——loadSpriteAssetData 拼的是
+        //   `sprite_asset:<assetId>`，传整串会去找 `sprite_asset:asset:xxx` → 永远取不到
+        //   → 车卡缩略图一直是旧图（用户 2026-12-12 报「选用后载具头像没变化」）。
+        const aid = img.slice("asset:".length);
+        void loadSpriteAssetData(aid).then(async (d) => {
+          let dataUrl = String(d || "");
+          // ★ 生成路径的图宿主 matting 常留大片品红（实测 512px 图仍有 7.8 万品红像素）
+          //   → 车卡缩略图一片粉红。这里就地键控一次（与弹窗兜底同款）。
+          if (dataUrl.startsWith("data:")) {
+            try {
+              const cut = await keyOutSolidBg(dataUrl);
+              if (cut.startsWith("data:")) dataUrl = cut;
+            } catch { /* 抠图失败用原图 */ }
+          }
+          thumbCache.value = { ...thumbCache.value, [img]: dataUrl };
+        });
       }
-    } else if (!thumbCache.value[img]) {
+    } else if (img && !thumbCache.value[img]) {
       thumbCache.value[img] = resolveAssetPath(img);
     }
   }
 }, { immediate: true });
 function thumbOf(v: VehicleCard): string { return thumbCache.value[String(v.image || "")] || ""; }
 
+/** ★ 载具形象被修复（抠透明/换图）→ 清掉自己的缩略图缓存并重载，
+ *  否则缩略图仍显示旧图（品红底 / 选用前的图）。 */
+registerStoreVehSpriteChanged(() => {
+  thumbCache.value = {};
+  // 重新触发 watch（key 变了才会跑）：手动重跑一次加载逻辑
+  for (const v of list.value) {
+    const img = String(v.image || "");
+    if (!img) continue;
+    if (img.startsWith("asset:")) {
+      const aid = img.slice("asset:".length);
+      void loadSpriteAssetData(aid).then(async (d) => {
+        let dataUrl = String(d || "");
+        if (dataUrl.startsWith("data:")) {
+          try {
+            const cut = await keyOutSolidBg(dataUrl);
+            if (cut.startsWith("data:")) dataUrl = cut;
+          } catch { /* 抠图失败用原图 */ }
+        }
+        thumbCache.value = { ...thumbCache.value, [img]: dataUrl };
+      });
+    } else {
+      thumbCache.value = { ...thumbCache.value, [img]: resolveAssetPath(img) };
+    }
+  }
+});
+
 // ---------- 升级四件套内联模态 ----------
 const upgradeFor = ref<string | null>(null);
-const reforgePrompt = ref("");
 const upFs = ref(false);   // 升级弹窗全屏态
 function openUpgrade(id: string): void {
   upgradeFor.value = upgradeFor.value === id ? null : id;
   upFs.value = false;       // 每次打开回到常规尺寸
-  const v = list.value.find((x) => x.id === id);
-  // ★ 2026-12-12 用户要求「重铸提示词要保存，下次重铸看见一样的文字」：
-  //   优先回填上次重铸保存的 imagePrompt（App.vue onSysVehReforge 写入车辆卡），
-  //   没有才用默认拼词——此前每次打开都被默认词覆盖，用户改的提示词永远丢失。
-  reforgePrompt.value = v ? (v.imagePrompt || defaultReforgePrompt(v)) : "";
-}
-function defaultReforgePrompt(v: VehicleCard): string {
-  const skills = (v.skills || []).map((s) => s.name).join("、") || "无";
-  return `末世废土风格载具实体形象，2.5D 俯视角像素风：${v.name}（${v.kind}）。技能：${skills}。${v.desc || ""} 锈迹与改装钢板细节，纯品红背景。`;
 }
 const upgradeCard = computed(() => list.value.find((v) => v.id === upgradeFor.value) || null);
 const storePick = ref("");
 
-/* ---------- ★ 2026-12-12 重铸参考图（用户要求，对齐角色实体形象 AI 生成）----------
- * ≤3 张：① 从共享形象图库选（spriteGallery，App.vue 传入）；② 本地上传（压 ≤512px dataURL）。
- * emit('reforge', id, prompt, refImages) 一并上抛，App.vue 转发宿主 ai_vehicle_image。 */
-const reforgeRefs = ref<Array<{ key: string; url: string }>>([]);
-const showRefPick = ref(false);
-const reforgeFileInput = ref<HTMLInputElement | null>(null);
-const refThumbCache = ref<Record<string, string>>({});
-function removeReforgeRef(key: string): void {
-  reforgeRefs.value = reforgeRefs.value.filter((r) => r.key !== key);
+/* ---------- ★ 2026-12-12 重铸形象独立弹窗（与角色实体形象 AppearanceModal 同构）----------
+ * 三页签（预选形象 / AI 生成 / 我的生成）都在 VehicleAppearanceModal.vue 里；
+ * 本面板只负责：打开弹窗、给出候选载具列表、把用户操作上抛给 App.vue。 */
+const reforgeOpen = ref(false);
+const reforgeTargetId = ref("");
+/** 弹窗下拉里的候选载具（车库全部卡） */
+const reforgeTargets = computed(() => list.value.map((v) => ({
+  id: v.id, name: v.name, image: v.image, imagePrompt: v.imagePrompt,
+})));
+/** 打开弹窗（点「🎨 重铸形象」） */
+function openReforgeModal(id: string): void {
+  reforgeTargetId.value = id;
+  reforgeOpen.value = true;
 }
-function addReforgeRef(url: string): void {
-  if (reforgeRefs.value.length >= 3 || !url) return;
-  const key = `r${Date.now().toString(36)}_${Math.floor(Math.random() * 1e3)}`;
-  reforgeRefs.value = [...reforgeRefs.value, { key, url }];
-}
-/** 图库条目缩略（asset: 引用异步解析 dataURL，data:/路径直取） */
-function galleryThumb(g: any): string {
-  const img = String(g?.image || "");
-  if (!img) return "";
-  if (img.startsWith("asset:")) {
-    const key = img;
-    if (refThumbCache.value[key] == null) {
-      refThumbCache.value = { ...refThumbCache.value, [key]: "" };
-      void loadSpriteAssetData(img).then((d) => {
-        refThumbCache.value = { ...refThumbCache.value, [key]: String(d || "") };
-      });
-    }
-    return refThumbCache.value[key] || "";
-  }
-  return img.startsWith("data:") ? img : resolveAssetPath(img);
-}
-function addGalleryRef(g: any): void {
-  const url = galleryThumb(g);
-  if (!url) return;
-  addReforgeRef(url);
-  showRefPick.value = false;
-}
-function pickReforgeFile(): void { reforgeFileInput.value?.click(); }
-/** 上传图压到 ≤512px（参考图不需要原图；与角色形象弹窗同口径） */
-async function onReforgeFile(e: Event): Promise<void> {
-  const input = e.target as HTMLInputElement;
-  const file = input?.files?.[0];
-  if (!file) return;
-  try {
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const fr = new FileReader();
-      fr.onload = () => resolve(String(fr.result || ""));
-      fr.onerror = () => reject(new Error("read failed"));
-      fr.readAsDataURL(file);
-    });
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const im = new Image();
-      im.onload = () => resolve(im);
-      im.onerror = () => reject(new Error("decode failed"));
-      im.src = dataUrl;
-    });
-    const MAX = 512;
-    const scale = Math.min(1, MAX / Math.max(img.width, img.height));
-    const cv = document.createElement("canvas");
-    cv.width = Math.max(1, Math.round(img.width * scale));
-    cv.height = Math.max(1, Math.round(img.height * scale));
-    const ctx = cv.getContext("2d");
-    if (!ctx) throw new Error("no ctx");
-    ctx.drawImage(img, 0, 0, cv.width, cv.height);
-    addReforgeRef(cv.toDataURL("image/jpeg", 0.85));
-  } catch { /* 压缩失败安静忽略 */ }
-  input.value = "";
-}
-const reforgeRefUrls = computed(() => reforgeRefs.value.map((r) => r.url));
 
 /* ---------- ★ 参数卡（2026-12-12 用户需求）：查看属性 + 调技能/物品属性 ----------
  *  每张车卡【📋 参数卡】→ 弹窗；顶部「🎒 背包」「⚡ 技能」两个页签：
@@ -492,19 +485,9 @@ async function openPoolModal(): Promise<void> {
         </div>
         <div class="vhp__upsec">
           <span class="vhp__upt">重铸</span>
-          <textarea v-model="reforgePrompt" class="vhp__prompt" rows="3"></textarea>
-          <!-- ★ 2026-12-12 参考图（对齐角色实体形象 AI 生成）：≤3 张，图库选 / 上传 -->
-          <div class="vhp__refs">
-            <div v-for="r in reforgeRefs" :key="r.key" class="vhp__ref">
-              <img :src="r.url" alt="" />
-              <button class="vhp__refx" title="移除" @click="removeReforgeRef(r.key)">×</button>
-            </div>
-            <button class="vhp__btn vhp__btn--mini" :disabled="reforgeRefs.length >= 3" @click="showRefPick = true">🖼 图库选</button>
-            <button class="vhp__btn vhp__btn--mini" :disabled="reforgeRefs.length >= 3" @click="pickReforgeFile">📎 上传</button>
-            <span class="vhp__refcount">{{ reforgeRefs.length }}/3</span>
-            <input ref="reforgeFileInput" type="file" accept="image/*" style="display: none" @change="onReforgeFile" />
-          </div>
-          <button class="vhp__btn" :disabled="gold < COST.reforge" @click="emit('reforge', upgradeCard.id, reforgePrompt, reforgeRefUrls)">🎨 重铸形象 {{ COST.reforge }} 金</button>
+          <span class="vhp__upd">重新生成这辆车的实体形象（预选 / AI 生成 / 我的生成）</span>
+          <!-- ★ 2026-12-12：重铸改独立弹窗（与角色实体形象同构：预选形象 / AI 生成 / 我的生成） -->
+          <button class="vhp__btn" :disabled="gold < COST.reforge" @click="openReforgeModal(upgradeCard.id)">🎨 重铸形象 {{ COST.reforge }} 金</button>
         </div>
         <div class="vhp__upsec">
           <span class="vhp__upt">技能</span>
@@ -550,28 +533,26 @@ async function openPoolModal(): Promise<void> {
       </div>
     </div>
 
-    <!-- ★ 2026-12-12 重铸参考图选择层（对齐角色实体形象 AI 生成：共享 spriteGallery） -->
-    <div v-if="showRefPick" class="vhp__refpick" @click.self="showRefPick = false">
-      <div class="vhp__refpickbox">
-        <div class="vhp__refpickhead">
-          <span>🖼 选择参考图（{{ (gallery || []).length }}）</span>
-          <button class="vhp__mini" @click="showRefPick = false">✕ 关闭</button>
-        </div>
-        <div class="vhp__refpickbody">
-          <div v-if="!(gallery || []).length" class="vhp__empty">图库还是空的（角色/NPC 形象生成后会进图库）</div>
-          <button
-            v-for="g in (gallery || [])"
-            :key="String(g?.id || '')"
-            class="vhp__refcell"
-            :title="String(g?.prompt || '')"
-            @click="addGalleryRef(g)"
-          >
-            <img v-if="galleryThumb(g)" :src="galleryThumb(g)" alt="" />
-            <span v-else class="vhp__refcell--none">🖼</span>
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- ★ 2026-12-12 重铸形象独立弹窗（与角色实体形象 AppearanceModal 完全同构：
+         预选形象 / AI 生成 / 我的生成 三页签）。旧的「参考图选择层」已并入此弹窗。 -->
+    <VehicleAppearanceModal
+      :open="reforgeOpen"
+      :target-id="reforgeTargetId"
+      :targets="reforgeTargets"
+      :gallery="gallery || []"
+      :busy-action="spriteBusyAction || ''"
+      :gen="spriteGen || null"
+      @close="reforgeOpen = false"
+      @pick-target="(id: string) => { reforgeTargetId = id; }"
+      @bind-preset="(id: string, p: string) => emit('reforge-bind-preset', id, p)"
+      @bind-gallery="(id: string, sid: string, img: string, meta?: any) => emit('reforge-bind-gallery', id, sid, img, meta)"
+      @upload-bind="(id: string, u: string) => emit('reforge-upload-bind', id, u)"
+      @generate="(id: string, p: string, refs: string[]) => emit('reforge-generate', id, p, refs)"
+      @generate-program="(id: string, p: string) => emit('reforge-generate-program', id, p)"
+      @delete="(sid: string) => emit('reforge-delete', sid)"
+      @flip="(sid: string, u: string) => emit('reforge-flip', sid, u)"
+      @clear="emit('reforge-clear')"
+    />
 
     <!-- ★ 2026-12-12 载具参数卡弹窗（用户需求：顶部「🎒 背包」「⚡ 技能」页签；属性总览+改技能/物品属性）
          ※ 此块曾整块缺失导致「📋 参数卡」点击无反应（script/CSS 在、模板不在）——补回 -->

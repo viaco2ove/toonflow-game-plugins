@@ -675,8 +675,9 @@ interface SpriteEntry {
   prompt: string;
   /** 参考图张数（仅记录数量，不存大图） */
   refCount?: number;
-  /** 来源：ai=agent 生成；upload=直接上传采用 */
-  source: "ai" | "upload";
+  /** 来源：ai=角色侧 agent 生成；upload=直接上传采用；
+   *  npc_ai/npc_program=实体侧形象；veh_ai=载具侧形象（三边共用图库但分区隔离） */
+  source: "ai" | "upload" | "npc_ai" | "npc_program" | "veh_ai";
   createdAt: number;
   /** 背景分离结果（仅 ai）：厂商名 = 已透明化；skipped = 未配置/未分离；空 = 旧数据 */
   matting?: string;
@@ -1121,6 +1122,7 @@ async function generateVehicleImageAI(
   context: PluginGameContext | undefined,
   prompt: string,
   refImages: string[],
+  mattingMode?: string,
 ): Promise<{ ok: boolean; image?: string; error?: string; matting?: string }> {
   const run = context?.tsApi?.agent?.run;
   if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
@@ -1128,6 +1130,10 @@ async function generateVehicleImageAI(
     .map((x) => String(x || "").trim())
     .filter((x) => x.startsWith("data:") || /^https?:/i.test(x))
     .slice(0, 3);
+  // ★ 2026-12-12 用户要求「抠图方式可选」：
+  //   backend（默认）= 宿主背景分离模型（人像分离模型，载具这类非人物目标不准）
+  //   chroma = 宿主不抠图，靠提示词里的纯品红底 + 前端色键抠图
+  const mode = mattingMode === "chroma" ? "chroma" : "backend";
   const input = {
     prompt: prompt.slice(0, 800),
     refImages: refs,
@@ -1135,6 +1141,7 @@ async function generateVehicleImageAI(
     size: "1K",
     aspectRatio: "1:1",
     systemPrompt: PROMPT_CONVOY_VEHICLE_IMAGE,
+    mattingMode: mode,
   };
   try {
     const r = await withTimeout(
@@ -1182,6 +1189,36 @@ async function putSpriteAsset(api: any, assetId: string, dataUrl: string, meta?:
 async function dropSpriteAsset(api: any, assetId: string): Promise<void> {
   if (!api?.remove || !assetId) return;
   try { await api.remove(spriteAssetKey(assetId)); } catch { /* 残留由下次覆盖/清理兜底 */ }
+}
+
+/** ★ 形象图库「按来源」分区（2026-12-12）：
+ *   角色侧 source=ai / upload        （AppearanceModal「我的生成」）
+ *   实体侧 source=npc_ai / npc_program（NpcPanel「我的生成」）
+ *   载具侧 source=veh_ai              （VehicleAppearanceModal「我的生成」）
+ *  三边共用 s.spriteGallery，但删除/清空必须带 sources，否则会互删。 */
+export const SPRITE_SOURCE_ROLE = ["ai", "upload"];
+export const SPRITE_SOURCE_ENTITY = ["npc_ai", "npc_program"];
+export const SPRITE_SOURCE_VEHICLE = ["veh_ai"];
+
+/** 把一条形象条目插入会话共享图库（s.spriteGallery）：
+ *  超上限时淘汰「最旧的、且没被任何角色使用」的条目（宁可超也不删正在用的）。 */
+function pushSpriteGallery(s: any, entry: any, api?: any): void {
+  const gal = Array.isArray(s.spriteGallery) ? s.spriteGallery.slice() : [];
+  gal.unshift(entry);
+  const boundImages = new Set(Object.values(s.spriteBinds || {}).map((v: any) => v && v.image).filter(Boolean));
+  while (gal.length > SPRITE_GALLERY_MAX) {
+    let dropAt = -1;
+    for (let i = gal.length - 1; i >= 0; i--) {
+      if (!boundImages.has(gal[i].image)) { dropAt = i; break; }
+    }
+    if (dropAt < 0) break;
+    const dropEntry = gal[dropAt];
+    gal.splice(dropAt, 1);
+    if (isSpriteAssetRef(dropEntry.image)) {
+      void dropSpriteAsset(api, spriteAssetIdOf(dropEntry.image));
+    }
+  }
+  s.spriteGallery = gal;
 }
 
 /** 稳定 content hash（迁移旧 binds data:URL → 幂等 legacy assetId 用）：
@@ -8012,17 +8049,31 @@ async function restoreSys(context: PluginGameContext | undefined, s: FieldSurviv
     // ★ 角色驻留地图：恢复 s.parked（ally/spectator 角色停在别的地图的位置）
     if (d.parked && typeof d.parked === "object") (s as any).parked = d.parked;
     // ★ 实体形象：恢复图库与绑定（过滤掉结构不合法的条目，防止旧存档脏数据打崩渲染）
-    if (Array.isArray(d.spriteGallery)) {
+if (Array.isArray(d.spriteGallery)) {
       s.spriteGallery = d.spriteGallery
         .filter((g: any) => g && typeof g.image === "string" && g.image)
-        .map((g: any) => ({
-          id: str(g.id, `sp_${Math.random().toString(36).slice(2, 8)}`),
-          image: String(g.image),
-          prompt: str(g.prompt, ""),
-          refCount: Math.round(num(g.refCount, 0)),
-          source: str(g.source, "ai") === "upload" ? "upload" : "ai",
-          createdAt: Math.round(num(g.createdAt, Date.now())),
-        }));
+        .map((g: any) => {
+          const gid = str(g.id, `sp_${Math.random().toString(36).slice(2, 8)}`);
+          const rawSrc = str(g.source, "ai");
+          // ★★ 存量修复（2026-12-12）：旧版 restoreSys 把所有 source 压成 "ai"，
+          //   导致载具图（sp_veh_*）/实体图（sp_fresh_*）在存档恢复后被误判成「角色侧形象」
+          //   → 角色面板的「我的生成」里混进载具图与实体图，删除/清空还会误伤。
+          //   ★ id 前缀优先于 source 字段：存量条目 source 已被压成 "ai"（在白名单里），
+          //     若只看 source 就修不回来 —— 前缀是各链路写入时固定带的，不会混淆。
+          const byId = gid.startsWith("sp_veh_") ? "veh_ai"
+            : gid.startsWith("sp_fresh_") ? "npc_ai"
+            : "";
+          const known = (["ai", "upload", "npc_ai", "npc_program", "veh_ai"] as string[]).includes(rawSrc);
+          const source = byId || (known ? rawSrc : "ai");
+          return {
+            id: gid,
+            image: String(g.image),
+            prompt: str(g.prompt, ""),
+            refCount: Math.round(num(g.refCount, 0)),
+            source,
+            createdAt: Math.round(num(g.createdAt, Date.now())),
+          };
+        });
     }
     if (d.spriteBinds && typeof d.spriteBinds === "object") {
       const binds: Record<string, any> = {};
@@ -9688,6 +9739,12 @@ export async function handle_action(
       const gal = Array.isArray(s.spriteGallery) ? s.spriteGallery.slice() : [];
       const idx = gal.findIndex((g) => String(g.id) === id);
       if (idx < 0) return okResp("形象不存在（可能已删除）");
+      // ★ 2026-12-12 来源分区保护：角色侧面板传 sources=[ai,upload]，NPC 侧传 [npc_ai,npc_program]，
+      //   车辆侧传 [veh_ai]。分区不符 → 拒绝，避免「删角色图误删实体图」这类跨区误删。
+      const delSources = Array.isArray((params as any)?.sources) ? ((params as any).sources as any[]).map(String) : null;
+      if (delSources && !delSources.includes(String((gal[idx] as any)?.source || ""))) {
+        return okResp("该形象不属于当前分类，无法删除");
+      }
       const img = gal[idx].image;
       gal.splice(idx, 1);
       s.spriteGallery = gal;
@@ -9763,9 +9820,16 @@ export async function handle_action(
       //   （source=npc_ai/npc_program），不能把**角色侧形象**一起删掉。
       const srcFilter = Array.isArray((params as any)?.sources) ? ((params as any).sources as any[]).map(String) : null;
       const gal0 = Array.isArray(s.spriteGallery) ? s.spriteGallery : [];
+      // ★ 被清掉的条目（按来源过滤出的那批）
       const gal = srcFilter ? gal0.filter((g: any) => srcFilter.includes(String((g as any)?.source || ""))) : gal0;
       const imgs = new Set(gal.map((g) => g.image));
-      s.spriteGallery = [];
+      // ★★ 修「按来源清空却把整个图库清掉」（2026-12-12）：此前无论有没有 sources 过滤，
+      //   这里都是 s.spriteGallery = [] → 实体面板点「清空全部」会把**角色侧形象**一起删光，
+      //   角色面板点「清空全部」会把**实体侧形象**一起删光（两边互删）。
+      //   正确口径：有 sources → 只移除这些来源的条目，其余来源的条目原样保留。
+      s.spriteGallery = srcFilter
+        ? gal0.filter((g: any) => !srcFilter.includes(String((g as any)?.source || "")))
+        : [];
       const binds = { ...((s as any).spriteBinds as Record<string, any> || {}) };
       const toUnbind: string[] = [];
       Object.keys(binds).forEach((k) => {
@@ -10672,21 +10736,45 @@ export async function handle_action(
       const target = str(params?.target || "");
       const prompt = str(params?.prompt || "");
       if (!target || !prompt) return okResp("重铸失败：缺参数");
-      (s as any).convoyVehicleImg = { target, status: "pending", at: Date.now() };
+      // ★ 2026-12-12 与 NPC 形象同款口径（fire-and-forget 回包推不出去）：
+      //   结果同时写 state（镜像）与 pluginData（真回包通道，reqId 区分多次请求），
+      //   前端轮询 pluginData 取终态。否则 state 里的 pending 永远不变，
+      //   前端「生成中…」卡死、用户以为失败（实测：生图 10s 就完成，前端仍转圈）。
+      const reqId = str(params?.reqId || `vehimg_${Date.now().toString(36)}`);
+      const stKey = `convoy_vehicle_img_status:${reqId}`;
+      const stApi = context?.tsApi?.pluginData;
+      (s as any).convoyVehicleImg = { target, reqId, status: "pending", at: Date.now() };
+      void stApi?.set?.(stKey, { reqId, target, status: "pending", at: Date.now() });
       void (async () => {
         try {
           const refs = Array.isArray(params?.refImages) ? params.refImages.slice(0, 2) : [];
-          const img = await generateVehicleImageAI(context, prompt, refs);
+          const img = await generateVehicleImageAI(context, prompt, refs, str(params?.mattingMode, "backend"));
           if (!img.ok || !img.image) throw new Error(img.error || "生图失败");
           const aid = `sp_veh_${Date.now().toString(36)}`;
-          if (!(await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "ai", createdAt: Date.now() }))) {
+          if (!(await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "veh_ai", createdAt: Date.now() }))) {
             throw new Error("sprite 资产落库失败");
           }
-          (s as any).convoyVehicleImg = { target, status: "done", ref: `asset:${aid}`, at: Date.now() };
-        } catch {
+          // ★ 2026-12-12 载具形象也入会话共享图库（source=veh_ai）：
+          //   此前车辆图只写 s.convoyVehicleImg，不进图库 → 载具弹窗的「我的生成」页签
+          //   永远空，重铸出的图没法再翻转/删除/复用。
+          pushSpriteGallery(s, {
+            id: aid, image: `asset:${aid}`, prompt: prompt.slice(0, 200), refCount: refs.length,
+            source: "veh_ai", createdAt: Date.now(), matting: String(img.matting || ""),
+          }, context?.tsApi?.pluginData);
+          const done = { reqId, target, status: "done", ref: `asset:${aid}`, matting: String(img.matting || ""), at: Date.now() };
+          (s as any).convoyVehicleImg = done;
+          await stApi?.set?.(stKey, done);
+          await persistSys(context, s);
+        } catch (e: any) {
           // ★ 2026-12-12 失败带 cost：前端 watchVehicleAI 收到 failed+cost → 退款+toast
-          //   （重铸 20 金此前失败=蒸发无提示；图纸补形象不带 cost → 只提示不退款）
-          (s as any).convoyVehicleImg = { target, status: "failed", cost: Math.max(0, Math.round(num(params?.cost, 0))), at: Date.now() };
+          //   （重铸 20 金此前失败=蒸发无提示）；并带 error 原因（此前 catch {} 吞了，
+          //   用户只看到「一直转圈」不知道出了什么错）。
+          const failed = {
+            reqId, target, status: "failed", error: String(e?.message || e),
+            cost: Math.max(0, Math.round(num(params?.cost, 0))), at: Date.now(),
+          };
+          (s as any).convoyVehicleImg = failed;
+          await stApi?.set?.(stKey, failed);
         }
       })();
       return okResp("载具生图已发起…");

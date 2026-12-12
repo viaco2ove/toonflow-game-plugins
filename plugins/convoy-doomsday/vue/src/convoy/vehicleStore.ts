@@ -6,6 +6,8 @@
 // 金币扣款不在本模块：宿主 sys_vehicle_pay 权威扣 playerCard.money，App 层等回执后才调本模块改卡。
 import { reactive, ref } from "vue";
 import { onHostState, sendTick } from "../bridge";
+import { keyOutSolidBg } from "./freshStore";
+import { loadSpriteAssetData, invalidateSpriteAssetCache } from "../assets";
 import { toonflowJsApi } from "../toonflowJsApi";
 
 // ---------- 数据模型 ----------
@@ -192,6 +194,12 @@ function storeToastMsg(msg: string): void { try { storeToast?.(msg); } catch { /
 let goldGainFn: ((n: number) => void) | null = null;
 export function registerStoreGoldGain(fn: (n: number) => void): void { goldGainFn = fn; }
 function gainGoldSafe(n: number): void { try { goldGainFn?.(n); } catch { /* noop */ } }
+/** ★ 2026-12-12 载具生图终态钩子（App.vue 注册）：
+ *  弹窗的「生成中…」busy 标记要在 done/failed 时立刻清掉——
+ *  否则即便生图成功，弹窗仍显示「生成中…」（用户以为卡住）。 */
+let vehImgDoneFn: ((ok: boolean, err?: string) => void) | null = null;
+export function registerStoreVehImgDone(fn: (ok: boolean, err?: string) => void): void { vehImgDoneFn = fn; }
+function vehImgDoneSafe(ok: boolean, err?: string): void { try { vehImgDoneFn?.(ok, err); } catch { /* noop */ } }
 let lastBpStateSeenAt = 0;   // convoyVehicleBlueprint pending/done/failed 回包去重（state 常驻字段）
 let lastImgSeenAt = 0;   // convoyVehicleImg done/failed 去重（state 常驻字段）
 
@@ -683,6 +691,154 @@ export function parseVehEntity(entityId: string): string | null {
 let aiWatchOn = false;
 /** 已处理过的图纸池回包时间戳（state 里该字段常驻，需去重避免每拍重复拉池/开轮询） */
 let lastPoolSeenAt = 0;
+/* ---------- ★ 2026-12-12 载具生图回包：state 镜像 + pluginData 真回包 ----------
+ * 宿主 ai_vehicle_image 是 fire-and-forget：state 里的 convoyVehicleImg 只停在 pending
+ * （实测生图 10s 就完成，前端却一直转圈）。真回包落 pluginData
+ * `convoy_vehicle_img_status:<reqId>`，前端轮询取终态（与 NPC 形象同款口径）。 */
+
+/** ★ 载具形象存量修复：图库里 source=veh_ai 的条目若是品红底 → 抠透明并覆盖同名资产。
+ *  （与 NPC 面板 repairGalleryMagenta 同款；修用户 2026-12-12 报的「粉红背景的车」）
+ *  返回被修复的资产 id 列表（调用方据此清图片缓存）。 */
+export async function repairVehicleGalleryMagenta(entries: any[]): Promise<string[]> {
+  const fixed: string[] = [];
+  for (const g of (Array.isArray(entries) ? entries : [])) {
+    if (String(g?.source || "") !== "veh_ai") continue;
+    const ref = String(g?.image || "");
+    if (!ref.startsWith("asset:")) continue;
+    const aid = ref.slice("asset:".length);
+    try {
+      const raw = String((await loadSpriteAssetData(aid)) || "");
+      if (!raw.startsWith("data:")) continue;
+      const cut = await keyOutSolidBg(raw);
+      if (!cut.startsWith("data:") || cut === raw) continue;
+      await pdSet(`sprite_asset:${aid}`, { dataUrl: cut, source: "veh_cut", createdAt: Date.now() });
+      // ★ 本地缓存也要作废，否则缩略图/预览仍显示旧的品红底图
+      invalidateSpriteAssetCache(aid);
+      notifyVehSpriteChanged();   // 广播：面板清自己的缩略图缓存
+      fixed.push(aid);
+    } catch { /* 单张失败不阻断其余 */ }
+  }
+  return fixed;
+}
+
+/** ★ 载具形象被修复（抠透明/换图）时广播，让各面板清掉自己的图片缓存。
+ *  场景：资产内容换了但模块级 spriteAssetCache / 面板 thumbCache 仍持旧图
+ *  → 缩略图还是旧的品红底（用户 2026-12-12 报「选用后载具头像没变化」）。 */
+let vehSpriteChangedFn: (() => void) | null = null;
+export function registerStoreVehSpriteChanged(fn: () => void): void { vehSpriteChangedFn = fn; }
+export function notifyVehSpriteChanged(): void { try { vehSpriteChangedFn?.(); } catch { /* noop */ } }
+
+/** ★ 载具形象抠图兜底：asset: 引用 → 拉原图 → 键控去品红 → 覆盖同名资产 */
+async function cutVehicleSpriteMagenta(ref: string): Promise<void> {
+  if (!ref.startsWith("asset:")) return;
+  const aid = ref.slice("asset:".length);
+  try {
+    const raw = String((await loadSpriteAssetData(aid)) || "");
+    if (!raw.startsWith("data:")) return;
+    const cut = await keyOutSolidBg(raw);
+    if (!cut.startsWith("data:") || cut === raw) return;
+    await pdSet(`sprite_asset:${aid}`, { dataUrl: cut, source: "veh_cut", createdAt: Date.now() });
+    invalidateSpriteAssetCache(aid);
+    notifyVehSpriteChanged();   // 广播：面板清自己的缩略图缓存
+    bump();
+  } catch { /* 单张失败不阻断其余 */ }
+}
+
+/** 形象生成成功：把图回填到图纸/车辆卡，清 busy 标记，提示用户 */
+function handleVehicleImgDone(img: any): void {
+  const refStr = String(img.ref || "");
+  const targetId = String(img.target || "");
+  if (!refStr) return;
+  // busy 标记清除（补图按图纸 id；重铸按车辆卡 id）
+  if (imgBusyId.value && imgBusyId.value === targetId) imgBusyId.value = "";
+  if (reforgeBusyId.value && reforgeBusyId.value === targetId) reforgeBusyId.value = "";
+  const bp = garage.blueprints.find((b) => b.id === targetId);
+  if (bp) { bp.image = refStr; saveBlueprints(); bump(); }
+  // ★ 2026-12-10 用户报「载具的图片没有根据实体形象显示」：车 id 是按图纸派生的
+  //   （craftVehicleId → v_<bpId>_1/_2…，V3 图纸非消耗品改造），原 getVehicle(targetId)
+  //   用图纸 id 找车**永远找不到** → AI 实体图生成完后车库卡停在预设兜底图。
+  //   改按 blueprintId 反查该图纸的**所有**车一起回填（同一图纸可打造多辆）。
+  //   ★ 2026-12-12 再修：**重铸形象**上报的 target=车辆卡 id（App.vue onSysVehReforge
+  //     sendTick target:id），blueprintId===target 永远 false → 重铸出的新形象从不落地
+  //     （用户「重铸只提示等、没下文」的根因之一）。补 c.id===targetId 匹配。
+  let touched = false;
+  for (const c of garage.vehicles) {
+    if ((c.id === targetId || c.blueprintId === targetId) && c.image !== refStr) {
+      c.image = refStr; touched = true;
+    }
+  }
+  if (touched) { saveGarage(); bump(); }
+  // ★ 2026-12-12 抠图兜底（与 NPC 形象同款）：宿主 matting 常留大片品红底
+  //   （实测透明 58% 仍有 6.7 万品红像素 → 用户看到粉红背景的车）。
+  //   这里前端再键控一次并**覆盖同名资产**（sprite_asset:<id>），
+  //   图库条目与车卡引用不用改，全部引用处一起透明。
+  void cutVehicleSpriteMagenta(refStr);
+  const named = garage.vehicles.find((c) => c.id === targetId)
+    || garage.vehicles.find((c) => c.blueprintId === targetId)
+    || garage.blueprints.find((b) => b.id === targetId);
+  storeToastMsg(`「${String(named?.name || targetId || "载具")}」新形象已生成`);
+  vehImgDoneSafe(true);
+}
+
+/** 形象生成失败：清 busy 标记 + 退款（重铸带 cost）+ 提示原因 */
+function handleVehicleImgFailed(img: any): void {
+  // busy 标记清除（失败也要清，否则「生成中…」卡死）
+  imgBusyId.value = "";
+  reforgeBusyId.value = "";
+  // ★ 2026-12-12 失败不再静默：重铸带 cost → 前端退款；补形象（免费）只提示
+  const refund = Math.max(0, Math.round(Number((img as any).cost || 0)));
+  if (refund > 0) void gainGoldSafe(refund);
+  const reason = String((img as any).error || "");
+  vehImgDoneSafe(false, reason);
+  storeToastMsg(refund > 0
+    ? `形象生成失败${reason ? `（${reason}）` : "（AI 超时/出错）"}，${refund} 金已退还`
+    : `形象生成失败${reason ? `：${reason}` : "（AI 超时/出错），可稍后再试"}`);
+}
+
+/** 正在轮询的 reqId 集合（去重，避免每拍重复起轮询） */
+const vehicleImgReqs = new Set<string>();
+/** reqId → 已处理终态（去重：state 与 pluginData 两路都会送来同一份） */
+const vehicleImgDone = new Set<string>();
+/** 轮询超时（生图 150s 兜底；超时按失败处理并退款） */
+const VEH_IMG_TIMEOUT_MS = 180000;
+
+/** 轮询 pluginData 取生图终态（每 2s 一次，直到 done/failed/超时）
+ *  ★ 导出给 App.vue 主动调用（前端发完请求立刻开轮询，不等 state 回推 reqId） */
+export async function watchVehicleImgReq(reqId: string): Promise<void> {
+  if (!reqId || vehicleImgReqs.has(reqId) || vehicleImgDone.has(reqId)) return;
+  vehicleImgReqs.add(reqId);
+  const t0 = Date.now();
+  const key = `convoy_vehicle_img_status:${reqId}`;
+  while (vehicleImgReqs.has(reqId)) {
+    const st: any = await pdGet<any>(key);
+    if (st && typeof st === "object") {
+      const status = String(st.status || "");
+      if (status === "done" && st.ref) {
+        vehicleImgReqs.delete(reqId);
+        vehicleImgDone.add(reqId);
+        lastImgSeenAt = Number(st.at || 0) || Date.now();
+        handleVehicleImgDone(st);
+        return;
+      }
+      if (status === "failed") {
+        vehicleImgReqs.delete(reqId);
+        vehicleImgDone.add(reqId);
+        lastImgSeenAt = Number(st.at || 0) || Date.now();
+        handleVehicleImgFailed(st);
+        return;
+      }
+    }
+    // 超时兜底：宿主没给终态 → 按失败处理（清 busy + 退款），别让用户一直等
+    if (Date.now() - t0 > VEH_IMG_TIMEOUT_MS) {
+      vehicleImgReqs.delete(reqId);
+      vehicleImgDone.add(reqId);
+      handleVehicleImgFailed({ status: "failed", error: "生成超时（宿主 AI 通道无回包）" });
+      return;
+    }
+    await new Promise<void>((r) => window.setTimeout(r, 2000));
+  }
+}
+
 export function watchVehicleAI(): void {
   if (aiWatchOn) return;
   aiWatchOn = true;
@@ -691,46 +847,19 @@ export function watchVehicleAI(): void {
     const img = state?.convoyVehicleImg;
     if (img && typeof img === "object") {
       const at = Number(img.at || 0);
+      // ★ 2026-12-12 state 里的 pending 永远不变（fire-and-forget 回包推不出去，
+      //   实测生图 10s 就完成、前端仍一直转圈）→ 记下 reqId 交给 pluginData 轮询。
+      if (img.status === "pending" && img.reqId) {
+        void watchVehicleImgReq(String(img.reqId));
+      }
       // ★ 2026-12-12 修「重铸形象没下文」：state 里该字段常驻（每拍都推），
       //   done/failed 都要用 at 去重，否则 toast 每拍刷屏。
       if (img.status === "done" && img.ref && at && at !== lastImgSeenAt) {
         lastImgSeenAt = at;
-        const refStr = String(img.ref);
-        const targetId = String(img.target || "");
-        // busy 标记清除（补图按图纸 id；重铸按车辆卡 id）
-        if (imgBusyId.value && imgBusyId.value === targetId) imgBusyId.value = "";
-        if (reforgeBusyId.value && reforgeBusyId.value === targetId) reforgeBusyId.value = "";
-        const bp = garage.blueprints.find((b) => b.id === targetId);
-        if (bp) { bp.image = refStr; saveBlueprints(); bump(); }
-        // ★ 2026-12-10 用户报「载具的图片没有根据实体形象显示」：车 id 是按图纸派生的
-        //   （craftVehicleId → v_<bpId>_1/_2…，V3 图纸非消耗品改造），原 getVehicle(targetId)
-        //   用图纸 id 找车**永远找不到** → AI 实体图生成完后车库卡停在预设兜底图。
-        //   改按 blueprintId 反查该图纸的**所有**车一起回填（同一图纸可打造多辆）。
-        //   ★ 2026-12-12 再修：**重铸形象**上报的 target=车辆卡 id（App.vue onSysVehReforge
-        //     sendTick target:id），blueprintId===target 永远 false → 重铸出的新形象从不落地
-        //     （用户「重铸只提示等、没下文」的根因之一）。补 c.id===targetId 匹配。
-        let touched = false;
-        for (const c of garage.vehicles) {
-          if ((c.id === targetId || c.blueprintId === targetId) && c.image !== refStr) {
-            c.image = refStr; touched = true;
-          }
-        }
-        if (touched) { saveGarage(); bump(); }
-        const named = garage.vehicles.find((c) => c.id === targetId)
-          || garage.vehicles.find((c) => c.blueprintId === targetId)
-          || garage.blueprints.find((b) => b.id === targetId);
-        storeToastMsg(`「${String(named?.name || targetId || "载具")}」新形象已生成`);
+        handleVehicleImgDone(img);
       } else if (img.status === "failed" && at && at !== lastImgSeenAt) {
         lastImgSeenAt = at;
-        // busy 标记清除（失败也要清，否则「生成中…」卡死）
-        imgBusyId.value = "";
-        reforgeBusyId.value = "";
-        // ★ 2026-12-12 失败不再静默：重铸带 cost → 前端退款；补形象（免费）只提示
-        const refund = Math.max(0, Math.round(Number((img as any).cost || 0)));
-        if (refund > 0) void gainGoldSafe(refund);
-        storeToastMsg(refund > 0
-          ? `形象生成失败（AI 超时/出错），${refund} 金已退还`
-          : "形象生成失败（AI 超时/出错），可稍后再试");
+        handleVehicleImgFailed(img);
       }
     }
     // 图纸购买回包：ref = pluginData key（convoy_vblueprint:<id>）。

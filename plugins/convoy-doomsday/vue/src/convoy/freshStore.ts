@@ -98,8 +98,12 @@ export function keyOutMagenta(dataUrl: string): Promise<string> {
 export async function keyOutSolidBg(dataUrl: string): Promise<string> {
   const stats = await analyzeSprite(dataUrl);
   if (!stats) return dataUrl;
-  if (stats.alphaRatio > 0.04) return dataUrl;        // 已经是透明图
-  if (stats.magentaRatio > 0.002) return keyOutMagenta(dataUrl);
+  // ★ 2026-12-12 修「已半透明但仍有大片品红残留」：此前 alphaRatio>0.04 就直接跳过，
+  //   可宿主抠图（modnet）常留下边缘/内嵌的大块品红（实测透明 58% 仍有 6.7 万品红像素），
+  //   用户看到的就是「粉红背景的车/角色」。现在只要**还有可观品红**就继续抠。
+  const magentaLeft = stats.magentaRatio > 0.002;
+  if (stats.alphaRatio > 0.04 && !magentaLeft) return dataUrl;   // 已透明且无品红残留
+  if (magentaLeft) return keyOutMagenta(dataUrl);
   return keyOutCornerColor(dataUrl, stats.corner);
 }
 

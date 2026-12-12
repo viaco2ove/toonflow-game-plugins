@@ -363,6 +363,14 @@ export function ensureSpriteAssetData(assetId: string): string {
 }
 
 /** 异步等一张 sprite 资产的 dataURL（弹窗预览 / 翻转 / AI 参考图等「必须拿到图」的路径） */
+/** ★ 2026-12-12 作废某张 sprite 资产的本地缓存（抠图覆盖资产后调用）：
+ *  资产内容被换成抠透明版，但模块级缓存不失效 → 缩略图/预览仍显示旧图（品红底）。
+ *  下次 loadSpriteAssetData 会重新拉取。 */
+export function invalidateSpriteAssetCache(assetId: string): void {
+  spriteAssetCache.delete(String(assetId || ""));
+  spriteAssetPending.delete(String(assetId || ""));
+}
+
 export function loadSpriteAssetData(assetId: string): Promise<string | null> {
   const cached = spriteAssetCache.get(assetId);
   if (cached) return Promise.resolve(cached);

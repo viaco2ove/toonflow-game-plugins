@@ -1023,8 +1023,21 @@ window.__pdGet = (k) => {
 };
 window.__pdMiss = new Map();
 window.__pdMissKey = (pluginId, sessionId, dataKey) => JSON.stringify({ p: pluginId || "", s: sessionId || "all", k: dataKey || "" });
-window.__pdMissHas = (k) => window.__pdMiss.has(k);
-window.__pdMissAdd = (k) => { window.__pdMiss.set(k, 1); };
+/** ★ miss 缓存的时间窗（毫秒）：后端确认「没有这个 key」后的免回源窗口。
+ *  ★ 2026-12-12 修「后端后来写了、前端却永远读不到」：
+ *   entry 侧 fire-and-forget 的回包（如 ai_vehicle_image 的
+ *   convoy_vehicle_img_status:<reqId>）是**后端**在生成完成后才写的，
+ *   而前端此前已经轮询过一次、拿到 miss → miss 被永久记住 → set 不是前端做的，
+ *   没人清这个 miss → 前端永远读不到回包 → 「生成中…」卡死（实测 12:44 那次）。
+ *   改为：miss 只免回源 3 秒，之后强制回源（回源成本可接受：一次 HTTP）。 */
+const __PD_MISS_TTL_MS = 3000;
+window.__pdMissHas = (k) => {
+  const t = window.__pdMiss.get(k);
+  if (!t) return false;
+  if (Date.now() - t > __PD_MISS_TTL_MS) { window.__pdMiss.delete(k); return false; }
+  return true;
+};
+window.__pdMissAdd = (k) => { window.__pdMiss.set(k, Date.now()); };
 window.__pdMissClear = (k) => { window.__pdMiss.delete(k); };
 window.__pdSet = (k, value) => {
   const rec = { value, updatedAt: Date.now() };

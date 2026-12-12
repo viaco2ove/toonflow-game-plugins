@@ -312,13 +312,19 @@ export async function pluginAgentRun(context: Ctx, agentName: string, input: Inp
     return { ok: true, output: { text } };
   }
 
-  /* ---- 实体形象生图（sprite 专属业务）：要透明底，抠图决策在插件 ----
-   *   生成后走宿主通用抠图能力分离背景（matting:true）；未配置/失败保留原图，
-   *   output.matting 告知插件实际状态（skipped / 厂商名），前端展示用。 */
+/* ---- 实体形象生图（sprite 专属业务）：要透明底，抠图决策在插件 ----
+   * 生成后走宿主通用抠图能力分离背景（matting:true）；未配置/失败保留原图，
+   * output.matting 告知插件实际状态（skipped / 厂商名），前端展示用。
+   * ★ 2026-12-12 用户要求「抠图方式可选」：input.mattingMode 决定走哪条路——
+   *   "backend"（默认）：宿主背景分离模型（人像分离，角色准、载具不准）
+   *   "chroma"：宿主不抠图，靠提示词里的纯品红底 + 前端色键抠图
+   *   显式传 matting:false 也会关掉宿主抠图（向后兼容）。 */
   if (name === "field-survival-sprite-gener" || name === "convoy-doomsday-sprite-img") {
-    const r = await aiChannel(context, { ...input, channel: "image", matting: true }, (input as any)?.aiConfigKey, name);
+    const mode = String((input as any)?.mattingMode || "backend");
+    const wantMatting = mode !== "chroma" && (input as any)?.matting !== false;
+    const r = await aiChannel(context, { ...input, channel: "image", matting: wantMatting }, (input as any)?.aiConfigKey, name);
     if (!r.ok) return r;
-    return { ok: true, output: { ...(r.output || {}), matting: String((r.output as any)?.matting || "skipped") } };
+    return { ok: true, output: { ...(r.output || {}), matting: String((r.output as any)?.matting || "skipped"), mattingMode: mode } };
   }
 
   /* ---- 通用 image 契约（路段背景等）：直接透传 ---- */

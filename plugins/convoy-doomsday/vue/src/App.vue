@@ -205,8 +205,8 @@ import { toonflowJsApi } from "./toonflowJsApi";
 import { getStoryMapEntry } from "./storyMap";
 // ★ 载具功能（2026-12-07，设计：载具功能设计.md）：车库/图纸/队伍/乘坐态数据层
 import {
-  garage, vehicleRev, rideState, ensureVehicleStore, seedGarageIfEmpty, watchFleetImport, watchVehicleAI, markFleetSold,
-  registerStoreToast, registerStoreGoldGain, imgBusyId, reforgeBusyId,
+  garage, vehicleRev, rideState, ensureVehicleStore, seedGarageIfEmpty, watchFleetImport, watchVehicleAI, watchVehicleImgReq, markFleetSold,
+  registerStoreToast, registerStoreGoldGain, registerStoreVehImgDone, imgBusyId, reforgeBusyId,
   getVehicle, updateVehicle, addVehicle, removeVehicle, makeCard, VEHICLE_PRESETS, VEHICLE_COST,
   VEHICLE_BP_SELL_PRICE,
   vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake, saveGarage,
@@ -1560,13 +1560,12 @@ async function onSysVehReroll(id: string): Promise<void> {
   const sk = rerollSkill(c);
   showToast(`「${c.name}」领悟技能：${sk.name}`);
 }
-async function onSysVehReforge(id: string, prompt: string, refImagesParam?: string[]): Promise<void> {
+/** ★ 2026-12-12 重铸形象弹窗 → AI 生成（20 金/次，失败自动退款）。
+ *  参考图来自弹窗（≤3 张 data:URL）；不再默认拿用户角色头像当参考（载具重铸参考人脸本来就怪）。 */
+async function onSysVehReforge(id: string, prompt: string, refImagesParam?: string[], mattingMode?: string): Promise<void> {
   const c = getVehicle(id);
   if (!c) return;
   if (!(await payGold(VEHICLE_COST.reforge))) return;
-  // ★ 2026-12-12 参考图改由重铸弹窗选择/上传（对齐角色实体形象 AI 生成）：
-  //   有选参考图用之（data:/http 直传宿主，≤3 张）；没选就纯文字生成，
-  //   不再默认拿用户角色头像当参考（载具重铸参考人脸本来就怪）。
   const refImages = (Array.isArray(refImagesParam) ? refImagesParam : [])
     .map(String)
     .filter((u) => /^data:|^https?:/.test(u))
@@ -1575,11 +1574,85 @@ async function onSysVehReforge(id: string, prompt: string, refImagesParam?: stri
   //   登记 reforgeBusyId：车库卡对应载具显示「🎨 重铸中」徽标（done/failed 自动清除）
   reforgeBusyId.value = id;
   // prompt 持久化（imagePrompt 写车辆卡）：下次打开重铸弹窗回填同一段文字
-  sendTick("ai_vehicle_image", { target: id, prompt: prompt || c.desc || c.name, refImages, cost: VEHICLE_COST.reforge });
+  // ★ 2026-12-12 带 reqId：后端把终态写 pluginData `convoy_vehicle_img_status:<reqId>`，
+  //   前端轮询取回（fire-and-forget 时 state 的 pending 永远不变）。
+  const reqId = `vehimg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  // ★ 2026-12-12 抠图方式（backend=宿主分离模型 / chroma=纯色键）：随请求下发
+  sendTick("ai_vehicle_image", {
+    reqId, target: id, prompt: prompt || c.desc || c.name, refImages,
+    mattingMode: mattingMode === "chroma" ? "chroma" : "backend",
+    cost: VEHICLE_COST.reforge,
+  });
+  // ★ 前端主动开轮询（不依赖 state 回推 reqId——fire-and-forget 时 state 只有 pending 快照）
+  watchVehicleImgReq(reqId);
   updateVehicle(id, { imagePrompt: prompt });
   showToast(refImages.length
     ? `已发起重铸生图（带 ${refImages.length} 张参考图），完成后自动换形象…`
     : "已发起重铸生图，完成后自动换形象…");
+}
+
+/* ---------- ★ 2026-12-12 重铸形象弹窗（VehicleAppearanceModal）各项处理 ---------- */
+
+/** 「预选形象」点选：直接改车库卡形象（插件内预设路径，不生图、不扣费、不入图库） */
+function onVehReforgeBindPreset(id: string, path: string): void {
+  if (!id || !path) return;
+  const v = updateVehicle(id, { image: path });
+  if (!v) { showToast("⚠ 换形象失败（载具不存在）"); return; }
+  showToast(`「${v.name}」已换成预选形象`);
+}
+
+/** 「我的生成」选用：把图库条目的形象绑到该车（asset: 引用或 data:URL） */
+function onVehReforgeBindGallery(id: string, spriteId: string, image: string, meta?: { prompt?: string; createdAt?: number }): void {
+  if (!id || !image) return;
+  const v = updateVehicle(id, { image });
+  if (!v) { showToast("⚠ 换形象失败（载具不存在）"); return; }
+  if (meta && meta.prompt) updateVehicle(id, { imagePrompt: meta.prompt });
+  showToast(`「${v.name}」已换成生成的形象`);
+  void spriteId;
+}
+
+/** 上传图片直接作为形象（不生图、不扣费） */
+function onVehReforgeUploadBind(id: string, dataUrl: string): void {
+  if (!id || !dataUrl) return;
+  const v = updateVehicle(id, { image: dataUrl });
+  if (!v) { showToast("⚠ 换形象失败（载具不存在）"); return; }
+  showToast(`「${v.name}」已使用上传的形象`);
+}
+
+/** 「AI 生成」→ 走 ai_vehicle_image（扣 20 金，失败自动退款）。
+ *  本地先打 pending「正在重铸形象…」，回包由 watchVehicleAI 消费（done/failed 都清标记）。 */
+async function onVehReforgeGenerate(id: string, prompt: string, refs: string[], mattingMode?: string): Promise<void> {
+  pendingVeh.value = "veh_sprite_generate";
+  window.clearTimeout(vehTimer);
+  vehTimer = window.setTimeout(() => { pendingVeh.value = ""; }, 150000);
+  await onSysVehReforge(id, prompt, refs, mattingMode);
+}
+
+/** 「程序生成」→ 复用角色侧的程序化生成（本地像素画法，免费秒出）。
+ *  ★ 产物入图库 source=ai（角色侧来源）——程序生成通道只有角色侧这一条，
+ *   载具侧「我的生成」只显示 veh_ai，所以程序生成的图要用「预选/上传」两条路或 AI 生成。 */
+function onVehReforgeGenerateProgram(id: string, prompt: string): void {
+  const v = getVehicle(id);
+  if (!v) return;
+  runVehCmd("veh_sprite_generate", "sys_sprite_generate", { prompt, refImages: [], programmatic: true });
+  showToast(`已程序生成形象（在角色侧「我的生成」里可选用）`);
+}
+
+/** 删除图库条目（只删载具来源） */
+function onVehReforgeDelete(spriteId: string): void {
+  if (!spriteId) return;
+  runVehCmd("veh_sprite_gallery_del", "sys_sprite_gallery_del", { id: spriteId, sources: ["veh_ai"] });
+}
+
+/** 清空载具侧图库（只清 veh_ai，不动角色/NPC 形象） */
+function onVehReforgeClear(): void {
+  runVehCmd("veh_sprite_gallery_clear", "sys_sprite_gallery_clear", { sources: ["veh_ai"] });
+}
+
+/** 左右翻转图库形象（后端替换条目并同步引用它的绑定） */
+function onVehReforgeFlip(spriteId: string, image: string): void {
+  if (!spriteId || !image) return;
+  runVehCmd("veh_sprite_flip", "sys_sprite_flip", { id: spriteId, image });
 }
 async function onSysVehStoreItem(id: string, key: string): Promise<void> {
   const c = getVehicle(id);
@@ -3326,6 +3399,32 @@ function reportLevels(): void {
 const pendingSys = ref("");
 let sysCmdTimer = 0;
 
+/* ---------- ★ 2026-12-12 重铸形象弹窗（VehicleAppearanceModal）的本地 pending ----------
+ * 车辆侧动作分两类：
+ *  1) 走 runSysCmd 的（绑定/上传/删除/清空/翻转）→ 复用 pendingSys（见下方映射）
+ *  2) 走 sendTick 的 AI 生成（ai_vehicle_image）→ 独立 pendingVeh（回包由 watchVehicleAI 消费）
+ * 弹窗要能看到「正在重铸形象…」这类即时反馈，否则点完毫无反应（用户 2026-12-12 报过）。 */
+const pendingVeh = ref("");
+let vehTimer = 0;
+/**
+ * 发一条载具侧形象命令。
+ *   label：本地 busy 标签（弹窗显示「正在删除形象…」等）
+ *   action：发给后端的系统命令名（sys_sprite_*）
+ */
+function runVehCmd(label: string, action: string, params: Record<string, any> = {}): void {
+  pendingVeh.value = label;
+  runSysCmd(action, params);
+  window.clearTimeout(vehTimer);
+  vehTimer = window.setTimeout(() => { pendingVeh.value = ""; }, SYS_CMD_WAIT_MS[action] ?? 3000);
+}
+/** 载具侧弹窗的 busy 信号（veh_sprite_* 前缀）+ AI 生成回包状态 */
+const vehSpriteBusyAction = computed(() => pendingVeh.value);
+const vehSpriteGen = computed(() => {
+  const img = (state.value as any)?.convoyVehicleImg;
+  if (!img || typeof img !== "object") return null;
+  return { status: String(img.status || ""), message: String(img.error || "") };
+});
+
 /** 各系统命令的结果等待窗口：默认 3s；商城 agent 宿主侧要跑 15~20s，窗口必须盖住它 */
 const SYS_CMD_WAIT_MS: Record<string, number> = {
   sys_shop_refresh: 25000,
@@ -3584,22 +3683,34 @@ const appearanceTargets = computed<any[]>(() => {
   }
   return out;
 });
-/** ★ 共享图库按用途分区（2026-12-12 修「入侵种我的生成看到的是角色形象」）：
+/** ★ 共享图库按用途分区（2026-12-12 修「入侵种我的生成看到的是角色形象」，
+ *   同日再修「载具弹窗看到角色/NPC 的图」）：
  *   source=npc_ai / npc_program = 实体侧形象（入侵种/扩充/新鲜实体）
  *   source=ai / upload           = 角色侧形象（角色头像）
- *   角色弹窗只给角色用途，NPC 面板只给实体用途——两边不再串味。 */
+ *   source=veh_ai                = 载具侧形象（重铸/图纸生图）
+ *   三边各自只看自己的那一份——正向白名单，不再用「排除法」
+ *   （排除法会把新加的 veh_ai 漏进角色侧，正是这次串味的根因）。 */
 const isNpcSideSprite = (g: any): boolean => {
   const s = String(g?.source || "");
   return s === "npc_ai" || s === "npc_program";
 };
+/** 角色侧来源白名单 */
+const ROLE_SPRITE_SOURCES = ["ai", "upload"];
 const appearanceGallery = computed(() => {
   const all = Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : [];
-  return all.filter((g: any) => !isNpcSideSprite(g));
+  return all.filter((g: any) => ROLE_SPRITE_SOURCES.includes(String(g?.source || "")));
 });
 /** 实体侧形象图库（给 NPC 面板「我的生成」） */
 const npcSpriteGallery = computed(() => {
   const all = Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : [];
   return all.filter((g: any) => isNpcSideSprite(g));
+});
+/** ★ 2026-12-12 载具侧形象图库（给「重铸形象」弹窗的「我的生成」页签）：
+ *  只显示 source=veh_ai 的条目（载具重铸/图纸生图的产物）——
+ *  角色形象（ai/upload）与 NPC 实体形象（npc_ai/npc_program）都不该出现在载具弹窗里。 */
+const vehSpriteGallery = computed(() => {
+  const all = Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : [];
+  return all.filter((g: any) => String(g?.source || "") === "veh_ai");
 });
 const appearanceBinds = computed<Record<string, { image: string; prompt?: string; source?: string; createdAt?: number }>>(() => { const b = (state.value as any)?.spriteBinds; return (b && typeof b === "object") ? b : {}; });
 const appearanceGen = computed(() => (state.value as any)?.spriteGen || null);
@@ -3638,13 +3749,16 @@ function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programma
   sysNotice.value = "正在生成形象…";
   runSysCmd("sys_sprite_generate", { prompt, refImages: refs });
 }
+/** ★ 2026-12-12 按用途分区删除/清空：角色侧只碰 source=ai/upload 的条目，
+ *  绝不误删 NPC 实体形象（npc_ai/npc_program）或载具形象（veh_ai）。
+ *  后端 sys_sprite_gallery_del 收到不匹配的 sources 会拒绝删除并回报原因。 */
 function onAppearanceDelete(id: string) {
   sysNotice.value = "正在删除形象…";
-  runSysCmd("sys_sprite_gallery_del", { id });
+  runSysCmd("sys_sprite_gallery_del", { id, sources: ["ai", "upload"] });
 }
 function onAppearanceClear() {
   sysNotice.value = "正在清空形象…";
-  runSysCmd("sys_sprite_gallery_clear", {});
+  runSysCmd("sys_sprite_gallery_clear", { sources: ["ai", "upload"] });
 }
 /** 图库形象左右翻转：新图由弹窗 canvas 生成，后端替换条目并同步引用它的绑定 */
 function onAppearanceFlip(id: string, image: string) {
@@ -11448,6 +11562,11 @@ registerGroupResultWaiter(waitGroupResult);
 registerStoreToast(showToast);
 // ★ store 层金币入账钩子（重铸形象失败退款走这里，金币权威在 App.vue gainGold）
 registerStoreGoldGain((n: number) => { void gainGold(n, null); });
+/** ★ 2026-12-12 载具生图终态 → 清弹窗 busy 标记（否则成功后仍显示「生成中…」） */
+registerStoreVehImgDone((ok: boolean) => {
+  pendingVeh.value = "";
+  window.clearTimeout(vehTimer);
+});
 
 /** ★ 事件脚本调 AI agent（ctx.ai.generate 的宿主侧实现） */
 async function eventAgentRun(agentName: string, prompt: string, opts?: { timeoutMs?: number }): Promise<string> {
@@ -14085,7 +14204,9 @@ watch(() => state.value?.phase, (p) => {
         :veh-user-level="sysUserLevel"
         :veh-ride="sysRide"
         :veh-item-meta="(state.value as any)?.itemMeta || {}"
-        :veh-gallery="(state.value as any)?.spriteGallery || []"
+        :veh-gallery="vehSpriteGallery"
+        :veh-sprite-busy-action="vehSpriteBusyAction"
+        :veh-sprite-gen="vehSpriteGen"
         :npc-seg-key="sysConvoySegKey"
         :npc-pay-gold="onSysNpcPay"
         :npc-after-save="onSysNpcSaved"
@@ -14156,6 +14277,14 @@ watch(() => state.value?.phase, (p) => {
         @veh-upgrade="onSysVehUpgrade"
         @veh-reroll="onSysVehReroll"
         @veh-reforge="onSysVehReforge"
+        @veh-reforge-bind-preset="onVehReforgeBindPreset"
+        @veh-reforge-bind-gallery="onVehReforgeBindGallery"
+        @veh-reforge-upload-bind="onVehReforgeUploadBind"
+        @veh-reforge-generate="onVehReforgeGenerate"
+        @veh-reforge-generate-program="onVehReforgeGenerateProgram"
+        @veh-reforge-delete="onVehReforgeDelete"
+        @veh-reforge-clear="onVehReforgeClear"
+        @veh-reforge-flip="onVehReforgeFlip"
         @veh-store-item="onSysVehStoreItem"
         @veh-take-item="onSysVehTakeItem"
         @veh-set-driver="onSysVehSetDriver"

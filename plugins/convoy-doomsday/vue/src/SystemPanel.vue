@@ -102,8 +102,12 @@ const props = defineProps<{
   vehItemMeta?: Record<string, any>;
   /** ★ 2026-12-12 形象补生成：正在补图的图纸 id（转发 VehiclePanel → BlueprintModal） */
   vehBpImgBusyId?: string;
-  /** ★ 2026-12-12 重铸参考图：共享形象图库（spriteGallery 全量） */
+  /** ★ 2026-12-12 重铸形象：载具侧图库（source=veh_ai 的条目，App.vue 已分区过滤） */
   vehGallery?: any[];
+  /** ★ 2026-12-12 重铸形象：正在进行的动作（本地 pending 信号，转发 VehiclePanel） */
+  vehSpriteBusyAction?: string;
+  /** ★ 2026-12-12 重铸形象：AI 生成回包状态 */
+  vehSpriteGen?: { status?: string; message?: string } | null;
   /** ★ 剧情页（2026-12-07）：剧情记录/当前剧情线/当前段 key */
   plotLog?: any[];
   plotLine?: string;
@@ -377,6 +381,8 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :item-meta="vehItemMeta || {}"
         :bp-img-busy-id="vehBpImgBusyId || ''"
         :gallery="vehGallery || []"
+        :sprite-busy-action="vehSpriteBusyAction || ''"
+        :sprite-gen="vehSpriteGen || null"
         @summon="(id: string) => emit('veh-summon', id)"
         @desummon="(id: string) => emit('veh-desummon', id)"
         @sell="(id: string) => emit('veh-sell', id)"
@@ -384,6 +390,14 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @do-upgrade="(id: string) => emit('veh-upgrade', id)"
         @reroll="(id: string) => emit('veh-reroll', id)"
         @reforge="(id: string, p: string, refs: string[]) => emit('veh-reforge', id, p, refs)"
+        @reforge-bind-preset="(id: string, p: string) => emit('veh-reforge-bind-preset', id, p)"
+        @reforge-bind-gallery="(id: string, sid: string, img: string, meta?: any) => emit('veh-reforge-bind-gallery', id, sid, img, meta)"
+        @reforge-upload-bind="(id: string, u: string) => emit('veh-reforge-upload-bind', id, u)"
+        @reforge-generate="(id: string, p: string, refs: string[]) => emit('veh-reforge-generate', id, p, refs)"
+        @reforge-generate-program="(id: string, p: string) => emit('veh-reforge-generate-program', id, p)"
+        @reforge-delete="(sid: string) => emit('veh-reforge-delete', sid)"
+        @reforge-clear="emit('veh-reforge-clear')"
+        @reforge-flip="(sid: string, u: string) => emit('veh-reforge-flip', sid, u)"
         @store-item="(id: string, k: string) => emit('veh-store-item', id, k)"
         @take-item="(id: string, k: string) => emit('veh-take-item', id, k)"
         @set-driver="(id: string, u: string | null) => emit('veh-set-driver', id, u)"
