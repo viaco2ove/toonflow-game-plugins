@@ -396,6 +396,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @sell-blueprint="(bid: string) => emit('veh-sell-blueprint', bid)"
         @regen-blueprint="(bid: string) => emit('veh-regen-blueprint', bid)"
         @bp-gen-image="(bid: string) => emit('veh-bp-gen-image', bid)"
+        @edit-blueprint="(bid: string, n: string, d: string) => emit('veh-edit-blueprint', bid, n, d)"
         @set-leader="(u: string | null) => emit('veh-set-leader', u)"
         @kick="(u: string) => emit('veh-kick', u)"
         @member-op="(u: string, op: string, vid: string) => emit('veh-member-op', u, op, vid)"

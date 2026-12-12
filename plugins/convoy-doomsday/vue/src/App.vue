@@ -210,7 +210,7 @@ import {
   getVehicle, updateVehicle, addVehicle, removeVehicle, makeCard, VEHICLE_PRESETS, VEHICLE_COST,
   VEHICLE_BP_SELL_PRICE,
   vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake, saveGarage,
-  enterRide, exitRide, setSquadLeader, recruitUid, kickUid, addBlueprint, getBlueprint, removeBlueprint,
+  enterRide, exitRide, setSquadLeader, recruitUid, kickUid, addBlueprint, getBlueprint, removeBlueprint, upsertBlueprint,
   bpPool, bpPoolRev, loadBpPool, requestBpPool, bpStatusOf, regenBp, removeBpFromPool,
 } from "./convoy/vehicleStore";
 // ★ 剧情·路段·发言（2026-12-07）：进段弹幕/剧情聊天框/boss 刷出
@@ -1621,7 +1621,20 @@ async function onSysVehBuyBlueprint(name: string, desc: string): Promise<void> {
   const reqId = `bp_${Date.now()}`;
   // ★ 2026-12-12 带 cost：AI 生成失败时宿主按此金额自动退款（此前失败=钱白扣且无提示）
   sendTick("ai_vehicle_blueprint", { reqId, name, desc, cost: VEHICLE_COST.blueprint });
-  showToast("图纸生成中（AI 出参数与形象图），完成后入图纸库…");
+  // ★ 2026-12-12 用户定调：**购买即出记录，不管形象图是否已生成**——
+  //   前端零延迟本地占位（status=generating → 图纸库立即显示「⏳ 生成中」），
+  //   宿主 bpr pending/done/failed 回包按同 id upsert 覆盖推进状态。
+  upsertBlueprint({ id: reqId, name, desc, params: {}, image: "", createdAt: Date.now(), status: "generating" });
+  showToast("图纸已入图纸库（⏳ 生成中），AI 出参数与形象图后自动就绪");
+}
+/** ★ 2026-12-12 修改图纸（图纸详情弹层 ✏️）：本地立即回显 + 宿主 doc 同步（sys_vehicle_blueprint_edit） */
+function onSysVehEditBlueprint(id: string, name: string, desc: string): Promise<void> {
+  const bp = getBlueprint(id);
+  if (!bp) return Promise.resolve();
+  upsertBlueprint({ ...bp, name: name || bp.name, desc: desc || bp.desc });
+  sendTick("sys_vehicle_blueprint_edit", { blueprintId: id, name: name || bp.name, desc: desc || bp.desc });
+  showToast("图纸已修改");
+  return Promise.resolve();
 }
 async function onSysVehCraftBlueprint(bpId: string): Promise<void> {
   const bp = getBlueprint(bpId);
@@ -14149,6 +14162,7 @@ watch(() => state.value?.phase, (p) => {
         @veh-set-passengers="onSysVehSetPassengers"
         @veh-craft="onSysVehCraft"
         @veh-buy-blueprint="onSysVehBuyBlueprint"
+        @veh-edit-blueprint="onSysVehEditBlueprint"
         @veh-craft-blueprint="onSysVehCraftBlueprint"
         @veh-gen-pool="onSysVehGenPool"
         @veh-craft-pool="onSysVehCraftPool"

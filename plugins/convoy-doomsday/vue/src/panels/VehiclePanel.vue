@@ -63,6 +63,8 @@ const emit = defineEmits<{
   (e: "regen-blueprint", bpId: string): void;
   // ★ 2026-12-12 形象补生成：AI 图缺失的图纸点【🖼 生成形象】（复用 ai_vehicle_image）
   (e: "bp-gen-image", bpId: string): void;
+  // ★ 2026-12-12 修改图纸：详情页编辑名称/描述保存
+  (e: "edit-blueprint", bpId: string, name: string, desc: string): void;
   (e: "set-leader", uid: string | null): void;
   (e: "kick", uid: string): void;
   (e: "member-op", uid: string, op: string, vehicleId: string): void;
@@ -472,6 +474,7 @@ async function openPoolModal(): Promise<void> {
       @sell="(id: string) => emit('sell-blueprint', id)"
       @regen="(id: string) => emit('regen-blueprint', id)"
       @genimg="(id: string) => emit('bp-gen-image', id)"
+      @edit="(id: string, n: string, d: string) => emit('edit-blueprint', id, n, d)"
     />
 
     <!-- ★ V2（2026-12-08 用户要求）：升级四件套改弹窗（带全屏切换），不再内联展开挤占列表 -->

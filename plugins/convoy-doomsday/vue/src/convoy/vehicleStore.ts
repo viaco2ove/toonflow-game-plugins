@@ -192,7 +192,7 @@ function storeToastMsg(msg: string): void { try { storeToast?.(msg); } catch { /
 let goldGainFn: ((n: number) => void) | null = null;
 export function registerStoreGoldGain(fn: (n: number) => void): void { goldGainFn = fn; }
 function gainGoldSafe(n: number): void { try { goldGainFn?.(n); } catch { /* noop */ } }
-let lastBpFailSeenAt = 0;
+let lastBpStateSeenAt = 0;   // convoyVehicleBlueprint pending/done/failed 回包去重（state 常驻字段）
 let lastImgSeenAt = 0;   // convoyVehicleImg done/failed 去重（state 常驻字段）
 
 /** ★ 2026-12-12 生图 busy 标记（前端 UI 显示「生成中…/重铸中」）：
@@ -518,6 +518,16 @@ export function addBlueprint(bp: VehicleBlueprint): void {
   saveBlueprints();
   bump();
 }
+/** ★ 2026-12-12 购买图纸占位入库：同 id 已存在 → 覆盖更新（generating→done/failed 状态推进、
+ *   params/image 回填、name/desc 编辑），不存在 → 新增。图纸库记录与宿主 doc 对齐。 */
+export function upsertBlueprint(bp: VehicleBlueprint): void {
+  if (!bp || !bp.id) return;
+  const i = garage.blueprints.findIndex((b) => String(b.id) === String(bp.id));
+  if (i >= 0) garage.blueprints[i] = { ...garage.blueprints[i], ...bp, source: bp.source || garage.blueprints[i].source || "bought" };
+  else garage.blueprints.push({ ...bp, source: bp.source || "bought", status: bp.status || "done" });
+  saveBlueprints();
+  bump();
+}
 export function getBlueprint(id: string): VehicleBlueprint | null {
   return garage.blueprints.find((b) => b.id === id) || null;
 }
@@ -723,27 +733,35 @@ export function watchVehicleAI(): void {
           : "形象生成失败（AI 超时/出错），可稍后再试");
       }
     }
-    // 图纸购买回包：ref = pluginData key（convoy_vblueprint:<id>），拉全量图纸入图纸库
+    // 图纸购买回包：ref = pluginData key（convoy_vblueprint:<id>）。
+    // ★ 2026-12-12 用户定调「购买了就增加图纸记录，不管是否已生成实体形象图」：
+    //   pending → 立即拉占位 doc（status=generating）入图纸库（立刻看到「⏳ 生成中」）；
+    //   done → 拉 doc upsert（params/image 回填，同 id 覆盖——此前 known 就跳过，
+    //     占位记录永远停在 generating）；failed → 本地记录标 failed（显示【重新生成】）。
     const bpr = state?.convoyVehicleBlueprint;
     if (bpr && typeof bpr === "object") {
-      // ★ 2026-12-12 失败不再静默：宿主已退款，这里 toast 告知（此前 failed 前端无处理=钱蒸发没消息）
-      if (bpr.status === "failed") {
-        if (bpr.at && bpr.at !== lastBpFailSeenAt) {
-          lastBpFailSeenAt = Number(bpr.at);
-          bump();
-          storeToastMsg(`图纸生成失败（AI 超时），${Number(bpr.refund || 0)} 金已退还`);
-        }
-      } else if (bpr.status === "done" && bpr.ref) {
-        const known = garage.blueprints.some((b) => b.id === String(bpr.id || ""));
-        if (!known) {
+      const at2 = Number(bpr.at || 0);
+      if (at2 && at2 !== lastBpStateSeenAt) {
+        lastBpStateSeenAt = at2;
+        const bpId = String(bpr.id || "");
+        const bpRef = String(bpr.ref || "");
+        if ((bpr.status === "pending" || bpr.status === "done") && bpRef) {
           void (async () => {
             try {
-              const doc = await pdGet<VehicleBlueprint>(String(bpr.ref));
-              if (doc && doc.id && !garage.blueprints.some((b) => b.id === doc.id)) {
-                addBlueprint(doc);
-              }
-            } catch { /* 拉取失败：图纸库缺这条，商店可重买 */ }
+              const doc = await pdGet<VehicleBlueprint>(bpRef);
+              if (doc && doc.id) upsertBlueprint(doc);
+            } catch { /* 拉取失败：下拍回包还在（at 去重会挡），占位等 doc 写完再推 */ }
           })();
+        } else if (bpr.status === "failed") {
+          // 本地占位/旧记录标 failed（图纸库显示失败 + 【🔄 重新生成】）
+          const local = garage.blueprints.find((b) => b.id === bpId);
+          if (local && local.status !== "failed") {
+            local.status = "failed";
+            (local as any).error = "图纸生成失败（AI 超时/出错）";
+            saveBlueprints();
+          }
+          bump();
+          storeToastMsg(`图纸生成失败（AI 超时），${Number(bpr.refund || 0)} 金已退还`);
         }
       }
     }

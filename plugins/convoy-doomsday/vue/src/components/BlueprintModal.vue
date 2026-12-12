@@ -123,7 +123,14 @@
         <div class="bpm__detailbody">
           <img v-if="thumbOf(detail)" class="bpm__bigthumb" :src="thumbOf(detail)" alt="" />
           <div class="bpm__dcols">
-            <div class="bpm__drow"><span class="bpm__dk">描述</span><span>{{ detail.desc || "—" }}</span></div>
+            <!-- ★ 2026-12-12 修改图纸：名称/描述可直接编辑（保存走 sys_vehicle_blueprint_edit） -->
+            <template v-if="editMode">
+              <div class="bpm__drow"><span class="bpm__dk">名称</span><input v-model="editName" class="bpm__edit" maxlength="16" /></div>
+              <div class="bpm__drow"><span class="bpm__dk">描述</span><textarea v-model="editDesc" class="bpm__edit bpm__edit--ta" maxlength="80" rows="2"></textarea></div>
+            </template>
+            <template v-else>
+              <div class="bpm__drow"><span class="bpm__dk">描述</span><span>{{ detail.desc || "—" }}</span></div>
+            </template>
             <div class="bpm__drow"><span class="bpm__dk">车型</span><span>{{ kindOf(detail) }}</span></div>
             <div class="bpm__drow"><span class="bpm__dk">油量</span><span>{{ paramsOf(detail).fuel }}</span></div>
             <div class="bpm__drow"><span class="bpm__dk">耐久</span><span>{{ paramsOf(detail).durability }}</span></div>
@@ -137,25 +144,32 @@
           </div>
         </div>
         <div class="bpm__detailacts">
-          <button class="bpm__btn bpm__btn--craft" type="button" :disabled="gold < craftCost" @click="emit('craft', detail.id)">
-            🔨 打造 {{ craftCost }} 金
-          </button>
-          <button
-            v-if="!hasAiImage(detail)"
-            class="bpm__btn bpm__btn--img"
-            type="button"
-            :disabled="imgBusyId === detail.id"
-            @click="emit('genimg', detail.id)"
-          >
-            {{ imgBusyId === detail.id ? "🖼 生成中…" : "🖼 生成形象" }}
-          </button>
-          <button
-            class="bpm__btn bpm__btn--sell"
-            type="button"
-            @click="emit('sell', detail.id)"
-          >
-            💰 卖出 {{ sellPrice }} 金
-          </button>
+          <template v-if="editMode">
+            <button class="bpm__btn bpm__btn--craft" type="button" @click="saveEdit(detail)">✓ 保存修改</button>
+            <button class="bpm__btn bpm__btn--mute" type="button" @click="editMode = false">取消</button>
+          </template>
+          <template v-else>
+            <button class="bpm__btn" type="button" @click="startEdit(detail)">✏️ 修改</button>
+            <button class="bpm__btn bpm__btn--craft" type="button" :disabled="gold < craftCost" @click="emit('craft', detail.id)">
+              🔨 打造 {{ craftCost }} 金
+            </button>
+            <button
+              v-if="!hasAiImage(detail)"
+              class="bpm__btn bpm__btn--img"
+              type="button"
+              :disabled="imgBusyId === detail.id"
+              @click="emit('genimg', detail.id)"
+            >
+              {{ imgBusyId === detail.id ? "🖼 生成中…" : "🖼 生成形象" }}
+            </button>
+            <button
+              class="bpm__btn bpm__btn--sell"
+              type="button"
+              @click="emit('sell', detail.id)"
+            >
+              💰 卖出 {{ sellPrice }} 金
+            </button>
+          </template>
         </div>
       </div>
     </div>
@@ -204,6 +218,7 @@ const emit = defineEmits<{
   (e: "sell", id: string): void;
   (e: "regen", id: string): void;
   (e: "genimg", id: string): void;
+  (e: "edit", id: string, name: string, desc: string): void;
 }>();
 
 const PAGE_SIZE = computed(() => Math.max(1, props.pageSize || 6));
@@ -302,6 +317,26 @@ function thumbOf(b: VehicleBlueprint): string {
 const detail = ref<VehicleBlueprint | null>(null);
 function openDetail(b: VehicleBlueprint): void {
   detail.value = b;
+  editMode.value = false;
+}
+// ★ 2026-12-12 修改图纸：名称/描述编辑（保存 emit edit 上抛，宿主 doc + 本地库同步）
+const editMode = ref(false);
+const editName = ref("");
+const editDesc = ref("");
+function startEdit(b: VehicleBlueprint): void {
+  editName.value = String(b.name || "");
+  editDesc.value = String(b.desc || "");
+  editMode.value = true;
+}
+function saveEdit(b: VehicleBlueprint): void {
+  const name = editName.value.trim();
+  const desc = editDesc.value.trim();
+  if (!name) return;
+  emit("edit", String(b.id), name, desc);
+  // 本地立即回显（宿主 doc 异步跟上，watchVehicleAI upsert 会再次对齐）
+  b.name = name;
+  b.desc = desc;
+  editMode.value = false;
 }
 function fmtTime(t: any): string {
   const n = Number(t);
@@ -488,6 +523,9 @@ function onDragEnd(): void {
 .bpm__btn--sell { border-color: #d4a13e; background: rgba(212, 161, 62, 0.18); color: #ffe79e; }
 .bpm__btn--warn { border-color: #ff9a5a; background: rgba(255, 122, 58, 0.2); color: #ffd7bb; }
 .bpm__btn--img { border-color: #b06ad4; background: rgba(176, 106, 212, 0.2); color: #ecd2ff; }
+/* ★ 2026-12-12 修改图纸：详情页编辑框 */
+.bpm__edit { flex: 1 1 auto; min-width: 0; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.2); border-radius: 5px; color: #e8eef5; font-size: 11px; padding: 3px 6px; }
+.bpm__edit--ta { resize: vertical; }
 .bpm__btn--mute { border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.05); color: #93a2b3; }
 
 .bpm__mini {

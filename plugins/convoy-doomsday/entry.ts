@@ -709,8 +709,6 @@ const VEHICLE_BLUEPRINT_TIMEOUT_MS = 45000;
 /** ★ 载具功能（2026-12-07）：角色答应判定 agent（角色扮演，不设概率） */
 const VEHICLE_CONSENT_AGENT = "convoy-doomsday-vehicle-consent";
 const VEHICLE_CONSENT_TIMEOUT_MS = 30000;
-/** ★ 载具功能（2026-12-07）：载具形象生图（图纸图/重铸共用，品红底后期抠透明由预设管线同源） */
-const VEHICLE_IMAGE_TIMEOUT_MS = 150000;
 
 /** 校验 agent 返回的地形图块层：层数/尺寸/gid 全部合格才收。
  *  ★ 输入是 RLE 行（rows: ["gid xN", ...]，N 之和=width），在此解码为 width*20 一维 data；
@@ -1111,21 +1109,27 @@ function parseAgentJson(output: any): any {
   return null;
 }
 
-/** 载具形象图（图纸图/重铸共用）：image 通道 + 品红底提示词；refImages ≤2（重铸参考旧形象/角色形象） */
+/** 载具形象图（图纸图/重铸共用）——★ 2026-12-12 完全对齐角色实体形象的 AI 生成方式：
+ *  走 pluginAgentRun 的 sprite 分支（convoy-doomsday-sprite-img → 宿主 image 通道 + matting:true），
+ *  不再自行直调宿主 agent.run。与角色形象同一条路的好处：
+ *   1) 同一 PluginAiChannel image 契约 / 同一模型槽（storyImageModel）/ 同一超时口径（150s）；
+ *   2) matting:true —— 载具提示词本就要求品红 #FF00FF 底，宿主抠图后直接得到透明底贴图
+ *      （与角色形象一致），不再把品红底原图塞进游戏；
+ *   3) 参考图 ≤3 与角色形象同规格。
+ */
 async function generateVehicleImageAI(
   context: PluginGameContext | undefined,
   prompt: string,
   refImages: string[],
-): Promise<{ ok: boolean; image?: string; error?: string }> {
+): Promise<{ ok: boolean; image?: string; error?: string; matting?: string }> {
   const run = context?.tsApi?.agent?.run;
   if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
   const refs = (Array.isArray(refImages) ? refImages : [])
     .map((x) => String(x || "").trim())
     .filter((x) => x.startsWith("data:") || /^https?:/i.test(x))
-    .slice(0, 2);
+    .slice(0, 3);
   const input = {
     prompt: prompt.slice(0, 800),
-    channel: "image",
     refImages: refs,
     style: "2.5d-topdown-pixel",
     size: "1K",
@@ -1134,16 +1138,16 @@ async function generateVehicleImageAI(
   };
   try {
     const r = await withTimeout(
-      run(VEHICLE_BLUEPRINT_AGENT + "-img", input),
-      VEHICLE_IMAGE_TIMEOUT_MS,
-      `载具生图超时（>${Math.round(VEHICLE_IMAGE_TIMEOUT_MS / 1000)}s）`,
+      pluginAgentRun(context as any, SPRITE_GEN_AGENT, input),
+      SPRITE_AGENT_TIMEOUT_MS,
+      `载具生图超时（>${Math.round(SPRITE_AGENT_TIMEOUT_MS / 1000)}s）`,
     );
     if (!r || r.ok === false) return { ok: false, error: str(r?.error, "生图失败") };
     const out: any = r.output || {};
     const img = str(out.url || out.image || out.dataUrl || out.base64 || out.path, "");
     if (!img) return { ok: false, error: "生图 agent 未返回图片" };
     const image = /^(data:|https?:|\/)/i.test(img) ? img : `data:image/png;base64,${img}`;
-    return { ok: true, image };
+    return { ok: true, image, matting: str(out.matting, "") || undefined };
   } catch (e: any) {
     return { ok: false, error: String(e?.message || e) };
   }
@@ -10402,38 +10406,63 @@ export async function handle_action(
       if (!name) return okResp("图纸购买失败：缺名称");
       const reqId = str(params?.reqId || `bp_${Date.now()}`);
       const id = `bp_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e4).toString(36)}`;
-      (s as any).convoyVehicleBlueprint = { id, reqId, status: "pending", at: Date.now() };
+      const ref = `convoy_vblueprint:${id}`;
       const bpCost = Math.max(0, Math.round(num(params?.cost, 0)));   // ★ 前端带上实付金额，失败退还
+      // ★ 2026-12-12 用户定调「购买了就增加图纸记录，不管是否已生成实体形象图」：
+      //   此前参数+形象图全部生成完（30s+）才写 doc 入库 → 购买后图纸库还是 (0)，
+      //   用户完全看不到下文。现在**先占位入库**（status=generating），
+      //   前端图纸库立刻出现「⏳ 生成中」记录（pending 回包带 ref，前端拉占位 doc）。
+      const api = context?.tsApi?.pluginData;
+      try {
+        await api?.set?.(ref, {
+          id, name, desc: str(params?.desc),
+          params: {}, image: "",
+          status: "generating", error: "", source: "bought", createdAt: Date.now(),
+        });
+      } catch { /* 占位失败不阻断（AI 完成时会再写一次完整 doc） */ }
+      (s as any).convoyVehicleBlueprint = { id, reqId, status: "pending", ref, at: Date.now() };
       void (async () => {
         try {
           const doc = await generateVehicleBlueprintAI(context, name, str(params?.desc));
           if (!doc.ok || !doc.params) throw new Error(doc.error || "图纸参数失败");
-          // 图纸形象图：按参数拼提示词再走生图（失败自动重试 1 次——
-          //   ★ 2026-12-12 用户报「高达实体形象为何是辆红车」：生图一次失败就 image=""
-          //   → 打造时兜底 pickup.png 且无补生成入口。重试 + 前端【生成形象】兜底双保险）
-          let image = "";
-          let img = await generateVehicleImageAI(context,
-            `末世废土载具：${name}（${doc.params.kind}）。${doc.params.desc}`, []);
-          if (!img.ok || !img.image) {
-            img = await generateVehicleImageAI(context,
-              `末世废土载具：${name}（${doc.params.kind}）。${doc.params.desc}`, []);
-          }
-          if (img.ok && img.image) {
-            const aid = `sp_veh_${Date.now().toString(36)}`;
-            if (await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "ai", createdAt: Date.now() })) {
-              image = `asset:${aid}`;
-            }
-          }
-          const ref = `convoy_vblueprint:${id}`;
-          await context?.tsApi?.pluginData?.set?.(ref, { id, name, desc: str(params?.desc), params: doc.params, image, createdAt: Date.now() });
+          // ★ 参数成功即 done（可打造/可卖出/可修改）；形象图转后台补——
+          //   失败不再拖死整条（此前 img 失败整条丢弃退款，参数白生成）。
+          //   补图结果走 convoyVehicleImg（target=图纸 id，前端 watch 自动回填图纸+已打造的车）。
+          await api?.set?.(ref, {
+            id, name, desc: str(params?.desc),
+            params: doc.params, image: "",
+            status: "done", error: "", source: "bought", createdAt: Date.now(),
+          });
           (s as any).convoyVehicleBlueprint = { id, reqId, status: "done", ref, at: Date.now() };
+          void (async () => {
+            let img = await generateVehicleImageAI(context,
+              `末世废土载具：${name}（${doc.params.kind}）。${doc.params.desc || str(params?.desc)}`, []);
+            if (!img.ok || !img.image) {
+              img = await generateVehicleImageAI(context,
+                `末世废土载具：${name}（${doc.params.kind}）。${doc.params.desc || str(params?.desc)}`, []);
+            }
+            if (img.ok && img.image) {
+              const aid = `sp_veh_${id}`;
+              if (await putSpriteAsset(api, aid, img.image, { source: "ai", createdAt: Date.now() })) {
+                (s as any).convoyVehicleImg = { target: id, status: "done", ref: `asset:${aid}`, at: Date.now() };
+                return;
+              }
+            }
+            (s as any).convoyVehicleImg = { target: id, status: "failed", cost: 0, at: Date.now() };
+          })();
         } catch {
-          // ★ 2026-12-12 修「购买失败钱白扣、前端无感知」：AI 失败（如剧情旁白通道超时）
-          //   此前只置 failed，前端无处理 → 20 金蒸发。现在退款 + 事件播报，前端 toast 提示。
+          // ★ 2026-12-12 参数失败：doc 标 failed（图纸库显示失败+【重新生成】）+ 退款 + 播报
           const card = (s.playerCard || {}) as Record<string, any>;
           if (bpCost > 0) card.money = Math.round(num(card.money, 0)) + bpCost;
           s.playerCard = card;
-          (s as any).convoyVehicleBlueprint = { id, reqId, status: "failed", refund: bpCost, at: Date.now() };
+          try {
+            await api?.set?.(ref, {
+              id, name, desc: str(params?.desc),
+              params: {}, image: "",
+              status: "failed", error: "图纸参数生成失败（AI 超时/出错）", source: "bought", createdAt: Date.now(),
+            });
+          } catch { /* doc 写不进就只靠回包 */ }
+          (s as any).convoyVehicleBlueprint = { id, reqId, status: "failed", refund: bpCost, ref, at: Date.now() };
           pushEvent(s, `图纸「${name}」生成失败（AI 超时），${bpCost} 金已退还`);
         }
       })();
@@ -10518,6 +10547,9 @@ export async function handle_action(
 
     // ★ V3（2026-12-10）：单条图纸重生成（失败的图纸点【重新生成】）。
     //   只重跑这一条：参数 + 实体图，成功后 status=done，前端即可打造/卖出。
+    //   ★ 2026-12-12 扩展：先查 AI 生成池，查不到再查**已购图纸库**（convoy_vblueprint:<id>，
+    //     购买占位入库后参数失败的记录走这里重生），完成后推 convoyVehicleBlueprint done
+    //     → 前端 watchVehicleAI upsert 刷新图纸库。
     case "ai_vehicle_blueprint_regen": {
       const id = str(params?.id || "");
       if (!id) return okResp("重生成失败：缺图纸 id");
@@ -10528,41 +10560,111 @@ export async function handle_action(
           const cur: any = await api?.get?.(ref);
           const pool: any[] = Array.isArray(cur?.blueprints) ? cur.blueprints : [];
           const item = pool.find((b: any) => String(b?.id) === id);
-          if (!item) throw new Error("图纸不存在");
-          item.status = "generating";
-          item.error = "";
-          await api?.set?.(ref, { version: 2, blueprints: pool });
-          const bp = await generateVehicleBlueprintAI(context, str(item.name), str(item.desc));
+          if (item) {
+            item.status = "generating";
+            item.error = "";
+            await api?.set?.(ref, { version: 2, blueprints: pool });
+            const bp = await generateVehicleBlueprintAI(context, str(item.name), str(item.desc));
+            if (!bp.ok || !bp.params) throw new Error(bp.error || "图纸参数失败");
+            item.params = bp.params;
+            const img = await generateVehicleImageAI(
+              context,
+              `末世废土载具：${item.name}（${bp.params.kind}）。${bp.params.desc || item.desc}`,
+              [],
+            );
+            if (img.ok && img.image) {
+              const aid = `sp_veh_${item.id}`;
+              if (await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "ai", createdAt: Date.now() })) {
+                item.image = `asset:${aid}`;
+              }
+            }
+            item.status = "done";
+            item.error = "";
+            return;
+          }
+          // ── 已购图纸（bought）重生成分支 ──
+          const bref = `convoy_vblueprint:${id}`;
+          const doc: any = await api?.get?.(bref);
+          if (!doc || !doc.id) throw new Error("图纸不存在");
+          doc.status = "generating";
+          doc.error = "";
+          await api?.set?.(bref, doc);
+          (s as any).convoyVehicleBlueprint = { id, reqId: `regen_${id}`, status: "pending", ref: bref, at: Date.now() };
+          const bp = await generateVehicleBlueprintAI(context, str(doc.name), str(doc.desc));
           if (!bp.ok || !bp.params) throw new Error(bp.error || "图纸参数失败");
-          item.params = bp.params;
-          const img = await generateVehicleImageAI(
+          doc.params = bp.params;
+          let img = await generateVehicleImageAI(
             context,
-            `末世废土载具：${item.name}（${bp.params.kind}）。${bp.params.desc || item.desc}`,
+            `末世废土载具：${doc.name}（${bp.params.kind}）。${bp.params.desc || doc.desc}`,
             [],
           );
+          if (!img.ok || !img.image) {
+            img = await generateVehicleImageAI(
+              context,
+              `末世废土载具：${doc.name}（${bp.params.kind}）。${bp.params.desc || doc.desc}`,
+              [],
+            );
+          }
           if (img.ok && img.image) {
-            const aid = `sp_veh_${item.id}`;
+            const aid = `sp_veh_${id}`;
             if (await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "ai", createdAt: Date.now() })) {
-              item.image = `asset:${aid}`;
+              doc.image = `asset:${aid}`;
             }
           }
-          item.status = "done";
-          item.error = "";
+          doc.status = "done";
+          doc.error = "";
+          await api?.set?.(bref, doc);
+          (s as any).convoyVehicleBlueprint = { id, reqId: `regen_${id}`, status: "done", ref: bref, at: Date.now() };
         } catch (e: any) {
-          // 重生成失败：把该条标回 failed（池子可能还没读进来 → 尽力写回）
+          // 重生成失败：把该条标回 failed（池子/图纸库可能还没读进来 → 尽力写回）
+          const msg = String(e?.message || e);
           try {
             const cur: any = await api?.get?.(ref);
             const pool: any[] = Array.isArray(cur?.blueprints) ? cur.blueprints : [];
             const item = pool.find((b: any) => String(b?.id) === id);
             if (item) {
               item.status = "failed";
-              item.error = String(e?.message || e);
+              item.error = msg;
               await api?.set?.(ref, { version: 2, blueprints: pool });
             }
           } catch { /* 读不到就靠前端已有的 error 提示 */ }
+          try {
+            const bref = `convoy_vblueprint:${id}`;
+            const doc: any = await api?.get?.(bref);
+            if (doc && doc.id && doc.status === "generating") {
+              doc.status = "failed";
+              doc.error = msg;
+              await api?.set?.(bref, doc);
+            }
+          } catch { /* 同上 */ }
+          (s as any).convoyVehicleBlueprint = { id, reqId: `regen_${id}`, status: "failed", ref: `convoy_vblueprint:${id}`, at: Date.now() };
         }
       })();
       return okResp("图纸重新生成中…");
+    }
+
+    // ★ 2026-12-12 修改图纸（用户需求）：改已购图纸的名称/描述（详细弹层编辑保存）。
+    //   只覆盖 name/desc 两个文本字段；params/image 不动。改完推 done 回包让前端 upsert 刷新。
+    case "sys_vehicle_blueprint_edit": {
+      const id = str(params?.id || "");
+      const name = str(params?.name).trim().slice(0, 16);
+      const desc = str(params?.desc).trim().slice(0, 80);
+      if (!id || (!name && !desc)) return okResp("修改图纸失败：缺参数");
+      const api2 = context?.tsApi?.pluginData;
+      const bref = `convoy_vblueprint:${id}`;
+      void (async () => {
+        try {
+          const doc: any = await api2?.get?.(bref);
+          if (!doc || !doc.id) return;
+          if (name) doc.name = name;
+          if (desc) doc.desc = desc;
+          await api2?.set?.(bref, doc);
+          (s as any).convoyVehicleBlueprint = { id, reqId: `edit_${id}`, status: "done", ref: bref, at: Date.now() };
+          pushEvent(s, `图纸已修改：${doc.name}`);
+        } catch { /* 编辑失败安静（本地 garage 同步改） */ }
+      })();
+      // 本地 name 先行（garage.blueprints 前端权威展示），宿主 doc 异步跟上
+      return okResp("图纸已修改");
     }
 
     // ★ 载具功能（2026-12-07）：载具形象图（重铸 i2i / 图纸补图共用）
