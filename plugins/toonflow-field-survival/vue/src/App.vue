@@ -8857,12 +8857,21 @@ function pickSkillTargets(): string[] {
     .slice(0, 3)
     .map((r) => r.id);
 }
+/** 技能 CD 拦截提示节流（同技能格 1.5s 一次，防连点刷屏） */
+const skillCdToastAt: Record<number, number> = {};
 function castSkill(i: number) {
   // ★ 空格子（补齐用的占位）点了不施放
   const slot: any = skillPage.value[i];
   if (!slot || slot.empty || !slot.name) return;
   // ★ 乐观释放 ①本地 CD 门槛：冷却中点击不发包（与服务端判定一致，杜绝「冷却中」回执）
-  if ((slot.cdLeft || 0) > 0) return;
+  //   2026-12-12：静默 return 像失灵 → 加 1.5s 节流 toast（同技能格防连点刷屏）
+  if ((slot.cdLeft || 0) > 0) {
+    if ((skillCdToastAt[i] || 0) + 1500 < Date.now()) {
+      skillCdToastAt[i] = Date.now();
+      showToast(`「${slot.name}」冷却中（${slot.cdLeft}s）`);
+    }
+    return;
+  }
   // ★ 乐观释放 ②点击帧立即表现：预测数据（技能表/位姿/最近敌）点击前已就绪，这里只做组装
   try {
     const me = (state.value?.entities || []).find((e: any) => e.side === "player") as any;
