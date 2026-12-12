@@ -10408,10 +10408,16 @@ export async function handle_action(
         try {
           const doc = await generateVehicleBlueprintAI(context, name, str(params?.desc));
           if (!doc.ok || !doc.params) throw new Error(doc.error || "图纸参数失败");
-          // 图纸形象图：按参数拼提示词再走生图（失败则图纸无图，打造时用预设兜底图）
+          // 图纸形象图：按参数拼提示词再走生图（失败自动重试 1 次——
+          //   ★ 2026-12-12 用户报「高达实体形象为何是辆红车」：生图一次失败就 image=""
+          //   → 打造时兜底 pickup.png 且无补生成入口。重试 + 前端【生成形象】兜底双保险）
           let image = "";
-          const img = await generateVehicleImageAI(context,
+          let img = await generateVehicleImageAI(context,
             `末世废土载具：${name}（${doc.params.kind}）。${doc.params.desc}`, []);
+          if (!img.ok || !img.image) {
+            img = await generateVehicleImageAI(context,
+              `末世废土载具：${name}（${doc.params.kind}）。${doc.params.desc}`, []);
+          }
           if (img.ok && img.image) {
             const aid = `sp_veh_${Date.now().toString(36)}`;
             if (await putSpriteAsset(context?.tsApi?.pluginData, aid, img.image, { source: "ai", createdAt: Date.now() })) {
@@ -10576,7 +10582,9 @@ export async function handle_action(
           }
           (s as any).convoyVehicleImg = { target, status: "done", ref: `asset:${aid}`, at: Date.now() };
         } catch {
-          (s as any).convoyVehicleImg = { target, status: "failed", at: Date.now() };
+          // ★ 2026-12-12 失败带 cost：前端 watchVehicleAI 收到 failed+cost → 退款+toast
+          //   （重铸 20 金此前失败=蒸发无提示；图纸补形象不带 cost → 只提示不退款）
+          (s as any).convoyVehicleImg = { target, status: "failed", cost: Math.max(0, Math.round(num(params?.cost, 0))), at: Date.now() };
         }
       })();
       return okResp("载具生图已发起…");

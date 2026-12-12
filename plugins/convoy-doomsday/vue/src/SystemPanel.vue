@@ -100,6 +100,8 @@ const props = defineProps<{
   vehRide?: { vehicleId: string | null; mode: "drive" | "ride" | null };
   /** ★ 2026-12-12 载具参数卡-背包：物品元数据（itemMeta，转发 VehiclePanel 编辑表单） */
   vehItemMeta?: Record<string, any>;
+  /** ★ 2026-12-12 形象补生成：正在补图的图纸 id（转发 VehiclePanel → BlueprintModal） */
+  vehBpImgBusyId?: string;
   /** ★ 剧情页（2026-12-07）：剧情记录/当前剧情线/当前段 key */
   plotLog?: any[];
   plotLine?: string;
@@ -371,6 +373,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :user-level="vehUserLevel ?? 1"
         :ride="vehRide || null"
         :item-meta="vehItemMeta || {}"
+        :bp-img-busy-id="vehBpImgBusyId || ''"
         @summon="(id: string) => emit('veh-summon', id)"
         @desummon="(id: string) => emit('veh-desummon', id)"
         @sell="(id: string) => emit('veh-sell', id)"
@@ -389,6 +392,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @craft-pool="(bid: string) => emit('veh-craft-pool', bid)"
         @sell-blueprint="(bid: string) => emit('veh-sell-blueprint', bid)"
         @regen-blueprint="(bid: string) => emit('veh-regen-blueprint', bid)"
+        @bp-gen-image="(bid: string) => emit('veh-bp-gen-image', bid)"
         @set-leader="(u: string | null) => emit('veh-set-leader', u)"
         @kick="(u: string) => emit('veh-kick', u)"
         @member-op="(u: string, op: string, vid: string) => emit('veh-member-op', u, op, vid)"

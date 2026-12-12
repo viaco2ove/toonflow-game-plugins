@@ -35,6 +35,8 @@ const props = defineProps<{
   ride?: { vehicleId: string | null; mode: "drive" | "ride" | null };
   /** ★ 2026-12-12 参数卡-背包：物品元数据（state.itemMeta，读现有属性填表单，sys_item_edit 覆盖保存） */
   itemMeta?: Record<string, any>;
+  /** ★ 2026-12-12 形象补生成：正在补图的图纸 id（BlueprintModal 按钮显示「生成中…」） */
+  bpImgBusyId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -57,6 +59,8 @@ const emit = defineEmits<{
   (e: "craft-pool", bpId: string): void;
   (e: "sell-blueprint", bpId: string): void;
   (e: "regen-blueprint", bpId: string): void;
+  // ★ 2026-12-12 形象补生成：AI 图缺失的图纸点【🖼 生成形象】（复用 ai_vehicle_image）
+  (e: "bp-gen-image", bpId: string): void;
   (e: "set-leader", uid: string | null): void;
   (e: "kick", uid: string): void;
   (e: "member-op", uid: string, op: string, vehicleId: string): void;
@@ -383,11 +387,13 @@ async function openPoolModal(): Promise<void> {
       :gold="gold"
       :craft-cost="COST.craft"
       :sell-price="VEHICLE_BP_SELL_PRICE"
+      :img-busy-id="bpImgBusyId || ''"
       @close="poolOpen = false"
       @gen="emit('gen-pool')"
       @craft="(id: string) => emit('craft-pool', id)"
       @sell="(id: string) => emit('sell-blueprint', id)"
       @regen="(id: string) => emit('regen-blueprint', id)"
+      @genimg="(id: string) => emit('bp-gen-image', id)"
     />
 
     <!-- ★ V2（2026-12-08 用户要求）：升级四件套改弹窗（带全屏切换），不再内联展开挤占列表 -->

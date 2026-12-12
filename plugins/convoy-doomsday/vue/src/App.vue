@@ -206,11 +206,11 @@ import { getStoryMapEntry } from "./storyMap";
 // ★ 载具功能（2026-12-07，设计：载具功能设计.md）：车库/图纸/队伍/乘坐态数据层
 import {
   garage, vehicleRev, rideState, ensureVehicleStore, seedGarageIfEmpty, watchFleetImport, watchVehicleAI, markFleetSold,
-  registerStoreToast,
+  registerStoreToast, registerStoreGoldGain,
   getVehicle, updateVehicle, addVehicle, removeVehicle, makeCard, VEHICLE_PRESETS, VEHICLE_COST,
   VEHICLE_BP_SELL_PRICE,
   vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake, saveGarage,
-  enterRide, exitRide, setSquadLeader, recruitUid, kickUid, addBlueprint, getBlueprint,
+  enterRide, exitRide, setSquadLeader, recruitUid, kickUid, addBlueprint, getBlueprint, removeBlueprint,
   bpPool, bpPoolRev, loadBpPool, requestBpPool, bpStatusOf, regenBp, removeBpFromPool,
 } from "./convoy/vehicleStore";
 // ★ 剧情·路段·发言（2026-12-07）：进段弹幕/剧情聊天框/boss 刷出
@@ -1567,7 +1567,8 @@ async function onSysVehReforge(id: string, prompt: string): Promise<void> {
   const refImg = String(sysCard.value?.customSprite?.image || sysCard.value?.avatarPath || "");
   const resolved = refImg ? String(resolveAssetPath(refImg)) : "";
   const refImages = /^data:|^https?:/.test(resolved) ? [resolved] : [];
-  sendTick("ai_vehicle_image", { target: id, prompt: prompt || c.desc || c.name, refImages });
+  // ★ 2026-12-12 带 cost：生图失败时 watchVehicleAI 按此金额前端退款（此前失败=20 金蒸发无提示）
+  sendTick("ai_vehicle_image", { target: id, prompt: prompt || c.desc || c.name, refImages, cost: VEHICLE_COST.reforge });
   updateVehicle(id, { imagePrompt: prompt });
   showToast("已发起重铸生图，完成后自动换形象…");
 }
@@ -2125,17 +2126,37 @@ function onSysVehRegenBlueprint(bpId: string): void {
   regenBp(bpId);      // 内部已开轮询
   showToast("图纸重新生成中…");
 }
-/** ★ V3（2026-12-10 用户需求 3）：卖出 AI 生成的图纸（+10 金，图纸销毁）
+/** ★ V3（2026-12-10 用户需求 3）：卖出图纸（+10 金，图纸销毁）
  *  ★ 2026-12-10 用户定调：**生成中的也可以卖**（生成卡住/不想要了能止损回收）——
- *    去掉「生成中不能卖」限制；生成中卖出的语义 = 取消这次生成并回收半价。 */
+ *    去掉「生成中不能卖」限制；生成中卖出的语义 = 取消这次生成并回收半价。
+ *  ★ 2026-12-12 用户报「图纸库应该有卖出按钮才对」：此前只查 AI 生成池（bpPool），
+ *    **已购买图纸（garage.blueprints）没有卖出处理**（且按钮被 source!=='bought' 藏掉）
+ *    → 补齐：先查池、再查已购库，都能卖（各自从对应集合移除）。 */
 async function onSysVehSellBlueprint(bpId: string): Promise<void> {
-  const bp = bpPool.items.find((b) => String(b.id) === String(bpId));
+  const inPool = bpPool.items.find((b) => String(b.id) === String(bpId));
+  const inBought = inPool ? null : getBlueprint(bpId);
+  const bp = inPool || inBought;
   if (!bp) { showToast("图纸不存在"); return; }
   const ok = await evConfirmOpen({ title: `卖出图纸「${bp.name}」？`, detail: `售价 ${VEHICLE_BP_SELL_PRICE} 金（卖出后图纸销毁）` });
   if (!ok) return;
   if (!(await gainGold(VEHICLE_BP_SELL_PRICE, null))) { showToast("入账失败"); return; }
-  removeBpFromPool(bpId);
+  if (inPool) removeBpFromPool(bpId); else removeBlueprint(bpId);
   showToast(`卖出图纸「${bp.name}」，+${VEHICLE_BP_SELL_PRICE} 金`);
+}
+/** ★ 2026-12-12 形象补生成：图纸 AI 图缺失（购买时生图失败兜底了预设图）
+ *  → 点【🖼 生成形象】复用 ai_vehicle_image（target=图纸 id，免费）；
+ *    watchVehicleAI done 时按 target 回填图纸 + 该图纸所有已打造的车。 */
+const bpImgBusyId = ref("");
+function onSysVehGenBpImage(bpId: string): void {
+  if (bpImgBusyId.value) { showToast("已有形象在生成中，稍候…"); return; }
+  const inPool = bpPool.items.find((b) => String(b.id) === String(bpId));
+  const bp = inPool || getBlueprint(bpId);
+  if (!bp) { showToast("图纸不存在"); return; }
+  const p = (bp.params || {}) as Record<string, any>;
+  const prompt = `末世废土载具：${bp.name}（${p.kind || ""}）。${bp.desc || p.desc || ""}`;
+  bpImgBusyId.value = String(bp.id);
+  sendTick("ai_vehicle_image", { target: String(bp.id), prompt, refImages: [] });
+  showToast(`「${bp.name}」形象生成中…（完成后自动换图）`);
 }
 /** ★ V3（2026-12-10）图纸打造（弹框）：AI 生成池 + 已购图纸统一入口。
  *   付 20 金打造 → **图纸不是消耗品**（用户定调：AI 生图已花真钱成本，
@@ -11403,6 +11424,8 @@ function notifyGroupResult(res: any): void {
 registerGroupResultWaiter(waitGroupResult);
 // ★ store 层 toast 钩子（图纸购买失败退款提示等）
 registerStoreToast(showToast);
+// ★ store 层金币入账钩子（重铸形象失败退款走这里，金币权威在 App.vue gainGold）
+registerStoreGoldGain((n: number) => { void gainGold(n, null); });
 
 /** ★ 事件脚本调 AI agent（ctx.ai.generate 的宿主侧实现） */
 async function eventAgentRun(agentName: string, prompt: string, opts?: { timeoutMs?: number }): Promise<string> {
@@ -14121,6 +14144,8 @@ watch(() => state.value?.phase, (p) => {
         @veh-craft-pool="onSysVehCraftPool"
         @veh-sell-blueprint="onSysVehSellBlueprint"
         @veh-regen-blueprint="onSysVehRegenBlueprint"
+        @veh-bp-gen-image="onSysVehGenBpImage"
+        :veh-bp-img-busy-id="bpImgBusyId"
         @veh-set-leader="onSysVehSetLeader"
         @veh-kick="onSysVehKick"
         @veh-member-op="onSysVehMemberOp"

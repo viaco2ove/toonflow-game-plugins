@@ -62,9 +62,9 @@
         <div class="bpm__acts">
           <template v-if="st(b) === 'generating'">
             <button class="bpm__btn bpm__btn--mute" type="button" disabled>⏳ 生成中</button>
-            <!-- ★ 2026-12-10 用户定调：生成中的也可以卖（生成卡住/不想要了能止损回收） -->
+            <!-- ★ 2026-12-12 用户定调：图纸库**所有**图纸都能卖（含已购买）——
+                 此前 v-if="source!=='bought'" 把已购图纸的卖出按钮整个藏掉了 -->
             <button
-              v-if="b.source !== 'bought'"
               class="bpm__btn bpm__btn--sell"
               type="button"
               @click="emit('sell', b.id)"
@@ -80,8 +80,18 @@
             <button class="bpm__btn bpm__btn--craft" type="button" :disabled="gold < craftCost" @click="emit('craft', b.id)">
               🔨 打造 {{ craftCost }} 金
             </button>
+            <!-- ★ 2026-12-12：AI 形象图缺失（生成失败兜底了预设图）→ 给补生成入口，
+                 复用 ai_vehicle_image（target=图纸 id，watchVehicleAI done 会回填图纸+所有车） -->
             <button
-              v-if="b.source !== 'bought'"
+              v-if="!hasAiImage(b)"
+              class="bpm__btn bpm__btn--img"
+              type="button"
+              :disabled="imgBusyId === b.id"
+              @click="emit('genimg', b.id)"
+            >
+              {{ imgBusyId === b.id ? "🖼 生成中…" : "🖼 生成形象" }}
+            </button>
+            <button
               class="bpm__btn bpm__btn--sell"
               type="button"
               @click="emit('sell', b.id)"
@@ -131,7 +141,15 @@
             🔨 打造 {{ craftCost }} 金
           </button>
           <button
-            v-if="detail.source !== 'bought'"
+            v-if="!hasAiImage(detail)"
+            class="bpm__btn bpm__btn--img"
+            type="button"
+            :disabled="imgBusyId === detail.id"
+            @click="emit('genimg', detail.id)"
+          >
+            {{ imgBusyId === detail.id ? "🖼 生成中…" : "🖼 生成形象" }}
+          </button>
+          <button
             class="bpm__btn bpm__btn--sell"
             type="button"
             @click="emit('sell', detail.id)"
@@ -173,6 +191,8 @@ const props = defineProps<{
   craftCost?: number;
   /** 卖出价（金） */
   sellPrice?: number;
+  /** 正在补生成形象的图纸 id（按钮显示「生成中…」并禁用） */
+  imgBusyId?: string;
   /** 每页条数 */
   pageSize?: number;
 }>();
@@ -183,6 +203,7 @@ const emit = defineEmits<{
   (e: "craft", id: string): void;
   (e: "sell", id: string): void;
   (e: "regen", id: string): void;
+  (e: "genimg", id: string): void;
 }>();
 
 const PAGE_SIZE = computed(() => Math.max(1, props.pageSize || 6));
@@ -193,6 +214,13 @@ const craftCost = computed(() => Math.max(0, Math.round(Number(props.craftCost) 
 const sellPrice = computed(() => Math.max(0, Math.round(Number(props.sellPrice) || 0)));
 const genBusy = computed(() => !!props.genBusy);
 const error = computed(() => String(props.error || ""));
+
+/** ★ 2026-12-12 形象补生成：busy 标记（父组件传入正在补图的图纸 id） */
+const imgBusyId = computed(() => String(props.imgBusyId || ""));
+/** 是否已有 AI 生成形象（asset: 引用）——没有则列表/详情显示【🖼 生成形象】 */
+function hasAiImage(b: VehicleBlueprint): boolean {
+  return String(b?.image || "").startsWith("asset:");
+}
 
 // ---------- 搜索 + 分页 ----------
 const query = ref("");
@@ -459,6 +487,7 @@ function onDragEnd(): void {
 .bpm__btn--craft { border-color: #7ed07e; background: rgba(126, 208, 126, 0.2); color: #d6f5d6; }
 .bpm__btn--sell { border-color: #d4a13e; background: rgba(212, 161, 62, 0.18); color: #ffe79e; }
 .bpm__btn--warn { border-color: #ff9a5a; background: rgba(255, 122, 58, 0.2); color: #ffd7bb; }
+.bpm__btn--img { border-color: #b06ad4; background: rgba(176, 106, 212, 0.2); color: #ecd2ff; }
 .bpm__btn--mute { border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.05); color: #93a2b3; }
 
 .bpm__mini {

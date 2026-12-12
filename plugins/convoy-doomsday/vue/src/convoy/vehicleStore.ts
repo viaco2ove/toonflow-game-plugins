@@ -187,7 +187,13 @@ function bump(): void { vehicleRev.value++; }
 let storeToast: ((msg: string) => void) | null = null;
 export function registerStoreToast(fn: (msg: string) => void): void { storeToast = fn; }
 function storeToastMsg(msg: string): void { try { storeToast?.(msg); } catch { /* noop */ } }
+// ★ 2026-12-12 重铸形象失败退款：金币入账权威在 App.vue（gainGold 写玩家卡），
+//   store 层通过注册钩子回调，避免循环依赖。
+let goldGainFn: ((n: number) => void) | null = null;
+export function registerStoreGoldGain(fn: (n: number) => void): void { goldGainFn = fn; }
+function gainGoldSafe(n: number): void { try { goldGainFn?.(n); } catch { /* noop */ } }
 let lastBpFailSeenAt = 0;
+let lastImgSeenAt = 0;   // convoyVehicleImg done/failed 去重（state 常驻字段）
 
 /** 落库（fire-and-forget；三个 key 各存各的） */
 export function saveGarage(): void { void pdSet(KEY_GARAGE, JSON.parse(JSON.stringify(garage.vehicles))); }
@@ -658,20 +664,43 @@ export function watchVehicleAI(): void {
   onHostState(({ state }) => {
     // 形象图（图纸图/重铸共用）：ref = "asset:<id>"（宿主 putSpriteAsset 外置）
     const img = state?.convoyVehicleImg;
-    if (img && typeof img === "object" && img.status === "done" && img.ref) {
-      const refStr = String(img.ref);
-      const targetId = String(img.target || "");
-      const bp = garage.blueprints.find((b) => b.id === targetId);
-      if (bp) { bp.image = refStr; saveBlueprints(); bump(); }
-      // ★ 2026-12-10 用户报「载具的图片没有根据实体形象显示」：车 id 是按图纸派生的
-      //   （craftVehicleId → v_<bpId>_1/_2…，V3 图纸非消耗品改造），原 getVehicle(targetId)
-      //   用图纸 id 找车**永远找不到** → AI 实体图生成完后车库卡停在预设兜底图。
-      //   改按 blueprintId 反查该图纸的**所有**车一起回填（同一图纸可打造多辆）。
-      let touched = false;
-      for (const c of garage.vehicles) {
-        if (c.blueprintId === targetId && c.image !== refStr) { c.image = refStr; touched = true; }
+    if (img && typeof img === "object") {
+      const at = Number(img.at || 0);
+      // ★ 2026-12-12 修「重铸形象没下文」：state 里该字段常驻（每拍都推），
+      //   done/failed 都要用 at 去重，否则 toast 每拍刷屏。
+      if (img.status === "done" && img.ref && at && at !== lastImgSeenAt) {
+        lastImgSeenAt = at;
+        const refStr = String(img.ref);
+        const targetId = String(img.target || "");
+        const bp = garage.blueprints.find((b) => b.id === targetId);
+        if (bp) { bp.image = refStr; saveBlueprints(); bump(); }
+        // ★ 2026-12-10 用户报「载具的图片没有根据实体形象显示」：车 id 是按图纸派生的
+        //   （craftVehicleId → v_<bpId>_1/_2…，V3 图纸非消耗品改造），原 getVehicle(targetId)
+        //   用图纸 id 找车**永远找不到** → AI 实体图生成完后车库卡停在预设兜底图。
+        //   改按 blueprintId 反查该图纸的**所有**车一起回填（同一图纸可打造多辆）。
+        //   ★ 2026-12-12 再修：**重铸形象**上报的 target=车辆卡 id（App.vue onSysVehReforge
+        //     sendTick target:id），blueprintId===target 永远 false → 重铸出的新形象从不落地
+        //     （用户「重铸只提示等、没下文」的根因之一）。补 c.id===targetId 匹配。
+        let touched = false;
+        for (const c of garage.vehicles) {
+          if ((c.id === targetId || c.blueprintId === targetId) && c.image !== refStr) {
+            c.image = refStr; touched = true;
+          }
+        }
+        if (touched) { saveGarage(); bump(); }
+        const named = garage.vehicles.find((c) => c.id === targetId)
+          || garage.vehicles.find((c) => c.blueprintId === targetId)
+          || garage.blueprints.find((b) => b.id === targetId);
+        storeToastMsg(`「${String(named?.name || targetId || "载具")}」新形象已生成`);
+      } else if (img.status === "failed" && at && at !== lastImgSeenAt) {
+        lastImgSeenAt = at;
+        // ★ 2026-12-12 失败不再静默：重铸带 cost → 前端退款；补形象（免费）只提示
+        const refund = Math.max(0, Math.round(Number((img as any).cost || 0)));
+        if (refund > 0) void gainGoldSafe(refund);
+        storeToastMsg(refund > 0
+          ? `形象生成失败（AI 超时/出错），${refund} 金已退还`
+          : "形象生成失败（AI 超时/出错），可稍后再试");
       }
-      if (touched) { saveGarage(); bump(); }
     }
     // 图纸购买回包：ref = pluginData key（convoy_vblueprint:<id>），拉全量图纸入图纸库
     const bpr = state?.convoyVehicleBlueprint;
