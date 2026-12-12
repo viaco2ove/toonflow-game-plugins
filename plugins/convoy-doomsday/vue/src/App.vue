@@ -1820,7 +1820,8 @@ function onNearVehicleBoard(mode: "drive" | "ride"): void {
     driverNpc = card.driverPerm && memberOnField(card.driverPerm) ? card.driverPerm : null;
     if (!driverNpc && !hasAuto) showToast("提示：无在场常态驾驶员且无自动驾驶技能，乘坐后载具停驻");
   }
-  sendTick("convoy_vehicle_board", { op: "on", mode, vehicleId: nv.id, driverNpc });
+  // ★ 2026-12-12 驾驶补血：上报临时乘客名单（宿主据此在治疗时给「载具+驾驶员+乘客」群体回血）
+  sendTick("convoy_vehicle_board", { op: "on", mode, vehicleId: nv.id, driverNpc, passengers: card.passengersTemp });
   enterRide(nv.id, mode, "user");
   rideNoDriverToasted = false;
   vehPickDismissed.value = null;   // 上了车 → 清抑制（下车后再靠近正常弹）
@@ -5551,7 +5552,7 @@ watch(currentLevelName, () => {
       x: spot.x, y: spot.y,
     });
     const driverNpc = card.driverPerm && memberOnField(card.driverPerm) ? card.driverPerm : null;
-    sendTick("convoy_vehicle_board", { op: "on", mode: rideState.mode, vehicleId: vid, driverNpc });
+    sendTick("convoy_vehicle_board", { op: "on", mode: rideState.mode, vehicleId: vid, driverNpc, passengers: card.passengersTemp });
     showToast(`「${card.name}」已随车进入新路段`);
   };
   window.setTimeout(() => tryResummon(0), 900);

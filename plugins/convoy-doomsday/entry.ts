@@ -4026,8 +4026,11 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       if (enemyNav) moveEnemyCollide(e, p.x - e.x, p.y - e.y);
       else { e.x = p.x; e.y = p.y; }
     } else if (e.side === "enemy" && enemyNav) {
-      // 宿主自己刷的敌怪也走同一套碰撞（只加碰撞，边界夹取保持原逻辑不变）
-      moveEnemyCollide(e, clampX(nx) - e.x, clampY(ny) - e.y);
+      // ★ 2026-12-12 修「野怪逃走逃到天上打不到」：宿主自刷敌怪（召唤怪/入侵种/世界怪）此前
+      //   只夹世界 ±1490——逃跑/被击退一冲出本图 bounds（如 ±200）就出画面（"天上"），
+      //   本地攻击目标列表选不到它。与 isLocal/ally 同口径夹进**当前关卡 bounds**。
+      const p = clampToBound(s, nx, ny);
+      moveEnemyCollide(e, p.x - e.x, p.y - e.y);
     } else if (e.side === "ally") {
       /* ★ 2026-11-14 修复「跟随角色飞出地图」第二道防线：ally 与本地敌怪同口径
        *   夹进**当前关卡 bounds**（±29/±19），而不是世界 ±1490 ——
@@ -6850,6 +6853,8 @@ function useBagItem(s: FieldSurvivalState, name: string): string {
     if (heal > 0) me.hp = clamp(me.hp + heal, 0, me.maxHp);
     pushVfx(s, { kind: "heal_ring", entityId: me.id, x: me.x, y: me.y, life: 18, total: 18, color: effectColor(it.effects_type, "#7CFFB2"), icon: effectIcon(it.effects_type), size: 1.0 });
     if (heal > 0) { floater(s, `+${Math.round(me.hp - before)}`, me.x, me.y - 2.6); msg += `，恢复 ${Math.round(me.hp - before)} 生命`; }
+    // ★ 2026-12-12 驾驶/乘坐补血：治疗量同时分给载具 + NPC 驾驶员 + 车上乘客
+    msg += healRideGroup(s, heal, it.effects_type);
   } else if (t === "buff") {
     pushVfx(s, { kind: "buff_ring", entityId: me.id, x: me.x, y: me.y, life: 30, total: 30, color: effectColor(it.effects_type, "#9CCFFF"), icon: effectIcon(it.effects_type), size: 1.0 });
     // ★ V2：施加 buff → 头顶绿色徽章（圈内=物品的 effects_type 图标，无则「buff」）
@@ -6919,6 +6924,37 @@ function useBagItem(s: FieldSurvivalState, name: string): string {
 
 function playerEntity(s: FieldSurvivalState): Entity | undefined {
   return s.entities.find((e) => e.side === "player");
+}
+
+/** ★ 2026-12-12 驾驶/乘坐群体补血（用户口径：驾驶补血应该补载具的血和驾驶员和乘客的血）：
+ *  治疗量同时分给 载具实体 + NPC 驾驶员（乘坐态）+ 车上乘客（board 上报的 passengersTemp 镜像）。
+ *  玩家自身由调用点已回；返回附加文案（无 riding → 空串）。 */
+function healRideGroup(s: FieldSurvivalState, heal: number, effectsType: unknown): string {
+  if (!(heal > 0)) return "";
+  const ride = (s as any).vehicleRide as { vehicleId?: string; mode?: string; driverNpc?: string | null; passengers?: string[] } | null;
+  if (!ride?.vehicleId) return "";
+  let extra = "";
+  const healOne = (t: Entity, isVeh: boolean): void => {
+    if (!t || t.alive === false || !(t.hp < t.maxHp)) return;
+    const before = t.hp;
+    t.hp = clamp(t.hp + heal, 0, t.maxHp);
+    const got = Math.round(t.hp - before);
+    if (!(got > 0)) return;
+    pushVfx(s, { kind: "heal_ring", entityId: t.id, x: t.x, y: t.y, life: 18, total: 18, color: effectColor(effectsType, "#7CFFB2"), icon: effectIcon(effectsType), size: 1.0 });
+    floater(s, `+${got}`, t.x, t.y - (isVeh ? 2.2 : 2.6), { kind: "heal", color: "#7CFFB2" });
+    extra += `，${isVeh ? "载具" : t.name || "同伴"}恢复 ${got}`;
+  };
+  const veh = s.entities.find((e) => e.id === `veh_${ride.vehicleId}` && (e as any).side === "vehicle" && e.alive !== false);
+  if (veh) healOne(veh as Entity, true);
+  if (ride.driverNpc) {
+    const dn = s.entities.find((e) => String(e.id) === String(ride.driverNpc) || String((e as any).uid || "") === String(ride.driverNpc));
+    if (dn) healOne(dn as Entity, false);
+  }
+  for (const uid of Array.isArray(ride.passengers) ? ride.passengers : []) {
+    const p = s.entities.find((e) => String((e as any).uid || "") === String(uid) || String(e.id) === String(uid));
+    if (p) healOne(p as Entity, false);
+  }
+  return extra;
 }
 
 /** 写回宿主 + 本地参数卡同步（patch 含 items / skills 时同步快捷栏） */
@@ -8809,6 +8845,9 @@ export async function handle_action(
         vehicleId: vid,
         mode: params?.mode === "ride" ? "ride" : "drive",
         driverNpc: params?.driverNpc ? str(params.driverNpc) : null,
+        // ★ 2026-12-12 驾驶补血：临时乘客名单（前端车库卡 passengersTemp）随上报镜像，
+        //   healRideGroup 据此给「载具+驾驶员+乘客」群体回血
+        passengers: Array.isArray(params?.passengers) ? params.passengers.map((x: any) => String(x)).filter(Boolean) : [],
       };
       return okResp(`乘坐载具 ${vid}`);
     }
