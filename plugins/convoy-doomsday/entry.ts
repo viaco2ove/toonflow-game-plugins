@@ -8168,6 +8168,24 @@ async function refreshShop(context: PluginGameContext | undefined, s: FieldSurvi
 }
 
 /**
+ * ★ 2026-12-12 修「点技能不释放/特效消退慢」：dev-host/真实宿主的 action 全部串行排队
+ *   （tick 也排同一条队），此前 start/sys_page/sys_trade_open 在 shopGoods 为空时
+ *   同步 await 商城 agent（最长 20s）→ 队列被占死：期间技能点击全部排队、tick 停摆
+ *   （vfx 靠 tick 推进 → 特效挂着不消退）。
+ *   改为：先立即用内置物资上架兜底（不阻塞），商城 agent 转 fire-and-forget 后台跑，
+ *   成功后替换列表 + pushEvent（前端下一 tick payload 自然收到）。
+ */
+function ensureShopGoods(context: PluginGameContext | undefined, s: FieldSurvivalState): void {
+  if (Array.isArray(s.shopGoods) && s.shopGoods.length) return;
+  s.shopGoods = BUILTIN_SHOP_GOODS.map((g) => ({ ...g }));
+  s.shopSource = "builtin";
+  if (!context?.tsApi?.agent?.run) return;
+  void refreshShop(context, s)
+    .then(() => persistSys(context, s))
+    .catch(() => {});
+}
+
+/**
  * ★ 把前端传上来的商品对象归一成 ShopGood（地图集自带货单的购买通道）。
  *   货单在故事包里、由事件脚本下发，插件侧没有权威副本可查，
  *   所以 sys_shop_buy 允许直接带 good 上来；这里只做字段校验与钳制，
@@ -8649,8 +8667,9 @@ export async function handle_action(
       //   才会跟随用户帮打怪（未组队角色原地待命，绝不自动跟随）
       if (!Array.isArray(s.partyIds)) s.partyIds = [];
       ensureNpcCards(s, s.levelName || "");
-      // ★ game.md 商城：开局即建货源（商城 agent 故事物资 + 插件自带物资），不等第一次 tick
-      if (!s.shopGoods || !s.shopGoods.length) await refreshShop(context, s);
+      // ★ game.md 商城：开局即建货源——改后台补货（内置兜底立即上架，agent 异步），
+      //   不再同步 await 商城 agent 占死 action 队列（修点技能延迟/特效消退慢）
+      ensureShopGoods(context, s);
       s.writeback = null;
       s.phase = "playing";
       s.tick = 0;
@@ -9005,9 +9024,10 @@ export async function handle_action(
       if (str(params?.levelName)) s.levelName = str(params.levelName, s.levelName || "");
       if (!s.ring) s.ring = { items: [], skills: [] };
       if (!Array.isArray(s.partyIds)) s.partyIds = [];
-      if (!s.shopGoods || !s.shopGoods.length) await refreshShop(context, s);
+      if (!s.shopGoods || !s.shopGoods.length) ensureShopGoods(context, s);
       ensureNpcCards(s, s.levelName || "");
-      await persistSys(context, s);
+      // sys_page 打开面板是高频路径：存档也转后台，不再阻塞 action 队列
+      void persistSys(context, s).catch(() => {});
       return okResp("");
     }
 
@@ -10189,7 +10209,7 @@ export async function handle_action(
     case "sys_trade_open": {
       const npcId = str(params?.npcId);
       if (!npcId) return okResp("trade: 缺少 npcId");
-      if (!s.shopGoods || !s.shopGoods.length) await refreshShop(context, s);
+      if (!s.shopGoods || !s.shopGoods.length) ensureShopGoods(context, s);
       const w = tradeWallet(s, npcId);
       const card = (s.npcCards || []).find((x) => String(x.id) === String(npcId));
       const npcName = str(params?.npcName) || card?.name || npcId;

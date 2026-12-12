@@ -11744,6 +11744,7 @@ const QUICKBAR_PAGE_SIZE = 4;
 // ★ 2026-12-12 参数卡升级：载具技能有参数（power/cost/cd/range/attack_shape，车库权威）——
 //   驾驶/乘坐中点技能=带参结算（宿主 attack 认 vehSkill 加成），CD/MP 本地管（载具卡权威）。
 const vehSkillCds = ref<Record<string, number>>({});   // key=`${vehId}:${idx}` → readyAt(ms)
+const vehCdToastAt: Record<string, number> = {};       // CD 拦截提示节流（同技能 1.5s 一次，防连点刷屏）
 const vehCdTick = ref(0);                              // localTick 每拍自增 → 驱动 HUD CD 倒计时刷新
 /** 载具战斗速度口径（用户 2026-12-12 定）：25 km/h（角色基础 10 km/h = 3 m/s）→ ≈6.94 m/s */
 const VEHICLE_DRIVE_SPEED_M = 25 / 3.6;
@@ -11888,7 +11889,15 @@ function castSkill(i: number) {
     const cdKey = `${rideState.vehicleId}:${slot._vehIdx}`;
     const now = Date.now();
     const cdMs = Math.max(0, Math.round(Number(sk?.cd || 0))) * (TICK_DT * 1000);
-    if ((vehSkillCds.value[cdKey] || 0) > now) return;   // 冷却中（HUD 格已显示 CD，静默拒绝）
+    if ((vehSkillCds.value[cdKey] || 0) > now) {
+      // 冷却中：HUD 格显示 CD 倒计时；点击给轻提示（1.5s 节流，防连点刷屏）
+      const leftSec = Math.ceil(((vehSkillCds.value[cdKey] || 0) - now) / 1000);
+      if ((vehCdToastAt[cdKey] || 0) + 1500 < now) {
+        vehCdToastAt[cdKey] = now;
+        showToast(`「${sk?.name || "技能"}」冷却中（${leftSec}s）`);
+      }
+      return;
+    }
     const cost = Math.max(0, Math.round(Number(sk?.cost || 0)));
     if (card && cost > 0) {
       if ((Number(card.mp) || 0) < cost) { showToast(`MP 不足（需 ${cost}，载具当前 ${card.mp}）`); return; }
