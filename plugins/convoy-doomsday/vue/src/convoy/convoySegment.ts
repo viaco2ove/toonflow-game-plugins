@@ -387,6 +387,7 @@ import { onHostState } from "../bridge";
 import { toonflowJsApi } from "../toonflowJsApi";
 import { dropFreshBySeg, npcPanelInject } from "./npcStore";
 import { getStoryMapEntry } from "../storyMap";
+import { resolveAssetPath } from "../assets";
 import { ref } from "vue";
 
 interface TerrainRef { id: string; name?: string; palette?: Record<string, number>; [k: string]: any }
@@ -422,6 +423,18 @@ async function readTerrainFile(file: string): Promise<any | null> {
       if (data != null && typeof data === "object") return data;
     } catch { /* try next */ }
   }
+  // ★ 2026-12-12 插件自带兜底地形（安装态修复，最后一道）：故事地图集里没有 maps/terrain/*
+  //   （用户测试「通天传授-收徒系统」这种空地图集故事 → 404 →
+  //    「路段地图生成失败：读不到地形参考（terrain-list.json 缺失或该段无匹配地形）」）。
+  //   插件包内自带一份完整地形参考（vue/public/maps/terrain/ → 构建进 ui/ → 随插件安装），
+  //   按插件内相对路径读（安装态走 getAsset 的 ui/ 前缀）。
+  try {
+    const r = await fetch(resolveAssetPath(`maps/terrain/${file}`));
+    if (r.ok) {
+      const data = await r.json();
+      if (data != null && typeof data === "object") return data;
+    }
+  } catch { /* 兜底也没有 → 返回 null */ }
   return null;
 }
 
