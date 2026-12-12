@@ -393,7 +393,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @reforge-bind-preset="(id: string, p: string) => emit('veh-reforge-bind-preset', id, p)"
         @reforge-bind-gallery="(id: string, sid: string, img: string, meta?: any) => emit('veh-reforge-bind-gallery', id, sid, img, meta)"
         @reforge-upload-bind="(id: string, u: string) => emit('veh-reforge-upload-bind', id, u)"
-        @reforge-generate="(id: string, p: string, refs: string[]) => emit('veh-reforge-generate', id, p, refs)"
+        @reforge-generate="(id: string, p: string, refs: string[], mm?: string) => emit('veh-reforge-generate', id, p, refs, mm)"
         @reforge-generate-program="(id: string, p: string) => emit('veh-reforge-generate-program', id, p)"
         @reforge-delete="(sid: string) => emit('veh-reforge-delete', sid)"
         @reforge-clear="emit('veh-reforge-clear')"

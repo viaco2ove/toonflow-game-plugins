@@ -122,3 +122,4 @@ null
 plugins/convoy-doomsday/test-host/.mobbrain.mjs
 plugins/convoy-doomsday/test-host/.stubs/
 plugins/convoy-doomsday/test-host/.hostmerge.mjs
+/plugins/convoy-doomsday/ui/

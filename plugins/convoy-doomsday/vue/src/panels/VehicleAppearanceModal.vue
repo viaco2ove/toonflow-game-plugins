@@ -124,7 +124,7 @@ function imgSrc(p: string): string {
         //   → 预览一片粉红。这里就地键控一次（与车卡缩略图/弹窗兜底同款）。
         if (dataUrl.startsWith("data:")) {
           try {
-            const cut = await keyOutSolidBg(dataUrl);
+            const cut = await keyOutSolidBg(dataUrl, true);   // 保分辨率（生成图 512px，别压成 128）
             if (cut.startsWith("data:")) dataUrl = cut;
           } catch { /* 抠图失败用原图 */ }
         }

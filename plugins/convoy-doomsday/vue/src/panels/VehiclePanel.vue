@@ -61,7 +61,7 @@ const emit = defineEmits<{
   (e: "reforge-bind-preset", id: string, path: string): void;
   (e: "reforge-bind-gallery", id: string, spriteId: string, image: string, meta?: { prompt?: string; createdAt?: number }): void;
   (e: "reforge-upload-bind", id: string, dataUrl: string): void;
-  (e: "reforge-generate", id: string, prompt: string, refs: string[]): void;
+  (e: "reforge-generate", id: string, prompt: string, refs: string[], mattingMode?: string): void;
   (e: "reforge-generate-program", id: string, prompt: string): void;
   (e: "reforge-delete", spriteId: string): void;
   (e: "reforge-clear"): void;
@@ -127,7 +127,7 @@ watch(() => list.value.map((v) => v.image).join("|"), () => {
           //   → 车卡缩略图一片粉红。这里就地键控一次（与弹窗兜底同款）。
           if (dataUrl.startsWith("data:")) {
             try {
-              const cut = await keyOutSolidBg(dataUrl);
+              const cut = await keyOutSolidBg(dataUrl, true);   // 保分辨率（生成图 512px，别压成 128）
               if (cut.startsWith("data:")) dataUrl = cut;
             } catch { /* 抠图失败用原图 */ }
           }
@@ -155,7 +155,7 @@ registerStoreVehSpriteChanged(() => {
         let dataUrl = String(d || "");
         if (dataUrl.startsWith("data:")) {
           try {
-            const cut = await keyOutSolidBg(dataUrl);
+            const cut = await keyOutSolidBg(dataUrl, true);   // 保分辨率（生成图 512px，别压成 128）
             if (cut.startsWith("data:")) dataUrl = cut;
           } catch { /* 抠图失败用原图 */ }
         }
@@ -547,7 +547,7 @@ async function openPoolModal(): Promise<void> {
       @bind-preset="(id: string, p: string) => emit('reforge-bind-preset', id, p)"
       @bind-gallery="(id: string, sid: string, img: string, meta?: any) => emit('reforge-bind-gallery', id, sid, img, meta)"
       @upload-bind="(id: string, u: string) => emit('reforge-upload-bind', id, u)"
-      @generate="(id: string, p: string, refs: string[]) => emit('reforge-generate', id, p, refs)"
+      @generate="(id: string, p: string, refs: string[], mm?: string) => emit('reforge-generate', id, p, refs, mm)"
       @generate-program="(id: string, p: string) => emit('reforge-generate-program', id, p)"
       @delete="(sid: string) => emit('reforge-delete', sid)"
       @flip="(sid: string, u: string) => emit('reforge-flip', sid, u)"

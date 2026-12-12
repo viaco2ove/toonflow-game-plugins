@@ -6,7 +6,7 @@
 // 金币扣款不在本模块：宿主 sys_vehicle_pay 权威扣 playerCard.money，App 层等回执后才调本模块改卡。
 import { reactive, ref } from "vue";
 import { onHostState, sendTick } from "../bridge";
-import { keyOutSolidBg } from "./freshStore";
+import { keyOutSolidBg, keyOutMagenta } from "./freshStore";
 import { loadSpriteAssetData, invalidateSpriteAssetCache } from "../assets";
 import { toonflowJsApi } from "../toonflowJsApi";
 
@@ -709,7 +709,7 @@ export async function repairVehicleGalleryMagenta(entries: any[]): Promise<strin
     try {
       const raw = String((await loadSpriteAssetData(aid)) || "");
       if (!raw.startsWith("data:")) continue;
-      const cut = await keyOutSolidBg(raw);
+      const cut = await keyOutSolidBg(raw, true);   // 保分辨率
       if (!cut.startsWith("data:") || cut === raw) continue;
       await pdSet(`sprite_asset:${aid}`, { dataUrl: cut, source: "veh_cut", createdAt: Date.now() });
       // ★ 本地缓存也要作废，否则缩略图/预览仍显示旧的品红底图
@@ -728,14 +728,29 @@ let vehSpriteChangedFn: (() => void) | null = null;
 export function registerStoreVehSpriteChanged(fn: () => void): void { vehSpriteChangedFn = fn; }
 export function notifyVehSpriteChanged(): void { try { vehSpriteChangedFn?.(); } catch { /* noop */ } }
 
-/** ★ 载具形象抠图兜底：asset: 引用 → 拉原图 → 键控去品红 → 覆盖同名资产 */
-async function cutVehicleSpriteMagenta(ref: string): Promise<void> {
+/** ★ 载具形象抠图：asset: 引用 → 拉原图 → 键控去品红 → 覆盖同名资产。
+ *  mattingMode：
+ *   chroma  = 宿主**没抠图**（纯品红底原图）→ 必须做色键，且保留原分辨率
+ *   backend = 宿主已抠过 → 只清残余品红（压缩到 128 也可接受）
+ */
+async function cutVehicleSpriteMagenta(ref: string, mattingMode?: string): Promise<void> {
   if (!ref.startsWith("asset:")) return;
   const aid = ref.slice("asset:".length);
   try {
-    const raw = String((await loadSpriteAssetData(aid)) || "");
+    // ★ 竞态兜底：done 回包与资产落库几乎同时，此刻可能还读不到图 →
+    //   重试 3 次（每次间隔 400ms），读不到就放弃（下一轮弹窗打开时还会再修）。
+    let raw = "";
+    for (let i = 0; i < 3; i++) {
+      raw = String((await loadSpriteAssetData(aid)) || "");
+      if (raw.startsWith("data:")) break;
+      if (i < 2) await new Promise((r) => window.setTimeout(r, 400));
+    }
     if (!raw.startsWith("data:")) return;
-    const cut = await keyOutSolidBg(raw);
+    // ★ 两种模式都用色键兜底（keepSize 保分辨率）：
+    //   chroma  = 宿主没抠图 → 必须前端色键
+    //   backend = 宿主用了人像分离模型，对**载具**这类非人物目标基本判不出前景
+    //             （实测：1024px 图透明 0、品红 82 万像素）→ 前端色键才有实效
+    const cut = await keyOutMagenta(raw, true);
     if (!cut.startsWith("data:") || cut === raw) return;
     await pdSet(`sprite_asset:${aid}`, { dataUrl: cut, source: "veh_cut", createdAt: Date.now() });
     invalidateSpriteAssetCache(aid);
@@ -772,7 +787,7 @@ function handleVehicleImgDone(img: any): void {
   //   （实测透明 58% 仍有 6.7 万品红像素 → 用户看到粉红背景的车）。
   //   这里前端再键控一次并**覆盖同名资产**（sprite_asset:<id>），
   //   图库条目与车卡引用不用改，全部引用处一起透明。
-  void cutVehicleSpriteMagenta(refStr);
+  void cutVehicleSpriteMagenta(refStr, String((img as any).mattingMode || "backend"));
   const named = garage.vehicles.find((c) => c.id === targetId)
     || garage.vehicles.find((c) => c.blueprintId === targetId)
     || garage.blueprints.find((b) => b.id === targetId);

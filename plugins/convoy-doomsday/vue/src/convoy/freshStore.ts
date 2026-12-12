@@ -43,7 +43,13 @@ function mobStats(lv: number, isBoss: boolean, segDepth: number): { hp: number; 
 /** 品红键控抠图：#FF00FF 底 → 透明 + 裁切实体包围盒 → dataURL（128 内）
  *  ★ 2026-12-12 export：NPC 面板的 AI 生成形象（npcStore.applySpriteResult）也要抠——
  *    那条路此前直接写回原图 → 预览是品红底（用户报 bug「生成的实体形象没有抠图，有粉红色背景」）。 */
-export function keyOutMagenta(dataUrl: string): Promise<string> {
+/**
+ * 品红色键抠图（把 #FF00FF 背景变透明）。
+ * ★ 2026-12-12 加 keepSize：纯色键抠图模式（宿主不抠图）下要**保持原分辨率**——
+ *   旧实现会把结果缩到 128px 包围盒，512px 的生成图被压成 128 → 画质大跌。
+ *   keepSize=true 时不缩放（只去色，边缘羽化），载具/角色形象用。
+ */
+export function keyOutMagenta(dataUrl: string, keepSize = false): Promise<string> {
   return new Promise((resolve) => {
     const im = new Image();
     im.onload = () => {
@@ -74,7 +80,8 @@ export function keyOutMagenta(dataUrl: string): Promise<string> {
         if (maxX < 0) { resolve(dataUrl); return; }   // 全被抠光（坏图）→ 原样兜底
         const bw = Math.min(maxX - minX + 1, c.width), bh = Math.min(maxY - minY + 1, c.height);
         const out = document.createElement("canvas");
-        const scale = Math.min(1, 128 / Math.max(bw, bh));
+        // ★ keepSize：保留原分辨率（纯色键模式用），否则沿用 128px 包围盒压缩
+        const scale = keepSize ? 1 : Math.min(1, 128 / Math.max(bw, bh));
         out.width = Math.max(1, Math.round(bw * scale));
         out.height = Math.max(1, Math.round(bh * scale));
         const octx = out.getContext("2d");
@@ -95,7 +102,7 @@ export function keyOutMagenta(dataUrl: string): Promise<string> {
  *     ② 含品红 #FF00FF 底 → 品红键控（最准）
  *     ③ 其它纯色底 → 取四角背景色做容差键控 + 边缘羽化
  *   返回 dataURL（裁剪到实体包围盒，128 内）。 */
-export async function keyOutSolidBg(dataUrl: string): Promise<string> {
+export async function keyOutSolidBg(dataUrl: string, keepSize = false): Promise<string> {
   const stats = await analyzeSprite(dataUrl);
   if (!stats) return dataUrl;
   // ★ 2026-12-12 修「已半透明但仍有大片品红残留」：此前 alphaRatio>0.04 就直接跳过，
@@ -103,7 +110,7 @@ export async function keyOutSolidBg(dataUrl: string): Promise<string> {
   //   用户看到的就是「粉红背景的车/角色」。现在只要**还有可观品红**就继续抠。
   const magentaLeft = stats.magentaRatio > 0.002;
   if (stats.alphaRatio > 0.04 && !magentaLeft) return dataUrl;   // 已透明且无品红残留
-  if (magentaLeft) return keyOutMagenta(dataUrl);
+  if (magentaLeft) return keyOutMagenta(dataUrl, keepSize);
   return keyOutCornerColor(dataUrl, stats.corner);
 }
 

@@ -10761,7 +10761,15 @@ export async function handle_action(
             id: aid, image: `asset:${aid}`, prompt: prompt.slice(0, 200), refCount: refs.length,
             source: "veh_ai", createdAt: Date.now(), matting: String(img.matting || ""),
           }, context?.tsApi?.pluginData);
-          const done = { reqId, target, status: "done", ref: `asset:${aid}`, matting: String(img.matting || ""), at: Date.now() };
+          // ★ 回包带上 mattingMode：前端据此决定抠图策略
+          //   chroma = 宿主没抠图（纯品红底）→ 前端必须做色键抠图（保留分辨率）
+          //   backend = 宿主已抠过 → 前端只做残余品红清理
+          const done = {
+            reqId, target, status: "done", ref: `asset:${aid}`,
+            matting: String(img.matting || ""),
+            mattingMode: str(params?.mattingMode, "backend") === "chroma" ? "chroma" : "backend",
+            at: Date.now(),
+          };
           (s as any).convoyVehicleImg = done;
           await stApi?.set?.(stKey, done);
           await persistSys(context, s);
