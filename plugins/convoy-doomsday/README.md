@@ -16,6 +16,7 @@ convoy-doomsday/
 ├── entry.ts / entry.js    # 前端入口（选择面板 + 事件总线，ts 源码 / esbuild 产物）
 ├── entry.py               # 后端入口（路段编排、事件结算、奖励回写）
 ├── vue/                   # Vue 3 + Vite 工程（UI 源码，复制自 field-survival）
+|   └──public              # 兜底（默认）地图集
 ├── ui/                    # 构建产物，不上传git
 ├── ui.tbg                 # 默认设定包（模板池 / 图鉴，待按方案 §7 改造）
 ├── locales/zh-CN.json

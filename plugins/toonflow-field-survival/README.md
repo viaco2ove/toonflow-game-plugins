@@ -14,8 +14,10 @@ ui 文件夹已被忽略，不上传git.
 ```
 toonflow-field-survival/
 ├── manifest.json          # 插件元数据
-├── entry.js              # 前端入口（选择面板 + 事件总线）
+├── entry.ts / entry.js    # 前端入口（选择面板 + 事件总线，ts 源码 / esbuild 产物）
 ├── entry.py              # 后端入口（奖励计算/发放）
+├── vue/                   # Vue 3 + Vite 工程（UI 源码，复制自 field-survival）
+|   └──public              # 兜底（默认）地图集
 ├── ui/                   # 构建产物，不上传git
 │   └── game.html         # 游戏主界面（Canvas 2.5D ARPG）
 ├── locales/
