@@ -33,7 +33,9 @@ import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, reques
   loadSegmentBgMode, getSegmentBgMode, setSegmentBgMode,
   segmentSourceInfo, segSourceRev,
   // ★ 路段地图生成状态（2026-12-12）：失败必须有可见提示，不能静默
-  segGenStateRev, getSegGenState } from "./convoy/convoySegment";
+  segGenStateRev, getSegGenState,
+  // ★ 取证探针（2026-12-12）：window.__convoyProbe + console 双写
+  convoyProbe as probeLog } from "./convoy/convoySegment";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
 import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
@@ -306,13 +308,19 @@ function ensureSampleTileset(tiledRaw: any): void {
         const urls: string[] = [];
         if (story) urls.push(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/maps/${rel}`);
         urls.push(`/maps/${rel}`);   // 静态目录直出（dev-host / 未打包场景）
+        // ★ 2026-12-12 安装态兜底：插件包内自带样例图集（public/maps/images/terrain-sample/ → ui/），
+        //   上面两条裸路径在安装态 iframe 全 404（宿主 origin 下没有 /maps/）——
+        //   必须走 resolveAssetPath（getAsset + token）读包内文件。
+        urls.push(resolveAssetPath(`maps/${rel}`));
         for (const u of urls) {
           try {
             const r = await fetch(u);
+            probeLog(`ensureSampleTileset(${rel}) fetch ${u.slice(0, 80)} → HTTP ${r.status}`);
             if (!r.ok) continue;
             const b = await r.blob();
             // ★ 必须校验是真图片：SPA fallback 会把 404 变成 200 text/html（实测 357 字节）
             if (b && b.size > 0 && /^image\//.test(String(b.type || ""))) { blob = b; break; }
+            probeLog(`ensureSampleTileset(${rel}) fetch 非图片（type=${b.type} size=${b.size}）`);
           } catch { /* 换下一条退路 */ }
         }
       }
@@ -12431,8 +12439,10 @@ watch(
     //   名字恒相同，这里若只按名字判同就 return，prepareConvoySegment 永远不跑 → built 空、
     //   宿主未拼装、存档/地形参考不加载 → 面板「路段图名称 #1 / 模式 生成中」、
     //   「重新生成路段地图」报「路段尚未拼装」。名字相同还必须 built 里真有这张图才算已就位。
-    if (sameLevel(currentLevelName.value, target) && getBuiltSegment(currentLevelName.value)) return;
-    try { await prepareConvoySegment(target, () => state.value); } catch { /* 闸门兜底 */ }
+    const alreadyBuilt = !!getBuiltSegment(currentLevelName.value);
+    probeLog(`恢复watch: target=${target} current=${currentLevelName.value} sameLevel=${sameLevel(currentLevelName.value, target)} built=${alreadyBuilt}`);
+    if (sameLevel(currentLevelName.value, target) && alreadyBuilt) return;
+    try { await prepareConvoySegment(target, () => state.value); } catch (e) { probeLog(`恢复watch prepare 异常 ${String(e)}`); /* 闸门兜底 */ }
     console.info("[convoy] 刷新恢复：convoy.current 就绪 → 回到上次路段", target);
     await switchLevel(levelKeyOf(target) || target, { skipImageGate: true });
   },
@@ -13254,6 +13264,7 @@ onMounted(async () => {
           //   不等于「已在路段」——必须 built 里真有这张图才允许跳过切换。
           const segNowLv = String(currentLevelName.value);
           const segReadyNow = isSegmentLevel(segNowLv) && !!getBuiltSegment(segNowLv);
+          probeLog(`开局链: restored=${restored || "∅"} lv=${lv} current=${segNowLv} segReadyNow=${segReadyNow} convoyRestoreDone=${convoyRestoreDone}`);
           if (convoyRestoreDone || segReadyNow) {
             // ★ 恢复竞态防护（2026-12-10）：恢复 watch 已接管（本链开始时 convoy 未就绪
             //   走了首图决策，之后 watch 命中存档零等待切段完成）——此刻再按旧 lv（城镇）
@@ -13267,6 +13278,7 @@ onMounted(async () => {
             // ★ 2026-12-12 修「路段尚未拼装」：名字已指向路段但图从未拼装（起始关占位，
             //   恢复 watch 同名提前 return 的残留态 / 新会话无 convoy 状态）→ 全量切段，
             //   switchLevel 内部会 prepareConvoySegment（convoy_init + convoy_drive + 存档读回）。
+            probeLog(`开局链: 起始关占位未拼装 → 切段补拼装 ${segNowLv}`);
             console.info("[convoy] 起始关占位未拼装 → 切段补拼装", segNowLv);
             await switchLevel(levelKeyOf(segNowLv) || segNowLv, restored ? { skipImageGate: true } : undefined);
           } else {

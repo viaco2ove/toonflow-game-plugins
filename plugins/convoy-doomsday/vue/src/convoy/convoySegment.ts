@@ -133,6 +133,7 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
   const ref = parseSegmentLevel(levelName);
   if (!ref) return null;
   const { seg, variant } = ref;
+  convoyProbe(`prepareConvoySegment(${levelName}) 进入`);
 
   if (!inited) {
     inited = true;
@@ -151,11 +152,13 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
       npcArchetypes: [...(packParams.npcArchetypes || []), ...(inject.npcArchetypes || [])],
       bossArchetypes: [...(packParams.bossArchetypes || []), ...(inject.bossArchetypes || [])],
     });
+    convoyProbe(`convoy_init 已发（pack=${pack ? "有" : "无"}）`);
   }
   // 宿主尚未拼到该段 → 发 convoy_drive（带变体标签），等 window[key] 出现（最长 6s）
   let s = getS();
   let meta = getSegMeta(s, seg, variant);
   if (!meta) {
+    convoyProbe(`prepareConvoySegment(${levelName}) 无 meta → 发 convoy_drive`);
     sendTick("convoy_drive", { target: seg, variant });
     const t0 = Date.now();
     while (Date.now() - t0 < 6000) {
@@ -164,6 +167,7 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
       meta = getSegMeta(s, seg, variant);
       if (meta) break;
     }
+    convoyProbe(`prepareConvoySegment(${levelName}) convoy_drive meta ${meta ? "就绪" : "6s 超时（用 fallbackSpec）"}`);
   }
   // seed 带手动重生成 bump（regenerateSegmentMap）：同一段点「重新生成」要出不同的图
   const spec: SegmentSpec = meta
@@ -394,6 +398,18 @@ interface TerrainRef { id: string; name?: string; palette?: Record<string, numbe
 
 const terrainCache: { list: any[] | null; refs: Record<string, TerrainRef> } = { list: null, refs: {} };
 
+/** ★ 取证探针（2026-12-12）：全链路关键日志写 window.__convoyProbe（环形 200 条），
+ *  bsk/控制台直接读，不用翻 console 过滤。 */
+export function convoyProbe(msg: string): void {
+  try {
+    const w = window as any;
+    if (!Array.isArray(w.__convoyProbe)) w.__convoyProbe = [];
+    w.__convoyProbe.push(`${Date.now() % 1000000} ${msg}`);
+    if (w.__convoyProbe.length > 200) w.__convoyProbe.splice(0, w.__convoyProbe.length - 200);
+    console.info(`[convoy-probe] ${msg}`);
+  } catch { /* 探针永不抛错 */ }
+}
+
 function devStoryName(): string {
   try {
     return new URLSearchParams(location.search).get("story") || (window as any).__STORY__ || "";
@@ -406,35 +422,49 @@ function devStoryName(): string {
 async function readTerrainFile(file: string): Promise<any | null> {
   for (const path of [`maps/terrain/${file}`, `maps/${file}`]) {
     const entry = getStoryMapEntry(path);
-    if (entry != null && typeof entry === "object") return entry;
+    if (entry != null && typeof entry === "object") {
+      convoyProbe(`readTerrainFile(${file}) bundle 命中 ${path}`);
+      return entry;
+    }
   }
   const story = devStoryName();
-  if (!story) return null;
   // ★ 路径按段编码（只编码各段，保留分隔符 "/"）：原来对整条 file 做 encodeURIComponent
   //   → "terrain-sample/index.json" 变成 "terrain-sample%2Findex.json"，
   //   服务端无法路由 → **terrain-sample/index.json 永远 404** → 多样例索引形同虚设
   //   （实测：明明有 3 张候选，却只用了单文件 void.json）。
   const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
-  for (const dir of ["maps/terrain", "maps"]) {
-    try {
-      const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/${dir}/${enc(file)}`);
-      if (!r.ok) continue;
-      const data = await r.json();
-      if (data != null && typeof data === "object") return data;
-    } catch { /* try next */ }
+  if (story) {
+    for (const dir of ["maps/terrain", "maps"]) {
+      try {
+        const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/${dir}/${enc(file)}`);
+        convoyProbe(`readTerrainFile(${file}) story-data ${dir} → HTTP ${r.status}`);
+        if (!r.ok) continue;
+        const data = await r.json();
+        if (data != null && typeof data === "object") return data;
+      } catch { /* try next */ }
+    }
   }
   // ★ 2026-12-12 插件自带兜底地形（安装态修复，最后一道）：故事地图集里没有 maps/terrain/*
   //   （用户测试「通天传授-收徒系统」这种空地图集故事 → 404 →
   //    「路段地图生成失败：读不到地形参考（terrain-list.json 缺失或该段无匹配地形）」）。
-  //   插件包内自带一份完整地形参考（vue/public/maps/terrain/ → 构建进 ui/ → 随插件安装），
+  //   插件包内自带一份完整地形参考（vue/public/maps/ → 构建进 ui/ → 随插件安装），
   //   按插件内相对路径读（安装态走 getAsset 的 ui/ 前缀）。
-  try {
-    const r = await fetch(resolveAssetPath(`maps/terrain/${file}`));
-    if (r.ok) {
+  //   ★ 布局两套都要试：maps/terrain/<file>（地形参考）与 maps/<file>
+  //     （样例 terrain-sample/*.json 在包内是 public/maps/terrain-sample/ 布局——
+  //      之前只试 maps/terrain/ → 样例 json 安装态永远 miss →「该地形没有样例图」）。
+  for (const p of [`maps/terrain/${file}`, `maps/${file}`]) {
+    try {
+      const url = resolveAssetPath(p);
+      const r = await fetch(url);
+      convoyProbe(`readTerrainFile(${file}) getAsset ${p} → HTTP ${r.status}`);
+      if (!r.ok) continue;
       const data = await r.json();
       if (data != null && typeof data === "object") return data;
+    } catch (e) {
+      convoyProbe(`readTerrainFile(${file}) getAsset ${p} 异常 ${String(e)}`);
     }
-  } catch { /* 兜底也没有 → 返回 null */ }
+  }
+  convoyProbe(`readTerrainFile(${file}) 全部候选 miss`);
   return null;
 }
 
@@ -1046,7 +1076,11 @@ async function applySampleTerrain(levelName: string, b: { width: number; height:
     const s = await readTerrainFile(`terrain-sample/${nm}.json`);
     if (s && Array.isArray(s.layers)) { sample = s; usedName = nm; break; }
   }
-  if (!sample || !Array.isArray(sample.layers)) return false;
+  if (!sample || !Array.isArray(sample.layers)) {
+    convoyProbe(`applySampleTerrain(${key}) 全部候选 miss（${JSON.stringify(ordered)}）`);
+    return false;
+  }
+  convoyProbe(`applySampleTerrain(${key}) 命中样例 ${usedName}（候选 ${ordered.length} 张）`);
   const segH = b.height || 20;
   // ★ 平铺相位由段 seed 派生 → 同一张样例图在重新生成后地面观感也会变
   const phase = Number((b as any)?.spec?.seed || 0);
@@ -1637,6 +1671,7 @@ async function loadSavedSegmentMap(levelName: string, key: string): Promise<bool
     });
     if (v === undefined) {
       console.warn(`[convoy] 段 ${key} 存档读取超时（2.5s）——本轮按无档继续，不记忆、不覆盖`);
+      convoyProbe(`loadSavedSegmentMap(${key}) 超时 2.5s`);
       return "timeout";
     }
     // ★ 2026-12-12 修「重新生成路段地图失败」：本次重新生成**之前**落下的存档是过期档，
@@ -1645,6 +1680,7 @@ async function loadSavedSegmentMap(levelName: string, key: string): Promise<bool
     const regenT = regenAt.get(key);
     if (regenT != null && Number(v?.savedAt || 0) < regenT) {
       console.info(`[convoy] 段 ${key} 存档已过期（早于本次重新生成）→ 忽略，重新生成结果保留`);
+      convoyProbe(`loadSavedSegmentMap(${key}) 过期档忽略（savedAt=${Number(v?.savedAt || 0)} < regenAt=${regenT}）`);
       segSaveKnown.set(key, false);
       return false;
     }
@@ -1806,7 +1842,10 @@ const segSeedBump = new Map<string, number>();
 /** 重新生成当前路段地图：换 seed 重建布局 + 清存档/设计单缓存 + 重新走生成流（样例掷骰/L0/agent） */
 export function regenerateSegmentMap(levelName: string, getS: () => any): boolean {
   const key = imgKey(levelName);
-  if (!key || !built.has(levelName)) return false;
+  if (!key || !built.has(levelName)) {
+    convoyProbe(`regenerateSegmentMap(${levelName}) 拒绝：key=${key} built=${built.has(String(levelName))}（builtKeys=${[...built.keys()].join(",") || "∅"}）`);
+    return false;
+  }
   segSeedBump.set(levelName, (segSeedBump.get(levelName) || 0) + 1);
   built.delete(levelName);
   terrainRequested.delete(key);
