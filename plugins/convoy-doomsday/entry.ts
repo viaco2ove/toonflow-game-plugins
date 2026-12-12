@@ -4058,6 +4058,11 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     //   这里做兜底：任何来源（含旧存档）造成的非有限值都归零/保持原位，不再扩散。
     if (!Number.isFinite(num(e.vx, NaN))) e.vx = 0;
     if (!Number.isFinite(num(e.vy, NaN))) e.vy = 0;
+    // ★ 2026-12-13 修「下车后载具飘走」：载具（side="vehicle"）除「骑乘态吸附玩家位姿」
+    //   （ride 分支直接赋 x/y）外**没有任何合法的自体位移**——vx/vy 无论被什么路径污染
+    //   （实体复用残留 / 通用击退 / 上报镜像），积分都会让它持续漂移（每拍 x+vx*dt）。
+    //   对 vehicle 一律清零 vx/vy：吸附赋的是坐标不受影响，下车后车稳稳停在原地。
+    if (e.side === "vehicle") { e.vx = 0; e.vy = 0; }
     if (!Number.isFinite(num(e.x, NaN))) e.x = 0;
     if (!Number.isFinite(num(e.y, NaN))) e.y = 0;
     const nx = e.x + e.vx * TICK_DT_S;

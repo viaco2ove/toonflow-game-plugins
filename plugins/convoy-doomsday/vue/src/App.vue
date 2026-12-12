@@ -227,7 +227,7 @@ import { loadConvoyPack } from "./convoy/tbgPack";
 // ★ 任务栏（2026-12-08 任务栏.md）：进段刷任务板 + 任务目标当场生成
 import {
   rollSegmentBoard, spawnSegmentBoard, segmentHasBoard, forceSpawnBoard,
-  registerClientEntity, mergeClientEntities,
+  registerClientEntity, mergeClientEntities, unregisterClientEntity,
 } from "./convoy/questBoardSpawn";
 import { ensureQuestTargetsInSegment, segTargetMark } from "./convoy/questTargetSpawn";
 import BarrageOverlay from "./panels/BarrageOverlay.vue";
@@ -1506,13 +1506,22 @@ function onSysVehSummon(id: string): void {
   showToast(`已召唤「${c.name}」到身边`);
   // ★ 自检：2.5s 后场上还没有 veh_ 实体 → 明确提示（多为宿主跑旧 entry.js 未含召唤动作）
   window.setTimeout(() => {
-    const ok = ((state.value?.entities || []) as any[]).some((e) => String(e.id) === `veh_${id}` && e.alive !== false);
-    if (!ok) {
+    // ★ 2026-12-13 竞态守卫：召唤后 2.5s 内玩家可能已「收回」（summoned 复位为 false）——
+    //   此刻前端 state 里 veh_ 还没被宿主回推清掉，自检若照旧 registerClientEntity
+    //   会把刚注销的账本条目**重新登记** → 收回又被回补复活（实测）。已收回就不登记。
+    const cardNow = getVehicle(id);
+    if (!cardNow || !cardNow.summoned) return;
+    const ent = ((state.value?.entities || []) as any[]).find((e) => String(e.id) === `veh_${id}` && e.alive !== false);
+    if (!ent) {
       // 标记复位，让玩家可以再点一次（否则 summoned=true 会一直挡回）
       updateVehicle(id, { summoned: false });
       console.warn(`[convoy] 召唤 ${id} 后 2.5s 场上仍无 veh_ 实体（宿主未响应或实体被冲掉），已复位 summoned 标记`);
       showToast("⚠ 载具未出现在场上，可再点一次召唤");
+      return;
     }
+    // ★ 2026-12-13：召唤成功 → 登记/刷新客户端权威账本快照（吸附回召唤点后坐标已变，
+    //   不刷新的话回补会用旧坐标）。收回（onSysVehDesummon）会注销这里登记的条目。
+    registerClientEntity(ent);
   }, 2500);
 }
 function onSysVehDesummon(id: string): void {
@@ -1520,6 +1529,11 @@ function onSysVehDesummon(id: string): void {
   if (!c) return;
   if (rideState.vehicleId === id) { showToast("先下车再收回"); return; }
   sendTick("convoy_vehicle_desummon", { vehicleId: id });
+  // ★ 2026-12-13 修「收回车库后车还站在原地」：veh_ 在**客户端权威账本**里登记过，
+  //   宿主删掉实体后，下一拍 mergeClientEntities 发现 incoming 没有 veh_id →
+  //   把账本快照**回补回来**（收回白收，车永远站在场上）。
+  //   召唤成功时要重新登记（下面 summon 自检通过处），这里先注销。
+  unregisterClientEntity(`veh_${id}`);
   updateVehicle(id, { summoned: false, driverTemp: null, passengersTemp: [] });
   showToast(`「${c.name}」已收回车库`);
 }
@@ -1532,6 +1546,8 @@ async function onSysVehSell(id: string): Promise<void> {
   if (!(await gainGold(price, null))) return;
   if (rideState.vehicleId === id) { sendTick("convoy_vehicle_board", { op: "off" }); exitRide(); }
   sendTick("convoy_vehicle_desummon", { vehicleId: id });
+  // ★ 2026-12-13：卖出也要注销客户端权威账本（同 onSysVehDesummon——否则车被回补复活）
+  unregisterClientEntity(`veh_${id}`);
   // ★ fleet 车卖出必须同步删宿主 fleet 账本 + 本地墓碑——否则 watchFleetImport 下一拍
   //   （10Hz）把账本残留条目当「新赠车」原样再导入车库（2026-12-10「卖了又回来」根因）
   const fid = id.startsWith("fleet_") ? id.slice(6) : "";
@@ -1552,6 +1568,7 @@ async function onSysVehGift(id: string): Promise<void> {
   if (!pick) return;
   updateVehicle(id, { ownerId: pick, summoned: false, driverTemp: null, passengersTemp: [] });
   sendTick("convoy_vehicle_desummon", { vehicleId: id });
+  unregisterClientEntity(`veh_${id}`);   // ★ 2026-12-13：赠送=实体收回，注销防回补复活
   showToast(`「${c.name}」已赠送给 ${targets.find((m) => m.uid === pick)?.name || ""}`);
 }
 async function onSysVehUpgrade(id: string): Promise<void> {
@@ -1774,6 +1791,8 @@ onHostState(({ state: st }) => {
   // 载具被打坏：宿主清场回包 → 回库 + 强制下车
   const down = (st as any)?.convoyVehicleDown;
   if (down && typeof down === "object" && down.vehicleId) {
+    // ★ 2026-12-13：打坏=宿主已删实体 → 注销账本防 mergeClientEntities 回补复活
+    unregisterClientEntity(`veh_${String(down.vehicleId)}`);
     const card = getVehicle(String(down.vehicleId));
     if (card) {
       updateVehicle(card.id, { summoned: false, hp: card.hpMax, driverTemp: null, passengersTemp: [] });
@@ -12147,6 +12166,20 @@ function useItem(i: number) {
         runSysCmd("sys_use_item", { name: String(it.name) });
         return;
       }
+      // ★ 2026-12-13 修「耐久-1（永久）的物品在货舱使用一次，货舱就少一个」：
+      //   cargoTake 是**前端本地**扣货舱（宿主 sys_vehicle_cargo 只管背包增减，不知道货舱）。
+      //   旧逻辑对永久品也先 cargoTake 再 take+use → 货舱-1、背包+1 = 用户看到"被消耗"。
+      //   永久品是"能力"不是"实体"：货舱应**保留原件**——跳过 cargoTake，直接
+      //   take（宿主往背包+1）+ use（宿主 useBagItem dur<0 不扣）。净效果：货舱不变、
+      //   背包多一份可复用件，此后使用都走背包件不再动货舱。
+      if (dur < 0) {
+        const respP = await sendSysCmdAwait("sys_vehicle_cargo", { op: "take", name: String(it.name), count: 1 });
+        if (!respP || /失败/.test(respP)) { showToast(respP || "取出失败（货舱保留原件）"); return; }
+        sfx.itemUse();
+        showToast(`使用「${it.name}」（永久，货舱保留）`);
+        runSysCmd("sys_use_item", { name: String(it.name) });
+        return;
+      }
       const r = cargoTake(card, String(it._cargo), 1);
       if (!r.ok || !r.item) { showToast("货舱里没有这件物品"); return; }
       const resp = await sendSysCmdAwait("sys_vehicle_cargo", { op: "take", name: r.item.name, count: 1 });
@@ -12927,13 +12960,15 @@ onMounted(async () => {
                 //   都保护**（不看 side）：neutral NPC / 任务板 / 任务 talk·gather 目标
                 //   全部覆盖。
                 e.id.startsWith("mapnpc_") ||
-                // ★ 载具实体（veh_<cardId>，side="vehicle"）是**前端权威**（convoyMock 的
-                //   convoy_vehicle_summon push 进 state.entities）——宿主回推的 entities 里
-                //   没有它，整份替换会把它冲掉 → 骑乘中「载具凭空消失、车丢失」。
-                //   切图后载具要跟着玩家走（watch currentLevelName → 补召），但补召
-                //   之后下一帧回推又冲掉 → 永久丢失（实测 ride.mode=drive 但场上 vehicles=[]）。
-                //   放进保护集：宿主没有 veh_ → 由客户端这份回补，坐标/血量以客户端为准。
-                e.id.startsWith("veh_") ||
+                // ★ 2026-12-13 修「收回车库后车还站在场上（收回无效）」：veh_ **移出**
+                //   常规拍保护集。原注释的理由（宿主回推没有 veh_ 会冲掉）已不成立——
+                //   现在车由**宿主 convoyMock push**（convoy_vehicle_summon 在宿主
+                //   handle_action 里建实体）+ 每拍 localEnemiesPayload 上报收编，
+                //   宿主表有车、回推带车。而保护集以 prevEntities 为源：收回后宿主删了车，
+                //   下一拍 prev 里还有 → 回补；再下一拍 prev 又有 → 自持续回环，
+                //   车永远删不掉（实测 dev-host 宿主 entities=0、前端 veh 恒 1）。
+                //   切图窗口的回补由上面的 switchingLevel 分支负责（那里保留 veh_）；
+                //   常规拍「宿主没有 veh_」= 玩家收回了/打坏了，必须尊重宿主权威。
                 // ★ 2026-12-08：开局选为友方的**队友实体** id 是宿主角色 id（npc_1/npc_5…），
                 //   不带 mapnpc_ 前缀 → 原保护集把它们当「宿主不管的临时实体」丢掉 →
                 //   队友在场上凭空消失（弹幕名册里也没有他们，队友永远不发言）。

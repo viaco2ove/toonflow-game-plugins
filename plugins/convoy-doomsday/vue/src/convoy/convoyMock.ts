@@ -329,11 +329,26 @@ export function handleConvoyMock(action: string, params: Record<string, any>, st
     case "convoy_vehicle_summon": {
       const vid = String(params.vehicleId || "");
       state.entities = Array.isArray(state.entities) ? state.entities : [];
-      if (!vid || state.entities.some((e: any) => e.id === `veh_${vid}`)) break;
+      if (!vid) break;
       const me0 = state.entities.find((e: any) => e.side === "player");
       // ★ V2（2026-12-08 用户要求）：召唤像角色一样出现在玩家角色旁——前端权威位姿随包传（滞后镜像只兜底）
       const px = Number(params.x ?? Number(me0?.x || 0) + 1.6);
       const py = Number(params.y ?? Number(me0?.y || 0) + 1.2);
+      // ★ 2026-12-13 修「再次召唤召唤不出来，但提示在身旁」：旧幂等分支是**无声 break**
+      //   ——宿主表里还有 veh_id（丢失/远处/旧段残留）时不重建，而前端 toast 照发
+      //   「已召唤到身边」= 假成功，车永远不回到玩家身边。
+      //   改为：已存在 → 把它**吸附回召唤点**（召唤的语义就是"车到我身边"），
+      //   顺带清 vx/vy、复活、刷新形象字段。前端 onSysVehSummon 的 toast 因此变成真话。
+      const exist = state.entities.find((e: any) => e.id === `veh_${vid}`);
+      if (exist) {
+        exist.x = px; exist.y = py;
+        exist.vx = 0; exist.vy = 0;
+        exist.alive = true;
+        exist.side = "vehicle";
+        if (params.name) exist.name = String(params.name);
+        if (params.image) exist.customSprite = { image: String(params.image), source: "vehicle", createdAt: Date.now() };
+        break;
+      }
       state.entities.push({
         id: `veh_${vid}`, side: "vehicle", name: String(params.name || "载具"),
         x: px, y: py,
