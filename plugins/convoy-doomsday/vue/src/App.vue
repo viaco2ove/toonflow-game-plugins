@@ -206,7 +206,7 @@ import { getStoryMapEntry } from "./storyMap";
 // ★ 载具功能（2026-12-07，设计：载具功能设计.md）：车库/图纸/队伍/乘坐态数据层
 import {
   garage, vehicleRev, rideState, ensureVehicleStore, seedGarageIfEmpty, watchFleetImport, watchVehicleAI, markFleetSold,
-  registerStoreToast, registerStoreGoldGain,
+  registerStoreToast, registerStoreGoldGain, imgBusyId, reforgeBusyId,
   getVehicle, updateVehicle, addVehicle, removeVehicle, makeCard, VEHICLE_PRESETS, VEHICLE_COST,
   VEHICLE_BP_SELL_PRICE,
   vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake, saveGarage,
@@ -1568,6 +1568,8 @@ async function onSysVehReforge(id: string, prompt: string): Promise<void> {
   const resolved = refImg ? String(resolveAssetPath(refImg)) : "";
   const refImages = /^data:|^https?:/.test(resolved) ? [resolved] : [];
   // ★ 2026-12-12 带 cost：生图失败时 watchVehicleAI 按此金额前端退款（此前失败=20 金蒸发无提示）
+  //   登记 reforgeBusyId：车库卡对应载具显示「🎨 重铸中」徽标（done/failed 自动清除）
+  reforgeBusyId.value = id;
   sendTick("ai_vehicle_image", { target: id, prompt: prompt || c.desc || c.name, refImages, cost: VEHICLE_COST.reforge });
   updateVehicle(id, { imagePrompt: prompt });
   showToast("已发起重铸生图，完成后自动换形象…");
@@ -2145,16 +2147,16 @@ async function onSysVehSellBlueprint(bpId: string): Promise<void> {
 }
 /** ★ 2026-12-12 形象补生成：图纸 AI 图缺失（购买时生图失败兜底了预设图）
  *  → 点【🖼 生成形象】复用 ai_vehicle_image（target=图纸 id，免费）；
- *    watchVehicleAI done 时按 target 回填图纸 + 该图纸所有已打造的车。 */
-const bpImgBusyId = ref("");
+ *    watchVehicleAI done 时按 target 回填图纸 + 该图纸所有已打造的车。
+ *    busy 标记在 store（imgBusyId），done/failed 统一清除（此前漏清卡在「生成中…」）。 */
 function onSysVehGenBpImage(bpId: string): void {
-  if (bpImgBusyId.value) { showToast("已有形象在生成中，稍候…"); return; }
+  if (imgBusyId.value) { showToast("已有形象在生成中，稍候…"); return; }
   const inPool = bpPool.items.find((b) => String(b.id) === String(bpId));
   const bp = inPool || getBlueprint(bpId);
   if (!bp) { showToast("图纸不存在"); return; }
   const p = (bp.params || {}) as Record<string, any>;
   const prompt = `末世废土载具：${bp.name}（${p.kind || ""}）。${bp.desc || p.desc || ""}`;
-  bpImgBusyId.value = String(bp.id);
+  imgBusyId.value = String(bp.id);
   sendTick("ai_vehicle_image", { target: String(bp.id), prompt, refImages: [] });
   showToast(`「${bp.name}」形象生成中…（完成后自动换图）`);
 }
@@ -14145,7 +14147,7 @@ watch(() => state.value?.phase, (p) => {
         @veh-sell-blueprint="onSysVehSellBlueprint"
         @veh-regen-blueprint="onSysVehRegenBlueprint"
         @veh-bp-gen-image="onSysVehGenBpImage"
-        :veh-bp-img-busy-id="bpImgBusyId"
+        :veh-bp-img-busy-id="imgBusyId"
         @veh-set-leader="onSysVehSetLeader"
         @veh-kick="onSysVehKick"
         @veh-member-op="onSysVehMemberOp"

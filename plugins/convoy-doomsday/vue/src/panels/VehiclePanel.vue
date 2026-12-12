@@ -7,7 +7,7 @@ import { computed, ref, watch } from "vue";
 import { resolveAssetPath, loadSpriteAssetData } from "../assets";
 import BlueprintModal from "../components/BlueprintModal.vue";
 import EffectTypeSelect from "./EffectTypeSelect.vue";
-import { VEHICLE_PRESETS, VEHICLE_COST, VEHICLE_BP_SELL_PRICE, loadBpPool, bpStatusOf, startBpPoolWatch, updateVehicleSkill, updateVehicleCargoCount } from "../convoy/vehicleStore";
+import { VEHICLE_PRESETS, VEHICLE_COST, VEHICLE_BP_SELL_PRICE, loadBpPool, bpStatusOf, startBpPoolWatch, updateVehicleSkill, updateVehicleCargoCount, reforgeBusyId } from "../convoy/vehicleStore";
 import type { VehicleCard, VehicleBlueprint, SquadState, VehicleSkill } from "../convoy/vehicleStore";
 
 const props = defineProps<{
@@ -293,7 +293,10 @@ async function openPoolModal(): Promise<void> {
           <img v-if="thumbOf(v)" class="vhp__thumb" :src="thumbOf(v)" alt="" />
           <span v-else class="vhp__thumb vhp__thumb--none">🚗</span>
           <div class="vhp__title">
-            <div class="vhp__name">{{ v.name }} <span class="vhp__q">{{ qualityStars(v.quality) }}</span> <span class="vhp__lv">Lv.{{ v.level }}</span></div>
+            <div class="vhp__name">{{ v.name }} <span class="vhp__q">{{ qualityStars(v.quality) }}</span> <span class="vhp__lv">Lv.{{ v.level }}</span>
+              <!-- ★ 2026-12-12 重铸形象进行中标记（用户要求：点击重铸后载具列表对应载具显示「重铸中」） -->
+              <span v-if="reforgeBusyId === v.id" class="vhp__reforging">🎨 重铸中</span>
+            </div>
             <div class="vhp__kind">{{ v.kind }}｜{{ v.desc || "—" }}</div>
           </div>
           <span class="vhp__state" :style="{ color: stateOf(v).color }">{{ stateOf(v).text }}</span>
@@ -605,6 +608,8 @@ async function openPoolModal(): Promise<void> {
 .vhp__name { font-weight: 600; color: #e8eef5; font-size: 13px; }
 .vhp__q { color: #ffd76a; font-size: 11px; }
 .vhp__lv { color: #9fc4ff; font-size: 11px; }
+/* ★ 2026-12-12 重铸中徽标 */
+.vhp__reforging { color: #ecd2ff; background: rgba(176, 106, 212, 0.3); border: 1px solid #b06ad4; border-radius: 6px; font-size: 10px; padding: 0 5px; margin-left: 5px; }
 .vhp__kind { color: #93a2b3; font-size: 11px; line-height: 1.5; }
 .vhp__state { font-size: 12px; flex: 0 0 auto; }
 .vhp__tag { background: #2f6fd0; color: #fff; font-size: 10px; padding: 1px 7px; border-radius: 8px; flex: 0 0 auto; }

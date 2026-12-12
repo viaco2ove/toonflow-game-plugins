@@ -195,6 +195,13 @@ function gainGoldSafe(n: number): void { try { goldGainFn?.(n); } catch { /* noo
 let lastBpFailSeenAt = 0;
 let lastImgSeenAt = 0;   // convoyVehicleImg done/failed 去重（state 常驻字段）
 
+/** ★ 2026-12-12 生图 busy 标记（前端 UI 显示「生成中…/重铸中」）：
+ *  - imgBusyId：图纸库补形象（target=图纸 id）
+ *  - reforgeBusyId：重铸形象（target=车辆卡 id）→ 车库卡显示「重铸中」徽标
+ *  watchVehicleAI done/failed 时统一清除（此前漏清 →「生成中…」卡死不动）。 */
+export const imgBusyId = ref("");
+export const reforgeBusyId = ref("");
+
 /** 落库（fire-and-forget；三个 key 各存各的） */
 export function saveGarage(): void { void pdSet(KEY_GARAGE, JSON.parse(JSON.stringify(garage.vehicles))); }
 
@@ -672,6 +679,9 @@ export function watchVehicleAI(): void {
         lastImgSeenAt = at;
         const refStr = String(img.ref);
         const targetId = String(img.target || "");
+        // busy 标记清除（补图按图纸 id；重铸按车辆卡 id）
+        if (imgBusyId.value && imgBusyId.value === targetId) imgBusyId.value = "";
+        if (reforgeBusyId.value && reforgeBusyId.value === targetId) reforgeBusyId.value = "";
         const bp = garage.blueprints.find((b) => b.id === targetId);
         if (bp) { bp.image = refStr; saveBlueprints(); bump(); }
         // ★ 2026-12-10 用户报「载具的图片没有根据实体形象显示」：车 id 是按图纸派生的
@@ -694,6 +704,9 @@ export function watchVehicleAI(): void {
         storeToastMsg(`「${String(named?.name || targetId || "载具")}」新形象已生成`);
       } else if (img.status === "failed" && at && at !== lastImgSeenAt) {
         lastImgSeenAt = at;
+        // busy 标记清除（失败也要清，否则「生成中…」卡死）
+        imgBusyId.value = "";
+        reforgeBusyId.value = "";
         // ★ 2026-12-12 失败不再静默：重铸带 cost → 前端退款；补形象（免费）只提示
         const refund = Math.max(0, Math.round(Number((img as any).cost || 0)));
         if (refund > 0) void gainGoldSafe(refund);
