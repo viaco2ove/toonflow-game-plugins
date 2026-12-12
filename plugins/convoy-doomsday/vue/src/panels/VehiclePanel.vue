@@ -37,6 +37,8 @@ const props = defineProps<{
   itemMeta?: Record<string, any>;
   /** ★ 2026-12-12 形象补生成：正在补图的图纸 id（BlueprintModal 按钮显示「生成中…」） */
   bpImgBusyId?: string;
+  /** ★ 2026-12-12 重铸参考图：共享形象图库（spriteGallery 全量，App.vue 传入） */
+  gallery?: any[];
 }>();
 
 const emit = defineEmits<{
@@ -46,7 +48,7 @@ const emit = defineEmits<{
   (e: "gift", id: string): void;
   (e: "do-upgrade", id: string): void;
   (e: "reroll", id: string): void;
-  (e: "reforge", id: string, prompt: string): void;
+  (e: "reforge", id: string, prompt: string, refImages: string[]): void;
   (e: "store-item", id: string, key: string): void;
   (e: "take-item", id: string, key: string): void;
   (e: "set-driver", id: string, uid: string | null): void;
@@ -113,7 +115,10 @@ function openUpgrade(id: string): void {
   upgradeFor.value = upgradeFor.value === id ? null : id;
   upFs.value = false;       // 每次打开回到常规尺寸
   const v = list.value.find((x) => x.id === id);
-  reforgePrompt.value = v ? defaultReforgePrompt(v) : "";
+  // ★ 2026-12-12 用户要求「重铸提示词要保存，下次重铸看见一样的文字」：
+  //   优先回填上次重铸保存的 imagePrompt（App.vue onSysVehReforge 写入车辆卡），
+  //   没有才用默认拼词——此前每次打开都被默认词覆盖，用户改的提示词永远丢失。
+  reforgePrompt.value = v ? (v.imagePrompt || defaultReforgePrompt(v)) : "";
 }
 function defaultReforgePrompt(v: VehicleCard): string {
   const skills = (v.skills || []).map((s) => s.name).join("、") || "无";
@@ -121,6 +126,76 @@ function defaultReforgePrompt(v: VehicleCard): string {
 }
 const upgradeCard = computed(() => list.value.find((v) => v.id === upgradeFor.value) || null);
 const storePick = ref("");
+
+/* ---------- ★ 2026-12-12 重铸参考图（用户要求，对齐角色实体形象 AI 生成）----------
+ * ≤3 张：① 从共享形象图库选（spriteGallery，App.vue 传入）；② 本地上传（压 ≤512px dataURL）。
+ * emit('reforge', id, prompt, refImages) 一并上抛，App.vue 转发宿主 ai_vehicle_image。 */
+const reforgeRefs = ref<Array<{ key: string; url: string }>>([]);
+const showRefPick = ref(false);
+const reforgeFileInput = ref<HTMLInputElement | null>(null);
+const refThumbCache = ref<Record<string, string>>({});
+function removeReforgeRef(key: string): void {
+  reforgeRefs.value = reforgeRefs.value.filter((r) => r.key !== key);
+}
+function addReforgeRef(url: string): void {
+  if (reforgeRefs.value.length >= 3 || !url) return;
+  const key = `r${Date.now().toString(36)}_${Math.floor(Math.random() * 1e3)}`;
+  reforgeRefs.value = [...reforgeRefs.value, { key, url }];
+}
+/** 图库条目缩略（asset: 引用异步解析 dataURL，data:/路径直取） */
+function galleryThumb(g: any): string {
+  const img = String(g?.image || "");
+  if (!img) return "";
+  if (img.startsWith("asset:")) {
+    const key = img;
+    if (refThumbCache.value[key] == null) {
+      refThumbCache.value = { ...refThumbCache.value, [key]: "" };
+      void loadSpriteAssetData(img).then((d) => {
+        refThumbCache.value = { ...refThumbCache.value, [key]: String(d || "") };
+      });
+    }
+    return refThumbCache.value[key] || "";
+  }
+  return img.startsWith("data:") ? img : resolveAssetPath(img);
+}
+function addGalleryRef(g: any): void {
+  const url = galleryThumb(g);
+  if (!url) return;
+  addReforgeRef(url);
+  showRefPick.value = false;
+}
+function pickReforgeFile(): void { reforgeFileInput.value?.click(); }
+/** 上传图压到 ≤512px（参考图不需要原图；与角色形象弹窗同口径） */
+async function onReforgeFile(e: Event): Promise<void> {
+  const input = e.target as HTMLInputElement;
+  const file = input?.files?.[0];
+  if (!file) return;
+  try {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(new Error("read failed"));
+      fr.readAsDataURL(file);
+    });
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error("decode failed"));
+      im.src = dataUrl;
+    });
+    const MAX = 512;
+    const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+    const cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(img.width * scale));
+    cv.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = cv.getContext("2d");
+    if (!ctx) throw new Error("no ctx");
+    ctx.drawImage(img, 0, 0, cv.width, cv.height);
+    addReforgeRef(cv.toDataURL("image/jpeg", 0.85));
+  } catch { /* 压缩失败安静忽略 */ }
+  input.value = "";
+}
+const reforgeRefUrls = computed(() => reforgeRefs.value.map((r) => r.url));
 
 /* ---------- ★ 参数卡（2026-12-12 用户需求）：查看属性 + 调技能/物品属性 ----------
  *  每张车卡【📋 参数卡】→ 弹窗；顶部「🎒 背包」「⚡ 技能」两个页签：
@@ -415,7 +490,18 @@ async function openPoolModal(): Promise<void> {
         <div class="vhp__upsec">
           <span class="vhp__upt">重铸</span>
           <textarea v-model="reforgePrompt" class="vhp__prompt" rows="3"></textarea>
-          <button class="vhp__btn" :disabled="gold < COST.reforge" @click="emit('reforge', upgradeCard.id, reforgePrompt)">🎨 重铸形象 {{ COST.reforge }} 金</button>
+          <!-- ★ 2026-12-12 参考图（对齐角色实体形象 AI 生成）：≤3 张，图库选 / 上传 -->
+          <div class="vhp__refs">
+            <div v-for="r in reforgeRefs" :key="r.key" class="vhp__ref">
+              <img :src="r.url" alt="" />
+              <button class="vhp__refx" title="移除" @click="removeReforgeRef(r.key)">×</button>
+            </div>
+            <button class="vhp__btn vhp__btn--mini" :disabled="reforgeRefs.length >= 3" @click="showRefPick = true">🖼 图库选</button>
+            <button class="vhp__btn vhp__btn--mini" :disabled="reforgeRefs.length >= 3" @click="pickReforgeFile">📎 上传</button>
+            <span class="vhp__refcount">{{ reforgeRefs.length }}/3</span>
+            <input ref="reforgeFileInput" type="file" accept="image/*" style="display: none" @change="onReforgeFile" />
+          </div>
+          <button class="vhp__btn" :disabled="gold < COST.reforge" @click="emit('reforge', upgradeCard.id, reforgePrompt, reforgeRefUrls)">🎨 重铸形象 {{ COST.reforge }} 金</button>
         </div>
         <div class="vhp__upsec">
           <span class="vhp__upt">技能</span>
@@ -457,6 +543,29 @@ async function openPoolModal(): Promise<void> {
               />{{ m.name }}
             </label>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ★ 2026-12-12 重铸参考图选择层（对齐角色实体形象 AI 生成：共享 spriteGallery） -->
+    <div v-if="showRefPick" class="vhp__refpick" @click.self="showRefPick = false">
+      <div class="vhp__refpickbox">
+        <div class="vhp__refpickhead">
+          <span>🖼 选择参考图（{{ (gallery || []).length }}）</span>
+          <button class="vhp__mini" @click="showRefPick = false">✕ 关闭</button>
+        </div>
+        <div class="vhp__refpickbody">
+          <div v-if="!(gallery || []).length" class="vhp__empty">图库还是空的（角色/NPC 形象生成后会进图库）</div>
+          <button
+            v-for="g in (gallery || [])"
+            :key="String(g?.id || '')"
+            class="vhp__refcell"
+            :title="String(g?.prompt || '')"
+            @click="addGalleryRef(g)"
+          >
+            <img v-if="galleryThumb(g)" :src="galleryThumb(g)" alt="" />
+            <span v-else class="vhp__refcell--none">🖼</span>
+          </button>
         </div>
       </div>
     </div>
@@ -629,6 +738,21 @@ async function openPoolModal(): Promise<void> {
 .vhp__btn--on { background: rgba(47,111,208,0.55); }
 .vhp__btn--danger { border-color: #ff7a7a; background: rgba(208,47,47,0.2); color: #ffd2d2; }
 .vhp__mini { padding: 1px 8px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.06); color: #e8eef5; font-size: 10px; cursor: pointer; }
+/* ★ 2026-12-12 重铸参考图（对齐角色实体形象 AI 生成） */
+.vhp__btn--mini { padding: 2px 8px; font-size: 10px; white-space: nowrap; }
+.vhp__refs { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.vhp__ref { position: relative; width: 44px; height: 44px; }
+.vhp__ref img { width: 100%; height: 100%; object-fit: cover; border-radius: 5px; background: rgba(0,0,0,0.3); }
+.vhp__refx { position: absolute; top: -5px; right: -5px; width: 16px; height: 16px; border-radius: 50%; border: none; background: #c0392b; color: #fff; font-size: 10px; line-height: 16px; padding: 0; cursor: pointer; }
+.vhp__refcount { color: #93a2b3; font-size: 10px; }
+.vhp__refpick { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 4300; }
+.vhp__refpickbox { width: 460px; max-width: 92vw; max-height: 70vh; overflow-y: auto; background: #141a24; border: 1px solid #b06ad4; border-radius: 10px; }
+.vhp__refpickhead { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.1); color: #ecd2ff; font-size: 12px; font-weight: 600; }
+.vhp__refpickbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; padding: 10px 12px; }
+.vhp__refcell { padding: 0; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; background: rgba(0,0,0,0.3); cursor: pointer; overflow: hidden; aspect-ratio: 1; }
+.vhp__refcell:hover { border-color: #b06ad4; }
+.vhp__refcell img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.vhp__refcell--none { display: flex; align-items: center; justify-content: center; height: 100%; font-size: 20px; }
 .vhp__mini:hover { background: rgba(255,255,255,0.14); }
 .vhp__up { border-top: 1px dashed rgba(255,255,255,0.15); padding-top: 6px; display: flex; flex-direction: column; gap: 8px; }
 .vhp__upsec { display: flex; flex-direction: column; gap: 4px; background: rgba(0,0,0,0.18); border-radius: 6px; padding: 6px 8px; }

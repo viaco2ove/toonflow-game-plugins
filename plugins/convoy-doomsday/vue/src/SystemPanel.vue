@@ -102,6 +102,8 @@ const props = defineProps<{
   vehItemMeta?: Record<string, any>;
   /** ★ 2026-12-12 形象补生成：正在补图的图纸 id（转发 VehiclePanel → BlueprintModal） */
   vehBpImgBusyId?: string;
+  /** ★ 2026-12-12 重铸参考图：共享形象图库（spriteGallery 全量） */
+  vehGallery?: any[];
   /** ★ 剧情页（2026-12-07）：剧情记录/当前剧情线/当前段 key */
   plotLog?: any[];
   plotLine?: string;
@@ -374,13 +376,14 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :ride="vehRide || null"
         :item-meta="vehItemMeta || {}"
         :bp-img-busy-id="vehBpImgBusyId || ''"
+        :gallery="vehGallery || []"
         @summon="(id: string) => emit('veh-summon', id)"
         @desummon="(id: string) => emit('veh-desummon', id)"
         @sell="(id: string) => emit('veh-sell', id)"
         @gift="(id: string) => emit('veh-gift', id)"
         @do-upgrade="(id: string) => emit('veh-upgrade', id)"
         @reroll="(id: string) => emit('veh-reroll', id)"
-        @reforge="(id: string, p: string) => emit('veh-reforge', id, p)"
+        @reforge="(id: string, p: string, refs: string[]) => emit('veh-reforge', id, p, refs)"
         @store-item="(id: string, k: string) => emit('veh-store-item', id, k)"
         @take-item="(id: string, k: string) => emit('veh-take-item', id, k)"
         @set-driver="(id: string, u: string | null) => emit('veh-set-driver', id, u)"

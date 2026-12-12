@@ -1560,19 +1560,26 @@ async function onSysVehReroll(id: string): Promise<void> {
   const sk = rerollSkill(c);
   showToast(`「${c.name}」领悟技能：${sk.name}`);
 }
-async function onSysVehReforge(id: string, prompt: string): Promise<void> {
+async function onSysVehReforge(id: string, prompt: string, refImagesParam?: string[]): Promise<void> {
   const c = getVehicle(id);
   if (!c) return;
   if (!(await payGold(VEHICLE_COST.reforge))) return;
-  const refImg = String(sysCard.value?.customSprite?.image || sysCard.value?.avatarPath || "");
-  const resolved = refImg ? String(resolveAssetPath(refImg)) : "";
-  const refImages = /^data:|^https?:/.test(resolved) ? [resolved] : [];
+  // ★ 2026-12-12 参考图改由重铸弹窗选择/上传（对齐角色实体形象 AI 生成）：
+  //   有选参考图用之（data:/http 直传宿主，≤3 张）；没选就纯文字生成，
+  //   不再默认拿用户角色头像当参考（载具重铸参考人脸本来就怪）。
+  const refImages = (Array.isArray(refImagesParam) ? refImagesParam : [])
+    .map(String)
+    .filter((u) => /^data:|^https?:/.test(u))
+    .slice(0, 3);
   // ★ 2026-12-12 带 cost：生图失败时 watchVehicleAI 按此金额前端退款（此前失败=20 金蒸发无提示）
   //   登记 reforgeBusyId：车库卡对应载具显示「🎨 重铸中」徽标（done/failed 自动清除）
   reforgeBusyId.value = id;
+  // prompt 持久化（imagePrompt 写车辆卡）：下次打开重铸弹窗回填同一段文字
   sendTick("ai_vehicle_image", { target: id, prompt: prompt || c.desc || c.name, refImages, cost: VEHICLE_COST.reforge });
   updateVehicle(id, { imagePrompt: prompt });
-  showToast("已发起重铸生图，完成后自动换形象…");
+  showToast(refImages.length
+    ? `已发起重铸生图（带 ${refImages.length} 张参考图），完成后自动换形象…`
+    : "已发起重铸生图，完成后自动换形象…");
 }
 async function onSysVehStoreItem(id: string, key: string): Promise<void> {
   const c = getVehicle(id);
@@ -14065,6 +14072,7 @@ watch(() => state.value?.phase, (p) => {
         :veh-user-level="sysUserLevel"
         :veh-ride="sysRide"
         :veh-item-meta="(state.value as any)?.itemMeta || {}"
+        :veh-gallery="(state.value as any)?.spriteGallery || []"
         :npc-seg-key="sysConvoySegKey"
         :npc-pay-gold="onSysNpcPay"
         :npc-after-save="onSysNpcSaved"
