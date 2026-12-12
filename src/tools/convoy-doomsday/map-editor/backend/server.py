@@ -800,7 +800,15 @@ class PreviewReq(BaseModel):
 
 
 # dev server 进程句柄（全局单例：同一地图集复用，切地图集才重启）
-_devhost_proc: dict = {"proc": None, "story": None}
+_devhost_proc: dict = {"proc": None, "story": None, "started_at": 0.0}
+
+
+def _entry_js_mtime() -> float:
+    """插件 entry.js 修改时间（dev-host 进程 import 它后就缓存，重编必须重启才生效）"""
+    try:
+        return (PLUGIN_ROOT / "entry.js").stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 @app.post("/api/devhost/start")
@@ -816,11 +824,19 @@ def devhost_start(name: str) -> dict:
 
     p = ensure_collection(name)
 
-    # 已有进程且同地图集 → 复用
-    if _devhost_proc["proc"] and _devhost_proc["proc"].poll() is None and _devhost_proc["story"] == name:
+    # ★ 2026-12-12 修「宿主改动不生效」：dev-host 启动时 import entry.js 后**模块缓存**，
+    #   同地图集复用进程 → 用户在仓库重编 entry.js（esbuild）后，旧进程永远跑旧宿主
+    #   （实测：新加的载具特效/空放/代伤全部无效，前端 vite 热更却是新的 → 症状错位难查）。
+    #   复用前对比 entry.js mtime：比进程启动时新 → 杀掉重启，保证预览永远跑最新宿主。
+    if (
+        _devhost_proc["proc"]
+        and _devhost_proc["proc"].poll() is None
+        and _devhost_proc["story"] == name
+        and _entry_js_mtime() <= _devhost_proc["started_at"]
+    ):
         return {"ok": True, "url": "http://localhost:3000/", "reused": True}
 
-    # 旧进程还在但地图集变了 → 杀掉重启
+    # 旧进程还在但地图集变了（或 entry.js 已重编）→ 杀掉重启
     if _devhost_proc["proc"] and _devhost_proc["proc"].poll() is None:
         _devhost_proc["proc"].kill()
         _devhost_proc["proc"] = None
@@ -847,6 +863,7 @@ def devhost_start(name: str) -> dict:
     )
     _devhost_proc["proc"] = proc
     _devhost_proc["story"] = name
+    _devhost_proc["started_at"] = _entry_js_mtime()
     return {"ok": True, "url": "http://localhost:3000/", "reused": False, "pid": proc.pid}
 
 
