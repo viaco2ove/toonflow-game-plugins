@@ -16,7 +16,7 @@ toonflow-field-survival/
 ├── manifest.json          # 插件元数据
 ├── entry.js              # 前端入口（选择面板 + 事件总线）
 ├── entry.py              # 后端入口（奖励计算/发放）
-├── ui/
+├── ui/                   # 构建产物，不上传git
 │   └── game.html         # 游戏主界面（Canvas 2.5D ARPG）
 ├── locales/
 │   └── zh-CN.json        # 中文本地化

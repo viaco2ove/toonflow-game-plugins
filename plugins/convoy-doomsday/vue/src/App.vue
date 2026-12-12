@@ -12425,7 +12425,13 @@ watch(
     if (!(no > 0 || visitedN > 0)) return;
     convoyRestoreDone = true;
     const target = segmentLevelName(no);
-    if (sameLevel(currentLevelName.value, target)) return;
+    // ★ 2026-12-12 修「路段尚未拼装，无法重新生成」（无专门地图集时必现）：
+    //   DEFAULT_START_LEVEL 本身就是 "convoySeg1"（无地图集 → first.map.json 缺失 → 回退默认值），
+    //   onMounted 把 currentLevelName 直接赋成路段名（不经过 prepare）。刷新恢复目标=第 1 段时
+    //   名字恒相同，这里若只按名字判同就 return，prepareConvoySegment 永远不跑 → built 空、
+    //   宿主未拼装、存档/地形参考不加载 → 面板「路段图名称 #1 / 模式 生成中」、
+    //   「重新生成路段地图」报「路段尚未拼装」。名字相同还必须 built 里真有这张图才算已就位。
+    if (sameLevel(currentLevelName.value, target) && getBuiltSegment(currentLevelName.value)) return;
     try { await prepareConvoySegment(target, () => state.value); } catch { /* 闸门兜底 */ }
     console.info("[convoy] 刷新恢复：convoy.current 就绪 → 回到上次路段", target);
     await switchLevel(levelKeyOf(target) || target, { skipImageGate: true });
@@ -13242,21 +13248,27 @@ onMounted(async () => {
               if (sm) lv = sm;
             }
           }
-          if (convoyRestoreDone || isSegmentLevel(String(currentLevelName.value))) {
+          // ★ 2026-12-12 起始关占位守卫：DEFAULT_START_LEVEL = "convoySeg1"（无地图集时
+          //   first.map.json 缺失 → 回退它），currentLevelName 在 onMounted 就指向路段名，
+          //   但 prepareConvoySegment 可能从未跑过（built 空、宿主未拼装）。名字指向路段
+          //   不等于「已在路段」——必须 built 里真有这张图才允许跳过切换。
+          const segNowLv = String(currentLevelName.value);
+          const segReadyNow = isSegmentLevel(segNowLv) && !!getBuiltSegment(segNowLv);
+          if (convoyRestoreDone || segReadyNow) {
             // ★ 恢复竞态防护（2026-12-10）：恢复 watch 已接管（本链开始时 convoy 未就绪
             //   走了首图决策，之后 watch 命中存档零等待切段完成）——此刻再按旧 lv（城镇）
             //   switchLevel 会把刚恢复的段图切回城镇（实测 mapCfg 被盖回幸存者营地），
             //   整段跳过，图交由恢复链负责。
-            console.info("[convoy] 跳过首图切换（恢复已接管：", currentLevelName.value, "）");
+            console.info("[convoy] 跳过首图切换（恢复已接管/路段已拼装：", currentLevelName.value, "）");
           } else if (lv && !sameLevel(lv, currentLevelName.value)) {
             // ★ 恢复段放宽背景图闸门（存档图可直接玩，程序化天空兜底；见 switchLevel 注释）
             await switchLevel(levelKeyOf(lv) || lv, restored ? { skipImageGate: true } : undefined);
-          } else if (isSegmentLevel(String(currentLevelName.value))) {
-            // ★ 恢复竞态防护（2026-12-10）：恢复 watch 可能在本异步链执行期间已把
-            //   currentLevelName 切到路段（存档命中零等待时远快于本链）——此刻做
-            //   「同名关卡内容替换」会用城镇 cfg 覆盖段图（实测 mapCfg=幸存者营地
-            //   43×56 盖掉 convoySeg1 138×20），直接跳过。
-            console.info("[convoy] 跳过同名关卡内容替换（已在路段", currentLevelName.value, "）");
+          } else if (isSegmentLevel(segNowLv)) {
+            // ★ 2026-12-12 修「路段尚未拼装」：名字已指向路段但图从未拼装（起始关占位，
+            //   恢复 watch 同名提前 return 的残留态 / 新会话无 convoy 状态）→ 全量切段，
+            //   switchLevel 内部会 prepareConvoySegment（convoy_init + convoy_drive + 存档读回）。
+            console.info("[convoy] 起始关占位未拼装 → 切段补拼装", segNowLv);
+            await switchLevel(levelKeyOf(segNowLv) || segNowLv, restored ? { skipImageGate: true } : undefined);
           } else {
             // ★ 同名关卡"内容替换"（默认 ui/maps → 故事视觉包）：不能只换 mapCfg——
             //   渲染层有三处按关卡名/旧数据缓存的脏状态，不清掉屏幕永远显示旧图：
