@@ -301,12 +301,20 @@ function presetImageOf(idOrKind: string): string {
  *   用车 id 查 VEHICLE_PRESETS 必然落空 → 硬编码回落 pickup.png →
  *   「单车（车型摩托）」的车库卡/实体画成了皮卡。
  *   正确口径：图纸的 AI 形象图（bp.image / asset: 引用）优先 → 没有则按 kind 取预设图。
+ * ★ 2026-12-12 用户纠正「高达那辆红车就是兜底」：AI 图纸的 kind 是自由文本
+ *   （特种车/机甲/战车…），不在预设表时**不再硬凑 pickup.png**（高达变红皮卡纯属误导）
+ *   → 返回 ""，车库卡/图纸库显示 🚗 占位，等【🖼 生成形象】/重铸回填真图。
  */
 function presetImageFor(kind: string, fallbackId?: string): string {
   const byKind = VEHICLE_PRESETS.find((p) => p.kind === kind || p.name === kind || p.id === kind);
   if (byKind) return `./images/vehicle_sprites/${byKind.id}.png`;
-  if (fallbackId) return presetImageOf(fallbackId);
-  return `./images/vehicle_sprites/pickup.png`;
+  // ★ 2026-12-12：kind 不在预设表（AI 自由文本如「特种车/机甲」）→ 返回 ""（🚗 占位），
+  //   不再硬凑 pickup.png（高达变红皮卡纯属误导）。fallbackId 只在预设表命中时用。
+  if (fallbackId) {
+    const byId = VEHICLE_PRESETS.find((p) => p.id === fallbackId);
+    if (byId) return `./images/vehicle_sprites/${byId.id}.png`;
+  }
+  return "";
 }
 
 /** 由预设/图纸参数造卡（打造、播种共用） */
