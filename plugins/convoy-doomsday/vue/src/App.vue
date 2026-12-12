@@ -206,6 +206,7 @@ import { getStoryMapEntry } from "./storyMap";
 // ★ 载具功能（2026-12-07，设计：载具功能设计.md）：车库/图纸/队伍/乘坐态数据层
 import {
   garage, vehicleRev, rideState, ensureVehicleStore, seedGarageIfEmpty, watchFleetImport, watchVehicleAI, markFleetSold,
+  registerStoreToast,
   getVehicle, updateVehicle, addVehicle, removeVehicle, makeCard, VEHICLE_PRESETS, VEHICLE_COST,
   VEHICLE_BP_SELL_PRICE,
   vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake, saveGarage,
@@ -1608,7 +1609,8 @@ async function onSysVehBuyBlueprint(name: string, desc: string): Promise<void> {
   if (!name) return;
   if (!(await payGold(VEHICLE_COST.blueprint))) return;
   const reqId = `bp_${Date.now()}`;
-  sendTick("ai_vehicle_blueprint", { reqId, name, desc });
+  // ★ 2026-12-12 带 cost：AI 生成失败时宿主按此金额自动退款（此前失败=钱白扣且无提示）
+  sendTick("ai_vehicle_blueprint", { reqId, name, desc, cost: VEHICLE_COST.blueprint });
   showToast("图纸生成中（AI 出参数与形象图），完成后入图纸库…");
 }
 async function onSysVehCraftBlueprint(bpId: string): Promise<void> {
@@ -11399,6 +11401,8 @@ function notifyGroupResult(res: any): void {
 
 // ★ 把群聊通道的等待器注册给编排器模块（避免循环依赖：orchestrator 不 import App.vue）
 registerGroupResultWaiter(waitGroupResult);
+// ★ store 层 toast 钩子（图纸购买失败退款提示等）
+registerStoreToast(showToast);
 
 /** ★ 事件脚本调 AI agent（ctx.ai.generate 的宿主侧实现） */
 async function eventAgentRun(agentName: string, prompt: string, opts?: { timeoutMs?: number }): Promise<string> {

@@ -183,6 +183,12 @@ async function pdSet(key: string, value: any): Promise<void> {
 
 function bump(): void { vehicleRev.value++; }
 
+/** ★ store 层 toast 钩子（App.vue 注册 showToast，避免 store→App 循环依赖） */
+let storeToast: ((msg: string) => void) | null = null;
+export function registerStoreToast(fn: (msg: string) => void): void { storeToast = fn; }
+function storeToastMsg(msg: string): void { try { storeToast?.(msg); } catch { /* noop */ } }
+let lastBpFailSeenAt = 0;
+
 /** 落库（fire-and-forget；三个 key 各存各的） */
 export function saveGarage(): void { void pdSet(KEY_GARAGE, JSON.parse(JSON.stringify(garage.vehicles))); }
 
@@ -669,17 +675,26 @@ export function watchVehicleAI(): void {
     }
     // 图纸购买回包：ref = pluginData key（convoy_vblueprint:<id>），拉全量图纸入图纸库
     const bpr = state?.convoyVehicleBlueprint;
-    if (bpr && typeof bpr === "object" && bpr.status === "done" && bpr.ref) {
-      const known = garage.blueprints.some((b) => b.id === String(bpr.id || ""));
-      if (!known) {
-        void (async () => {
-          try {
-            const doc = await pdGet<VehicleBlueprint>(String(bpr.ref));
-            if (doc && doc.id && !garage.blueprints.some((b) => b.id === doc.id)) {
-              addBlueprint(doc);
-            }
-          } catch { /* 拉取失败：图纸库缺这条，商店可重买 */ }
-        })();
+    if (bpr && typeof bpr === "object") {
+      // ★ 2026-12-12 失败不再静默：宿主已退款，这里 toast 告知（此前 failed 前端无处理=钱蒸发没消息）
+      if (bpr.status === "failed") {
+        if (bpr.at && bpr.at !== lastBpFailSeenAt) {
+          lastBpFailSeenAt = Number(bpr.at);
+          bump();
+          storeToastMsg(`图纸生成失败（AI 超时），${Number(bpr.refund || 0)} 金已退还`);
+        }
+      } else if (bpr.status === "done" && bpr.ref) {
+        const known = garage.blueprints.some((b) => b.id === String(bpr.id || ""));
+        if (!known) {
+          void (async () => {
+            try {
+              const doc = await pdGet<VehicleBlueprint>(String(bpr.ref));
+              if (doc && doc.id && !garage.blueprints.some((b) => b.id === doc.id)) {
+                addBlueprint(doc);
+              }
+            } catch { /* 拉取失败：图纸库缺这条，商店可重买 */ }
+          })();
+        }
       }
     }
     // 图纸池回包（V3 2026-12-10）：convoyVehicleBlueprintPool done → 拉全量图纸池

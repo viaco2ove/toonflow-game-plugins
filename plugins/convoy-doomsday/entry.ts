@@ -10383,6 +10383,7 @@ export async function handle_action(
       const reqId = str(params?.reqId || `bp_${Date.now()}`);
       const id = `bp_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e4).toString(36)}`;
       (s as any).convoyVehicleBlueprint = { id, reqId, status: "pending", at: Date.now() };
+      const bpCost = Math.max(0, Math.round(num(params?.cost, 0)));   // ★ 前端带上实付金额，失败退还
       void (async () => {
         try {
           const doc = await generateVehicleBlueprintAI(context, name, str(params?.desc));
@@ -10401,7 +10402,13 @@ export async function handle_action(
           await context?.tsApi?.pluginData?.set?.(ref, { id, name, desc: str(params?.desc), params: doc.params, image, createdAt: Date.now() });
           (s as any).convoyVehicleBlueprint = { id, reqId, status: "done", ref, at: Date.now() };
         } catch {
-          (s as any).convoyVehicleBlueprint = { id, reqId, status: "failed", at: Date.now() };
+          // ★ 2026-12-12 修「购买失败钱白扣、前端无感知」：AI 失败（如剧情旁白通道超时）
+          //   此前只置 failed，前端无处理 → 20 金蒸发。现在退款 + 事件播报，前端 toast 提示。
+          const card = (s.playerCard || {}) as Record<string, any>;
+          if (bpCost > 0) card.money = Math.round(num(card.money, 0)) + bpCost;
+          s.playerCard = card;
+          (s as any).convoyVehicleBlueprint = { id, reqId, status: "failed", refund: bpCost, at: Date.now() };
+          pushEvent(s, `图纸「${name}」生成失败（AI 超时），${bpCost} 金已退还`);
         }
       })();
       return okResp("图纸生成中…");
@@ -11583,34 +11590,40 @@ export async function handle_action(
     // ★ 剧情·路段·发言（2026-12-07）：剧情旁白（进段命中剧情概率时先出一次旁白引导发言）
     case "ai_plot_narrate": {
       const nReqId = str(params?.reqId, "");
-      const nFail = async (err: string) => {
+      const nSetErr = async (err: string) => {
         s.groupResult = { reqId: nReqId, ok: false, error: err };
         await persistSys(context, s);
-        return okResp(JSON.stringify({ error: err }));
       };
-      if (!nReqId) return nFail("缺少 reqId");
-      if (!context?.tsApi?.agent?.run) return nFail("tsApi.agent 不可用");
-      try {
-        const nr = await narratePlotLine(context.tsApi.agent, {
-          segmentInfo: str(params?.segmentInfo, ""),
-          plotHistory: str(params?.plotHistory, ""),
-          castSummary: str(params?.castSummary, ""),
-          plotLine: str(params?.plotLine, ""),
-        }, {
-          globalBackground: str(context?.globalBackground, ""),
-          dynamicGlobalBackground: str(context?.dynamicGlobalBackground, ""),
-          worldBookDigest: str(context?.worldBookDigest, ""),
-          storyDigest: buildStoryDigest(context),
-          segmentInfo: str(params?.segmentInfo, ""),
-          plotLine: str(params?.plotLine, ""),
-        });
-        if (!nr.ok || !nr.text) return nFail(String(nr.error || "旁白生成失败"));
-        s.groupResult = { reqId: nReqId, ok: true, text: nr.text };
-        await persistSys(context, s);
-        return okResp(JSON.stringify({ text: nr.text }));
-      } catch (e: any) {
-        return nFail(String(e?.message || e));
-      }
+      if (!nReqId) { await nSetErr("缺少 reqId"); return okResp(""); }
+      if (!context?.tsApi?.agent?.run) { await nSetErr("tsApi.agent 不可用"); return okResp(""); }
+      // ★ 2026-12-12 修「点购买图纸没反应」：此前同步 await AI（超时窗口内 handle_action 被占死）
+      //   → 期间 sys_vehicle_pay / tick / attack 全部排队，前端 sendSysCmdAwait 8s 超时 =
+      //   玩家点什么都没反馈（且 resp JSON 原文漏到底部日志）。旁白结果前端本就走
+      //   state.groupResult 轮询（plotStore.waitForGroupResult，reqId=plotn_*）→ 改
+      //   fire-and-forget：AI 完成后写 groupResult，action 队列立即放行。
+      void (async () => {
+        try {
+          const nr = await narratePlotLine(context.tsApi.agent, {
+            segmentInfo: str(params?.segmentInfo, ""),
+            plotHistory: str(params?.plotHistory, ""),
+            castSummary: str(params?.castSummary, ""),
+            plotLine: str(params?.plotLine, ""),
+          }, {
+            globalBackground: str(context?.globalBackground, ""),
+            dynamicGlobalBackground: str(context?.dynamicGlobalBackground, ""),
+            worldBookDigest: str(context?.worldBookDigest, ""),
+            storyDigest: buildStoryDigest(context),
+            segmentInfo: str(params?.segmentInfo, ""),
+            plotLine: str(params?.plotLine, ""),
+          });
+          if (!nr.ok || !nr.text) { await nSetErr(String(nr.error || "旁白生成失败")); return; }
+          s.groupResult = { reqId: nReqId, ok: true, text: nr.text };
+          await persistSys(context, s);
+        } catch (e: any) {
+          await nSetErr(String(e?.message || e));
+        }
+      })();
+      return okResp("");
     }
 
     case "sys_sms_speak": {
