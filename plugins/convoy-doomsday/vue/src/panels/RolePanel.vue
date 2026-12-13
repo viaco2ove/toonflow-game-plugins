@@ -178,8 +178,13 @@ function hasCard(c: any) { return !!c?.parameterCardJson && typeof c.parameterCa
           <input type="checkbox" :checked="!!c.inParty" :disabled="!canParty(c)" @change="emit('follow', c.id, ($event.target as HTMLInputElement).checked)" />
           组队跟随
         </label>
-        <label class="rlc-chk rlc-chk--ai" :class="{ 'rlc-chk--off': !canParty(c) }" title="勾选后，AI 大模型将控制该角色行为">
-          <input type="checkbox" :checked="!!c.aiManaged" :disabled="!canParty(c)" @change="emit('ai-toggle', c.id, ($event.target as HTMLInputElement).checked)" />
+        <!-- ★ 2026-12-13 敌对角色也支持 AI 托管（敌方指挥官）：敌对角色不再被
+             canParty 挡住（组队跟随仍限友方）；勾上后由 AI 接管该敌对角色的行为。 -->
+        <label class="rlc-chk rlc-chk--ai" :class="{ 'rlc-chk--ai-hostile': c.side === 'enemy' || c.enemy }"
+          :title="(c.side === 'enemy' || c.enemy)
+            ? '勾选后由 AI 接管这个敌对角色的行动（仍属敌方，会攻击你，但行动由 AI 决定）'
+            : '勾选后，AI 大模型将控制该角色行为'">
+          <input type="checkbox" :checked="!!c.aiManaged" @change="emit('ai-toggle', c.id, ($event.target as HTMLInputElement).checked)" />
           AI托管
         </label>
         <!-- ★ V2 行为链（ai托管V2.md）：查看/编辑该角色的 AI 行为计划与历史 -->

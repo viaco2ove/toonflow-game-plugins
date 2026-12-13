@@ -75,6 +75,8 @@ export function enableAI(entity: Entity, personality: string = "勇敢冲锋型"
   s.planReqAt = undefined;
   // ★ 立即设置 enabled
   setAIEnabled(entity.id, true, personality);
+  // ★ 2026-12-13 敌对角色 AI 托管：记录阵营（prompt/感知按敌我视角切换）
+  s.side = String((entity as any).side || "ally");
   debugChainDump("enableAI", { entityId: entity.id, name: entity.name });
   console.info(`[ai] ✅ 启用 AI 托管: ${entity.name} (${entity.id})`, { level: entity.level, hp: entity.hp, mp: entity.mp });
   return true;
@@ -307,10 +309,13 @@ export function tickAllAIs(state: GameState, currentTick: number): void {
     console.warn("[sms] 心跳兜底扫描异常:", e);
   }
 
-  // 收集所有候选实体（在场的 ally + npcCards 中已托管的）
+  // 收集所有候选实体（在场的 ally + **被托管的敌对实体** + npcCards 中已托管的）
   const candidates: import("../types").Entity[] = [];
   for (const e of (state.entities || [])) {
     if (e.side === "ally" && e.alive !== false) candidates.push(e);
+    // ★ 2026-12-13 敌对角色 AI 托管（敌方指挥官）：敌对实体被托管后，
+    //   其行为由 LLM 决定（移动/攻击/采集），同样进入决策候选。
+    else if (e.side === "enemy" && e.alive !== false && isAIEnabled(String(e.id))) candidates.push(e);
   }
   // 补上 npcCards 中已托管但未上场的（enableAI 时创建的临时实体）
   const allStates = getAllAIStates();
@@ -324,7 +329,8 @@ export function tickAllAIs(state: GameState, currentTick: number): void {
       candidates.push({
         id: card.id,
         name: card.name,
-        side: "ally",
+        // ★ 2026-12-13 敌对托管：场外敌对角色也要保持 enemy 阵营（否则 prompt 视角错）
+        side: String(card.side || "ally"),
         x: 0, y: 0,
         hp: card.hp || 50, maxHp: card.maxHp || 50,
         mp: card.mp || 30, maxMp: card.maxMp || 30,

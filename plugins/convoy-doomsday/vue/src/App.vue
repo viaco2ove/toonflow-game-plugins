@@ -3850,7 +3850,8 @@ function onSysAIToggle(id: string, on: boolean) {
       ent = {
         id: card.id,
         name: card.name,
-        side: "ally",
+        // ★ 2026-12-13 敌对托管：阵营取卡片真实值（写死 ally 会让敌对角色被当成友方托管）
+        side: String(card.side || "ally"),
         x: 0, y: 0,
         hp: card.hp || 50, maxHp: card.maxHp || 50,
         mp: card.mp || 30, maxMp: card.maxMp || 30,
@@ -3868,7 +3869,9 @@ function onSysAIToggle(id: string, on: boolean) {
       const card = (((state.value as any)?.npcCards || []) as any[]).find((c: any) => String(c?.id) === id);
       if (card) {
         ent = {
-          id: card.id, name: card.name, side: "ally",
+          id: card.id, name: card.name,
+          // ★ 2026-12-13 敌对托管：同上，取真实阵营
+          side: String(card.side || "ally"),
           x: card.x || 0, y: card.y || 0,
           hp: card.hp || 50, maxHp: card.maxHp || 50,
           mp: card.mp || 30, maxMp: card.maxMp || 30,
@@ -3878,7 +3881,8 @@ function onSysAIToggle(id: string, on: boolean) {
       }
     }
     if (ent) {
-      enableAI(ent as any, "勇敢冲锋型");
+      // ★ 2026-12-13 敌对托管：敌对角色用敌方性格（敌方指挥官），友方沿用原设定
+      enableAI(ent as any, String((ent as any).side) === "enemy" ? "凶悍指挥官型" : "勇敢冲锋型");
       // ★ 通知 entry 设角色级托管标记（让 ally 循环驱动这个 entity）
       runSysCmd("ai_command", { roleId: id, action: "_mark_managed" });
       // ★ 2026-11-15 本地立即回显勾选：卡片 aiManaged 来自服务端（下拍才刷新），

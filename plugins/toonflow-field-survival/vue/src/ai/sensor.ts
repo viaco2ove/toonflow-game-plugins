@@ -74,12 +74,34 @@ function senseNearby(entity: Entity, state: GameState): AIPerception["nearby"] {
   const npcs: AIPerception["nearby"]["npcs"] = [];
   const loot: AIPerception["nearby"]["loot"] = [];
 
+  // ★ 2026-12-13 敌对角色 AI 托管：视角翻转 —— 被托管的敌对角色，
+  //   「玩家 + 玩家同伴」是它的敌人，「自己的同类」是它的盟友。
+  const _hostile = String((entity as any).side || "ally") === "enemy";
   for (const e of state.entities || []) {
     if (e.id === entity.id) continue;
     const dist = Math.hypot(e.x - entity.x, e.y - entity.y);
     if (dist > PERCEPTION_RADIUS) continue;
 
-    if (e.side === "enemy" && e.alive !== false) {
+    if (_hostile && (e.side === "player" || e.side === "ally") && e.alive !== false) {
+      // 敌方视角：玩家与玩家同伴 = 我的目标
+      enemies.push({
+        id: e.id,
+        name: e.name,
+        hp: e.hp,
+        maxHp: e.maxHp,
+        distance: Math.round(dist * 10) / 10,
+        position: { x: e.x, y: e.y, name: e.name },
+      });
+    } else if (_hostile && e.side === "enemy" && e.alive !== false) {
+      // 敌方视角：同类 = 我的盟友
+      allies.push({
+        id: e.id,
+        name: e.name,
+        hp: e.hp,
+        distance: Math.round(dist * 10) / 10,
+        position: { x: e.x, y: e.y, name: e.name },
+      });
+    } else if (e.side === "enemy" && e.alive !== false) {
       enemies.push({
         id: e.id,
         name: e.name,

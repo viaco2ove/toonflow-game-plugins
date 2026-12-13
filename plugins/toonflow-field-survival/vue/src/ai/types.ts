@@ -112,6 +112,9 @@ export type PlanSource = "ai" | "user";
 export interface AIState {
   /** 是否启用 AI 托管 */
   enabled: boolean;
+  /** ★ 2026-12-13：被托管角色的阵营（"ally" 友方 / "enemy" 敌对）。
+   *   敌对角色也可被 AI 托管（敌方指挥官）——prompt 与感知按此切换敌我视角。 */
+  side?: string;
   /** 当前模式 */
   mode: "idle" | "brain" | "emergency";
   /** 上次大脑决策时间戳 */

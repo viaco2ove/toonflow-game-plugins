@@ -178,6 +178,11 @@ function buildSystemPrompt(state: AIState, perception: AIPerception): string {
 - 等级：Lv.${state.characterLevel}
 - 性格特点：${state.personality}
 - 当前所在地图：${perception.world.currentMap || "未知"}
+${state.side === "enemy" ? `## 阵营：敌方（重要）
+- 你属于**敌方阵营**，是这批玩家的对手。
+- 你的目标是**阻止/击杀玩家及其同伴**，同时保证自己活下去（血量过低时撤退、拉开距离）。
+- 感知里的「敌人」= 玩家与他的同伴；「盟友」= 你自己的同类。
+- 行动要像**敌方指挥官**：有目标、有压迫感，但不要无脑送死（自己先死等于替玩家清怪）。` : ""}
 
 ## 本图知识（地图集提供）
 ${mapHint || "- 本地图暂无特殊地点知识"}

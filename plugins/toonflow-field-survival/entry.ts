@@ -2962,6 +2962,36 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
   }
   enemies.forEach((e) => {
     const ex = e as any;
+    // ★ 2026-12-13 敌对角色 AI 托管（敌方指挥官）：被托管的敌人**不再走默认追击 AI**
+    //   （否则默认 AI 与 LLM 两套决策打架），改由托管动作驱动：
+    //   移动 = _aiMoveTo；攻击 = _aiAttackTarget（AI 指定的敌人，通常是玩家）。
+    //   它仍然**可被玩家/友方攻击**（enemies 名单不变，只是它自己不主动追）。
+    if (ex._aiManaged === true || (Array.isArray(s.aiManagedIds) && s.aiManagedIds.map(String).indexOf(String(e.id)) >= 0)) {
+      e.vx = 0; e.vy = 0;
+      ex.aiState = "managed";
+      const mMove = ex._aiMoveTo;
+      if (mMove && (s.tick - (ex._aiMoveToTick || 0)) < 600) {
+        const dx = num(mMove.x, e.x) - e.x, dy = num(mMove.y, e.y) - e.y;
+        const len = Math.hypot(dx, dy);
+        if (len > 0.3) {
+          const sp = 2.6;
+          moveTowards(e, e.x + (dx / len) * sp, e.y + (dy / len) * sp, sp);
+        }
+      }
+      const mAtk = ex._aiAttackTarget
+        ? s.entities.find((x: any) => String(x.id) === String(ex._aiAttackTarget) && x.alive !== false)
+        : null;
+      if (mAtk) {
+        const dd = dist(e, mAtk);
+        const rng = attackRangeOf(e) || 2;   // ★ 射程取**攻击者**（敌对实体多无 range → 近战 2m）
+        if (dd <= rng) {
+          const dmg = Math.max(1, Math.round(num(e.atk, 8) * 0.9));
+          damage(s, mAtk, dmg, e, { icon: (e as any)._aiIcon, label: e.name });
+          pushEvent(s, `${e.name} 袭击了 ${mAtk.name}`);
+        }
+      }
+      return;
+    }
     //  ★ 练习假人「站桩模式」：站桩 = 站着挨打，**不追击、不攻击**。
     //   dummyMode 由前端事件脚本设置（stand/duel），宿主 AI 必须认它 ——
     //   否则站桩假人也会冲过来打玩家（实测：选「站桩模式」后假人照样扑上来）。
