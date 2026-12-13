@@ -826,6 +826,8 @@ interface SysItem {
   id?: string; name: string; count: number; kind: string; rarity: string; heal: number; price: number; desc?: string;
   /** ★ game.md 物品修改：战斗参数（合并自 itemMeta / 按名推断） */
   power?: number; cost?: number; cd?: number; cdLeft?: number;
+  /** ★ 2026-12-13：绝对冷却到期时间（Date.now 口径），与服务端同口径 */
+  cdUntilMs?: number;
   type?: string; range?: string; lv?: number; buff_type?: string;
   durability?: number; durabilityLeft?: number; attribute_type?: string; attribute_value?: number;
   /** ★ game.md：数量与描述（描述保留参数卡原注记全文） */
@@ -834,7 +836,9 @@ interface SysItem {
   effects_type?: string; attack_shape?: string;
   index?: number;
 }
-interface SysSkill { id?: string; name: string; power: number; cost: number; cd: number; cdLeft: number; index: number; type?: string; range?: string; lv?: number; buff_type?: string; effects_type?: string; attack_shape?: string; }
+interface SysSkill { id?: string; name: string; power: number; cost: number; cd: number; cdLeft: number;
+  /** ★ 2026-12-13：绝对冷却到期时间（Date.now 口径） */
+  cdUntilMs?: number; index: number; type?: string; range?: string; lv?: number; buff_type?: string; effects_type?: string; attack_shape?: string; }
 interface SysRole { id: string; name: string; side: string; enemy: boolean; level: number; hp: number; maxHp: number; exp: number; alive: boolean; mapName: string; x: number; y: number; inParty: boolean; aiManaged?: boolean; avatarPath?: string; parameterCardJson?: any; onMap?: boolean; roleType?: string; }
 interface SysGood { id: string; name: string; price: number; kind: string; rarity: string; heal: number; desc?: string; from?: string; }
 
@@ -9788,7 +9792,8 @@ function render() {
   // —— ★ V2（2026-11-13）攻击范围指示区层（在迷雾之后、实体之前）——
   //   circle=粉红圆形 / cone=粉红扇形。是**地面投影**，画在实体之下 →
   //   不能盖住怪和玩家（否则看起来像角色被染色）。
-  drawRangeIndicatorLayer(ctx, [...((s as any).rangeIndicators || []), ...localRangeInd.value], wx2px, wz2py, sx,
+  // ★ 2026-12-13：本地按 expireAt 剔除已到期指示区（tick 停时也按时消失）
+  drawRangeIndicatorLayer(ctx, [...aliveFx((s as any).rangeIndicators as any, Date.now()), ...localRangeInd.value], wx2px, wz2py, sx,
     (typeof performance !== "undefined" ? performance.now() : Date.now()));
 
   // —— 实体（按 y 排序做前后遮挡，sprite 像素尺寸直接 draw）——
@@ -9862,7 +9867,8 @@ function render() {
     });
 
   // —— VFX 粒子层（在飘字之前、实体之后）——
-  drawVfxLayer(ctx, [...(s.vfx || []), ...localVfx.value], wx2px, wz2py);
+  // ★ 2026-12-13：本地按 expireAt 剔除已到期特效（tick 停时也按时消失）
+  drawVfxLayer(ctx, [...aliveFx(s.vfx as any, Date.now()), ...localVfx.value], wx2px, wz2py);
 
   // —— ★ 血条补画层（在 VFX 之后）——保证打击特效下也能看清血量 ——
   drawHpBarsOverlay(ctx);
@@ -9904,7 +9910,8 @@ function render() {
   //   ② 14px 字在高分画布战斗特效中太小。
   //   修复：渲染时按 floater.x 找同列实体锚定（画在其头顶上方固定 46px，多条
   //   按 bornTick 错层），找不到实体才退回原转换并钳到画布内；字号分级加大。
-  [...(s.floaters || []), ...localFloaters.value].forEach((f) => {
+  // ★ 2026-12-13：本地按 expireAt 剔除已到期飘字
+  [...aliveFx(s.floaters as any, Date.now()), ...localFloaters.value].forEach((f) => {
     const fx = wx2px(f.x);
     let anchor: Entity | undefined;
     let anchorDist = Infinity;
@@ -11999,6 +12006,18 @@ const itemPages = computed(() => (rideState.mode ? 1 : Math.max(1, Math.ceil((st
  *   范围指示 / 施法光效 / CD 置位）在点击帧本地立即生效，服务端结算结果照常 push
  *   回来接管（伤害数字 / 震屏 / 击退 / 命中保持服务端权威，数值必须真实）。
  *   本地条目走渲染旁路数组（不污染 state），push 到达时同 kind+entityId 交接给服务端条目。 */
+/**
+ * ★ 2026-12-13（技能延迟阻塞·无阻塞方案 批次1）：**特效本地回收**。
+ *   服务端 vfx/floaters/rangeIndicators 现在带 expireAt（绝对到期时间戳，Date.now 口径）。
+ *   之前回收只靠服务端 tick 推进 → tick 停（被丢/被慢命令堵/切后台/WS 断）时特效永久挂着，
+ *   tick 恢复后整批闪现。这里按**本地时钟**剔除已到期条目：
+ *   只影响渲染集合，不改 state（权威仍在服务端）。
+ */
+function aliveFx<T extends { expireAt?: number }>(arr: T[] | undefined, nowMs: number): T[] {
+  if (!Array.isArray(arr) || !arr.length) return arr || [];
+  return arr.filter((x) => !(Number(x?.expireAt) > 0 && Number(x.expireAt) <= nowMs));
+}
+
 const localVfx = ref<PredVfx[]>([]);
 const localFloaters = ref<PredFloater[]>([]);
 const localRangeInd = ref<PredRangeIndicator[]>([]);
@@ -12013,6 +12032,8 @@ function applyLocalPrediction(p: NonNullable<ReturnType<typeof predictSkillFx>>,
   const skills = (state.value as any)?.skills;
   if (Array.isArray(skills) && skills[slotIdx] && !(skills[slotIdx] as any).empty) {
     (skills[slotIdx] as any).cdLeft = p.cdTicks;
+    // ★ 2026-12-13：本地乐观 CD 也用绝对到期时间（与服务端 cdUntilMs 同口径）
+    (skills[slotIdx] as any).cdUntilMs = Date.now() + p.cdTicks * (TICK_DT * 1000);
   }
   if (!localCdTimer) {
     localCdTimer = setInterval(() => {
@@ -12020,7 +12041,13 @@ function applyLocalPrediction(p: NonNullable<ReturnType<typeof predictSkillFx>>,
       if (!Array.isArray(arr)) return;
       let anyCd = false;
       for (const k of arr) {
-        if ((k as any)?.cdLeft > 0) { k.cdLeft = Math.max(0, k.cdLeft - 1); if (k.cdLeft > 0) anyCd = true; }
+        // ★ 2026-12-13：优先按绝对到期时间 cdUntilMs 判定（与服务端同口径，避免漂移）
+        const _cdUntil = Number((k as any)?.cdUntilMs) || 0;
+        if (_cdUntil > 0) {
+          const _left = Math.max(0, Math.round((_cdUntil - Date.now()) / (TICK_DT * 1000)));
+          (k as any).cdLeft = _left;
+          if (_left > 0) anyCd = true; else (k as any).cdUntilMs = 0;
+        } else if ((k as any)?.cdLeft > 0) { k.cdLeft = Math.max(0, k.cdLeft - 1); if (k.cdLeft > 0) anyCd = true; }
       }
       if (!anyCd) { if (localCdTimer) { clearInterval(localCdTimer); localCdTimer = null; } }
     }, 100);
@@ -12116,7 +12143,8 @@ function castSkill(i: number) {
     return;
   }
   // ★ 乐观释放 ①本地 CD 门槛：冷却中点击不发包（与服务端判定一致，杜绝「冷却中」回执）
-  if ((slot.cdLeft || 0) > 0) return;
+  // ★ 2026-12-13：冷却判定与服务端同口径（cdUntilMs 优先，旧存档回退 cdLeft）
+  if (Number((slot as any).cdUntilMs) > 0 ? Date.now() < Number((slot as any).cdUntilMs) : (slot.cdLeft || 0) > 0) return;
   // ★ 乐观释放 ②点击帧立即表现：预测数据（技能表/位姿/最近敌）点击前已就绪，这里只做组装
   try {
     const me = (state.value?.entities || []).find((e: any) => e.side === "player") as any;

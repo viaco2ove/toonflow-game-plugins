@@ -579,6 +579,8 @@ function pushRangeIndicator(
     facing: opts.facing, halfAngleDeg: opts.halfAngleDeg,
     icon: opts.icon || undefined,
     life, total: life,
+    // ★ 2026-12-13 绝对到期时间（毫秒）：回收判定不再依赖 tick 推进
+    expireAt: Date.now() + life * TICK_MS_MS,
   });
   // 上限 8 个（连点也不会刷屏）
   if ((s as any).rangeIndicators.length > 8) {
@@ -2195,6 +2197,8 @@ function floater(s: FieldSurvivalState, text: string, x: number, y: number,
     text, x, y, life: 24,
     kind: opts?.kind,
     color: opts?.color,
+    // ★ 2026-12-13 绝对到期时间（毫秒）：tick 停时飘字仍按时消失
+    expireAt: Date.now() + 24 * TICK_MS_MS,
   });
   if (s.floaters.length > 30) s.floaters = s.floaters.slice(-30);
 }
@@ -2206,7 +2210,12 @@ function floater(s: FieldSurvivalState, text: string, x: number, y: number,
  *    判定「野怪特效」= entityId 指向 side=enemy 的实体。 */
 function pushVfx(s: FieldSurvivalState, p: Record<string, any>) {
   if (!Array.isArray((s as any).vfx)) (s as any).vfx = [];
-  (s as any).vfx.push({ id: `vfx_${s.tick}_${Math.random().toString(36).slice(2, 6)}`, ...p });
+  (s as any).vfx.push({
+    id: `vfx_${s.tick}_${Math.random().toString(36).slice(2, 6)}`,
+    ...p,
+    // ★ 2026-12-13 绝对到期时间（毫秒）：特效回收不再依赖 tick 推进
+    expireAt: Date.now() + (Number(p.life) > 0 ? Number(p.life) : 10) * TICK_MS_MS,
+  });
   const arr: any[] = (s as any).vfx;
   // entityId → side 查找表（实体数少，每帧重建成本可忽略）
   const sideOf = new Map<string, string>();
@@ -4142,17 +4151,39 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
    */
   /* ★ 2026-11-13：tickDeltaMs 已上移到 step() 开头（_dec，供实体 cooldown 用），
      这里直接复用 —— tickDeltaMs 有副作用（写 _tickAtMs），全 step 只能调一次。 */
-  s.skills.forEach((k) => { if (k.cdLeft > 0) k.cdLeft = Math.max(0, k.cdLeft - _dec); });
-  s.floaters = s.floaters.map((f) => ({ ...f, life: f.life - _dec })).filter((f) => f.life > 0);
-  // ★ 打击特效衰减：vfx life 按真实时间折算递减（life 同样是「tick 数」口径）
+  // ★★ 2026-12-13（技能延迟阻塞·无阻塞方案 批次1）：
+  //   ① 特效/飘字/指示区的**回收判定改为绝对到期时间**（expireAt，Date.now 口径）。
+  //      根因：回收只在本 step 里推进 → tick 停（被丢弃/被慢命令堵/切后台/WS 断）时
+  //      特效永久挂着，tick 恢复后又整批闪现（vfx 上限 60 只是截断，不回收）。
+  //      改法：回收条件 = now < expireAt；life 仍按真实时间折算递减（进度条显示不变）；
+  //      无 expireAt 的旧存档条目 fallback 到 life 判定（向后兼容）。
+  //   ② 技能 CD 同步改绝对时间戳 cdUntilMs（显示值按 cdUntilMs 校正，tick 稀疏时也准）。
+  const _fxNowMs = Date.now();
+  s.skills.forEach((k) => {
+    if (k.cdLeft > 0) k.cdLeft = Math.max(0, k.cdLeft - _dec);
+    if (Number((k as any).cdUntilMs) > 0) {
+      k.cdLeft = Math.max(0, Math.round((Number((k as any).cdUntilMs) - _fxNowMs) / TICK_MS_MS));
+    }
+  });
+  s.floaters = s.floaters.filter((f: any) => {
+    f.life = f.life - _dec;
+    return Number(f.expireAt) > 0 ? (_fxNowMs < Number(f.expireAt)) : f.life > 0;
+  });
+  // ★ 打击特效：life 递减 + expireAt 绝对到期判定
   const _vfx = (s as any).vfx;
   if (Array.isArray(_vfx) && _vfx.length) {
-    (s as any).vfx = _vfx.filter((v: any) => { v.life -= _dec; return v.life > 0; });
+    (s as any).vfx = _vfx.filter((v: any) => {
+      v.life -= _dec;
+      return Number(v.expireAt) > 0 ? (_fxNowMs < Number(v.expireAt)) : v.life > 0;
+    });
   }
-  // ★ V2：攻击范围指示区衰减（life 与 vfx 同口径：真实时间折算的 tick 数）
+  // ★ V2：攻击范围指示区（同上口径）
   const _ri = (s as any).rangeIndicators;
   if (Array.isArray(_ri) && _ri.length) {
-    (s as any).rangeIndicators = _ri.filter((r: any) => { r.life -= _dec; return r.life > 0; });
+    (s as any).rangeIndicators = _ri.filter((r: any) => {
+      r.life -= _dec;
+      return Number(r.expireAt) > 0 ? (_fxNowMs < Number(r.expireAt)) : r.life > 0;
+    });
   }
 
   // 宝箱：走过去开启（优先地图 loot）
@@ -8874,7 +8905,10 @@ export async function handle_action(
       const skill = s.skills[slotIdx];
       const player = s.entities.find((e) => e.side === "player");
       if (!skill || skill.empty || !skill.name || !player || !player.alive) return okResp("");
-      if (skill.cdLeft > 0) return okResp(`${skill.name} 冷却中`);
+      // ★ 2026-12-13：冷却判定以绝对时间戳 cdUntilMs 为准（与前端本地同口径），
+      //   旧存档无该字段时回退 cdLeft。
+      if (Number((skill as any).cdUntilMs) > 0 ? Date.now() < Number((skill as any).cdUntilMs) : skill.cdLeft > 0)
+        return okResp(`${skill.name} 冷却中`);
       // ★ 空放：无目标也正常施放（特效/CD 照常），只是没有伤害结算
       // ★ BUG-3 修复（2026-11-12）：命中判定用前端上报的实时位姿（与 attack 对称）。
       //   原来只用 state 里的玩家位置，而 state 来自落库快照（最多滞后 2s）→
@@ -8894,6 +8928,8 @@ export async function handle_action(
       const targets = s.entities.filter((e) => e.side === "enemy" && e.alive && !e.deathMs
         && inAttackRange(skillShape, castRef.x, castRef.y, skillFacing, CONE_HALF_ANGLE_DEG, e.x, e.y, skillRange));
       skill.cdLeft = skill.cd;
+      // ★ 2026-12-13：绝对冷却到期时间（毫秒）
+      (skill as any).cdUntilMs = Date.now() + Math.max(0, Math.round(num(skill.cd, 0))) * TICK_MS_MS;
       // ★ v5：通用特效（无专属特效时）—— 角色小跳 + 飘字
       (player as any).actionBobMs = 300;
       floater(s, skill.name, player.x, player.y - 1.7);
@@ -10073,8 +10109,11 @@ export async function handle_action(
       const si = skIdx >= 0 ? skIdx : s.skills.findIndex((k) => k.name === skName);
       const sk = s.skills[si];
       if (!sk) return okResp(`技能「${skName}」不存在`);
-      if (sk.cdLeft > 0) return okResp(`${sk.name} 冷却中`);
+      if (Number((sk as any).cdUntilMs) > 0 ? Date.now() < Number((sk as any).cdUntilMs) : sk.cdLeft > 0)
+        return okResp(`${sk.name} 冷却中`);
       sk.cdLeft = sk.cd;
+      // ★ 2026-12-13：绝对冷却到期时间（毫秒）
+      (sk as any).cdUntilMs = Date.now() + Math.max(0, Math.round(num(sk.cd, 0))) * TICK_MS_MS;
       (meSk as any).actionBobMs = 300;
       floater(s, sk.name, meSk.x, meSk.y - 1.7);
       // ★ V2：攻击范围指示区（与下面判定用同一组常量）
@@ -11052,6 +11091,8 @@ export async function handle_action(
           const skCost = Math.max(0, Math.round(num(sk.cost, 0)));
           if (num((ent as any).mp, 0) < skCost) return okResp(`ai_command.useSkill: ${ent.name} 蓝量不足`);
           sk.cdLeft = Math.max(1, Math.round(num(sk.cd, 5)));
+          // ★ 2026-12-13：绝对冷却到期时间（毫秒）
+          (sk as any).cdUntilMs = Date.now() + sk.cdLeft * TICK_MS_MS;
           (ent as any).mp = Math.max(0, num((ent as any).mp, 0) - skCost);
           (ent as any).actionBobMs = 300;
           floater(s, sk.name, ent.x, ent.y - 1.7);
