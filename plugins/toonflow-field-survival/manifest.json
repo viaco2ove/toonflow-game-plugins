@@ -1,7 +1,7 @@
 {
   "id": "com.toonflow.minigame-field-survival",
   "name": "野外生存",
-  "version": "1.0.36",
+  "version": "1.0.40",
   "author": "Toonflow Team",
   "toonflow-game-app-ver": "1.0.37",
   "description": "在荒野中生存，寻找食物和水源，抵御野兽袭击，挑战极限生存天数。",
@@ -13,7 +13,109 @@
       "title": "野外生存",
       "width": 480,
       "height": 720,
-      "entry": "ui/game.html"
+      "entry": "ui/game.html",
+      "protocol": {
+        "immediateActions": [
+          "init",
+          "start_init",
+          "start",
+          "tick",
+          "skill",
+          "goto_enemy",
+          "attack",
+          "item",
+          "sys",
+          "sys_sell",
+          "sys_use_item",
+          "sys_skill_pool",
+          "sys_quest_pool",
+          "sys_quest_board",
+          "sys_quest_accept",
+          "sys_quest_turnin",
+          "sys_quest_recover_cargo",
+          "sys_quest_abandon",
+          "sys_quest_arrive",
+          "sys_quest_talk",
+          "sys_quest_ask",
+          "sys_quest_generate",
+          "sys_chain_pool",
+          "sys_chain_board",
+          "sys_chain_start",
+          "sys_chain_choose",
+          "sys_chain_node_accept",
+          "sys_chain_turnin",
+          "sys_chain_pause",
+          "sys_chain_resume",
+          "sys_chain_abandon",
+          "sys_chain_retry",
+          "sys_chain_view",
+          "sys_sprite_generate",
+          "sys_sprite_bind",
+          "sys_sprite_unbind",
+          "sys_sprite_gallery_del",
+          "sys_sprite_flip",
+          "sys_sprite_gallery_clear",
+          "sys_sprite_upload",
+          "sys_sort",
+          "sys_ring_move",
+          "sys_rest",
+          "sys_use_skill",
+          "sys_skill_edit",
+          "sys_skill_sell",
+          "sys_item_edit",
+          "sys_shop_refresh",
+          "sys_trade_open",
+          "sys_trade_buy",
+          "sys_trade_sell",
+          "sys_shop_buy",
+          "sys_item_add",
+          "ai_bag_add",
+          "ai_command",
+          "move",
+          "stop",
+          "unmanage",
+          "mob_intent",
+          "_mark_managed",
+          "stopMove",
+          "gather",
+          "interact",
+          "useSkill",
+          "useItem",
+          "ai_clear_vfx",
+          "ai_spawn",
+          "ai_query_state",
+          "sys_party",
+          "sys_teleport",
+          "sys_travel",
+          "sys_chat",
+          "sys_brain",
+          "page",
+          "revive",
+          "exit",
+          "quit",
+          "sys_group_chat",
+          "sys_bag_list",
+          "sys_dummy_reward",
+          "sys_bag_remove",
+          "sys_forge_create",
+          "sys_alchemy_create",
+          "sys_item_upgrade",
+          "sys_item_dissolve"
+        ],
+        "slowActions": [
+          "sys_quest_ask",
+          "sys_quest_generate",
+          "sys_sprite_generate",
+          "sys_shop_refresh",
+          "sys_trade_gift",
+          "sys_trade_npc_gift",
+          "sys_chat",
+          "sys_brain",
+          "sys_agent_run",
+          "sys_group_chat",
+          "sys_sms_speak"
+        ]
+      }
     },
     "sidebar": [
       {
@@ -42,13 +144,20 @@
         "kind": "action",
         "action": "attack",
         "description": "对指定野怪发起一次普攻（与玩家点击普攻走同一条权威结算链：伤害/经验/掉落/任务计数一致）。射程按当前主手武器：近战武器/空手 2m，远程武器 4m；太远会失败并提示先用别的方式接近。先用 query_state 拿 entity id，再传 targetId。",
-        "required": ["targetId"],
+        "required": [
+          "targetId"
+        ],
         "inputSchema": {
           "type": "object",
           "properties": {
-            "targetId": { "type": "string", "description": "野怪实体 id（来自 query_state 的敌人列表）" }
+            "targetId": {
+              "type": "string",
+              "description": "野怪实体 id（来自 query_state 的敌人列表）"
+            }
           },
-          "required": ["targetId"],
+          "required": [
+            "targetId"
+          ],
           "additionalProperties": false
         },
         "successPattern": "^普攻 → .+ -\\d+$"
@@ -62,8 +171,14 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "effectId": { "type": "string", "description": "要清除的特效 id（vfx_*）" },
-            "all": { "type": "boolean", "description": "true=清除全部特效" }
+            "effectId": {
+              "type": "string",
+              "description": "要清除的特效 id（vfx_*）"
+            },
+            "all": {
+              "type": "boolean",
+              "description": "true=清除全部特效"
+            }
           },
           "additionalProperties": false
         },
@@ -78,10 +193,24 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "archetypeId": { "type": "string", "description": "野怪图鉴 id（如 enemy_1）；缺省用图鉴第一个" },
-            "count": { "type": "integer", "minimum": 1, "maximum": 6, "description": "数量（1~6，缺省 1）" },
-            "x": { "type": "number", "description": "世界坐标 x（米），与 y 一起提供才生效" },
-            "y": { "type": "number", "description": "世界坐标 y（米），与 x 一起提供才生效" }
+            "archetypeId": {
+              "type": "string",
+              "description": "野怪图鉴 id（如 enemy_1）；缺省用图鉴第一个"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6,
+              "description": "数量（1~6，缺省 1）"
+            },
+            "x": {
+              "type": "number",
+              "description": "世界坐标 x（米），与 y 一起提供才生效"
+            },
+            "y": {
+              "type": "number",
+              "description": "世界坐标 y（米），与 x 一起提供才生效"
+            }
           },
           "additionalProperties": false
         },

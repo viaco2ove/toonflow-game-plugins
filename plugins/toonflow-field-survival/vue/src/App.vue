@@ -38,6 +38,7 @@ import { setBehaviorChainStore, loadBehaviorChains } from "./ai/persistence";
 import { getAIStateSnapshot } from "./ai/brain";
 import { tickMobBrains } from "./ai/mobBrain";
 import { predictSkillFx, type PredVfx, type PredFloater, type PredRangeIndicator } from "./skillFxPredict";
+import { newOpId, awaitOpResult } from "./pendingOps";
 import QuestPanel from "./panels/QuestPanel.vue";
 import {
   TILESET_URL, TILESET_COLS, TILE_SIZE, tileSrcRect, assetUrl, mobKeyFor,
@@ -1564,6 +1565,27 @@ function runSysCmd(action: string, params: Record<string, any> = {}): void {
 }
 
 /**
+ * ★ 2026-12-13（无阻塞方案 批次2）：**受理型命令**的发送器。
+ *   慢命令（LLM/生图）改为「受理即回执 + 后台执行」后：
+ *     · 请求带 opId（宿主沿用）→ 结果写进 state.pendingOps[opId]
+ *     · 回执只是一句「已受理：xxx」，**不展示**（避免误导成"已完成"）
+ *     · 真实结论按 opId 等（awaitOpResult），超时兜底
+ *   返回：结果文本（失败时为 "失败：xxx"）。
+ */
+async function runSysCmdAsync(action: string, params: Record<string, any> = {}, timeoutMs = 90000): Promise<string> {
+  const opId = newOpId(action);
+  const p = { ...params, opId };
+  pendingSys.value = action;
+  sendTick(action, p);
+  // 受理回执很快（毫秒级）→ 立刻解除 pending，回执 watch 会跳过「已受理」文案
+  pendingSys.value = "";
+  const r = await awaitOpResult(() => state.value, opId, timeoutMs);
+  if (r.status === "timeout") return "";
+  if (!r.ok) return r.error ? `失败：${r.error}` : "";
+  return String(r.response || "");
+}
+
+/**
  * ★ 发命令并等后端回执（response 文本），超时返回 ""。
  *   runSysCmd 是「发射后不管」，锻造/购买需要知道后端到底成功没有
  *   （金钱不足、原物品不在背包…只有后端知道），所以这里要等。
@@ -1605,6 +1627,8 @@ watch(
     pendingSys.value = "";
     // ★ sys_chat 已由 triggerChatSpeak() 直接调 agent 处理，此处不再响应
     if (act === "sys_chat") return;
+    // ★ 2026-12-13 受理型命令：回执只是「已受理：xxx」，真实结论走 pendingOps → 不展示
+    if (resp.startsWith("已受理")) return;
     sysNotice.value = resp;
     // ★ 睡眠/商城刷新的结果值得跳出面板提醒（睡眠→满血满蓝；商城→货源走没走 agent）
     if (act === "sys_rest" || act === "sys_shop_refresh") showToast(resp);
@@ -1705,13 +1729,13 @@ function onSysRingSkillMove(name: string, to: string) {
 
 function onSysShopRefresh() {
   sysNotice.value = "正在刷新货源…";
-  runSysCmd("sys_shop_refresh", {});
+  void runSysCmdAsync("sys_shop_refresh", {}, 40000).then((r) => { if (r) showToast(r); });
 }
 
 /** ★ game.md 商城：商城agent 按钮——主动调用商城 agent（故事动态参数 + 常驻世界书 → 物资类别） */
 function onSysShopAgent() {
   sysNotice.value = "商城 agent 正在读取故事动态数据与世界书条目…";
-  runSysCmd("sys_shop_refresh", { agent: true });
+  void runSysCmdAsync("sys_shop_refresh", { agent: true }, 40000).then((r) => { if (r) showToast(r); });
 }
 
 async function onSysBuyItem(good: SysGood, count = 1): Promise<void> {
@@ -1872,9 +1896,19 @@ function onSysTravel(mapName: string) {
 
 function onSysFollow(id: string, on: boolean) {
   sysNotice.value = on ? "已加入队伍" : "已离开队伍";
-  runSysCmd("sys_party", { roleId: id, follow: !!on });
+  // ★ 2026-12-14：带上本地权威位姿（宿主侧 player 镜像可能滞后 → 队友会朝旧位置跑）
+  runSysCmd("sys_party", { roleId: id, follow: !!on, player: lastLocalPose ? { ...lastLocalPose } : undefined });
   scheduleAllyPositionsSave();
 }
+
+/**
+ * ★ 2026-12-14：用户**显式取消** AI 托管的角色 id（本次页面会话内）。
+ *   自愈逻辑（卡片说托管中而前端没开 → 自动补开）**不得**把用户刚取消的角色又拉起来：
+ *   取消 → 服务端名单清空 → 但卡片在下一次重建前仍显示勾选 → 自愈看到「卡片托管中、
+ *   前端没开」→ 又 enableAI + _mark_managed → 取消彻底失效
+ *   （用户 2026-12-14 实测：「AI 托管这个勾选也无法取消」）。
+ */
+const aiUserDisabledIds = new Set<string>();
 
 /* ★ AI 托管 toggle：启用/关闭角色的 AI 控制 */
 function onSysAIToggle(id: string, on: boolean) {
@@ -1902,6 +1936,8 @@ function onSysAIToggle(id: string, on: boolean) {
     }
   }
   if (on) {
+    // ★ 2026-12-14：用户重新勾选 → 解除「显式取消」抑制（托管可正常恢复）
+    aiUserDisabledIds.delete(id);
     // ★ 2026-11-15：先用卡片数据构造临时实体（角色可能不在场 → 没有 entities 条目，
     //   之前直接 return 导致「勾了没反应」）。enableAI 需要 entity 对象来建 aiState。
     if (!ent) {
@@ -1937,6 +1973,8 @@ function onSysAIToggle(id: string, on: boolean) {
       sysNotice.value = `未找到角色 ${id}`;
     }
   } else {
+    // ★ 2026-12-14：记下「用户显式取消」→ 自愈不得再把它拉起来
+    aiUserDisabledIds.add(id);
     disableAI(id);
     // 关闭 AI 托管：发 unmanage 清除 _aiMoveTo / _aiAttackTarget / _aiManaged
     // ★ 用 unmanage 而非 stop —— stop 的语义已改为「只停当前动作、保留托管」
@@ -1971,7 +2009,19 @@ const behaviorChainManaged = computed(() => isAIEnabled(behaviorChainEntityId.va
 /** 召唤：把角色召唤到用户旁边（不加入队伍、不跟随，仅传送到身边设为友方） */
 function onSysSummon(card: any) {
   sysNotice.value = `正在召唤 ${card.name} 到身边…`;
-  runSysCmd("sys_party", { roleId: card.id, follow: false, summon: true });
+  // ★ 2026-12-14：带实时位姿（落点用玩家真实位置，别用滞后的宿主镜像）；
+  //   同时本地即时回显卡片坐标 —— 卡片坐标由服务端 tick 重建，
+  //   不本地回显的话，玩家点了召唤却看不到坐标变化，会以为「没成功」。
+  runSysCmd("sys_party", { roleId: card.id, follow: false, summon: true, player: lastLocalPose ? { ...lastLocalPose } : undefined });
+  try {
+    const cards = ((state.value as any)?.npcCards || []) as any[];
+    const c = cards.find((x: any) => String(x?.id) === String(card.id));
+    if (c && lastLocalPose) {
+      c.x = lastLocalPose.x;
+      c.y = lastLocalPose.y;
+      c.onMap = true;
+    }
+  } catch { /* 忽略：下一拍服务端会用真实坐标覆盖 */ }
   scheduleAllyPositionsSave();
 }
 
@@ -5074,16 +5124,20 @@ function localTick(): void {
         const cardManaged = !!c.aiManaged;
         const localOn = isAIEnabled(id);
         if (cardManaged && !localOn) {
+          // ★ 2026-12-14：用户显式取消过的角色不参与反向自愈（否则「取消」永远失效）
+          if (aiUserDisabledIds.has(id)) continue;
           // 反向自愈：entry 名单说托管中 → 前端补开（用卡片数据建临时实体）
           const ent = (s.entities || []).find((x: any) => String(x.id) === id) || {
-            id: c.id, name: c.name, side: "ally",
+            // ★ 2026-12-14：阵营取卡片真实值（硬编码 ally 会把敌对托管角色当友方）
+            id: c.id, name: c.name, side: String(c.side || "ally"),
             x: c.x || 0, y: c.y || 0,
             hp: c.hp || 50, maxHp: c.maxHp || 50,
             mp: c.mp || 30, maxMp: c.maxMp || 30,
             level: c.level || 1, atk: 10, def: 5, alive: true,
             mapName: c.mapName || currentLevelName.value,
           };
-          enableAI(ent, "勇敢冲锋型");
+          // ★ 2026-12-14：性格按阵营分流（敌对托管 = 敌方指挥官）
+          enableAI(ent, String((ent as any).side) === "enemy" ? "凶悍指挥官型" : "勇敢冲锋型");
           runSysCmd("ai_command", { roleId: id, action: "_mark_managed" });
           console.info("[ai] 托管自愈：entry 名单有标记 → 前端补开", id);
         } else if (localOn) {
@@ -8126,8 +8180,12 @@ function onQuestAccept(id: string): void { sfx.questAccept(); runSysCmd("sys_que
 function onQuestTurnin(id: string): void { sfx.questDone(); runSysCmd("sys_quest_turnin", { id }); }
 function onQuestAbandon(id: string): void { runSysCmd("sys_quest_abandon", { id }); }
 function onQuestArrive(id: string): void { runSysCmd("sys_quest_arrive", { id }); }
-function onQuestAsk(id: string, question: string): void { runSysCmd("sys_quest_ask", { id, question }); }
-function onQuestGenerate(): void { runSysCmd("sys_quest_generate", { n: 3 }); }
+function onQuestAsk(id: string, question: string): void {
+  void runSysCmdAsync("sys_quest_ask", { id, question }, 40000).then((r) => { if (r) showToast(r); });
+}
+function onQuestGenerate(): void {
+  void runSysCmdAsync("sys_quest_generate", { n: 3 }, 60000).then((r) => { if (r) showToast(r); });
+}
 
 /* ---- 主线链操作 ---- */
 function onChainStart(id: string): void { runSysCmd("sys_chain_start", { id }); }
@@ -9506,6 +9564,16 @@ onMounted(async () => {
     if (d?.type === "tf_plugin_tick_halted") {
       tickHalted.value = true;
       sysNotice.value = "小游戏已结束（可在聊天框重新进入）";
+      return;
+    }
+    // ★ 2026-12-13（无阻塞方案 批次4.4）：宿主告知实时通道降级（WS 断开 → 走 HTTP 回退）
+    //   → 提示玩家「操作可能略有延迟」，避免误以为技能坏了。
+    if (d?.type === "tf_plugin_notice") {
+      const txt = String(d?.text || "");
+      if (txt) {
+        sysNotice.value = txt;
+        try { showToast(txt); } catch { /* ignore */ }
+      }
     }
   });
 

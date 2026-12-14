@@ -6449,14 +6449,21 @@ const START_MAP_NAME = "Mulberry Town";
  *   此前「组队跟随」从 parked 接回后保留旧坐标（可能停在 -150m 外的老位置），
  *   跟随循环 0.8m/s 爬几分钟才到——用户观感就是「点了跟随不跟随」。
  *   入队语义 = 跟在玩家身边，直接贴身最符合直觉。 */
-function tpAllyNear(s: FieldSurvivalState, e: any): void {
+function tpAllyNear(s: FieldSurvivalState, e: any, refPos?: { x: number; y: number } | null): void {
   if (!e) return;
   const me = playerEntity(s);
-  if (me) {
+  // ★ 2026-12-14：落点参考位姿**优先用前端上报的实时坐标**（params.player）。
+  //   宿主侧 player 实体坐标靠 tick 推进，可能滞后一拍甚至完全停更
+  //   （实测偏差 66m）→ 角色被 TP 到玩家早已离开的地方 → 「召唤没成功」。
+  const _rx = refPos && Number.isFinite(Number(refPos.x)) ? Number(refPos.x) : null;
+  const _ry = refPos && Number.isFinite(Number(refPos.y)) ? Number(refPos.y) : null;
+  const _refX = _rx !== null ? _rx : (me ? me.x : null);
+  const _refY = _ry !== null ? _ry : (me ? me.y : null);
+  if (_refX !== null && _refY !== null) {
     const allyCount = s.entities.filter((ee) => ee.side === "ally" && ee.id !== e.id).length;
     const ang = (allyCount / Math.max(1, allyCount + 1)) * Math.PI * 2 + rnd(0, Math.PI * 0.5);
     const d = 2 + Math.random() * 2;
-    const p = clampToBound(s, me.x + Math.cos(ang) * d, me.y + Math.sin(ang) * d);
+    const p = clampToBound(s, _refX + Math.cos(ang) * d, _refY + Math.sin(ang) * d);
     e.x = p.x;
     e.y = p.y;
     e.homeX = e.x;
@@ -7141,17 +7148,125 @@ function normalizeQuickbarLegacy(s: FieldSurvivalState): void {
 let lastPluginContext: PluginGameContext | undefined;
 function ctxRef(): PluginGameContext | undefined { return lastPluginContext; }
 
+/* ══════════════════════════════════════════════════════════════════════════
+ * ★ 2026-12-13（技能延迟阻塞·无阻塞方案 批次2）：慢命令两段式 —— 受理即回执，后台执行。
+ *
+ * 为什么（根因）：
+ *   宿主把 entry.handle_action 整段包在**会话锁**里（fast/slow 两把），慢命令在锁内
+ *   `await LLM` 15~195s → ① 占住 slow 锁；② 更要命的是占住宿主 web 的
+ *   HTTP 单飞槽（pluginTickInFlight）→ 期间帧 tick 被丢弃、玩家动作排队，
+ *   表现为「点技能没反应、画面定格、特效挂着不消」。
+ *
+ * 怎么做：
+ *   段①（锁内，毫秒级）：登记 pendingOps[opId] = {op,status:"running"} → 立即回执「已受理」
+ *        ★ 宿主单飞槽在这一刻释放 → 后续 L0（skill/attack/item）立刻能发出去
+ *   段②（锁外，无锁）：后台 await LLM → 世界照常推进，同类慢命令可并发
+ *   段③（锁外，回写）：结果写进 pendingOps[opId]（state 是宿主内存态的**同一对象引用**
+ *        —— 后端 PluginExecutor 原样传引用不 clone）→ 下一帧 push 自动带回前端（≤100ms）
+ *
+ * 不新增任何协议：ack 仍是 ack；结果走 state.pendingOps。
+ * 前端按 opId 等结果（vue/src/pendingOps.ts 的 awaitOpResult）。
+ * ══════════════════════════════════════════════════════════════════════════ */
+
+/** ★ 受理型 action 名单（慢命令：LLM / 生图）—— 这些改为两段式执行 */
+const ASYNC_ACTION_NAMES = new Set<string>([
+    "sys_brain",
+    "sys_chat",
+    "sys_group_chat",
+    "ai_plot_narrate",
+    "sys_quest_ask",
+    "sys_quest_generate",
+    "sys_shop_refresh",
+    "sys_sprite_generate",
+    "ai_fresh_sprite",
+    "ai_fresh_entities",
+    "ai_vehicle_image",
+    "ai_vehicle_blueprint",
+    "ai_vehicle_blueprint_regen",
+    "ai_vehicle_blueprint_pool",
+    "ai_generate_segment_img",
+    "ai_generate_segment_terrain",
+    "ai_generate_segment_proto",
+]);
+
+/** 取权威 state（与 handle_action_inner 同一套版本校验，避免两处逻辑漂移） */
+function resolveGameState(state: Record<string, any>, context: PluginGameContext): FieldSurvivalState {
+  return state && Object.keys(state).length > 0
+    && ((state as any).version === 2 || (state as any).version === 3 || (state as any).version === 4)
+    ? (state as unknown as FieldSurvivalState)
+    : emptyState(context);
+}
+
+/** pendingOps 上限（防 state 膨胀） */
+const PENDING_OPS_MAX = 64;
+
 export async function handle_action(
   action: string,
   params: Record<string, any>,
   state: Record<string, any>,
   context: PluginGameContext,
 ): Promise<{ code: number; message: string; state: FieldSurvivalState; response?: string; actions?: string[]; data?: Record<string, any> }> {
+  // 非受理型 action → 原样同步执行（保持既有语义）
+  if (!ASYNC_ACTION_NAMES.has(action)) {
+    return handle_action_inner(action, params, state, context);
+  }
+
+  const s = resolveGameState(state, context);
+  const ps: Record<string, any> = (s as any).pendingOps && typeof (s as any).pendingOps === "object"
+    ? ((s as any).pendingOps as Record<string, any>)
+    : (((s as any).pendingOps = {}) as Record<string, any>);
+
+  // opId：前端可自带（前端按 opId 等结果），否则宿主生成
+  const opId = String((params && (params as any).opId) || `op_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`);
+  ps[opId] = { op: action, status: "running", at: Date.now() };
+  const _keys = Object.keys(ps);
+  if (_keys.length > PENDING_OPS_MAX) {
+    for (const k of _keys.slice(0, _keys.length - PENDING_OPS_MAX)) delete ps[k];
+  }
+  (s as any).forceSync = true;
+
+  const ctx = context;
+  const p: Record<string, any> = params && typeof params === "object" ? { ...(params as any) } : {};
+
+  // ★ 段②③：后台执行（锁外）。state 是同一对象引用 → 写字段即改内存态。
+  void (async () => {
+    try {
+      const r: any = await handle_action_inner(action, p, s as any, ctx);
+      // inner 若整体替换了 state（少见），把顶层字段合并回来，避免结果落在孤儿对象上
+      if (r && r.state && r.state !== s) {
+        try { Object.assign(s as any, r.state as any); } catch { /* ignore */ }
+      }
+      ps[opId] = {
+        op: action,
+        status: "done",
+        at: Date.now(),
+        response: String((r as any)?.response || ""),
+        code: Number((r as any)?.code || 0),
+      };
+      (s as any).forceSync = true;
+    } catch (e: any) {
+      ps[opId] = { op: action, status: "failed", at: Date.now(), error: String(e?.message || e) };
+      (s as any).forceSync = true;
+    }
+  })();
+
+  return {
+    code: 0,
+    message: "ok",
+    state: s,
+    response: `已受理：${action}`,
+    data: { opId, accepted: true, op: action },
+  };
+}
+
+async function handle_action_inner(
+  action: string,
+  params: Record<string, any>,
+  state: Record<string, any>,
+  context: PluginGameContext,
+): Promise<{ code: number; message: string; state: FieldSurvivalState; response?: string; actions?: string[]; data?: Record<string, any> }> {
   lastPluginContext = context;
-  const s: FieldSurvivalState =
-    state && Object.keys(state).length > 0 && ((state as any).version === 2 || (state as any).version === 3 || (state as any).version === 4)
-      ? (state as unknown as FieldSurvivalState)
-      : emptyState(context);
+  const s: FieldSurvivalState = resolveGameState(state, context);
 
   /* ★ 2026-10-21 崩溃修复：旧版本存档 version 对得上但缺数组字段时，
    *   会把残缺 state 当完整 state 复用 → 前端 state.entities 为 undefined
@@ -7702,7 +7817,7 @@ export async function handle_action(
       pushEvent(s, `卖出 ${name}×${sold}，获得 ${gain} 金钱`);
       const me = playerEntity(s);
       if (me) floater(s, `+${gain} 金`, me.x, me.y - 1.5);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`卖出 ${name}×${sold}（+${gain} 金）`);
     }
 
@@ -7716,7 +7831,7 @@ export async function handle_action(
         (s as any)._pendingCoreGrant = false;
         tail = await grantCoreSkill(s, context);
       }
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(msg + tail);
     }
 
@@ -7746,7 +7861,7 @@ export async function handle_action(
         s.skills = buildSkills(s.playerCard || {}, QUICKBAR_PAGE_SIZE, s.skillMeta);
         clampQuickbarPages(s);
       }
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`技能池已更新（${pool.length} 项）：${pool.slice(0, 8).join("、")}`);
     }
 
@@ -7769,7 +7884,7 @@ export async function handle_action(
         s.questBoard = Array.from(map.values());
       }
       buildQuestView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`任务板已更新（${s.questBoard.length} 条，本次 ${defs.length} 条）`);
     }
 
@@ -7810,7 +7925,7 @@ export async function handle_action(
       if (def.type === "escort" || def.cargo) spawnQuestCargo(s, def, ensureProg(s, def.id));
       if (def.flags?.accept) await setPlayerFlag(context, def.flags.accept, true);
       buildQuestView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`已接取「${def.title}」${def.cargo ? "（货物已交给你，别弄丢了）" : ""}`);
     }
 
@@ -7858,7 +7973,7 @@ export async function handle_action(
       s.questNotice = `「${def.title}」已交，奖励：${rw || "无"}`;
       pushEvent(s, `交还任务：${def.title}（${rw || "无奖励"}）`);
       buildQuestView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`「${def.title}」已交付，获得 ${rw || "无奖励"}`);
     }
 
@@ -7889,7 +8004,7 @@ export async function handle_action(
       }
       refreshQuestStatus(s, def);
       buildQuestView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       pushEvent(s, `找回货物：${def.title}`);
       return okResp(
         wasFailedByCargo
@@ -7907,7 +8022,7 @@ export async function handle_action(
       removeQuestCargo(s, p);
       delete (s.quests || {})[String(def.id)];
       buildQuestView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`已放弃「${def.title}」${def.repeat ? "（可重新接取）" : ""}`);
     }
 
@@ -7923,7 +8038,7 @@ export async function handle_action(
       p.arrived = true;
       refreshQuestStatus(s, def);
       buildQuestView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       const done = (s.quests || {})[String(def.id)]?.status === "done";
       return okResp(done ? `已到达目的地，「${def.title}」可以交了` : `已记录到达（${def.title}）`);
     }
@@ -7936,7 +8051,7 @@ export async function handle_action(
       if (!tuid && !tnm) return okResp("缺少对话目标");
       noteQuestTalk(s, tuid, tnm);
       buildQuestView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp("已记录对话");
     }
 
@@ -7975,7 +8090,7 @@ export async function handle_action(
       defs.forEach((d) => map.set(d.id, d));
       (s as any).chainBoard = Array.from(map.values());
       buildChainView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`链池已更新（共 ${(s as any).chainBoard.length} 条，本次 ${defs.length} 条）`);
     }
     case "sys_chain_board": {
@@ -8019,7 +8134,7 @@ export async function handle_action(
       st.nodes[firstOpen.id].status = "selectable";
       refreshChainStatus(s, def);
       const msg = await chainAcceptNode(context, s, def, firstOpen.id);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(msg);
     }
     case "sys_chain_choose": {
@@ -8037,7 +8152,7 @@ export async function handle_action(
       nst.status = "selectable";
       refreshChainStatus(s, def);
       const msg = await chainAcceptNode(context, s, def, nid);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(msg);
     }
     case "sys_chain_node_accept": {
@@ -8051,7 +8166,7 @@ export async function handle_action(
       const nst = st.nodes[nid];
       if (!nst || nst.status !== "selectable") return okResp("这个节点现在不可接");
       const msg = await chainAcceptNode(context, s, def, nid);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(msg);
     }
     case "sys_chain_turnin": {
@@ -8063,7 +8178,7 @@ export async function handle_action(
       if (!def) return okResp("没有这条主线");
       const msg = await chainTurninNode(context, s, def, nid);
       buildChainView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       await persistChainState(context, s);
       return okResp(msg);
     }
@@ -8083,7 +8198,7 @@ export async function handle_action(
       if (p) (p as any)._pausedAtTick = Math.round(num(s.tick, 0));
       buildChainView(s);
       await persistChainState(context, s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       pushEvent(s, `主线暂停：${ndef?.quest.title || nid}`);
       return okResp(`已暂停「${ndef?.quest.title || nid}」（进度保留，计时冻结）`);
     }
@@ -8109,7 +8224,7 @@ export async function handle_action(
       }
       buildChainView(s);
       await persistChainState(context, s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       pushEvent(s, `主线继续：${ndef?.quest.title || nid}`);
       return okResp(`已继续「${ndef?.quest.title || nid}」`);
     }
@@ -8126,7 +8241,7 @@ export async function handle_action(
       if (nst.status === "paused") nst.status = "active";
       const msg = chainFailNode(s, def, nid, "abandon");
       buildChainView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       await persistChainState(context, s);
       return okResp(msg);
     }
@@ -8140,7 +8255,7 @@ export async function handle_action(
       if (st.status !== "failed") return okResp("只有失败的主线能重置");
       chainRetryReset(s, def);
       buildChainView(s);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       await persistChainState(context, s);
       pushEvent(s, `主线重置：${def.title}`);
       return okResp(`「${def.title}」已重置，从头开始（已领过的奖励不回收）`);
@@ -8283,7 +8398,7 @@ export async function handle_action(
       applySpriteBindToEntities(s, target);
       ensureNpcCards(s, s.levelName || "");
       s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       const nm = str(((s.npcCards || []).find((c) => String(c.id) === target) || {}).name, target);
       return okResp(`已为「${nm}」更换形象`);
     }
@@ -8301,7 +8416,7 @@ export async function handle_action(
       applySpriteBindToEntities(s, target);
       ensureNpcCards(s, s.levelName || "");
       s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp("已恢复原始形象");
     }
 
@@ -8335,7 +8450,7 @@ export async function handle_action(
       toUnbind.forEach((k) => applySpriteBindToEntities(s, k));
       ensureNpcCards(s, s.levelName || "");
       s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp("已删除该形象");
     }
 
@@ -8376,7 +8491,7 @@ export async function handle_action(
       flippedTargets.forEach((k) => applySpriteBindToEntities(s, k));
       ensureNpcCards(s, s.levelName || "");
       s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp("已左右翻转该形象");
     }
 
@@ -8405,7 +8520,7 @@ export async function handle_action(
       toUnbind.forEach((k) => applySpriteBindToEntities(s, k));
       ensureNpcCards(s, s.levelName || "");
       s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp("已清空生成的形象");
     }
 
@@ -8466,7 +8581,7 @@ export async function handle_action(
         applySpriteBindToEntities(s, tid);
         ensureNpcCards(s, s.levelName || "");
       }
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(target ? "已上传并绑定" : "已上传至图库");
     }
 
@@ -8482,13 +8597,13 @@ export async function handle_action(
         // skillOrder 存归一化技能名：断线重连/宿主回灌时用来还原顺序
         s.skillOrder = next.map((x) => skillKey(x)).filter(Boolean);
         patchCard(s, { skills: next });
-        await persistSys(context, s);
+        void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
         return okResp("技能顺序已更新");
       }
       const bag = mergeBag(itemsFromCard(card), s.bagMeta, order.length ? order : s.bagOrder);
       s.bagOrder = bag.map((x) => x.name);
       patchCard(s, { items: serializeBag(bag, card.items) });
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp("背包顺序已更新");
     }
 
@@ -8517,7 +8632,7 @@ export async function handle_action(
           s.ring.skills = Array.from(new Set([...ringSkills, realName]));
           patchCard(s, { skills: skills.filter((_, i) => i !== at) });
           pushEvent(s, `技能 ${realName} 已存入纳戒`);
-          await persistSys(context, s);
+          void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
           return okResp(`已存入纳戒：${realName}`);
         } else {
           const nameKey = skillKey(name);
@@ -8527,7 +8642,7 @@ export async function handle_action(
           s.ring.skills = ringSkills.filter((_, i) => i !== at);
           patchCard(s, { skills: Array.from(new Set([...skills, realName])) });
           pushEvent(s, `技能 ${realName} 已从纳戒取出`);
-          await persistSys(context, s);
+          void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
           return okResp(`已取出：${realName}`);
         }
       }
@@ -8550,7 +8665,7 @@ export async function handle_action(
           .filter((x) => x.count > 0);
         patchCard(s, { items: serializeBag(nextBag, card.items) });
         pushEvent(s, `${realName}×${moved} 已存入纳戒`);
-        await persistSys(context, s);
+        void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
         return okResp(`已存入纳戒：${realName}`);
       } else {
         const ringItems = s.ring.items || [];
@@ -8566,7 +8681,7 @@ export async function handle_action(
         s.bagMeta = { ...(s.bagMeta || {}), [realName]: { ...it, count: 0 } };
         patchCard(s, { items: serializeBag(bag, card.items) });
         pushEvent(s, `${realName}×${moved} 已从纳戒取出`);
-        await persistSys(context, s);
+        void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
         return okResp(`已取出：${realName}`);
       }
     }
@@ -8672,7 +8787,7 @@ export async function handle_action(
       if (at >= 0) flat[at] = annotated; else flat.push(annotated);
       patchCard(s, { skills: flat });
       pushEvent(s, `技能「${nm}」参数已修改并保存`);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       const tLabel = sk.type === "heal" ? "治疗" : sk.type === "buff" ? `强化(${sk.buff_type || "-"})` : sk.range === "ranged" ? "远程" : "近战";
       return okResp(`「${nm}」已保存（${tLabel}·lv${sk.lv}）`);
     }
@@ -8695,7 +8810,7 @@ export async function handle_action(
       pushEvent(s, `售出「${skill}」，获得 ${GAIN} 金`);
       const me = playerEntity(s);
       if (me) floater(s, `+${GAIN} 金`, me.x, me.y - 1.5);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`卖出「${skill}」（+${GAIN} 金）`);
     }
 
@@ -8765,7 +8880,7 @@ export async function handle_action(
       patchCard(s, { items: kept });
       applyBagAttributes(s);
       pushEvent(s, `物品「${nm}」参数已修改并保存`);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       const tLabel2 = it.type === "heal" ? "治疗" : it.type === "buff" ? `强化(${it.buff_type || "-"})` : it.type === "attribute" ? `属性(${it.attribute_type || "-"})` : it.range === "ranged" ? "远程" : "近战";
       const dLabel = it.durability! < 0 ? "永久" : `耐久${it.durability}`;
       return okResp(`「${nm}」已保存（${tLabel2}·${dLabel}·×${qty}）`);
@@ -8794,7 +8909,7 @@ export async function handle_action(
       const w = tradeWallet(s, npcId);
       const card = (s.npcCards || []).find((x) => String(x.id) === String(npcId));
       const npcName = str(params?.npcName) || card?.name || npcId;
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(JSON.stringify({
         trade: {
           npcId, npcName,
@@ -8820,7 +8935,7 @@ export async function handle_action(
       const w = tradeWallet(s, npcId);
       w.money += price;
       addBagItemToCard(s, name, 1);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`买下「${name}」，花了 ${price} 金钱`);
     }
 
@@ -8839,7 +8954,7 @@ export async function handle_action(
       w.money -= price;
       walletAddItem(w, name, base);
       s.money = Math.round(num(s.money, 0)) + price;
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`卖出「${name}」，得到 ${price} 金钱`);
     }
 
@@ -8917,7 +9032,7 @@ export async function handle_action(
       pushEvent(s, `购买 ${good.name}×${ask}，花费 ${cost} 金钱`);
       const me = playerEntity(s);
       if (me) floater(s, `-${cost} 金`, me.x, me.y - 1.5);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`购买 ${good.name}×${ask}`);
     }
 
@@ -8937,7 +9052,7 @@ export async function handle_action(
       pushEvent(s, `获得 ${addName}×${addCount}`);
       const meAdd = playerEntity(s);
       if (meAdd) floater(s, `+${addName}`, meAdd.x, meAdd.y - 1.5);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`获得 ${addName}×${addCount}`);
     }
 
@@ -9352,7 +9467,12 @@ export async function handle_action(
         (e as any).mapName = s.levelName || (e as any).mapName;
         // ★ 组队/召唤都贴身：parked 接回的旧坐标（可能停在几十米外）与新生成实体的
         //   默认落点都不再使用，直接 TP 玩家身边 + 复活（见 tpAllyNear 注释）。
-        tpAllyNear(s, e);
+        // ★ 2026-12-14：落点参考位姿用**前端上报的实时坐标**（params.player）——
+        //   宿主侧 player 镜像可能滞后几十米 → 召唤到玩家看不见的地方。
+        const _refPos = (params?.player && Number.isFinite(num(params.player.x, NaN)) && Number.isFinite(num(params.player.y, NaN)))
+          ? { x: num(params.player.x, 0), y: num(params.player.y, 0) }
+          : null;
+        tpAllyNear(s, e, _refPos);
       }
 
       // ★ 2026-12-02 修正：召唤 = 只把角色叫到身边，**不改阵营**（用户澄清：
@@ -9365,7 +9485,7 @@ export async function handle_action(
         }
         ensureNpcCards(s, s.levelName || "");
         pushEvent(s, `${e?.name || rid} 已召唤到你身边`);
-        await persistSys(context, s);
+        void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
         return okResp(`已召唤 ${e?.name || rid} 到身边`);
       }
 
@@ -9405,7 +9525,7 @@ export async function handle_action(
       }
       ensureNpcCards(s, s.levelName || "");
       pushEvent(s, `${e?.name || rid} ${follow ? "加入队伍，开始跟随你战斗" : "已脱离队伍"}`);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(follow ? "已组队跟随" : "已取消跟随");
     }
 
@@ -9434,7 +9554,7 @@ export async function handle_action(
         rev: s.sysRevision,
       });
       pushEvent(s, `传送到 ${c.name} 身边（${c.mapName || "当前地图"}）`);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`已传送到 ${c.name} 身边`);
     }
 
@@ -9465,7 +9585,7 @@ export async function handle_action(
         rev: s.sysRevision,
       });
       pushEvent(s, `传送至「${target}」`);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`已传送至「${target}」`);
     }
 
@@ -9841,7 +9961,7 @@ export async function handle_action(
         gainPlayerExp(s, drExp);
         if (me) floater(s, `+${drExp} 经验`, me.x, me.y - 1.5);
         pushEvent(s, `击碎 ${drName}，获得 ${drExp} 经验`);
-        await persistSys(context, s);
+        void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       }
       return okResp(drExp > 0 ? `+${drExp} 经验` : "");
     }
@@ -9854,7 +9974,7 @@ export async function handle_action(
       const okRemove = removeFromPlayerBag(s, rmName, rmCount);
       if (okRemove) {
         pushEvent(s, `失去 ${rmName}×${rmCount}`);
-        await persistSys(context, s);
+        void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       }
       return okResp(okRemove ? `已移除 ${rmName}×${rmCount}` : "物品不存在");
     }
@@ -9880,7 +10000,7 @@ export async function handle_action(
       addBagItemToCard(s, fItem.name, 1);
       if (fBlueprint) removeFromPlayerBag(s, fBlueprint, 1);
       pushEvent(s, `锻造获得 ${fItem.name}（${fItem.rarity}）${fBlueprint ? `，消耗图纸「${fBlueprint}」` : ""}`);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`锻造完成！获得「${fItem.name}」`);
     }
 
@@ -9903,7 +10023,7 @@ export async function handle_action(
       addBagItemToCard(s, aPill.name, 1);
       if (aBlueprint) removeFromPlayerBag(s, aBlueprint, 1);
       pushEvent(s, `炼丹获得 ${aPill.name}（${aPill.rarity}）${aBlueprint ? `，消耗药方「${aBlueprint}」` : ""}`);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`炼丹完成！获得「${aPill.name}」`);
     }
 
@@ -9924,7 +10044,7 @@ export async function handle_action(
       patchCard(s, { money: uMoney - uCost });
       addBagItemToCard(s, uItem.name, 1);
       pushEvent(s, `升级装备：${oldName} → ${uItem.name}`);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`升级完成！「${uItem.name}」`);
     }
 
@@ -9946,7 +10066,7 @@ export async function handle_action(
         if (n > 0) { addBagItemToCard(s, k, n); giveText.push(`${k}×${n}`); }
       }
       pushEvent(s, `溶解 ${dName} → ${giveText.join("、") || "无返还"}`);
-      await persistSys(context, s);
+      void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`溶解完成，获得 ${giveText.join("、") || "无返还"}`);
     }
 

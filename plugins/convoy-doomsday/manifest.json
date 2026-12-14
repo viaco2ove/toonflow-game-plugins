@@ -1,7 +1,7 @@
 {
   "id": "com.toonflow.convoy-doomsday",
   "name": "末日车队",
-  "version": "0.2.1",
+  "version": "0.2.5",
   "author": "Toonflow Team",
   "toonflow-game-app-ver": "1.0.37",
   "description": "末世公路生存：带队沿双向无限公路行进，动态生成路段背景，搜刮物资、招募幸存者、抵御伏击。",
@@ -13,7 +13,136 @@
       "title": "末日车队",
       "width": 960,
       "height": 540,
-      "entry": "ui/game.html"
+      "entry": "ui/game.html",
+      "protocol": {
+        "immediateActions": [
+          "ai_generate_segment_img",
+          "ai_generate_segment_terrain",
+          "ai_generate_segment_proto",
+          "init",
+          "start_init",
+          "start",
+          "tick",
+          "skill",
+          "goto_enemy",
+          "convoy_vehicle_board",
+          "attack",
+          "item",
+          "sys",
+          "sys_sell",
+          "sys_use_item",
+          "sys_skill_pool",
+          "sys_quest_pool",
+          "sys_quest_board",
+          "sys_quest_accept",
+          "sys_quest_turnin",
+          "sys_quest_recover_cargo",
+          "sys_quest_abandon",
+          "sys_quest_arrive",
+          "sys_quest_talk",
+          "sys_quest_ask",
+          "sys_quest_generate",
+          "sys_chain_pool",
+          "sys_chain_board",
+          "sys_chain_start",
+          "sys_chain_choose",
+          "sys_chain_node_accept",
+          "sys_chain_turnin",
+          "sys_chain_pause",
+          "sys_chain_resume",
+          "sys_chain_abandon",
+          "sys_chain_retry",
+          "sys_chain_view",
+          "sys_sprite_generate",
+          "sys_sprite_bind",
+          "sys_sprite_unbind",
+          "sys_sprite_gallery_del",
+          "sys_sprite_flip",
+          "sys_sprite_gallery_clear",
+          "sys_sprite_upload",
+          "sys_sort",
+          "sys_ring_move",
+          "sys_rest",
+          "sys_use_skill",
+          "sys_skill_edit",
+          "sys_skill_sell",
+          "sys_item_edit",
+          "sys_item_meta_edit",
+          "sys_shop_refresh",
+          "sys_trade_open",
+          "sys_trade_buy",
+          "sys_trade_sell",
+          "sys_shop_buy",
+          "sys_vehicle_pay",
+          "sys_vehicle_cargo",
+          "ai_vehicle_blueprint",
+          "ai_vehicle_blueprint_pool",
+          "ai_vehicle_blueprint_regen",
+          "sys_vehicle_blueprint_edit",
+          "ai_vehicle_image",
+          "sys_item_add",
+          "ai_bag_add",
+          "ai_command",
+          "move",
+          "stop",
+          "unmanage",
+          "mob_intent",
+          "_mark_managed",
+          "stopMove",
+          "gather",
+          "interact",
+          "useSkill",
+          "useItem",
+          "ai_clear_vfx",
+          "ai_spawn",
+          "ai_query_state",
+          "sys_party",
+          "sys_teleport",
+          "sys_travel",
+          "sys_chat",
+          "sys_brain",
+          "page",
+          "revive",
+          "exit",
+          "quit",
+          "sys_group_chat",
+          "ai_fresh_entities",
+          "ai_fresh_sprite",
+          "ai_plot_narrate",
+          "sys_bag_list",
+          "sys_dummy_reward",
+          "sys_bag_remove",
+          "sys_forge_create",
+          "sys_alchemy_create",
+          "sys_item_upgrade",
+          "sys_item_dissolve"
+        ],
+        "slowActions": [
+          "ai_generate_segment_img",
+          "ai_generate_segment_terrain",
+          "ai_generate_segment_proto",
+          "ai_generate_roadsection_info",
+          "sys_quest_ask",
+          "sys_quest_generate",
+          "sys_sprite_generate",
+          "sys_shop_refresh",
+          "sys_trade_gift",
+          "sys_trade_npc_gift",
+          "ai_vehicle_blueprint",
+          "ai_vehicle_blueprint_pool",
+          "ai_vehicle_blueprint_regen",
+          "ai_vehicle_image",
+          "ai_vehicle_consent",
+          "sys_chat",
+          "sys_brain",
+          "sys_agent_run",
+          "sys_group_chat",
+          "ai_fresh_entities",
+          "ai_fresh_sprite",
+          "ai_plot_narrate",
+          "sys_sms_speak"
+        ]
+      }
     },
     "sidebar": [
       {
@@ -42,13 +171,20 @@
         "kind": "action",
         "action": "ai_kill",
         "description": "对指定野怪发起一次攻击（走 convoy_combat 权威结算：伤害/暴击/击倒/奖励一致）。先用 query_state 拿 enemy id，再传 targetId；敌人全部击倒即战斗胜利并结算奖励。",
-        "required": ["targetId"],
+        "required": [
+          "targetId"
+        ],
         "inputSchema": {
           "type": "object",
           "properties": {
-            "targetId": { "type": "string", "description": "野怪 id（来自 query_state 的敌人列表，如 e1）" }
+            "targetId": {
+              "type": "string",
+              "description": "野怪 id（来自 query_state 的敌人列表，如 e1）"
+            }
           },
-          "required": ["targetId"],
+          "required": [
+            "targetId"
+          ],
           "additionalProperties": false
         },
         "successPattern": "^普攻 → .+ -\\d+$"
@@ -62,8 +198,14 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "effectId": { "type": "string", "description": "要清除的特效 id（vfx_*）" },
-            "all": { "type": "boolean", "description": "true=清除全部特效" }
+            "effectId": {
+              "type": "string",
+              "description": "要清除的特效 id（vfx_*）"
+            },
+            "all": {
+              "type": "boolean",
+              "description": "true=清除全部特效"
+            }
           },
           "additionalProperties": false
         },
@@ -78,8 +220,16 @@
         "inputSchema": {
           "type": "object",
           "properties": {
-            "archetypeId": { "type": "string", "description": "敌人图鉴 id（如 enemy_wanderer）；缺省用图鉴第一个" },
-            "count": { "type": "integer", "minimum": 1, "maximum": 6, "description": "数量（1~6，缺省 1）" }
+            "archetypeId": {
+              "type": "string",
+              "description": "敌人图鉴 id（如 enemy_wanderer）；缺省用图鉴第一个"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6,
+              "description": "数量（1~6，缺省 1）"
+            }
           },
           "additionalProperties": false
         },
@@ -91,13 +241,20 @@
         "kind": "action",
         "action": "convoy_drive",
         "description": "让车队移动到相邻段（前进 +1 / 后退 -1，分叉路可用任意段号）。触发窗口管理与缺段自动拼装。",
-        "required": ["target"],
+        "required": [
+          "target"
+        ],
         "inputSchema": {
           "type": "object",
           "properties": {
-            "target": { "type": "integer", "description": "目标段号（当前段 ±1 为常规行进）" }
+            "target": {
+              "type": "integer",
+              "description": "目标段号（当前段 ±1 为常规行进）"
+            }
           },
-          "required": ["target"],
+          "required": [
+            "target"
+          ],
           "additionalProperties": false
         },
         "successPattern": "^\"current\""
@@ -108,17 +265,44 @@
         "kind": "action",
         "action": "convoy_interact",
         "description": "与当前段事件互动：op=shop_open/buy（开货架/购买）、npc_meet/npc_interact（遭遇路人/抉择）、fork（拉取分叉选项）、fleet（载具状态与修理加油）。choice 取值 trade/rescue/refuse/fight。",
-        "required": ["op"],
+        "required": [
+          "op"
+        ],
         "inputSchema": {
           "type": "object",
           "properties": {
-            "op": { "type": "string", "enum": ["shop_open", "buy", "npc_meet", "npc_interact", "fork", "fleet"], "description": "互动类型" },
-            "itemId": { "type": "string", "description": "op=buy 时的商品 id" },
-            "choice": { "type": "string", "description": "op=npc_interact 时的抉择：trade/rescue/refuse/fight" },
-            "seed": { "type": "integer", "description": "事件种子（缺省用当前段 seed）" },
-            "fleetOp": { "type": "string", "description": "op=fleet 时的载具操作：status/consume/damage/repair/refuel" }
+            "op": {
+              "type": "string",
+              "enum": [
+                "shop_open",
+                "buy",
+                "npc_meet",
+                "npc_interact",
+                "fork",
+                "fleet"
+              ],
+              "description": "互动类型"
+            },
+            "itemId": {
+              "type": "string",
+              "description": "op=buy 时的商品 id"
+            },
+            "choice": {
+              "type": "string",
+              "description": "op=npc_interact 时的抉择：trade/rescue/refuse/fight"
+            },
+            "seed": {
+              "type": "integer",
+              "description": "事件种子（缺省用当前段 seed）"
+            },
+            "fleetOp": {
+              "type": "string",
+              "description": "op=fleet 时的载具操作：status/consume/damage/repair/refuel"
+            }
           },
-          "required": ["op"],
+          "required": [
+            "op"
+          ],
           "additionalProperties": false
         },
         "successPattern": "^\\{"
