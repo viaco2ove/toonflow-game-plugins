@@ -1,0 +1,343 @@
+/**
+ * dungeonCompose.ts —— 副本房间编译器（设计单 → Tiled 地图，M2）
+ * ============================================================
+ * 设计文档：md/curr_design/convoy-doomsday/副本/副本设计.详细.md §2.2
+ *
+ * 分工（与路段地形同款铁律：**单 agent、两步走**）：
+ *   agent 只出「设计单」（房间规格 / 敌人 / 宝箱 / 目标 / 奖励），**不碰 gid、像素、坐标**；
+ *   本模块（纯程序、确定性、零 LLM）把设计单编译成：
+ *     ① Tiled 图块层（Ground / Props）
+ *     ② 碰撞（blockedCells）
+ *     ③ 对象层（入口 SPAWN_POINT / 出口门 exit:dungeon / 宝箱 / 交互点）
+ *     ④ 内容清单 spawns（敌人 / NPC）—— 交给宿主落成实体
+ *
+ * 材质：复用地形参考 terrain.<id>.json 的 palette（gid 单源），图集用公共
+ * compiled_dawnlike.json（与路段 L0 兜底拼装同一套）。
+ */
+import { ARCH_NAME, ARCH_TYPE } from "./segmentMap";
+
+/** 副本设计单（agent 输出，已被宿主校验过） */
+export interface DungeonDesign {
+  version?: number;
+  room: { size: "small" | "medium" | "large"; layout: "chambers" | "open" | "corridor"; theme?: string };
+  features?: Array<{ kind: string; at?: string; size?: string }>;
+  enemies?: Array<{ arch: string; count: number }>;
+  chests?: Array<{ tier: number }>;
+  objectives?: Array<{ type: string; count: number; desc?: string }>;
+  rewards?: Array<{ name: string; count: number }>;
+  interact?: Array<{ kind: string; desc?: string }>;
+  title?: string;
+  desc?: string;
+  note?: string;
+}
+
+/** 材质 palette（terrain.<id>.json 的 palette 字段） */
+export interface DungeonPalette {
+  grass?: number; grassAlt?: number; grassEdge?: number;
+  dirt?: number; dirtAlt?: number; wall?: number; tree?: number; water?: number;
+  chest?: number; portal?: number;
+  [k: string]: any;
+}
+
+/** 房间尺寸（格） */
+const SIZE_DIMS: Record<string, { w: number; h: number }> = {
+  small: { w: 24, h: 16 },
+  medium: { w: 32, h: 20 },
+  large: { w: 44, h: 26 },
+};
+
+/** 主题 → 地形参考 id（决定材质；找不到就用 grassland） */
+const THEME_TERRAIN: Record<string, string> = {
+  cellar: "basement", cave: "basement", crypt: "basement", basement: "basement",
+  ruins: "ruins", ruin: "ruins", factory: "town", warehouse: "town", town: "town",
+  camp: "camp", forest: "forest", woods: "forest", snow: "snowfield",
+  void: "void", desert: "wasteland", wasteland: "wasteland", village: "village",
+  field: "farmland", farmland: "farmland", grassland: "grassland", haunt: "haunt",
+};
+
+export function themeToTerrainId(theme: string): string {
+  const t = String(theme || "").trim().toLowerCase();
+  return THEME_TERRAIN[t] || "basement";
+}
+
+/** 确定性哈希（同 seed 同结果） */
+function hash(c: number, r: number, seed: number, salt: number): number {
+  return (Math.imul(c + 1, 2654435761) ^ Math.imul(r + 1, 40503) ^ Math.imul(seed | 0, 971) ^ Math.imul(salt, 6151)) >>> 0;
+}
+
+/** 特征 → 是否阻挡 + 画在哪层 */
+const FEATURE_SPEC: Record<string, { layer: "ground" | "props"; solid: boolean }> = {
+  rubble: { layer: "props", solid: false },
+  debris: { layer: "props", solid: false },
+  bones: { layer: "props", solid: false },
+  crates: { layer: "props", solid: true },
+  pillars: { layer: "props", solid: true },
+  water: { layer: "ground", solid: false },
+};
+
+export interface ComposedDungeon {
+  width: number;
+  height: number;
+  tiled: any;
+  blockedCells: number[];
+  /** 内容清单（交给宿主落成实体） */
+  spawns: any[];
+  /** 入口世界坐标（米） */
+  entrance: { x: number; y: number };
+  /** 出口世界坐标（米） */
+  exit: { x: number; y: number };
+}
+
+/**
+ * 把设计单编译成一张封闭房间地图。
+ * @param design 设计单（agent 出）
+ * @param pal    材质 palette（terrain.<id>.json）
+ * @param seed   随机种子（同 seed 出同图）
+ */
+export function composeDungeonRoom(design: DungeonDesign, pal: DungeonPalette, seed: number): ComposedDungeon {
+  const room = design?.room || { size: "small", layout: "open", theme: "cellar" };
+  const dim = SIZE_DIMS[String(room.size)] || SIZE_DIMS.small;
+  const W = dim.w;
+  const H = dim.h;
+  const layout = String(room.layout || "open");
+
+  const gidFloor = num(pal.dirt, 7737);
+  const gidFloorAlt = num(pal.dirtAlt, 7741);
+  const gidWall = num(pal.wall, 7406);
+  const gidTree = num(pal.tree, 7406);
+  const gidWater = num(pal.water, 7940);
+  const gidChest = num(pal.chest, 58);
+  const gidPortal = num(pal.portal, 7905);
+
+  const ground = new Array(W * H).fill(0);
+  const props = new Array(W * H).fill(0);
+  const blocked = new Array(W * H).fill(0);
+
+  const put = (arr: number[], c: number, r: number, v: number) => {
+    if (c < 0 || r < 0 || c >= W || r >= H) return;
+    arr[r * W + c] = v;
+  };
+  const at = (c: number, r: number) => (c < 0 || r < 0 || c >= W || r >= H) ? 0 : ground[r * W + c];
+  const isWall = (c: number, r: number) => c < 0 || r < 0 || c >= W || r >= H || blocked[r * W + c] === 1;
+
+  // ① 地板
+  for (let r = 0; r < H; r++) {
+    for (let c = 0; c < W; c++) {
+      const h = hash(c, r, seed, 11);
+      put(ground, c, r, h % 7 === 0 ? gidFloorAlt : gidFloor);
+    }
+  }
+
+  // ② 外墙（两圈：大房间墙厚一点）
+  const wallThick = String(room.size) === "large" ? 2 : 1;
+  for (let r = 0; r < H; r++) {
+    for (let c = 0; c < W; c++) {
+      if (c < wallThick || r < wallThick || c >= W - wallThick || r >= H - wallThick) {
+        put(props, c, r, gidWall);
+        put(blocked, c, r, 1);
+      }
+    }
+  }
+
+  // ③ 内部分隔（按 layout）
+  const doorGap = (wallCol: number, doorRow: number) => {
+    // 门洞：把墙挖开一格，并清掉门洞两侧的阻挡
+    put(props, wallCol, doorRow, 0);
+    put(blocked, wallCol, doorRow, 0);
+    put(ground, wallCol, doorRow, gidFloor);
+  };
+  if (layout === "chambers") {
+    // 2~3 个房间：竖墙 + 门洞
+    const splits = W >= 40 ? [Math.round(W / 3), Math.round((W * 2) / 3)] : [Math.round(W / 2)];
+    for (const col of splits) {
+      for (let r = wallThick; r < H - wallThick; r++) {
+        put(props, col, r, gidWall);
+        put(blocked, col, r, 1);
+      }
+      doorGap(col, Math.max(wallThick + 1, Math.round(H / 2) + ((hash(col, 0, seed, 23) % 3) - 1)));
+    }
+  } else if (layout === "corridor") {
+    // 上下两条横墙，中间留走廊 + 壁龛
+    const midTop = Math.round(H / 2) - 3;
+    const midBot = Math.round(H / 2) + 3;
+    for (const row of [midTop, midBot]) {
+      for (let c = wallThick; c < W - wallThick; c++) {
+        put(props, c, row, gidWall);
+        put(blocked, c, row, 1);
+      }
+    }
+    for (const col of [Math.round(W / 4), Math.round((W * 3) / 4)]) {
+      doorGap(col, midTop);
+      doorGap(col, midBot);
+    }
+  }
+
+  // ④ 场景特征
+  const features = (Array.isArray(design?.features) ? design.features : []).slice(0, 4);
+  const featureAt = (f: any): { c: number; r: number } => {
+    const where = String(f?.at || "random");
+    if (where === "center") return { c: Math.round(W / 2), r: Math.round(H / 2) };
+    if (where === "north") return { c: Math.round(W / 2), r: wallThick + 2 };
+    if (where === "south") return { c: Math.round(W / 2), r: H - wallThick - 3 };
+    if (where === "east") return { c: W - wallThick - 3, r: Math.round(H / 2) };
+    if (where === "west") return { c: wallThick + 2, r: Math.round(H / 2) };
+    const h = hash(features.indexOf(f), 0, seed, 37);
+    return { c: wallThick + 2 + (h % Math.max(1, W - wallThick * 2 - 4)), r: wallThick + 2 + ((h >> 8) % Math.max(1, H - wallThick * 2 - 4)) };
+  };
+  const featureR = (size: string): number => (size === "small" ? 1 : size === "large" ? 3 : 2);
+  for (const f of features) {
+    const spec = FEATURE_SPEC[String(f?.kind || "rubble")] || FEATURE_SPEC.rubble;
+    const { c, r } = featureAt(f);
+    const rad = featureR(String(f?.size || "medium"));
+    const gid = spec.layer === "ground" ? gidWater : (String(f?.kind) === "crates" || String(f?.kind) === "pillars" ? gidWall : gidTree);
+    for (let dr = -rad; dr <= rad; dr++) {
+      for (let dc = -rad; dc <= rad; dc++) {
+        if (Math.abs(dc) + Math.abs(dr) > rad + 1) continue;    // 菱形
+        const cc = c + dc;
+        const rr = r + dr;
+        if (isWall(cc, rr)) continue;
+        put(spec.layer === "ground" ? ground : props, cc, rr, gid);
+        if (spec.solid) put(blocked, cc, rr, 1);
+      }
+    }
+  }
+
+  // ⑤ 入口 / 出口（对象层）
+  const objects: any[] = [];
+  let oid = 1;
+  const obj = (c: number, r: number, extra: Record<string, any>) => {
+    const o: any = { id: oid++, x: c * 32, y: (r + 1) * 32, width: 32, height: 32, rotation: 0, visible: true, ...extra };
+    objects.push(o);
+    return o;
+  };
+  const entryCol = wallThick + 1;
+  const entryRow = H - wallThick - 2;
+  obj(entryCol, entryRow, { name: "出生点", point: true, properties: [{ name: "entity_type", type: "string", value: "SPAWN_POINT" }] });
+  const exitCol = W - wallThick - 2;
+  const exitRow = wallThick + 1;
+  obj(exitCol, exitRow, {
+    name: "离开副本", gid: gidPortal,
+    properties: [
+      { name: "entity_type", type: "string", value: "LEVEL_TRANSITION" },
+      { name: "portalID", type: "string", value: "exit:dungeon" },
+      { name: "full_name", type: "string", value: "离开副本" },
+    ],
+  });
+
+  // ⑥ 宝箱（对象层 → 前端能画；奖励结算走 objectives）
+  const chests = (Array.isArray(design?.chests) ? design.chests : []).slice(0, 3);
+  chests.forEach((c: any, i: number) => {
+    const h = hash(i, 3, seed, 53);
+    const cc = wallThick + 3 + (h % Math.max(1, W - wallThick * 2 - 6));
+    const rr = wallThick + 2 + ((h >> 9) % Math.max(1, H - wallThick * 2 - 4));
+    if (isWall(cc, rr)) return;
+    obj(cc, rr, {
+      name: `宝箱${i + 1}`, gid: gidChest,
+      properties: [
+        { name: "entity_type", type: "string", value: "CHEST" },
+        { name: "tier", type: "int", value: Math.max(1, Math.min(3, Math.round(Number(c?.tier) || 1))) },
+      ],
+    });
+  });
+
+  // ⑦ 内容清单：敌人 / 交互 NPC（交给宿主落成实体）
+  const spawns: any[] = [];
+  /**
+   * 找一个不在墙上的落点。
+   * ★ 不能只试一次就放弃 —— 房间有内墙（chambers / corridor）与障碍物，
+   *   一次命中墙就 `continue` 会**静默少刷怪**（实测 3 只只刷出 2 只）。
+   *   这里按种子换 12 个候选位，全被占才放弃（确定性不变）。
+   */
+  const findFreeSpot = (salt: number, idx: number): { c: number; r: number } | null => {
+    const spanC = Math.max(1, W - wallThick * 2 - 4);
+    const spanR = Math.max(1, H - wallThick * 2 - 4);
+    for (let k = 0; k < 12; k++) {
+      const h = hash(salt, idx * 13 + k, seed, 71);
+      const cc = wallThick + 2 + (h % spanC);
+      const rr = wallThick + 2 + ((h >> 11) % spanR);
+      if (!isWall(cc, rr)) return { c: cc, r: rr };
+    }
+    // 兜底：线性扫一遍空地
+    for (let rr = wallThick; rr < H - wallThick; rr++) {
+      for (let cc = wallThick; cc < W - wallThick; cc++) {
+        if (!isWall(cc, rr)) return { c: cc, r: rr };
+      }
+    }
+    return null;
+  };
+  const enemyGroups = (Array.isArray(design?.enemies) ? design.enemies : []).slice(0, 3);
+  enemyGroups.forEach((g: any, gi: number) => {
+    const arch = String(g?.arch || "");
+    const entityType = ARCH_TYPE[arch] || "GOBLIN";
+    const name = ARCH_NAME[arch] || "副本怪";
+    const count = Math.max(1, Math.min(4, Math.round(Number(g?.count) || 1)));
+    for (let i = 0; i < count; i++) {
+      const spot = findFreeSpot(gi, i);
+      if (!spot) continue;
+      spawns.push({
+        kind: "enemy",
+        id: `${arch || "mob"}_${gi}_${i}`,
+        name,
+        entityType,
+        x: spot.c - W / 2,
+        y: spot.r - H / 2,
+        hp: 40 + gi * 12,
+        atk: 6 + gi * 2,
+        level: 2 + gi,
+      });
+    }
+  });
+  const interacts = (Array.isArray(design?.interact) ? design.interact : []).slice(0, 2);
+  interacts.forEach((it: any, i: number) => {
+    const spot = findFreeSpot(100 + i, i);
+    if (!spot) return;
+    spawns.push({
+      kind: "npc",
+      id: `it_${i}`,
+      name: String(it?.kind || "痕迹"),
+      side: "spectator",
+      x: spot.c - W / 2,
+      y: spot.r - H / 2,
+      hp: 30,
+      desc: String(it?.desc || ""),
+    });
+  });
+
+  // ⑧ Tiled 组装
+  const tiled = {
+    type: "map",
+    version: 1,
+    tiledversion: "1.10.2",
+    orientation: "orthogonal",
+    renderorder: "right-down",
+    infinite: false,
+    width: W,
+    height: H,
+    tilewidth: 32,
+    tileheight: 32,
+    nextlayerid: 4,
+    nextobjectid: oid + 1,
+    name: String(design?.title || "副本"),
+    tilesets: [{ firstgid: 1, source: "../compiled_dawnlike.json" }],
+    layers: [
+      { type: "tilelayer", name: "Ground", width: W, height: H, data: ground },
+      { type: "tilelayer", name: "Props", width: W, height: H, data: props },
+      { type: "objectgroup", name: "Actors", objects },
+    ],
+  };
+
+  return {
+    width: W,
+    height: H,
+    tiled,
+    blockedCells: blocked,
+    spawns,
+    entrance: { x: entryCol - W / 2, y: entryRow - H / 2 },
+    exit: { x: exitCol - W / 2, y: exitRow - H / 2 },
+  };
+}
+
+function num(v: any, def = 0): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : def;
+}

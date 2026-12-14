@@ -1,0 +1,17 @@
+{
+ "version": 1,
+ "updated": "2026-12-14",
+ "purpose": "预制副本清单（\"预制菜\"）。文件在同目录 dungeon/<file>.json；地图编辑器可在此目录新增副本地图。",
+ "dungeons": [
+  {
+   "id": "basementCellar",
+   "title": "塌方地窖",
+   "file": "basementCellar.json",
+   "kind": "story",
+   "type": "quest",
+   "weather": "阴",
+   "time": "夜",
+   "desc": "塌方的旧地窖，空气里混着铁锈与霉味。两只箱子被人翻过，角落还剩些废铁零件。"
+  }
+ ]
+}

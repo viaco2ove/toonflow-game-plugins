@@ -1,0 +1,598 @@
+/**
+ * dungeonFlow.ts —— 副本的「解析 / 注册 / 进入 / 退出」流程（前端侧，M1a）
+ * ============================================================
+ * 设计文档：md/curr_design/convoy-doomsday/副本/副本设计.详细.md
+ *
+ * 分工（与路段同构）：
+ *   · 副本的**地图与档案**由前端储存位持有（convoyDungeon.ts）
+ *   · 副本的**世界状态**（回程锚点 / 实体 / 传送指令）由宿主持有（entry.ts 的
+ *     sys_dungeon_enter / sys_dungeon_exit）
+ *   · 本模块负责把两边接起来：读预制副本 → 注册进地图包 → 发 action → 等宿主切图
+ *
+ * 预制副本（"预制菜"）的来源：
+ *   地图集 maps/dungeon/index.json（清单）+ maps/dungeon/<file>.json（Tiled JSON）
+ *   读取顺序与路段地形一致：故事地图包 → /story-data 直读 → 插件包内 getAsset
+ */
+import { sendTick } from "../bridge";
+import { getStoryMapEntry, registerStoryMapFile } from "../storyMap";
+import { resolveAssetPath } from "../assets";
+import { dungeonStore } from "./dungeonRuntime";
+import type { DungeonSave } from "./convoyDungeon";
+import { composeDungeonRoom, themeToTerrainId, type DungeonDesign, type DungeonPalette } from "./dungeonCompose";
+import { newOpId, awaitOpResult } from "../pendingOps";
+import { getVehicle as getVehicleCard } from "./vehicleStore";
+
+/** 预制副本清单文件名（与路段 terrain-sample/index.json 同款约定） */
+const DUNGEON_INDEX_FILE = "index.json";
+/** 副本关卡名前缀（与 mapConfig 的白名单一致，见 levelNameToFile） */
+export const DUNGEON_LEVEL_PREFIX = "convoyDungeon";
+/** 空间副本关卡名前缀 */
+export const SPACE_LEVEL_PREFIX = "convoySpace";
+/** 感应圈 portalID 前缀：dungeon:<presetId> —— 用来区分「副本入口」与普通岔路门 */
+export const DUNGEON_PORTAL_PREFIX = "dungeon:";
+
+export interface PresetDungeon {
+  id: string;            // ASCII slug（关卡名由它派生）
+  title: string;
+  file: string;          // Tiled JSON 文件名（不含目录）
+  type?: string;         // quest | pure_story | weird | cockpit | ...
+  kind?: string;         // story | space
+  desc?: string;
+  weather?: string;
+  time?: string;
+}
+
+/** 关卡名只允许 ASCII 字母数字下划线（slug 规则吃符号的坑，见文档 §8 第 6 条） */
+function slugOf(id: string): string {
+  return String(id || "").replace(/[^0-9A-Za-z]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+/** 短哈希（base36）：slug 洗空时兜底，保证不同 id 不撞名 */
+function hashOf(id: string): string {
+  const s = String(id || "");
+  if (!s) return "";
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+/**
+ * 预制副本 → 关卡名（登记在地图包里，loadLevelByName 直接认）。
+ * ★ id 被"洗"过（slug ≠ 原 id，含纯中文这种洗成空串的情况）时必须补哈希后缀，
+ *   否则不同 id 会落到同一个关卡名（后注册的覆盖前面的地图包 → 进错图）。
+ */
+export function dungeonLevelName(presetId: string): string {
+  const raw = String(presetId || "");
+  const slug = slugOf(raw);
+  const lossy = slug !== raw;
+  const h = lossy ? hashOf(raw) : "";
+  return `${DUNGEON_LEVEL_PREFIX}Preset${slug || "d"}${h ? "_" + h : ""}`;
+}
+
+/** 读副本文件（清单 / 地图）：故事包 → story-data → 插件包内 */
+async function readDungeonFile(file: string): Promise<any | null> {
+  for (const path of [`maps/dungeon/${file}`, `maps/${file}`]) {
+    const entry = getStoryMapEntry(path);
+    if (entry != null && typeof entry === "object") return entry;
+  }
+  let story = "";
+  try {
+    story = new URLSearchParams(location.search).get("story") || (window as any).__STORY__ || "";
+  } catch { /* ignore */ }
+  const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
+  if (story) {
+    for (const dir of ["maps/dungeon", "maps"]) {
+      try {
+        const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/${dir}/${enc(file)}`);
+        if (!r.ok) continue;
+        const data = await r.json();
+        if (data != null && typeof data === "object") return data;
+      } catch { /* try next */ }
+    }
+  }
+  for (const p of [`maps/dungeon/${file}`, `maps/${file}`]) {
+    try {
+      const r = await fetch(resolveAssetPath(p));
+      if (!r.ok) continue;
+      const data = await r.json();
+      if (data != null && typeof data === "object") return data;
+    } catch { /* try next */ }
+  }
+  return null;
+}
+
+let presetCache: PresetDungeon[] | null = null;
+
+/** 列出地图集里的预制副本（清单缺失 → 空数组，不报错） */
+export async function listPresetDungeons(): Promise<PresetDungeon[]> {
+  if (presetCache) return presetCache;
+  const raw = await readDungeonFile(DUNGEON_INDEX_FILE);
+  const list = Array.isArray(raw?.dungeons) ? raw.dungeons : [];
+  presetCache = list
+    .filter((d: any) => d && typeof d.id === "string" && typeof d.file === "string")
+    .map((d: any) => ({
+      id: String(d.id),
+      title: String(d.title || d.id),
+      file: String(d.file),
+      type: d.type ? String(d.type) : undefined,
+      kind: d.kind ? String(d.kind) : "story",
+      desc: d.desc ? String(d.desc) : undefined,
+      weather: d.weather ? String(d.weather) : undefined,
+      time: d.time ? String(d.time) : undefined,
+    }));
+  return presetCache;
+}
+
+/** 清掉预制副本清单缓存（切故事 / 重新装载地图集后调用） */
+export function clearPresetDungeonCache(): void {
+  presetCache = null;
+}
+
+/** 从 Tiled JSON 里取玩家出生点（与 normalizeTiledMap 同一套换算：x/32 - W/2, y/32 - 1 - H/2） */
+function spawnPointOf(tiled: any): { x: number; y: number } | null {
+  const W = Number(tiled?.width) || 0;
+  const H = Number(tiled?.height) || 0;
+  if (!W || !H) return null;
+  for (const layer of (tiled?.layers || [])) {
+    if (layer?.type !== "objectgroup" || !Array.isArray(layer.objects)) continue;
+    for (const o of layer.objects) {
+      const props: Record<string, any> = Array.isArray(o.properties)
+        ? Object.fromEntries(o.properties.map((p: any) => [p.name, p.value]))
+        : {};
+      if (props.entity_type === "SPAWN_POINT" || props.entity_type === "PLAYER") {
+        return {
+          x: Number(o.x) / 32 - W / 2,
+          y: Number(o.y) / 32 - 1 - H / 2,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 解析一个预制副本：有档读档，没档就用地图集里的图生成一档并落库。
+ * 返回副本存档（null = 这个副本不存在或图读不到）。
+ */
+export async function resolvePresetDungeon(presetId: string): Promise<DungeonSave | null> {
+  const presets = await listPresetDungeons();
+  const preset = presets.find((p) => p.id === presetId);
+  if (!preset) return null;
+  const key = dungeonLevelName(presetId);
+
+  // ① 已有档 → 直接用（零等待、零 LLM）
+  const loaded = await dungeonStore.loadDungeon(key);
+  if (loaded.status === "ok") {
+    registerStoryMapFile(key, loaded.save.tiled);
+    return loaded.save;
+  }
+
+  // ② 没档 → 读预制图 → 落档
+  const tiled = await readDungeonFile(preset.file);
+  if (!tiled) {
+    console.warn("[convoy] 预制副本图读不到：", preset.file);
+    return null;
+  }
+  const spec: any = {
+    title: preset.title,
+    kind: preset.kind || "story",
+    subtype: preset.type || "quest",
+    desc: preset.desc || "",
+    weather: preset.weather || "阴",
+    time: preset.time || "黄昏",
+    objectives: [],
+    // 入口落点：优先用图里的 SPAWN_POINT（与 normalizeTiledMap 同一套换算），否则 (0,0)
+    entrance: spawnPointOf(tiled) || { x: 0, y: 0 },
+    exits: [],
+  };
+  const save: DungeonSave = {
+    ver: 2,
+    key,
+    kind: preset.kind === "space" ? "space" : "story",
+    subtype: preset.type || "quest",
+    source: "preset",
+    title: preset.title,
+    presetId: preset.id,
+    savedAt: Date.now(),
+    tiled,
+    spec,
+    spawns: [],
+  };
+  const res = await dungeonStore.saveDungeon(save);
+  if (!res.ok) {
+    console.warn("[convoy] 预制副本落档失败：", res.reason);
+    return null;
+  }
+  registerStoryMapFile(key, tiled);
+  return save;
+}
+
+/**
+ * 进入一个预制副本：解析 → 注册关卡 → 发 action（宿主记回程锚点并下发传送指令）。
+ * 前端不直接切图：等宿主把 teleportTarget 推回来，App.vue 的 watch 会 switchLevel。
+ */
+export async function enterPresetDungeon(presetId: string): Promise<{ ok: boolean; msg: string }> {
+  const save = await resolvePresetDungeon(presetId);
+  if (!save) return { ok: false, msg: "副本不可用" };
+  const key = save.key;
+  sendTick("sys_dungeon_enter", {
+    key,
+    levelName: key,
+    kind: save.kind || "story",
+    title: save.title || key,
+    spec: save.spec || {},
+    spawns: save.spawns || [],
+    entrance: (save.spec as any)?.entrance || { x: 0, y: 0 },
+  });
+  return { ok: true, msg: `正在进入「${save.title || key}」` };
+}
+
+/**
+ * 退出副本：回原路段的**原坐标**。
+ * 原路段是否还在储存位只有前端知道（listSavedSegmentMaps）→ 由前端决定回程点。
+ */
+export async function exitDungeon(opts?: { rewards?: any[]; state?: any }): Promise<{ ok: boolean; msg: string }> {
+  const st: any = opts?.state || (window as any).__FS_DEBUG__?.state;
+  const dc = st?.dungeonContext;
+  if (!dc) return { ok: false, msg: "当前不在副本里" };
+  const rp = dc.returnPoint || {};
+  const fromLevel = String(rp.fromLevel || "");
+  const x = Number(rp.fromX);
+  const y = Number(rp.fromY);
+  sendTick("sys_dungeon_exit", {
+    mapName: fromLevel,
+    x: Number.isFinite(x) ? x : 0,
+    y: Number.isFinite(y) ? y : 0,
+    rewards: Array.isArray(opts?.rewards) ? opts.rewards : [],
+  });
+  return { ok: true, msg: "正在离开副本" };
+}
+
+/** portalID 是否是副本入口（"dungeon:<presetId>"） */
+export function parseDungeonPortal(portalId: string): string | null {
+  const s = String(portalId || "");
+  if (!s.startsWith(DUNGEON_PORTAL_PREFIX)) return null;
+  const id = s.slice(DUNGEON_PORTAL_PREFIX.length);
+  return id || null;
+}
+
+
+/* ============================================================
+   ★ 新鲜菜：AI 现场生成副本（M2）
+   agent 出设计单 → 程序编译成图 → 落档 → 进入
+   ============================================================ */
+
+/** 读地形参考（terrain.<id>.json → palette）：素材 gid 的唯一来源 */
+async function readDungeonTerrain(file: string): Promise<any | null> {
+  for (const path of [`maps/terrain/${file}`, `maps/${file}`]) {
+    const entry = getStoryMapEntry(path);
+    if (entry != null && typeof entry === "object") return entry;
+  }
+  let story = "";
+  try {
+    story = new URLSearchParams(location.search).get("story") || (window as any).__STORY__ || "";
+  } catch { /* ignore */ }
+  const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
+  if (story) {
+    for (const dir of ["maps/terrain", "maps"]) {
+      try {
+        const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/${dir}/${enc(file)}`);
+        if (!r.ok) continue;
+        const data = await r.json();
+        if (data != null && typeof data === "object") return data;
+      } catch { /* try next */ }
+    }
+  }
+  for (const p of [`maps/terrain/${file}`, `maps/${file}`]) {
+    try {
+      const r = await fetch(resolveAssetPath(p));
+      if (!r.ok) continue;
+      const data = await r.json();
+      if (data != null && typeof data === "object") return data;
+    } catch { /* try next */ }
+  }
+  return null;
+}
+
+/** 兜底设计单（agent 失败/超时用）：保证玩家进去也有一个房间，不至于进不去 */
+function fallbackDesign(title: string, theme: string): DungeonDesign {
+  return {
+    version: 1,
+    room: { size: "small", layout: "chambers", theme },
+    features: [{ kind: "rubble", at: "center", size: "medium" }],
+    enemies: [{ arch: "enemy_wanderer", count: 1 }],
+    chests: [{ tier: 1 }],
+    objectives: [{ type: "kill", count: 1, desc: "清掉这里的守卫" }],
+    rewards: [{ name: "废铁零件", count: 1 }],
+    interact: [],
+    title,
+    desc: "一段被废墟吞掉的旧空间，灰尘里还留着上一次来的人留下的痕迹。",
+    note: "兜底拼装",
+  };
+}
+
+/**
+ * 现场生成一个副本（新鲜菜）：
+ *   ① 两段式请求宿主跑副本设计 agent（受理毫秒级，结论通过 pendingOps 回推）
+ *   ② 程序把设计单编译成 Tiled 地图（零 LLM）
+ *   ③ 落档 + 注册关卡 + 进入
+ */
+export async function generateDungeon(opts?: {
+  title?: string; theme?: string; kind?: string; type?: string; seed?: number;
+}): Promise<{ ok: boolean; msg: string; key?: string }> {
+  const seed = Math.floor(Math.random() * 1e6);
+  const title = String(opts?.title || "无名副本").slice(0, 12);
+  const theme = String(opts?.theme || "cellar");
+  const key = `${DUNGEON_LEVEL_PREFIX}Gen_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+
+  // ① 宿主侧 agent（两段式）
+  let design: DungeonDesign | null = null;
+  try {
+    const opId = newOpId("dgn");
+    sendTick("sys_dungeon_generate", {
+      opId,
+      key,
+      title,
+      kind: opts?.kind || "story",
+      type: opts?.type || "quest",
+      theme,
+      seed,
+    });
+    const res = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 120000);
+    if (res.ok && res.response) {
+      const parsed = JSON.parse(res.response);
+      if (parsed && parsed.room) design = parsed as DungeonDesign;
+    }
+  } catch (e) {
+    console.warn("[convoy] 副本设计 agent 失败，走兜底拼装：", e);
+  }
+  if (!design) design = fallbackDesign(title, theme);
+
+  // ② 编译成图（素材取地形参考的 palette）
+  const terrainId = themeToTerrainId(design.room?.theme || theme);
+  const ref = await readDungeonTerrain(`terrain.${terrainId}.json`);
+  const pal: DungeonPalette = (ref && typeof ref.palette === "object") ? ref.palette : {};
+  const room = composeDungeonRoom(design, pal, seed);
+
+  // ③ 落档 + 注册 + 进入
+  const save: DungeonSave = {
+    ver: 2,
+    key,
+    kind: "story",
+    subtype: opts?.type || design.room?.layout || "quest",
+    source: "agent",
+    title: design.title || title,
+    savedAt: Date.now(),
+    tiled: room.tiled,
+    spec: {
+      title: design.title || title,
+      kind: "story",
+      desc: design.desc || "",
+      note: design.note || "",
+      weather: "阴",
+      time: "夜",
+      theme: design.room?.theme || theme,
+      objectives: design.objectives || [],
+      rewards: design.rewards || [],
+      interact: design.interact || [],
+      entrance: room.entrance,
+      exits: [{ levelName: "", x: room.exit.x, y: room.exit.y, label: "离开副本" }],
+    },
+    spawns: room.spawns,
+  };
+  const res2 = await dungeonStore.saveDungeon(save);
+  if (!res2.ok) {
+    return { ok: false, msg: res2.reason === "archive_full" ? "副本存档已满（100），请先删除一些副本" : "副本落档失败" };
+  }
+  registerStoryMapFile(key, room.tiled);
+  sendTick("sys_dungeon_enter", {
+    key,
+    levelName: key,
+    kind: "story",
+    title: save.title,
+    spec: save.spec,
+    spawns: save.spawns,
+    entrance: room.entrance,
+  });
+  return { ok: true, msg: `已生成并进入「${save.title}」`, key };
+}
+
+
+/* ============================================================
+   ★ 空间副本（2026-12-14 副本设计.详细.md §5.2 / §4.4，M3a）
+   ------------------------------------------------------------
+   口径【已定】：
+     · **不常驻** = 不占 10 个储存位名额、不参与名额位 LRU 淘汰；
+     · **存到数据库** = 内容照样落 pluginData（重进读回，不重新生成）；
+     · **载具卖出 / 报废 → 其空间副本一并删除**（不留无主孤儿副本）。
+   四个舱室按载具卡**派生**（不能按 kind 字符串硬编码车型——AI 图纸的 kind
+   是自由文本，不在预设表时硬凑会重蹈「高达变红皮卡」的覆辙）。
+   ============================================================ */
+
+/** 四个舱室的定义（按载具卡有没有对应字段/技能派生） */
+export interface CabinDef {
+  kind: "cockpit" | "cargo" | "passenger" | "activity";
+  title: string;
+  /** 派生依据（true = 这辆车有这个舱室） */
+  available: (veh: any) => boolean;
+  /** 舱室一句话描述（进副本时的 HUD 副标题） */
+  desc: (veh: any) => string;
+}
+
+export const CABIN_DEFS: CabinDef[] = [
+  {
+    kind: "cockpit",
+    title: "驾驶舱",
+    available: () => true,                       // 每辆车都有驾驶位
+    desc: (v) => `${v?.name || "载具"}的驾驶位，方向盘上落了一层灰。`,
+  },
+  {
+    kind: "cargo",
+    title: "存储仓",
+    available: (v) => Number(v?.cargoCap) > 0,   // 有载重就有货舱
+    desc: (v) => `货舱（载重 ${v?.cargoCap ?? 0} 格），${(v?.cargo || []).length} 件物品堆在里面。`,
+  },
+  {
+    kind: "passenger",
+    title: "乘客仓",
+    // 有常态乘客编制 或 载重较大（巴士/皮卡这类）才有独立乘客位
+    available: (v) => (v?.passengersPerm || []).length > 0 || Number(v?.cargoCap) >= 5,
+    desc: (v) => `乘客位，${(v?.passengersPerm || []).length} 个编制座位。`,
+  },
+  {
+    kind: "activity",
+    title: "活动仓",
+    // 有「载具技能」的才算改装出活动空间（技能=改装，口径见载具功能设计.md）
+    available: (v) => (v?.skills || []).length > 0,
+    desc: (v) => `改装出来的活动空间：${(v?.skills || []).map((s: any) => s?.name).filter(Boolean).join("、") || "桌椅与灯"}。`,
+  },
+];
+
+/** 空间副本的 spaceId / 关卡名 */
+export function cabinSpaceId(vehicleId: string, cabin: string): string {
+  return `${cabin}_${vehicleId}`;
+}
+export function cabinLevelName(vehicleId: string, cabin: string): string {
+  return `convoySpace${cabin}_${vehicleId}`;
+}
+
+/**
+ * 解析（并按需创建）某辆车的某个舱室空间副本。
+ * · 已有档 → 直接读回（不重新生成）；
+ * · 没档 → 用房间编译器按「载具卡派生的舱室模板」生成并落库（登记 convoy_spaces）。
+ */
+export async function resolveSpaceCabin(vehicleId: string, vehicleName: string, cabinKind: string): Promise<DungeonSave | null> {
+  const def = CABIN_DEFS.find((d) => d.kind === cabinKind);
+  if (!def) return null;
+  const veh: any = getVehicleCard(vehicleId);
+  if (!veh) return null;
+  if (!def.available(veh)) return null;
+
+  const spaceId = cabinSpaceId(vehicleId, cabinKind);
+  const levelName = cabinLevelName(vehicleId, cabinKind);
+  const key = levelName;
+
+  // ① 已有档 → 读回 + 注册关卡
+  const loaded = await dungeonStore.loadDungeon(key);
+  if (loaded.status === "ok") {
+    registerStoryMapFile(key, loaded.save.tiled);
+    return loaded.save;
+  }
+
+  // ② 没档 → 舱室模板 → 编译 → 落库
+  const theme = "cellar";   // 舱内固定用 basement 材质（室内光）
+  const design: DungeonDesign = cabinTemplate(cabinKind, veh, vehicleName);
+  const ref = await readDungeonTerrain(`terrain.${themeToTerrainId(theme)}.json`);
+  const pal: DungeonPalette = (ref && typeof ref.palette === "object") ? ref.palette : {};
+  const seed = hashSpaceSeed(spaceId);
+  const room = composeDungeonRoom(design, pal, seed);
+  // ★ 舱室是室内：出口门写在对象层（composeDungeonRoom 已带 exit:dungeon 门）
+
+  const save: DungeonSave = {
+    ver: 2,
+    key,
+    kind: "space",
+    subtype: cabinKind,
+    source: "preset",
+    title: `${vehicleName}·${def.title}`,
+    savedAt: Date.now(),
+    tiled: room.tiled,
+    spec: {
+      title: `${vehicleName}·${def.title}`,
+      kind: "space",
+      subtype: cabinKind,
+      desc: def.desc(veh),
+      weather: "室内",
+      time: "灯光",
+      objectives: [],
+      rewards: [],
+      interact: design.interact || [],
+      entrance: room.entrance,
+      exits: [{ levelName: "", x: room.exit.x, y: room.exit.y, label: "离开" }],
+    },
+    spawns: room.spawns,
+  };
+  // ★ registerSpace：映射表 + 存档一起落（不占名额，但参与总量淘汰）
+  const r = await dungeonStore.registerSpace(
+    {
+      spaceId,
+      levelName,
+      kind: cabinKind,
+      vehicleId,
+      title: save.title,
+      desc: def.desc(veh),
+      mapKey: `convoy_dungeon_map:${levelName}`,
+    },
+    save,
+  );
+  if (!r.ok) return null;
+  registerStoryMapFile(key, room.tiled);
+  return save;
+}
+
+/** 舱室模板 → 设计单（纯程序，零 LLM：空间副本内容固定，不需要每次重掷） */
+function cabinTemplate(cabinKind: string, veh: any, vehicleName: string): DungeonDesign {
+  const base: DungeonDesign = {
+    version: 1,
+    room: { size: "small", layout: "open", theme: "cellar" },
+    features: [],
+    enemies: [],
+    chests: [],
+    objectives: [],
+    rewards: [],
+    interact: [],
+    title: `${vehicleName}·${CABIN_DEFS.find((d) => d.kind === cabinKind)?.title || cabinKind}`,
+    desc: "",
+    note: "空间副本（载具内部）",
+  };
+  if (cabinKind === "cockpit") {
+    base.room = { size: "small", layout: "corridor", theme: "cellar" };
+    base.features = [{ kind: "crates", at: "north", size: "small" }];
+    base.interact = [{ kind: "device", desc: "驾驶位与仪表盘" }, { kind: "stash", desc: "杂物格里的旧地图" }];
+  } else if (cabinKind === "cargo") {
+    base.room = { size: Number(veh?.cargoCap) >= 8 ? "medium" : "small", layout: "chambers", theme: "cellar" };
+    base.features = [{ kind: "crates", at: "center", size: "large" }];
+    base.interact = [{ kind: "stash", desc: `货舱堆着 ${(veh?.cargo || []).length} 件物品` }];
+  } else if (cabinKind === "passenger") {
+    base.room = { size: "small", layout: "open", theme: "cellar" };
+    base.features = [{ kind: "debris", at: "south", size: "small" }];
+    base.interact = [{ kind: "person", desc: "乘客座位" }];
+  } else if (cabinKind === "activity") {
+    base.room = { size: "small", layout: "open", theme: "cellar" };
+    base.features = [{ kind: "pillars", at: "center", size: "small" }];
+    base.interact = (veh?.skills || []).slice(0, 2).map((sk: any) => ({ kind: "device", desc: `改装：${sk?.name || "装置"}` }));
+    base.interact.push({ kind: "note", desc: "墙上的留言板" });
+  }
+  return base;
+}
+
+/** 空间副本的确定性种子（同一辆车同一舱室永远同一张图） */
+function hashSpaceSeed(spaceId: string): number {
+  let h = 5381;
+  for (let i = 0; i < spaceId.length; i++) h = ((h * 33) ^ spaceId.charCodeAt(i)) >>> 0;
+  return h % 1000000;
+}
+
+/** 进入某辆车的某个舱室（解析 + 注册关卡 + 发 action；等宿主 teleportTarget 切图） */
+export async function enterSpaceCabin(vehicleId: string, cabinKind: string): Promise<{ ok: boolean; msg: string }> {
+  const veh: any = getVehicleCard(vehicleId);
+  if (!veh) return { ok: false, msg: "载具不存在" };
+  const save = await resolveSpaceCabin(vehicleId, veh.name || "载具", cabinKind);
+  if (!save) return { ok: false, msg: "这辆车没有这个舱室" };
+  sendTick("sys_dungeon_enter", {
+    key: save.key,
+    levelName: save.key,
+    kind: "space",
+    title: save.title,
+    spec: save.spec,
+    spawns: save.spawns || [],
+    entrance: (save.spec as any)?.entrance || { x: 0, y: 0 },
+  });
+  return { ok: true, msg: `正在进入「${save.title}」` };
+}
+
+/** 载具卖出 / 报废 → 其空间副本一并删除（不留无主孤儿副本）。返回删除的舱室名列表。 */
+export async function removeVehicleSpaces(vehicleId: string): Promise<string[]> {
+  const removed = await dungeonStore.removeSpacesByVehicle(vehicleId);
+  return removed;
+}
