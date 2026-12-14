@@ -3506,18 +3506,41 @@ async function runSysCmdAsync(action: string, params: Record<string, any> = {}, 
  *   记下发送时的序号，序号变大即说明收到了新回执，与文案无关、也不会漏。
  */
 function sendSysCmdAwait(action: string, params: Record<string, any> = {}, timeoutMs = 8000): Promise<string> {
+  // ★ 2026-12-14：**受理型命令**（慢命令两段式）适配——
+  //   受理型命令的即时回执是「已受理：xxx」，真实结论稍后写进 state.pendingOps[opId]。
+  //   这里按回执文案**自动识别**并转成「按 opId 等结果」，
+  //   调用方（TradePanel 送礼、任务追问…）无需各自改造。
+  //   opId 由前端自带（宿主沿用）→ 受理段与结果段能对上。
+  const opId = newOpId(action);
+  const sendParams = { ...params, opId };
   return new Promise((resolve) => {
     const seqAt = getHostResponseSeq();
     const before = String((state.value as any)?.response || "");
     let sawEmpty = false;
     pendingSys.value = action;
-    sendTick(action, params);
+    sendTick(action, sendParams);
     const t0 = Date.now();
+    let waitingOp = false;
+    // 受理型 → 改等 opId 结果
+    const switchToOpWait = (resp: string) => {
+      if (waitingOp) return true;
+      if (!String(resp || "").startsWith("已受理")) return false;
+      waitingOp = true;
+      pendingSys.value = "";
+      void awaitOpResult(() => state.value, opId, Math.max(timeoutMs, 30000)).then((r) => {
+        window.clearInterval(timer);
+        resolve(r.ok ? String(r.response || "") : (r.error ? `失败：${r.error}` : ""));
+      });
+      return true;
+    };
     const timer = window.setInterval(() => {
       // ★ 主判据：回执序号前进（可靠，不依赖文案/瞬时值）
       if (getHostResponseSeq() > seqAt) {
-        window.clearInterval(timer);
-        resolve(getLastHostResponse() || String((state.value as any)?.response || "") || before);
+        const resp = getLastHostResponse() || String((state.value as any)?.response || "") || before;
+        if (!switchToOpWait(resp)) {
+          window.clearInterval(timer);
+          resolve(resp);
+        }
         return;
       }
       // 兜底：老口径（文本变化 / 中间出现过空 response）
@@ -3525,8 +3548,10 @@ function sendSysCmdAwait(action: string, params: Record<string, any> = {}, timeo
       if (!resp) {
         sawEmpty = true;
       } else if (resp !== before || sawEmpty) {
-        window.clearInterval(timer);
-        resolve(resp);
+        if (!switchToOpWait(resp)) {
+          window.clearInterval(timer);
+          resolve(resp);
+        }
         return;
       }
       if (Date.now() - t0 > timeoutMs) {

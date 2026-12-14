@@ -8419,6 +8419,10 @@ const ASYNC_ACTION_NAMES = new Set<string>([
     "ai_generate_segment_img",
     "ai_generate_segment_terrain",
     "ai_generate_segment_proto",
+    "sys_trade_gift",
+    "sys_trade_npc_gift",
+    "sys_sms_speak",
+    "sys_agent_run",
 ]);
 
 /** 取权威 state（与 handle_action_inner 同一套版本校验，避免两处逻辑漂移） */

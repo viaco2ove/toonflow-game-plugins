@@ -1595,19 +1595,38 @@ async function runSysCmdAsync(action: string, params: Record<string, any> = {}, 
  *   新回执。
  */
 function sendSysCmdAwait(action: string, params: Record<string, any> = {}, timeoutMs = 8000): Promise<string> {
+  // ★ 2026-12-14：**受理型命令**（慢命令两段式）适配——
+  //   受理型命令的即时回执是「已受理：xxx」，真实结论稍后写进 state.pendingOps[opId]。
+  //   按回执文案自动识别并转成「按 opId 等结果」，调用方无需各自改造。
+  const opId = newOpId(action);
+  const sendParams = { ...params, opId };
   return new Promise((resolve) => {
     const before = String((state.value as any)?.response || "");
     let sawEmpty = false;
     pendingSys.value = action;
-    sendTick(action, params);
+    sendTick(action, sendParams);
     const t0 = Date.now();
+    let waitingOp = false;
+    const switchToOpWait = (resp: string) => {
+      if (waitingOp) return true;
+      if (!String(resp || "").startsWith("已受理")) return false;
+      waitingOp = true;
+      pendingSys.value = "";
+      void awaitOpResult(() => state.value, opId, Math.max(timeoutMs, 30000)).then((r) => {
+        window.clearInterval(timer);
+        resolve(r.ok ? String(r.response || "") : (r.error ? `失败：${r.error}` : ""));
+      });
+      return true;
+    };
     const timer = window.setInterval(() => {
       const resp = String((state.value as any)?.response || "");
       if (!resp) {
         sawEmpty = true;
       } else if (resp !== before || sawEmpty) {
-        window.clearInterval(timer);
-        resolve(resp);
+        if (!switchToOpWait(resp)) {
+          window.clearInterval(timer);
+          resolve(resp);
+        }
         return;
       }
       if (Date.now() - t0 > timeoutMs) {
