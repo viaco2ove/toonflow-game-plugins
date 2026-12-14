@@ -714,8 +714,10 @@ const mapCountText = computed(() => {
   const real = entries.filter((m) => m.kind === 'map').length
   const terrain = entries.filter((m) => m.kind === 'terrain').length
   const sample = entries.filter((m) => m.kind === 'terrain-sample').length
+  const dungeon = entries.filter((m) => m.kind === 'dungeon').length
   const parts = [terrain ? `${real} 张 · ${terrain} 地形` : `${real} 张`]
   if (sample) parts.push(`${sample} 样例`)
+  if (dungeon) parts.push(`${dungeon} 副本`)
   return parts.join(' · ')
 })
 /** 地形清单里的行带划分 → 参考线（键 "7-14" → { key, from, to, label }） */
@@ -758,6 +760,11 @@ function confirmLeaveMap() {
 function onMapEntryClick(m) {
   if (m.kind === 'terrain-list') {
     showTerrainList.value = true
+    return
+  }
+  // ★ 预制副本清单（maps/dungeon/index.json）：是清单不是地图 → 提示而不是当图打开
+  if (m.kind === 'dungeon-list') {
+    toast('预制副本清单（maps/dungeon/index.json）：不是地图，副本地图在同目录的其它 json')
     return
   }
   if (m.kind === 'terrain') {
@@ -2613,14 +2620,14 @@ function onPropApply() {
         <div
           v-for="m in currentColl.maps" :key="m.name"
           class="map-item"
-          :class="{selected: isMapEntrySelected(m), terrain: m.kind !== 'map' && m.kind !== 'terrain-sample', sample: m.kind === 'terrain-sample'}"
+          :class="{selected: isMapEntrySelected(m), terrain: m.kind !== 'map' && m.kind !== 'terrain-sample' && m.kind !== 'dungeon', sample: m.kind === 'terrain-sample'}"
           @click="onMapEntryClick(m)"
         >
           <div class="map-item-line">
-            <span class="icon">{{ m.kind === 'terrain' ? '🏔' : m.kind === 'terrain-list' ? '📜' : m.kind === 'terrain-sample' ? '🎨' : '🗺' }}</span>
+            <span class="icon">{{ m.kind === 'terrain' ? '🏔' : m.kind === 'terrain-list' ? '📜' : m.kind === 'terrain-sample' ? '🎨' : m.kind === 'dungeon' ? '🚪' : m.kind === 'dungeon-list' ? '🗂' : '🗺' }}</span>
             <span class="name">{{ m.display_name }}</span>
-            <span class="meta">{{ m.kind === 'terrain' ? '地形' : m.kind === 'terrain-list' ? '清单' : m.kind === 'terrain-sample' ? '样例' : (m.size ? m.size.join('×') : '') }}</span>
-            <button v-if="m.kind === 'map' || m.kind === 'terrain-sample'" class="del-btn" @click.stop="deleteMap(m.name)" title="删除">✕</button>
+            <span class="meta">{{ m.kind === 'terrain' ? '地形' : m.kind === 'terrain-list' ? '清单' : m.kind === 'terrain-sample' ? '样例' : m.kind === 'dungeon' ? '副本' : m.kind === 'dungeon-list' ? '副本清单' : (m.size ? m.size.join('×') : '') }}</span>
+            <button v-if="m.kind === 'map' || m.kind === 'terrain-sample' || m.kind === 'dungeon'" class="del-btn" @click.stop="deleteMap(m.name)" title="删除">✕</button>
           </div>
           <div class="map-item-line-little">
             <span class="portal-id" :title="m.kind === 'map' ? 'portal_id / 文件名' : 'maps/ 下的文件名'">（{{ m.name }}）</span>

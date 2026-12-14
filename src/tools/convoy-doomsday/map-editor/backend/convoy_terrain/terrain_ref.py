@@ -21,10 +21,16 @@ TERRAIN_LIST_FILE = "terrain-list.json"
 TERRAIN_PREFIX = "terrain."
 TERRAIN_SUBDIR = "terrain"          # maps/ 下存放地形说明文件的子目录
 
-# maps/（含 maps/terrain/）目录下条目的类型（地图集列表用）：Tiled 地图 / 地形清单 / 参考地形
+# ★ 副本（2026-12-14 副本设计.详细.md）：maps/dungeon/ 放**预制副本地图**（真 Tiled 地图，
+#   可编辑），maps/dungeon/index.json 是**副本清单**（不是地图，别当地图编辑/删除）。
+DUNGEON_SUBDIR = "dungeon"
+DUNGEON_LIST_FILE = "index.json"
+
+# maps/（含 maps/terrain/、maps/dungeon/）目录下条目的类型（地图集列表用）
 KIND_MAP = "map"
 KIND_TERRAIN_LIST = "terrain-list"
 KIND_TERRAIN = "terrain"
+KIND_DUNGEON_LIST = "dungeon-list"
 
 # 清单全不命中时的兜底地形 id（= loadTerrainRef 里的 grassland）
 DEFAULT_TERRAIN_ID = "grassland"
@@ -44,8 +50,11 @@ def is_tiled_map(doc) -> bool:
 
 
 def classify_maps_entry(file: Path, doc=None) -> str:
-    """maps/（含 maps/terrain/）下一个 json 文件是「地图 / 地形清单 / 参考地形」。"""
+    """maps/（含 maps/terrain/、maps/dungeon/）下一个 json 文件是「地图 / 地形清单 / 参考地形 / 副本清单」。"""
     name = file.name
+    # ★ 副本清单（maps/dungeon/index.json）：是清单不是地图 → 不进地图列表、也不许被覆盖/删除
+    if name == DUNGEON_LIST_FILE and file.parent.name == DUNGEON_SUBDIR:
+        return KIND_DUNGEON_LIST
     if name == TERRAIN_LIST_FILE:
         return KIND_MAP if is_tiled_map(doc) else KIND_TERRAIN_LIST
     if name.startswith(TERRAIN_PREFIX) and name.endswith(".json"):

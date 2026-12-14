@@ -775,6 +775,43 @@ class TestClassifyAndCatalog(unittest.TestCase):
         self.assertEqual("map", terrain_ref.classify_maps_entry(p("terrain-list.json"), {"layers": []}))
         self.assertEqual("map", terrain_ref.classify_maps_entry(p("terrainx.json")))
 
+    def test_classify_dungeon(self):
+        """★ 预制副本（2026-12-14 副本设计.详细.md §2.1）：maps/dungeon/ 下的真 Tiled 地图算「地图」，
+        而 maps/dungeon/index.json 是**副本清单**（不是地图 → 不许被当成地图覆盖/删除）。"""
+        p = lambda name: Path(name)  # noqa: E731
+        self.assertEqual("dungeon-list", terrain_ref.classify_maps_entry(p("dungeon/index.json")))
+        self.assertEqual("map", terrain_ref.classify_maps_entry(p("dungeon/basementCellar.json")))
+        # 别的目录里的 index.json 不受影响（不是所有 index.json 都是副本清单）
+        self.assertEqual("map", terrain_ref.classify_maps_entry(p("maps/index.json")))
+
+    def test_dungeon_map_paths(self):
+        """★ 编辑器能打开 / 保存 / 删除 maps/dungeon/ 下的预制副本地图，
+        但**副本清单 index.json 不许被覆盖或删除**（那会让插件读不到任何预制副本）。"""
+        try:
+            import server  # 需要 fastapi；环境没装就跳过
+        except Exception:
+            self.skipTest("fastapi 不可用，跳过编辑器侧断言")
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            coll = tmp / "demo"
+            (coll / "maps" / "dungeon").mkdir(parents=True)
+            (coll / "maps" / "dungeon" / "index.json").write_text(json.dumps({"dungeons": []}), encoding="utf-8")
+            (coll / "maps" / "dungeon" / "room1.json").write_text(json.dumps({"width": 10, "height": 10, "layers": []}), encoding="utf-8")
+            # ① 子目录地图能解析
+            self.assertEqual("room1.json", server.resolve_map_file(coll, "dungeon/room1").name)
+            # ② 目录穿越被拦
+            with self.assertRaises(Exception):
+                server.resolve_map_file(coll, "dungeon/../etc")
+            # ③ 清单不许覆盖
+            with self.assertRaises(Exception):
+                server.refuse_dungeon_list_file(coll / "maps" / "dungeon" / "index.json", "dungeon/index.json", "覆盖")
+            with self.assertRaises(Exception):
+                server.refuse_dungeon_list_file(coll / "maps" / "dungeon" / "index.json", "dungeon/index.json", "删除")
+            # ④ 真副本地图照常可编辑
+            server.refuse_dungeon_list_file(coll / "maps" / "dungeon" / "room1.json", "dungeon/room1", "覆盖")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     @unittest.skipUnless(COLL_DIR.exists(), "本机没有末日车队地图集")
     def test_real_catalog(self):
         doc = terrain_ref.load_terrain_list(COLL_DIR)

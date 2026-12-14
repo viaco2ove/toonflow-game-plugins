@@ -19,6 +19,9 @@ export { isSegmentLevel, segmentLevelName, segmentIndexOf, parseSegmentLevel, ne
 import { segmentIndexOf } from "./segmentMap";
 import { segImageState, restoreSegmentImage } from "./segImage.mjs";
 import { loadConvoyPack, packToBackendParams } from "./tbgPack";
+// ★ 副本感应圈（2026-12-14）：预制副本清单 + 数量模式
+import { listPresetDungeons } from "./dungeonFlow";
+import { dungeonStore } from "./dungeonRuntime";
 
 const built = new Map<string, BuiltSegment>();
 let inited = false;
@@ -45,6 +48,60 @@ function fallbackSpec(n: number): SegmentSpec {
 /** 宿主 state.convoy.window 的路段 key（"3" / "3#2"） */
 function windowKey(seg: number, variant = 0): string {
   return variant > 0 ? `${seg}#${variant}` : `${seg}`;
+}
+
+/* ============================================================
+   ★ 副本感应圈（2026-12-14 副本设计.详细.md §6.2）
+   ------------------------------------------------------------
+   抽取规则【已定】：**agent 在路段 spec 里指定优先**（spec.dungeons），
+   没有就**程序兜底 0~3 个**（按段种子掷骰，同一段重进结果一致）。
+   ============================================================ */
+
+/** 按种子确定性抽 n 个预制副本 id（同一段每次结果一致，不会进进出出换副本） */
+function pickDungeonIds(seed: number, count: number, ids: string[]): string[] {
+  const out: string[] = [];
+  const pool = ids.slice();
+  let s = (Math.abs(Math.floor(seed)) || 1) >>> 0;
+  for (let i = 0; i < count && pool.length; i++) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const idx = s % pool.length;
+    out.push(pool[idx]);
+    pool.splice(idx, 1);
+  }
+  return out;
+}
+
+/**
+ * 给路段 spec 补上副本感应圈清单（没有才补）。
+ * 地图集里没有预制副本 → 本段没有副本感应圈（不影响路段本身）。
+ */
+export async function augmentSpecDungeons(spec: SegmentSpec): Promise<SegmentSpec> {
+  const given = (spec as any).dungeons;
+  if (Array.isArray(given) && given.length) return spec;
+  const presets = await listPresetDungeons();
+  if (!presets.length) return spec;
+  const mode = await dungeonStore.getCountMode();
+  let count = 0;
+  if (mode === "fixed") {
+    count = await dungeonStore.getFixedCount();
+  } else {
+    // 程序兜底：按段种子掷骰 0~3（危险段更容易出副本）
+    const seed = Number(spec.seed) || (Number(spec.seg) * 7919 + 17);
+    let s = (Math.abs(Math.floor(seed)) || 1) >>> 0;
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const roll = (s % 1000) / 1000;                       // 0~1
+    const bias = spec.risk === "danger" ? 0.25 : 0;        // 危险段 +25%
+    count = Math.max(0, Math.min(3, Math.floor(roll * 3 + bias + 0.001)));
+  }
+  if (count <= 0) return spec;
+  const picked = pickDungeonIds(Number(spec.seed) || 0, count, presets.map((p) => p.id));
+  if (!picked.length) return spec;
+  (spec as any).dungeons = picked.map((id) => {
+    const p = presets.find((x) => x.id === id);
+    return { presetId: id, title: p?.title || id };
+  });
+  convoyProbe(`augmentSpecDungeons(seg=${spec.seg}) → ${picked.length} 个副本感应圈`);
+  return spec;
 }
 
 /** 读宿主已拼装的路段 meta（window[key]，缺 variant 时回退主段） */
@@ -173,6 +230,8 @@ export async function prepareConvoySegment(levelName: string, getS: () => any): 
   const spec: SegmentSpec = meta
     ? { ...meta, seed: Number(meta.seed || 0) + variant * 1019 + (segSeedBump.get(levelName) || 0) * 104729 }
     : fallbackSpec(seg);
+  // ★ 副本感应圈（2026-12-14）：agent 没指定就程序兜底 0~3 个
+  await augmentSpecDungeons(spec);
   if (!built.has(levelName)) {
     const b = buildSegmentTiled(spec);
     built.set(levelName, b);
@@ -331,6 +390,8 @@ async function ensureSegmentMeta(levelName: string, getS: () => any, background 
   if (!built.has(levelName)) {
     const meta = getSegMeta(getS(), ref.seg, ref.variant)!;
     const spec: SegmentSpec = { ...meta, seed: Number(meta.seed || 0) + ref.variant * 1019 + (segSeedBump.get(levelName) || 0) * 104729 };
+    // ★ 副本感应圈（2026-12-14）：预生成路径同样要补齐，否则预生成的段没有副本入口
+    await augmentSpecDungeons(spec);
     built.set(levelName, buildSegmentTiled(spec));
   }
   const b = built.get(levelName)!;

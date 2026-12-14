@@ -36,6 +36,8 @@ import {
   PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT,
   PROMPT_CONVOY_SEG_IMG,
   PROMPT_CONVOY_TERRAIN,
+  PROMPT_CONVOY_DUNGEON,
+  PROMPT_CONVOY_SPACE_INVITE,
   PROMPT_CONVOY_ROADSECTION_INFO,
   PROMPT_CONVOY_VEHICLE_BLUEPRINT,
   PROMPT_CONVOY_VEHICLE_CONSENT,
@@ -869,6 +871,240 @@ async function generateSegmentTerrainAI(
   } catch (e: any) {
     return { ok: false, error: String(e?.message || e) };
   }
+}
+
+/* ============================================================
+   ★ 副本设计 agent（2026-12-14 副本设计.详细.md §2.2）
+   ------------------------------------------------------------
+   单 agent、两步走：agent 只出「设计单」（不碰 gid / 像素 / 坐标），
+   前端编译器（vue/src/convoy/dungeonCompose.ts）把设计单编译成 Tiled 地图。
+   ============================================================ */
+const DUNGEON_AGENT = "convoy-doomsday-dungeon";
+const DUNGEON_AGENT_TIMEOUT_MS = 120000;
+
+/** 设计单枚举白名单（agent 输出必须落在这些词里，否则整单作废） */
+const DUNGEON_ROOM_SIZES = ["small", "medium", "large"];
+const DUNGEON_ROOM_LAYOUTS = ["chambers", "open", "corridor"];
+const DUNGEON_FEATURE_KINDS = ["rubble", "water", "crates", "pillars", "bones", "debris"];
+const DUNGEON_FEATURE_AT = ["center", "north", "south", "east", "west", "random"];
+const DUNGEON_FEATURE_SIZES = ["small", "medium", "large"];
+const DUNGEON_OBJECTIVE_TYPES = ["kill", "loot", "explore"];
+
+/**
+ * 校验 + 修补副本设计单。
+ * ★ 校验失败就整单作废（宁可回退兜底拼装，也不要半张设计单）。
+ * 返回 null = 不合规。
+ */
+function validateDungeonDesign(doc: any, arch: string[], loot: string[]): any {
+  if (!doc || typeof doc !== "object") return null;
+  const room = (doc.room && typeof doc.room === "object") ? doc.room : {};
+  const size = DUNGEON_ROOM_SIZES.includes(String(room.size)) ? String(room.size) : "";
+  const layout = DUNGEON_ROOM_LAYOUTS.includes(String(room.layout)) ? String(room.layout) : "";
+  if (!size || !layout) return null;                       // 房间规格是编译的前提，不合规直接作废
+  const title = str(doc.title).slice(0, 20);
+  const desc = str(doc.desc).slice(0, 300);
+  if (!title) return null;
+  const features = (Array.isArray(doc.features) ? doc.features : [])
+    .slice(0, 4)
+    .filter((f: any) => f && DUNGEON_FEATURE_KINDS.includes(String(f.kind)))
+    .map((f: any) => ({
+      kind: String(f.kind),
+      at: DUNGEON_FEATURE_AT.includes(String(f.at)) ? String(f.at) : "random",
+      size: DUNGEON_FEATURE_SIZES.includes(String(f.size)) ? String(f.size) : "medium",
+    }));
+  const enemies = (Array.isArray(doc.enemies) ? doc.enemies : [])
+    .slice(0, 3)
+    .filter((e: any) => e && (arch.length ? arch.includes(String(e.arch)) : true))
+    .map((e: any) => ({
+      arch: String(e.arch),
+      count: Math.max(1, Math.min(4, Math.round(num(e.count, 1)))),
+    }));
+  const chests = (Array.isArray(doc.chests) ? doc.chests : [])
+    .slice(0, 3)
+    .map((c: any) => ({ tier: Math.max(1, Math.min(3, Math.round(num(c?.tier, 1)))) }));
+  const objectives = (Array.isArray(doc.objectives) ? doc.objectives : [])
+    .slice(0, 2)
+    .filter((o: any) => o && DUNGEON_OBJECTIVE_TYPES.includes(String(o.type)))
+    .map((o: any) => ({
+      type: String(o.type),
+      count: Math.max(1, Math.min(9, Math.round(num(o.count, 1)))),
+      desc: str(o.desc).slice(0, 30),
+    }));
+  const rewards = (Array.isArray(doc.rewards) ? doc.rewards : [])
+    .slice(0, 3)
+    .filter((r: any) => r && str(r.name) && (loot.length ? loot.includes(str(r.name)) : true))
+    .map((r: any) => ({ name: str(r.name).slice(0, 20), count: Math.max(1, Math.min(5, Math.round(num(r.count, 1)))) }));
+  const interact = (Array.isArray(doc.interact) ? doc.interact : [])
+    .slice(0, 2)
+    .filter((i: any) => i && str(i.kind))
+    .map((i: any) => ({ kind: str(i.kind).slice(0, 12), desc: str(i.desc).slice(0, 40) }));
+  return {
+    version: 1,
+    room: { size, layout, theme: str(room.theme).slice(0, 16) || "cellar" },
+    features,
+    enemies,
+    chests,
+    objectives,
+    rewards,
+    interact,
+    title,
+    desc,
+    note: str(doc.note).slice(0, 60),
+  };
+}
+
+/** 调副本设计 agent：出设计单（已校验）。失败返回 null。 */
+async function generateDungeonDesignAI(
+  context: PluginGameContext | undefined,
+  brief: Record<string, unknown>,
+  arch: string[],
+  loot: string[],
+): Promise<any | null> {
+  const run = context?.tsApi?.agent?.run;
+  if (!run) return null;
+  const userPrompt = [
+    `【副本简报 brief】
+${JSON.stringify(brief)}`,
+    `【可用敌人原型 arch】
+${arch.join("、") || "（无，放不了怪）"}`,
+    `【可用战利品 loot】
+${loot.join("、") || "（无）"}`,
+    `请直接输出设计单 JSON。`,
+  ].join("\n\n");
+  try {
+    const r = await withTimeout(
+      run(DUNGEON_AGENT, {
+        systemPrompt: PROMPT_CONVOY_DUNGEON, userPrompt, channel: "text",
+        timeoutMs: DUNGEON_AGENT_TIMEOUT_MS, reasoningEffort: "none",
+      } as any),
+      DUNGEON_AGENT_TIMEOUT_MS,
+      `副本设计超时（>${Math.round(DUNGEON_AGENT_TIMEOUT_MS / 1000)}s）`,
+    );
+    if (!r || r.ok === false) return null;
+    const out: any = r?.output ?? {};
+    let raw = "";
+    if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+    else if (typeof out === "string") raw = out;
+    raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+      .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    if (!raw) return null;
+    let doc: any;
+    try { doc = JSON.parse(raw); } catch { return null; }
+    return validateDungeonDesign(doc, arch, loot);
+  } catch {
+    return null;
+  }
+}
+
+/* ============================================================
+   ★ 空间副本：邀请应答 + 好感度（2026-12-14 副本设计.详细.md §5.3 / §4.5，M3b+M4）
+   ------------------------------------------------------------
+   · 邀请【已定】= 角色有拒绝权（走 AI 应答，拒绝就不来）；
+   · 好感度【已定】= 先写插件自己的存储（convoy_affinity），后同步宿主角色卡（M5）；
+   · 关系档位阈值（可配）：stranger 0 / acquaintance 15 / friend 40 / partner 70。
+   ============================================================ */
+const SPACE_INVITE_AGENT = "convoy-doomsday-space-invite";
+const SPACE_INVITE_TIMEOUT_MS = 60000;
+/** 关系档位阈值（value ≥ 阈值即进档，取最高的那个） */
+const AFFINITY_TIERS: Array<{ tier: string; min: number }> = [
+  { tier: "partner", min: 70 },
+  { tier: "friend", min: 40 },
+  { tier: "acquaintance", min: 15 },
+  { tier: "stranger", min: 0 },
+];
+
+/** 邀请应答 agent：角色决定是否答应进空间副本。失败 = 婉拒（有拒绝权是玩法核心）。 */
+async function generateSpaceInviteAI(
+  context: PluginGameContext | undefined,
+  p: { roleName?: string; traits?: string; spaceTitle?: string; spaceDesc?: string; playerName?: string },
+): Promise<{ agree: boolean; reply: string }> {
+  const run = context?.tsApi?.agent?.run;
+  const fallback = { agree: false, reply: "（对方没回应…也许没听清）" };
+  if (!run) return fallback;
+  const userPrompt = [
+    `【角色名】${str(p.roleName, "对方")}`,
+    `【角色特质】${str(p.traits, "（无）")}`,
+    `【邀请空间】${str(p.spaceTitle, "某处")}：${str(p.spaceDesc, "").slice(0, 120)}`,
+    `【邀请人】${str(p.playerName, "玩家")}`,
+    "请以该角色身份决定是否答应邀请，并按系统提示词输出 JSON。",
+  ].join("\n");
+  try {
+    const r = await withTimeout(
+      run(SPACE_INVITE_AGENT, {
+        systemPrompt: PROMPT_CONVOY_SPACE_INVITE, userPrompt,
+        channel: "text", timeoutMs: SPACE_INVITE_TIMEOUT_MS,
+      }),
+      SPACE_INVITE_TIMEOUT_MS,
+      `邀请应答超时（>${Math.round(SPACE_INVITE_TIMEOUT_MS / 1000)}s）`,
+    );
+    if (!r || r.ok === false) return fallback;
+    const out: any = r?.output ?? {};
+    let raw = "";
+    if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+    else if (typeof out === "string") raw = out;
+    raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+      .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    const doc: any = JSON.parse(raw || "{}");
+    return { agree: !!doc?.agree, reply: str(doc?.reply, "").slice(0, 60) || fallback.reply };
+  } catch {
+    return fallback;
+  }
+}
+
+/** 读好感度表（convoy_affinity；缺失返回空表） */
+async function loadAffinity(context: PluginGameContext | undefined): Promise<Record<string, any>> {
+  try {
+    const v = await context?.tsApi?.pluginData?.get?.("convoy_affinity");
+    return (v && typeof v === "object") ? v : {};
+  } catch { return {}; }
+}
+
+/** 写好感度表 */
+async function saveAffinity(context: PluginGameContext | undefined, table: Record<string, any>): Promise<void> {
+  try { await context?.tsApi?.pluginData?.set?.("convoy_affinity", table); } catch { /* 落库失败不阻断 */ }
+}
+
+/** 关系档位：按 value 取最高命中档 */
+function affinityTier(value: number): string {
+  for (const t of AFFINITY_TIERS) if (value >= t.min) return t.tier;
+  return "stranger";
+}
+
+/**
+ * 好感度变动（M4 核心入口）。
+ * delta 可正可负；每次变化写 log（最近 20 条）；档位跨档时在回执里体现。
+ * ★【已定】先写插件自己的 convoy_affinity；M5 之前**不写宿主角色卡**。
+ */
+async function changeAffinity(
+  context: PluginGameContext | undefined,
+  s: FieldSurvivalState,
+  roleId: string,
+  delta: number,
+  reason: string,
+): Promise<{ value: number; tier: string; tierChanged: boolean }> {
+  const table = await loadAffinity(context);
+  const cur = (table[roleId] && typeof table[roleId] === "object") ? table[roleId] : {};
+  const oldVal = Math.round(num(cur.value, 0));
+  const val = Math.max(0, oldVal + Math.round(delta));
+  const oldTier = affinityTier(oldVal);
+  const newTier = affinityTier(val);
+  const log = Array.isArray(cur.log) ? cur.log.slice(-19) : [];
+  log.push({ at: Date.now(), delta: Math.round(delta), reason: String(reason || "").slice(0, 40), where: "space" });
+  table[roleId] = { value: val, relation: newTier, lastChangeAt: Date.now(), log };
+  await saveAffinity(context, table);
+  // ★ M5（2026-12-14 已开通）：把好感度同步到**宿主角色卡**——
+  //   借用宿主的 writeback 通道：`state.writeback.npcParameterPatches` = [{roleId, patch}]，
+  //   宿主按 id/name 匹配 state.npcs 合并进 parameterCardJson（同名字段同语义沿用旧小游戏形态）。
+  //   【已定口径】插件存储（convoy_affinity）是权威，这里只是**单向**同步给宿主展示用；
+  //   宿主不回写、也不解释字段含义（字段名 affinity/affinityRelation 由插件定义）。
+  try {
+    const wb = ((s as any).writeback && typeof (s as any).writeback === "object")
+      ? (s as any).writeback
+      : ((s as any).writeback = {});
+    const list = Array.isArray(wb.npcParameterPatches) ? wb.npcParameterPatches : (wb.npcParameterPatches = []);
+    list.push({ roleId, patch: { affinity: val, affinityRelation: newTier } });
+  } catch { /* 同步失败不影响插件侧好感度（已定：失败只记日志、不回滚） */ }
+  return { value: val, tier: newTier, tierChanged: newTier !== oldTier };
 }
 
 /** ★ 调路段信息 agent：生成路段叙述 + 分叉路选项文案。
@@ -4067,7 +4303,17 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     // ★ P1 打击感：死亡淡出衰减（每 tick -100ms，归零后标记 alive=false 移除）
     if ((e as any).deathMs != null && (e as any).deathMs > 0) {
       (e as any).deathMs = Math.max(0, (e as any).deathMs - 100);
-      if ((e as any).deathMs === 0) e.alive = false;
+      if ((e as any).deathMs === 0) {
+        e.alive = false;
+        // ★ 副本击杀计数（副本 objectives 的 kill 型判定）：只算一次
+        if ((e as any).dungeonKey && !(e as any)._dungeonCounted) {
+          (e as any)._dungeonCounted = true;
+          const _dp = ((s as any).dungeonProgress && typeof (s as any).dungeonProgress === "object")
+            ? (s as any).dungeonProgress
+            : ((s as any).dungeonProgress = { kills: 0, chests: 0 });
+          _dp.kills = Math.round(num(_dp.kills, 0)) + 1;
+        }
+      }
     }
     // ★ V2（2026-11-13）：buff 到期 → 从 buffs 列表移除 + 清头顶 buff 徽章
     //   现状 buffs 只 push 不删（永不过期）→ 「buff 生效期间」无法界定、徽章会永挂。
@@ -4196,6 +4442,13 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     if (!opener) return;
     {
       c.opened = true;
+      // ★ 副本开箱计数（副本 objectives 的 loot 型判定）
+      if ((s as any).dungeonContext) {
+        const _dp = ((s as any).dungeonProgress && typeof (s as any).dungeonProgress === "object")
+          ? (s as any).dungeonProgress
+          : ((s as any).dungeonProgress = { kills: 0, chests: 0 });
+        _dp.chests = Math.round(num(_dp.chests, 0)) + 1;
+      }
       const loot = (c as any).loot as { exp?: number; money?: number; item?: string } | undefined;
       const expGain = loot?.exp != null ? Math.round(num(loot.exp, 15)) : 12 + Math.floor(rnd(0, 10));
       const moneyGain = loot?.money != null ? Math.round(num(loot.money, 12)) : 15 + Math.floor(rnd(0, 20));
@@ -7839,6 +8092,110 @@ function handleLevelChange(s: FieldSurvivalState, snapParty: boolean): void {
   s.entities = stay;
 }
 
+/* ============================================================
+   ★ 副本辅助（2026-12-14 副本设计.详细.md M1a）
+   ------------------------------------------------------------
+   副本的地图/档案在前端储存位（convoyDungeon.ts）；宿主这一侧只管世界状态。
+   这里的四个 helper 覆盖：载具随行、副本内容落地、副本内容清理、路段 key 解析。
+   ============================================================ */
+
+/** 副本内部实体 id 前缀（敌怪 / NPC）—— 离开副本时按前缀整体清理 */
+const DUNGEON_ENTITY_PREFIX = "dungeon_";
+
+/** 路段关卡名 → 路段数据 key（"convoySeg3#2" → "3#2"；非路段返回 ""） */
+function segKeyOfLevel(levelName: string): string {
+  const m = /^convoySeg(-?\d+(?:#\d+)?)$/.exec(str(levelName));
+  return m ? m[1] : "";
+}
+
+/**
+ * 快照在场载具实体（side="vehicle"）。
+ * ★ 载具是**宿主权威实体**（前端也有一份，但宿主表里必须有，否则驾驶时车体不跟随），
+ *   切图时 handleLevelChange 会把它当普通角色停到默认图 → 进副本后车就没了。
+ *   所以切图前先快照，切图后重新落地。
+ */
+function snapshotVehicles(s: FieldSurvivalState): any[] {
+  return (s.entities || [])
+    .filter((e: any) => (e as any).side === "vehicle")
+    .map((e: any) => ({ ...e }));
+}
+
+/** 载具重新落地到指定关卡（进副本 / 出副本都走它） */
+function restoreVehicles(s: FieldSurvivalState, list: any[], levelName: string): number {
+  let n = 0;
+  const parked = (s as any).parked;
+  for (const v of list || []) {
+    const id = str(v?.id);
+    if (!id) continue;
+    // ★ 切图时 handleLevelChange 可能把载具当普通角色停到默认图 → 先从 parked 摘干净，
+    //   否则同一个 id 会同时存在于 entities 与 parked（下次 dedupeRoles 会随机留一份）。
+    if (parked && typeof parked === "object") {
+      for (const k of Object.keys(parked)) {
+        if (!Array.isArray(parked[k])) continue;
+        parked[k] = parked[k].filter((e: any) => str(e?.id) !== id);
+      }
+    }
+    if (s.entities.some((e) => str((e as any).id) === id)) continue;   // 幂等
+    const e: any = { ...v };
+    e.mapName = levelName;
+    s.entities.push(e);
+    n += 1;
+  }
+  return n;
+}
+
+/**
+ * 副本内容落地：把前端给的 spawns 清单变成宿主实体。
+ * kind: enemy（敌怪）/ npc（中立或友方角色）
+ */
+function spawnDungeonEntities(s: FieldSurvivalState, dungeonKey: string, spawns: any[]): number {
+  let n = 0;
+  const prefix = `${DUNGEON_ENTITY_PREFIX}${dungeonKey}_`;
+  (spawns || []).forEach((raw: any, i: number) => {
+    if (!raw || typeof raw !== "object") return;
+    const kind = str(raw.kind) || "enemy";
+    const side = kind === "npc" ? (str(raw.side) || "spectator") : "enemy";
+    const hp = Math.max(1, Math.round(num(raw.hp, num(raw.maxHp, side === "enemy" ? 60 : 100))));
+    const e = makeEntity({
+      id: `${prefix}${str(raw.id) || i}`,
+      name: str(raw.name) || (side === "enemy" ? `副本怪${i + 1}` : `副本角色${i + 1}`),
+      hp,
+      level: Math.max(1, Math.round(num(raw.level, 1))),
+    }, side as any, num(raw.x, 0), num(raw.y, 0), s.entities.length) as any;
+    e.maxHp = hp;
+    e.hp = hp;
+    e.atk = Math.max(0, Math.round(num(raw.atk, side === "enemy" ? 8 : 0)));
+    e.alive = true;
+    e.homeX = e.x;
+    e.homeY = e.y;
+    (e as any).mapName = s.levelName || "";
+    (e as any).dungeonKey = dungeonKey;
+    // ★ 实体类型（前端编译器给的，如 ZOMBIE / ORC）—— 渲染层靠它选贴图
+    if (str(raw.entityType)) (e as any).entity_type = str(raw.entityType);
+    if (str(raw.desc)) (e as any).desc = str(raw.desc);
+    (e as any).isLocal = true;          // 副本怪是本副本专属 → 切图时不带到主轴
+    s.entities.push(e);
+    n += 1;
+  });
+  return n;
+}
+
+/** 清理某个副本的内部实体（离开副本时调用） */
+function clearDungeonEntities(s: FieldSurvivalState, dungeonKey: string): number {
+  const prefix = `${DUNGEON_ENTITY_PREFIX}${dungeonKey}_`;
+  const before = (s.entities || []).length;
+  s.entities = (s.entities || []).filter((e: any) => !str((e as any).id).startsWith(prefix));
+  // parked 里也可能残留（角色被停到副本图）
+  const parked = (s as any).parked;
+  if (parked && typeof parked === "object") {
+    for (const k of Object.keys(parked)) {
+      if (!Array.isArray(parked[k])) continue;
+      parked[k] = parked[k].filter((e: any) => !str((e as any).id).startsWith(prefix));
+    }
+  }
+  return before - (s.entities || []).length;
+}
+
 /** 组队角色随击杀获得经验并升级 */
 /**
  * ★ 2026-12-02 队友经济共享 v2：
@@ -8423,6 +8780,10 @@ const ASYNC_ACTION_NAMES = new Set<string>([
     "sys_trade_npc_gift",
     "sys_sms_speak",
     "sys_agent_run",
+    // ★ 副本生成（2026-12-14 副本设计.详细.md §2.2）：走 LLM，必须两段式（受理毫秒级 + 结论回推）
+    "sys_dungeon_generate",
+    // ★ 空间副本邀请应答（§5.3）：角色有拒绝权，走 LLM → 两段式
+    "sys_space_invite",
 ]);
 
 /** 取权威 state（与 handle_action_inner 同一套版本校验，避免两处逻辑漂移） */
@@ -11561,6 +11922,284 @@ async function handle_action_inner(
       pushEvent(s, `传送至「${target}」`);
       void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`已传送至「${target}」`);
+    }
+
+    case "sys_space_invite": {
+      // ★ 空间副本邀请（2026-12-14 §5.3，M3b）：
+      //   角色有拒绝权 → 走 AI 应答（两段式：受理毫秒级，结论进 pendingOps.response）
+      //   答应 → 生成一个临时实体进当前空间副本 + 好感度 +5；婉拒 → 好感度不变，回执带婉拒话
+      const dc = (s as any).dungeonContext as any;
+      if (!dc || dc.kind !== "space") return okResp("要先进入一个空间副本（载具内部空间）才能邀请角色");
+      const roleId = str(params?.roleId);
+      const c = (s.npcCards || []).find((x) => String(x.id) === roleId || String(x.name) === roleId);
+      if (!c) return okResp("角色不存在");
+      const player = s.entities.find((e) => e.side === "player");
+      const doc = await generateSpaceInviteAI(context, {
+        roleName: String(c.name || roleId),
+        traits: str((c as any).traits || (c as any).personality, ""),
+        spaceTitle: String(dc.title || "某处"),
+        spaceDesc: str((dc.spec as any)?.desc, ""),
+        playerName: String(player?.name || "玩家"),
+      });
+      if (!doc.agree) {
+        pushEvent(s, `${c.name} 婉拒了邀请：${doc.reply}`);
+        return { code: 0, message: "ok", state: s, response: `${c.name} 婉拒：「${doc.reply}」` };
+      }
+      // 答应 → 临时实体进副本（离场即销毁：带 dungeonKey，离开副本时随副本实体一起清）
+      const ent = makeEntity({
+        id: `spaceguest_${roleId}_${Date.now().toString(36)}`,
+        name: String(c.name || roleId),
+        hp: Math.max(1, Math.round(num(c.hp, 100))),
+        level: Math.max(1, Math.round(num(c.level, 1))),
+      }, "spectator", player ? player.x + 1.5 : 0, player ? player.y : 0, s.entities.length) as any;
+      ent.maxHp = ent.hp;
+      ent.mapName = s.levelName || "";
+      ent.dungeonKey = String(dc.key);
+      ent.isLocal = true;
+      s.entities.push(ent);
+      // 好感度 +5（答应邀请本身就是一个互动）
+      const aff = await changeAffinity(context, s, String(c.id || roleId), 5, "接受空间邀请");
+      pushEvent(s, `${c.name} 接受了邀请：${doc.reply}（好感度 ${aff.value}·${aff.tier}${aff.tierChanged ? " ↑" : ""}）`);
+      return { code: 0, message: "ok", state: s, response: `${c.name}：「${doc.reply}」（好感度 ${aff.value}·${aff.tier}${aff.tierChanged ? "，关系提升！" : ""}）` };
+    }
+
+    case "sys_affinity_change": {
+      // ★ 好感度变动（M4）：空间副本内的互动点触发。
+      //   【已定】先写插件自己的 convoy_affinity 存储；M5 之前不写宿主角色卡。
+      const roleId = str(params?.roleId);
+      if (!roleId) return okResp("缺少 roleId");
+      const delta = Math.round(num(params?.delta, 0));
+      if (!delta) return okResp("delta 为 0");
+      const reason = str(params?.reason, "互动");
+      const aff = await changeAffinity(context, s, roleId, delta, reason);
+      const c = (s.npcCards || []).find((x) => String(x.id) === roleId);
+      if (c) pushEvent(s, `${c.name} 好感度 ${delta > 0 ? "+" : ""}${delta}（${aff.value}·${aff.tier}${aff.tierChanged ? " ↑" : ""}）`);
+      return { code: 0, message: "ok", state: s, response: `好感度 ${delta > 0 ? "+" : ""}${delta} → ${aff.value}（${aff.tier}${aff.tierChanged ? "，关系提升！" : ""}）` };
+    }
+
+    case "sys_affinity_query": {
+      // 好感度查询（面板展示用）
+      const table = await loadAffinity(context);
+      return { code: 0, message: "ok", state: s, response: JSON.stringify(table) };
+    }
+
+    /* ──────────────────────────────────────────────────────────
+       ★ 副本进入 / 退出（2026-12-14 副本设计.详细.md M1a）
+       ──────────────────────────────────────────────────────────
+       副本的**地图与档案**由前端储存位持有（convoyDungeon.ts，与路段储存位同构）；
+       宿主这一侧只管**世界状态**：回程锚点、实体、传送指令。
+
+       设计口径（已拍板）：
+         · 队友**不跟随** → 进副本前把组队角色 park 到原图，切图时不会被带进来；
+           退出副本切回原图时 handleLevelChange 会自动把 parked 角色放回原坐标。
+         · 载具**不限制**（可开进副本）→ 切图前快照载具实体，切图后重新落地；
+           退出副本时落回 returnPoint.vehicles 记的原坐标。
+         · 副本内自己的敌怪 / NPC 由前端把 spawns 清单传进来，宿主负责落地成实体。
+    */
+    case "sys_dungeon_enter": {
+      const key = str(params?.key);
+      const levelName = str(params?.levelName) || key;
+      if (!key || !levelName) return okResp("缺少副本标识");
+      // ★ 防嵌套：已经在副本里就别再进（玩家自己是否在副本里，见设计文档 §6.5 第 4 条）
+      if ((s as any).dungeonContext) return okResp("已经在副本里了，先离开当前副本");
+
+      const spec = (params?.spec || {}) as Record<string, any>;
+      const spawns = Array.isArray(params?.spawns) ? (params.spawns as any[]) : [];
+      const player = s.entities.find((e) => e.side === "player");
+      const fromLevel = s.levelName || "";
+
+      // ① 回程锚点（退出副本时按它回原坐标）
+      const vehicles = snapshotVehicles(s);
+      const returnPoint = {
+        fromLevel,
+        fromX: num(player?.x, 0),
+        fromY: num(player?.y, 0),
+        vehicles: vehicles.map((v: any) => ({ id: str(v.id), x: num(v.x, 0), y: num(v.y, 0) })),
+        segKey: segKeyOfLevel(fromLevel),
+        enteredAt: Date.now(),
+      };
+
+      // ② 队友不跟随 → 把组队角色**从实体表摘出来**停到原图。
+      //    ★ 不能靠 mapName 或先 parkRole：handleLevelChange 的 party 分支是「无条件跟随」
+      //      （`(e2).mapName = lv; stay.push(e2)`），且它开头的 dedupeRoles 会把
+      //      「实体表里已有」的 parked 副本直接丢掉 → 两种写法都会让队友被带进副本。
+      //    所以这里自己摘：移出 entities、塞进 parked[fromLevel]，
+      //    退出副本切回原图时 handleLevelChange 会自动把它放回原坐标。
+      const partyIds = (s.partyIds || []).map(String);
+      const parkedAny = s as any;
+      if (!parkedAny.parked || typeof parkedAny.parked !== "object") parkedAny.parked = {};
+      for (const pid of partyIds) {
+        const idx = s.entities.findIndex((x) => String(x.id) === pid);
+        if (idx < 0) continue;
+        const e: any = s.entities[idx];
+        s.entities.splice(idx, 1);
+        e.mapName = fromLevel;
+        if (!Array.isArray(parkedAny.parked[fromLevel])) parkedAny.parked[fromLevel] = [];
+        parkedAny.parked[fromLevel].push(e);
+      }
+
+      // ③ 切到副本关卡（照搬 sys_travel 的三件套：levelName / _levelAt / _travelPending）
+      s.levelName = levelName;
+      (s as any)._levelAt = levelName;
+      (s as any)._travelPending = true;
+      handleLevelChange(s, false);
+
+      // ④ 载具随行（宿主权威实体：切图会清 → 这里重新落地）
+      restoreVehicles(s, vehicles, levelName);
+
+      // ⑤ 副本内容落地（敌人 / NPC）
+      const spawned = spawnDungeonEntities(s, key, spawns);
+
+      // ⑥ 入口落点：副本 spec 的 entrance 优先，否则 (0,0)
+      const ent = (params?.entrance || spec.entrance || {}) as Record<string, any>;
+      const ex = num(ent.x, 0);
+      const ey = num(ent.y, 0);
+      if (player) {
+        player.x = ex;
+        player.y = ey;
+        player.vx = 0;
+        player.vy = 0;
+      }
+
+      // ⑦ 记录副本上下文 + 下发落点（前端 watch state.teleportTarget → switchLevel）
+      (s as any).dungeonContext = {
+        key,
+        kind: str(params?.kind) || str(spec.kind) || "story",
+        title: str(params?.title) || str(spec.title) || key,
+        spec,
+        enteredAt: Date.now(),
+        returnPoint,
+      };
+      // ★ 副本进度（清怪 / 开箱）：退出时按 objectives 判定并结算奖励
+      (s as any).dungeonProgress = { kills: 0, chests: 0 };
+      s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
+      issueTeleport(s, {
+        mapName: levelName,
+        x: ex,
+        y: ey,
+        name: str(params?.title) || str(spec.title) || levelName,
+        rev: s.sysRevision,
+      });
+      pushEvent(s, `进入副本「${str(params?.title) || str(spec.title) || key}」`);
+      void persistSys(context, s).catch(() => {});   // ★ 落库移出临界区
+      return okResp(`已进入「${str(params?.title) || str(spec.title) || key}」`);
+    }
+
+    case "sys_dungeon_generate": {
+      // ★ 副本设计 agent（2026-12-14 副本设计.详细.md §2.2）：
+      //   agent 只出**设计单**（房间规格 / 敌人 / 宝箱 / 目标 / 奖励），
+      //   前端编译器（dungeonCompose.ts）再把它编译成 Tiled 地图。
+      //   本 action 走两段式（ASYNC_ACTION_NAMES）→ 受理毫秒级，结论通过
+      //   pendingOps[opId].response（JSON 字符串）回推，前端 awaitOpResult 取。
+      const key = str(params?.key);
+      if (!key) return okResp("缺少副本 key");
+      const brief = {
+        title: str(params?.title).slice(0, 20) || "无名副本",
+        kind: str(params?.kind) || "story",
+        type: str(params?.type) || "quest",
+        theme: str(params?.theme).slice(0, 16) || "cellar",
+        desc: str(params?.desc).slice(0, 200),
+        weather: str(params?.weather) || "阴",
+        time: str(params?.time) || "黄昏",
+        risk: str(params?.risk) || "safe",
+        seed: Math.round(num(params?.seed, 0)) || Math.floor(Math.random() * 1e6),
+      };
+      const arch = (Array.isArray(params?.arch) ? params.arch : []).map((x: any) => str(x)).filter(Boolean).slice(0, 12);
+      const loot = (Array.isArray(params?.loot) ? params.loot : []).map((x: any) => str(x)).filter(Boolean).slice(0, 12);
+      // ★ 重放：同一个 key 生成过就落盘复用（刷新不变样，也不重复花 LLM 钱）
+      try {
+        const saved: any = await context?.tsApi?.pluginData?.get?.(`convoy_dungeon_design:${key}`);
+        if (saved && saved.design && validateDungeonDesign(saved.design, arch, loot)) {
+          return { code: 0, message: "ok", state: s, response: JSON.stringify(saved.design) };
+        }
+      } catch { /* 读失败 → 重新生成 */ }
+      const design = await generateDungeonDesignAI(context, brief, arch, loot);
+      if (!design) {
+        return { code: 0, message: "ok", state: s, response: "" };   // 空响应 → 前端走兜底拼装
+      }
+      try {
+        await context?.tsApi?.pluginData?.set?.(`convoy_dungeon_design:${key}`, { design, at: Date.now() });
+      } catch { /* 落盘失败不影响本次生成 */ }
+      return { code: 0, message: "ok", state: s, response: JSON.stringify(design) };
+    }
+
+    case "sys_dungeon_exit": {
+      const dc = (s as any).dungeonContext as any;
+      if (!dc) return okResp("当前不在副本里");
+      const rp = (dc.returnPoint || {}) as Record<string, any>;
+      // 目标落点：前端可指定（它知道原路段是否还在储存位）；否则用回程锚点
+      const target = str(params?.mapName) || str(rp.fromLevel) || s.levelName || "";
+      const tx = Number.isFinite(Number(params?.x)) ? num(params?.x, 0) : num(rp.fromX, 0);
+      const ty = Number.isFinite(Number(params?.y)) ? num(params?.y, 0) : num(rp.fromY, 0);
+
+      // ① 副本里的敌怪 / NPC 随副本一起销毁（不能带到主轴去）
+      const killed = clearDungeonEntities(s, str(dc.key));
+
+      // ② 切图前先快照载具（切图时它会被停到副本图 → 出副本后要重新落地到原坐标）
+      const vehSnapshot = snapshotVehicles(s);
+      const vehList = Array.isArray(rp.vehicles) ? (rp.vehicles as any[]) : [];
+
+      // ③ 切回原路段（队友会被 handleLevelChange 从 parked 里放回原坐标）
+      s.levelName = target;
+      (s as any)._levelAt = target;
+      (s as any)._travelPending = true;
+      handleLevelChange(s, false);
+
+      // ④ 载具落回原坐标（按回程锚点里的坐标覆盖）
+      const restored = vehSnapshot.map((v: any) => {
+        const rec = vehList.find((x) => str(x?.id) === str(v.id));
+        return rec ? { ...v, x: num(rec.x, v.x), y: num(rec.y, v.y) } : v;
+      });
+      restoreVehicles(s, restored, target);
+
+      // ⑤ 结算：先按副本 objectives 判定（宿主侧权威进度），再发奖励
+      //    · kill 型 → 副本内击杀数（dungeonProgress.kills）
+      //    · loot 型 → 副本内开箱数（dungeonProgress.chests）
+      //    · explore 型 → 走到出口即算完成（退出动作本身就是到达出口）
+      //    目标**全部**完成才发副本奖励（部分完成不发，避免「进去摸一下就白嫖」）
+      const dp = ((s as any).dungeonProgress && typeof (s as any).dungeonProgress === "object")
+        ? (s as any).dungeonProgress
+        : { kills: 0, chests: 0 };
+      const objectives = Array.isArray((dc.spec as any)?.objectives) ? ((dc.spec as any).objectives as any[]) : [];
+      const objResults = objectives.map((o: any) => {
+        const type = str(o?.type);
+        const need = Math.max(1, Math.round(num(o?.count, 1)));
+        const got = type === "kill" ? Math.round(num(dp.kills, 0))
+          : type === "loot" ? Math.round(num(dp.chests, 0))
+            : type === "explore" ? need : 0;
+        return { desc: str(o?.desc) || type, type, need, got, done: got >= need };
+      });
+      const allDone = objResults.length === 0 || objResults.every((o) => o.done);
+      const specRewards = Array.isArray((dc.spec as any)?.rewards) ? ((dc.spec as any).rewards as any[]) : [];
+      const rewards = allDone
+        ? [...specRewards, ...(Array.isArray(params?.rewards) ? (params.rewards as any[]) : [])]
+        : (Array.isArray(params?.rewards) ? (params.rewards as any[]) : []);
+      let granted = 0;
+      for (const r of rewards) {
+        const name = str(r?.name);
+        const count = Math.max(1, Math.round(num(r?.count, 1)));
+        if (!name) continue;
+        addBagItemToCard(s, name, count);
+        granted += count;
+      }
+      (s as any).dungeonProgress = null;
+
+      // ⑥ 清副本上下文 + 下发落点
+      (s as any).dungeonContext = null;
+      s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
+      issueTeleport(s, {
+        mapName: target,
+        x: tx,
+        y: ty,
+        name: str(dc.title) || target,
+        rev: s.sysRevision,
+      });
+      const objText = objResults.length
+        ? `｜目标 ${objResults.map((o) => `${o.desc}${o.done ? "✓" : `(${o.got}/${o.need})`}`).join("，")}`
+        : "";
+      pushEvent(s, `离开副本「${str(dc.title) || str(dc.key)}」${granted ? `（战利品 ${granted} 件）` : ""}`);
+      void persistSys(context, s).catch(() => {});
+      return okResp(`已离开副本（清理副本实体 ${killed} 个）${allDone ? "，目标达成" : "，目标未达成（无副本奖励）"}${objText}`);
     }
 
     case "sys_chat": {

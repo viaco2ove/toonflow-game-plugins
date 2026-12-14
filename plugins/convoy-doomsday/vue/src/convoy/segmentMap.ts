@@ -45,11 +45,18 @@ const G = {
   chest: 58, portal: 7905,
 };
 /** 敌方图鉴 id → fs entity_types 已声明的类型（精灵 / 档案走地图集，名字用路段自己的） */
-const ARCH_TYPE: Record<string, string> = {
+export const ARCH_TYPE: Record<string, string> = {
   enemy_wanderer: "ZOMBIE",
   enemy_raider: "ORC",
   enemy_hound: "GOBLIN",
   enemy_scout: "BAT",
+};
+/** 敌人原型 id → 中文名（副本编译时给刷出来的怪起名用） */
+export const ARCH_NAME: Record<string, string> = {
+  enemy_wanderer: "游荡变异体",
+  enemy_raider: "路霸",
+  enemy_hound: "荒野恶犬",
+  enemy_scout: "暗哨",
 };
 /** 路边 NPC 候选（gid 取 mulberryTown 真人 NPC 贴图） */
 const NPC_POOL = [
@@ -331,6 +338,27 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
     });
   });
 
+  // ★ 副本感应圈（2026-12-14 副本设计.详细.md §6.2）：路段中段最多 3 个副本入口。
+  //   portalID 用 "dungeon:<presetId>" 前缀标记 —— 前端 localTick 看到前缀就走**副本进入流程**
+  //   （普通岔路门是直接 switchLevel；副本门必须先经宿主记回程锚点，否则退出副本回不去原位）。
+  const dungeonDefs: any[] = Array.isArray((spec as any).dungeons) ? (spec as any).dungeons.slice(0, 3) : [];
+  const dungeonPortalCols: number[] = [];
+  dungeonDefs.forEach((d: any, i: number) => {
+    const presetId = String(d?.presetId || d?.id || "");
+    if (!presetId) return;
+    // 分布在中段（35% / 55% / 75%），避开左端返回门与右端岔路门
+    const col = Math.max(6, Math.min(W - 6, Math.round(W * (0.35 + 0.2 * i))));
+    dungeonPortalCols.push(col);
+    obj(col, center[col], {
+      name: "Level Transition", gid: G.portal,
+      properties: {
+        entity_type: "LEVEL_TRANSITION",
+        portalID: `dungeon:${presetId}`,
+        full_name: String(d?.title || d?.name || `副本 ${i + 1}`),
+      },
+    });
+  });
+
   // 危险段：进段即有野怪（spread 在路段中后段）
   const enemyGroups = Array.isArray(spec.enemies) ? spec.enemies : [];
   if (danger) {
@@ -463,7 +491,8 @@ export function buildSegmentTiled(spec: SegmentSpec): BuiltSegment {
   //     · 路肩散障碍只用 G.tree（G.wall 是石地板贴图，不在 BLOCKING_GIDS，穿得过去的假障碍）；
   //     · 路口感应圈（portal ±3 / 出生 ±2）依旧不放任何东西。
   {
-    const portalCols = new Set<number>([BACK_PORTAL_COL, W - 3]);
+    // ★ 副本感应圈同样要净空（否则树把门堵住 → 玩家走不到 → 「副本进不去」）
+    const portalCols = new Set<number>([BACK_PORTAL_COL, W - 3, ...dungeonPortalCols]);
     const nearProtected = (col: number): boolean => {
       for (const pc of portalCols) if (Math.abs(col - pc) <= 3) return true;
       if (Math.abs(col - SPAWN_COL) <= 2) return true;

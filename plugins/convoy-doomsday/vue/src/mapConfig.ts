@@ -1132,6 +1132,11 @@ export function levelNameToFile(levelName: string): string {
   //   "convoySeg1" → **加载到别的段的地图**（实测：后向段 convoySeg-1 画出了 convoySeg1 的
   //   门与宽度，来时段/后向门全错）。所以这里必须接受负号，原样返回 key。
   if (/^convoySeg-?\d+(#[0-9]+)?$/.test(key)) return key;
+  // ★ 副本关卡名（2026-12-14 副本设计.详细.md §1.2）：副本是自己生成 + 原样注册进地图包的，
+  //   同样**不能走 slug 推导**（slug 会吃掉符号；副本名还可能撞上野外生存遗留的
+  //   mulberryDungeon* 图名）。只放行 convoyDungeon* / convoySpace* 前缀，且必须**前缀匹配**——
+  //   不能写成「包含 Dungeon 就放行」，否则 mulberryDungeon1 会被误当副本名处理。
+  if (/^convoy(Dungeon|Space)[A-Za-z0-9_]*$/.test(key)) return key;
   const slug = key
     .replace(/[^0-9A-Za-z]+(.)/g, (_m, c: string) => c.toUpperCase())
     .replace(/[^0-9A-Za-z]/g, "");

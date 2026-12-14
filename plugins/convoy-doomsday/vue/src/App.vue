@@ -36,6 +36,12 @@ import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, reques
   segGenStateRev, getSegGenState,
   // ★ 取证探针（2026-12-12）：window.__convoyProbe + console 双写
   convoyProbe as probeLog } from "./convoy/convoySegment";
+// ★ 副本储存位（M0 数据层，2026-12-14 副本设计.详细.md）：启动自愈 + 上限清理
+//   （系统-副本面板与进/出副本在 M1 接；此处先让数据层真正跑起来，不做死代码）
+import { dungeonStore } from "./convoy/dungeonRuntime";
+// ★ 副本进入 / 退出流程（2026-12-14）：感应圈 → 副本门 → 宿主记回程锚点 → 切图
+import { enterPresetDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons, generateDungeon,
+  enterSpaceCabin, removeVehicleSpaces } from "./convoy/dungeonFlow";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
 import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
@@ -1183,6 +1189,133 @@ async function onSysSegLoadList(): Promise<void> {
   finally { sysSegListLoading.value = false; }
 }
 
+/* ════════════════════════════════════════════════════════════════
+   ★ 副本页（2026-12-14 副本设计.详细.md M1b）
+   储存位 / 空间副本 / 预制副本清单 + 两级上限设置。
+   数据层在 convoyDungeon.ts（前端储存位），进/出副本在 dungeonFlow.ts。
+   ════════════════════════════════════════════════════════════════ */
+const sysDungeonList = ref<any[]>([]);
+const sysDungeonSpaces = ref<any[]>([]);
+const sysDungeonPresets = ref<any[]>([]);
+const sysDungeonLoading = ref(false);
+const sysDungeonSlotMax = ref(10);
+const sysDungeonArchiveMax = ref(100);
+const sysDungeonGenMode = ref("auto");
+const sysDungeonCountMode = ref("auto");
+/** 当前是否在副本里（宿主 state.dungeonContext） */
+const sysDungeonIn = computed(() => !!(state.value as any)?.dungeonContext);
+const sysDungeonTitle = computed(() => String((state.value as any)?.dungeonContext?.title || ""));
+
+async function onSysDungeonLoadList(): Promise<void> {
+  sysDungeonLoading.value = true;
+  try {
+    sysDungeonList.value = await dungeonStore.listAll();
+    sysDungeonSpaces.value = await dungeonStore.listSpaces();
+    sysDungeonPresets.value = await listPresetDungeons();
+    sysDungeonSlotMax.value = await dungeonStore.getSlotMax();
+    sysDungeonArchiveMax.value = await dungeonStore.getArchiveMax();
+    sysDungeonGenMode.value = await dungeonStore.getGenMode();
+    sysDungeonCountMode.value = await dungeonStore.getCountMode();
+  } catch {
+    sysDungeonList.value = [];
+  } finally {
+    sysDungeonLoading.value = false;
+  }
+}
+
+/** 进入副本（预制副本 id；首次进入会读地图集生成并存档） */
+async function onSysDungeonEnter(presetId: string): Promise<void> {
+  const r = await enterPresetDungeon(presetId);
+  if (!r.ok) showToast(`⚠ ${r.msg}`);
+  else showToast(r.msg, 1500);
+  void onSysDungeonLoadList();
+}
+
+/** ★ 空间副本（M3a）：进入载具内部空间（舱室）；不占名额、内容存数据库 */
+async function onSysVehEnterSpace(id: string, cabin: string): Promise<void> {
+  const r = await enterSpaceCabin(id, cabin);
+  if (!r.ok) showToast(`⚠ ${r.msg}`);
+  else showToast(r.msg, 1500);
+}
+
+/** 新鲜菜：AI 现场生成一个副本（agent 出设计单 → 程序编译成图 → 落档 → 进入） */
+async function onSysDungeonGenerate(): Promise<void> {
+  showToast("正在生成副本（AI 设计中，稍等）…", 2500);
+  const r = await generateDungeon({});
+  if (!r.ok) showToast(`⚠ ${r.msg}`);
+  void onSysDungeonLoadList();
+}
+
+/** 离开副本（回原路段原坐标） */
+async function onSysDungeonExit(): Promise<void> {
+  const r = await exitDungeon({ state: state.value });
+  if (!r.ok) showToast(`⚠ ${r.msg}`);
+  void onSysDungeonLoadList();
+}
+
+/* ── 副本 HUD（M3b）：在副本里时显示副本名 + 离开按钮 + 空间副本的邀请入口 ── */
+const dungeonHud = computed(() => {
+  const dc: any = (state.value as any)?.dungeonContext || null;
+  if (!dc) return null;
+  return {
+    title: String(dc.title || dc.key || "副本"),
+    isSpace: String(dc.kind) === "space",
+    desc: String((dc.spec as any)?.desc || ""),
+  };
+});
+/** 邀请候选：已结识角色（npcCards，排除已经在场上的） */
+const dungeonInviteCandidates = computed(() => {
+  if (!dungeonHud.value?.isSpace) return [];
+  const onMap = new Set((state.value?.entities || []).map((e: any) => String(e.id)));
+  return (state.value?.npcCards || [])
+    .filter((c: any) => c && c.id && !onMap.has(String(c.id)))
+    .map((c: any) => ({ id: String(c.id), name: String(c.name || c.id) }));
+});
+const dungeonInviteBusy = ref(false);
+/** 邀请角色进空间副本（两段式：AI 应答，角色可拒绝；sendSysCmdAwait 自动适配受理型） */
+async function onDungeonInvite(roleId: string): Promise<void> {
+  if (!roleId || dungeonInviteBusy.value) return;
+  dungeonInviteBusy.value = true;
+  try {
+    const resp = await sendSysCmdAwait("sys_space_invite", { roleId }, 60000);
+    if (resp) showToast(resp, 3000);
+    else showToast("邀请没有得到回应", 2000);
+  } finally {
+    dungeonInviteBusy.value = false;
+  }
+}
+
+/** 锁定 / 解锁（锁定后永不淘汰） */
+async function onSysDungeonLock(key: string, locked: boolean): Promise<void> {
+  await dungeonStore.setLocked(key, locked);
+  showToast(locked ? "已锁定（不会被淘汰）" : "已解锁");
+  void onSysDungeonLoadList();
+}
+
+/** 删除副本（存档 + 索引条目） */
+async function onSysDungeonDelete(key: string): Promise<void> {
+  await dungeonStore.deleteDungeon(key);
+  showToast("已删除副本");
+  void onSysDungeonLoadList();
+}
+
+async function onSysDungeonSlotMax(n: number): Promise<void> {
+  await dungeonStore.setSlotMax(n);
+  sysDungeonSlotMax.value = await dungeonStore.getSlotMax();
+}
+async function onSysDungeonArchiveMax(n: number): Promise<void> {
+  await dungeonStore.setArchiveMax(n);
+  sysDungeonArchiveMax.value = await dungeonStore.getArchiveMax();
+}
+async function onSysDungeonGenMode(m: string): Promise<void> {
+  await dungeonStore.setGenMode(m as any);
+  sysDungeonGenMode.value = await dungeonStore.getGenMode();
+}
+async function onSysDungeonCountMode(m: string): Promise<void> {
+  await dungeonStore.setCountMode(m as any);
+  sysDungeonCountMode.value = await dungeonStore.getCountMode();
+}
+
 // ════════════════════════════════════════════════════════════════
 // ★ 载具功能（2026-12-07，设计：md/curr_design/convoy-doomsday/载具功能设计/载具功能设计.md）
 //   车库/图纸/队伍权威在前端 pluginData（vehicleStore）；实体与战斗在宿主
@@ -1558,6 +1691,8 @@ async function onSysVehSell(id: string): Promise<void> {
   const fid = id.startsWith("fleet_") ? id.slice(6) : "";
   if (fid) { markFleetSold(fid); sendTick("convoy_vehicle_fleet_remove", { fleetId: fid }); }
   removeVehicle(id);
+  // ★ 空间副本联动（M3a 已定）：载具卖出 → 其内部空间一并删除（不留无主孤儿副本，且不再占存档总量名额）
+  try { await removeVehicleSpaces(id); } catch { /* 删不净也不阻断卖车 */ }
   showToast(`卖出「${c.name}」，+${price} 金`);
 }
 async function onSysVehGift(id: string): Promise<void> {
@@ -2743,6 +2878,9 @@ function levelKeyOf(name: string): string {
   //   必须**原样返回**——下面的 compact 匹配会把 '-' 去掉，"convoySeg-1" 会误命中
   //   "convoySeg1"（把玩家传到错误的段）。
   if (/^convoySeg-?\d+(?:#[1-3])?$/i.test(raw)) return raw;
+  // ★ 副本关卡名（2026-12-14）：convoyDungeon* / convoySpace* 同样原样返回（前缀匹配，
+  //   不能用「包含 Dungeon」，否则野外生存遗留的 mulberryDungeon1 会被误命中）。
+  if (/^convoy(Dungeon|Space)[A-Za-z0-9_]*$/.test(raw)) return raw;
   let names: string[] = [];
   try { names = listLevelNames(); } catch { names = []; }
   if (!names.length) return raw;
@@ -5786,6 +5924,10 @@ watch(currentLevelName, (lv) => {
     }
   }, 400);
 });
+/** ★ 副本进入中标志复位（2026-12-14）：切图后允许在下一段再次触发副本门 */
+watch(currentLevelName, () => {
+  dungeonEnterPending = false;
+});
 /** ★ 2026-12-09 用户要求：驾驶/乘坐中进段，载具跟着带过去（不能没了）。
  *  实体表随切图重建（宿主切段清 entities），veh_ 不在新段实体表 → 检测到缺失就
  *  按玩家落点补召 + 重挂 board 态（宿主 summon 按 id 幂等，重复发不会刷出双车；
@@ -7245,6 +7387,10 @@ const TICK_DT = 0.1;              // 与 loop() 的 TICK_MS=100 对应
 const tickHalted = ref(false);
 /** ★ 出生点安全化只跑一次（首次进入 playing），后续切图走 switchLevel 自己的 settleSpawn */
 let spawnSafetyDone = false;
+/** ★ 副本储存位启动自愈只跑一次（M0 数据层；每次进 playing 都会触发 phase watch） */
+let dungeonInitDone = false;
+/** ★ 副本进入中（防一帧内重复触发感应圈；切图后由 level watch 复位） */
+let dungeonEnterPending = false;
 // ★ 按地图实际大小自适应 WORLD_LIMIT（不再硬编码 ±1500）
 let worldLimitCache = { w: 0, h: 0, limit: 0 };
 function worldLimitM(): number {
@@ -7506,6 +7652,27 @@ function localTick(): void {
     const portals = (mapCfg.value?.decorations || []).filter((d: any) => (d as any).kind === "portal");
     const distTo = (p: any) => Math.hypot(p.x - (meNow?.x ?? 0), p.y - (meNow?.y ?? 0));
     if (isSegmentLevel(currentLevelName.value)) {
+      // ★ 副本感应圈（2026-12-14 副本设计.详细.md §6.2）：走到副本门 → 走**副本进入流程**。
+      //   副本门不能走普通岔路门的 switchLevel —— 必须先经宿主 sys_dungeon_enter
+      //   记回程锚点（原路段 + 原坐标），否则退出副本回不到原位。
+      if (meNow && !dungeonEnterPending) {
+        const dPortal = portals.find((p: any) => {
+          const pid = String((p as any).name || "");
+          return pid.startsWith("dungeon:") && distTo(p) < PORTAL_TRIGGER_M;
+        });
+        if (dPortal) {
+          const presetId = parseDungeonPortal(String((dPortal as any).name || ""));
+          if (presetId) {
+            dungeonEnterPending = true;
+            void enterPresetDungeon(presetId).then((r) => {
+              if (!r.ok) {
+                dungeonEnterPending = false;
+                showToast(`⚠ ${r.msg}`);
+              }
+            });
+          }
+        }
+      }
       // ★ 路段横向卷轴：走到路段右端（x ≥ 地图半宽 - 2m）任意 z 都算到达出口。
       //   原 portal 圆形触发（半径 1.2m）在横版里太苛刻——玩家 z 不对齐就永远触发不了，
       //   又能一路走出地图（实测 X=258m 还在走，"没有尽头"）。
@@ -7543,7 +7710,25 @@ function localTick(): void {
     } else {
       for (const p of portals) {
         if (distTo(p) < PORTAL_TRIGGER_M) {
-          void switchLevel(levelKeyOf(String((p as any).name)) || String((p as any).name));
+          const pid = String((p as any).name || "");
+          // ★ 离开副本的门（portalID = "exit:dungeon"）→ 走副本退出流程：
+          //   回原路段的**原坐标**（宿主按回程锚点发 teleportTarget）。
+          if (pid.startsWith("exit:dungeon")) {
+            void exitDungeon({ state: s });
+            break;
+          }
+          // ★ 副本入口（副本里若还有别的副本门）
+          const presetId = parseDungeonPortal(pid);
+          if (presetId) {
+            if (!dungeonEnterPending) {
+              dungeonEnterPending = true;
+              void enterPresetDungeon(presetId).then((r) => {
+                if (!r.ok) { dungeonEnterPending = false; showToast(`⚠ ${r.msg}`); }
+              });
+            }
+            break;
+          }
+          void switchLevel(levelKeyOf(pid) || pid);
           break;
         }
       }
@@ -11385,6 +11570,47 @@ function updateNearChat(): void {
   if (best?.id !== nearChat.value?.id) nearChat.value = best;
 }
 
+/* ---------------- ★ 空间副本互动点（2026-12-14 M4）：靠近出「互动」按钮 → 好感度变动 ---------------- */
+/** 最近的副本互动实体（spaceguest_ 前缀，agent 答应邀请后落地的那个），10Hz 随 tick 刷新 */
+const nearSpacePoint = ref<{ id: string; name: string; desc: string } | null>(null);
+const SPACE_POINT_RADIUS_M = 2.5;
+function updateNearSpacePoint(): void {
+  const s = state.value;
+  const inSpace = !!(s as any)?.dungeonContext && String((s as any).dungeonContext.kind) === "space";
+  if (!s || !inSpace) { if (nearSpacePoint.value) nearSpacePoint.value = null; return; }
+  const me = s.entities.find((e) => e.side === "player");
+  if (!me) { if (nearSpacePoint.value) nearSpacePoint.value = null; return; }
+  let best: typeof nearSpacePoint.value = null;
+  let bestDist = SPACE_POINT_RADIUS_M;
+  for (const e of s.entities) {
+    if (!String(e.id || "").startsWith("spaceguest_")) continue;
+    if (e.alive === false) continue;
+    const d = Math.hypot(e.x - me.x, e.y - me.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = { id: String(e.id), name: String(e.name || "互动点"), desc: String((e as any).desc || "互动一下") };
+    }
+  }
+  if ((best?.id || "") !== (nearSpacePoint.value?.id || "")) nearSpacePoint.value = best;
+}
+/** 互动一次 → 好感度 +3（按实体名找回对应角色卡 id 记账） */
+async function onSpaceInteract(): Promise<void> {
+  const pt = nearSpacePoint.value;
+  if (!pt || dungeonInviteBusy.value) return;
+  dungeonInviteBusy.value = true;
+  try {
+    const card = (state.value?.npcCards || []).find((c: any) => String(c.name) === pt.name);
+    const resp = await sendSysCmdAwait("sys_affinity_change", {
+      roleId: String(card?.id || pt.name),
+      delta: 3,
+      reason: pt.desc || "空间互动",
+    }, 8000);
+    if (resp) showToast(resp, 2500);
+  } finally {
+    dungeonInviteBusy.value = false;
+  }
+}
+
 /* ---------------- ★ game.md 对话功能：聊天状态 ---------------- */
 interface ChatMessage { speaker: string; avatar?: string; text: string; mine?: boolean; }
 // chatPhase: "idle" = 等待用户操作 | "options" = 显示AI选项等待选择 | "pending" = 等待agent响应
@@ -11905,6 +12131,7 @@ function observeGameAudio(s: any): void {
 function runNearScans(): void {
   updateNearBed();
   updateNearChat();
+  updateNearSpacePoint();
   updateNearBoard();
   updateNearPickup();
   updateNearVehicle();
@@ -13605,6 +13832,17 @@ watch(() => state.value?.phase, (p) => {
   } else selectPhaseHandled = false;
   if (p === "playing") {
     requestAnimationFrame(() => { fitCanvas(); applyCanvasSmoothing(); render(); drawMinimap(); });
+    // ★ 副本储存位启动自愈（M0，2026-12-14）：读索引 → 执行两级上限淘汰 → 清残留档。
+    //   只跑一次（每次进 playing 都会触发这个 watch）。
+    if (!dungeonInitDone) {
+      dungeonInitDone = true;
+      void dungeonStore.init().then((st) => {
+        console.info(
+          `[convoy] 副本储存位：生成型 ${st.slots}/${st.slotMax}，空间副本 ${st.spaces}，合计 ${st.total}/${st.archiveMax}` +
+          (st.evicted.length ? `（清理残留 ${st.evicted.length} 份）` : ""),
+        );
+      }).catch(() => { /* 副本数据层失败不影响主流程 */ });
+    }
     // ★ 车队模式：开局首图仍是 fs 默认图（onMounted 先于 start 加载）→ 进入 playing 时
     //   先弹"正在生成路段"遮罩，等路段 #1 meta+图就绪（最长 45s，图失败降级程序化天空）
     //   再切到路段 #1；随后后台预生成下一段（分叉段生成多个变体）
@@ -13845,6 +14083,21 @@ watch(() => state.value?.phase, (p) => {
           </span>
           <span>击杀 {{ state.kills }}</span>
           <span>金钱 +{{ state.money }}</span>
+          <!-- ★ 副本 HUD（2026-12-14 M3b）：在副本里时显示副本名 + 离开 + 空间副本邀请 -->
+          <template v-if="dungeonHud">
+            <span class="hud__dungeon" :title="dungeonHud.desc">🚪 {{ dungeonHud.title }}{{ dungeonHud.isSpace ? "（空间）" : "" }}</span>
+            <button class="btn btn--exit" title="离开副本：回到进入前的路段位置" @click="onSysDungeonExit()">🚪 离开副本</button>
+            <select
+              v-if="dungeonHud.isSpace && dungeonInviteCandidates.length"
+              class="hud__invite"
+              :disabled="dungeonInviteBusy"
+              title="邀请角色进入空间副本（AI 应答，对方可以拒绝）"
+              @change="onDungeonInvite(($event.target as HTMLSelectElement).value); ($event.target as HTMLSelectElement).value = '';"
+            >
+              <option value="">{{ dungeonInviteBusy ? "等待回应…" : "邀请角色…" }}</option>
+              <option v-for="c in dungeonInviteCandidates" :key="c.id" :value="c.id">{{ c.name }}</option>
+            </select>
+          </template>
         </div>
         <button class="btn btn--exit" @click="exitGame">退出</button>
         <!-- ★ fix④：像素风开关（默认开；取消勾选 → 关闭像素化渲染，界面变清晰） -->
@@ -13861,6 +14114,8 @@ watch(() => state.value?.phase, (p) => {
         <button v-if="nearBed" class="btn btn--sleep" title="在床上睡一觉：恢复满血满蓝" @click="onSleep">🛏 睡眠</button>
         <!-- ★ game.md 对话功能：靠近角色触发出聊按钮 -->
         <button v-if="nearChat" class="btn btn--chat" title="与角色对话" @click="onChatStart">💬 聊天</button>
+        <!-- ★ 空间副本互动点（2026-12-14 M4）：靠近出「互动」→ 好感度 +3 -->
+        <button v-if="nearSpacePoint" class="btn btn--chat" :title="nearSpacePoint.desc" @click="onSpaceInteract">✨ 互动（{{ nearSpacePoint.name }}）</button>
         <!-- ★ 任务板：靠近任务板触发出任务按钮 -->
         <button v-if="nearBoard" class="btn btn--quest" title="打开任务板：接取 / 交还 / 放弃委托" @click="onQuestOpen">📜 任务</button>
         <!-- ★ V2（2026-12-08 用户要求）：走近角色/中立 NPC 出「🚩 招募」按钮，点击直接入队
@@ -14445,6 +14700,26 @@ watch(() => state.value?.phase, (p) => {
         @toggle-fullscreen="onSysToggleFullscreen"
         @seg-regen="onSysSegRegen"
         @seg-regen-map="onSysSegRegenMap"
+        :dungeon-list="sysDungeonList"
+        :dungeon-spaces="sysDungeonSpaces"
+        :dungeon-presets="sysDungeonPresets"
+        :dungeon-loading="sysDungeonLoading"
+        :dungeon-slot-max="sysDungeonSlotMax"
+        :dungeon-archive-max="sysDungeonArchiveMax"
+        :dungeon-gen-mode="sysDungeonGenMode"
+        :dungeon-count-mode="sysDungeonCountMode"
+        :dungeon-in="sysDungeonIn"
+        :dungeon-title="sysDungeonTitle"
+        @dungeon-load-list="onSysDungeonLoadList"
+        @dungeon-enter="onSysDungeonEnter"
+        @dungeon-generate="onSysDungeonGenerate"
+        @dungeon-exit="onSysDungeonExit"
+        @dungeon-lock="onSysDungeonLock"
+        @dungeon-delete="onSysDungeonDelete"
+        @dungeon-slot-max="onSysDungeonSlotMax"
+        @dungeon-archive-max="onSysDungeonArchiveMax"
+        @dungeon-gen-mode="onSysDungeonGenMode"
+        @dungeon-count-mode="onSysDungeonCountMode"
         @seg-load-list="onSysSegLoadList"
         @seg-regen-fork="onSysForkRegen"
         @seg-cache-max="onSysSegCacheMax"
@@ -14452,6 +14727,7 @@ watch(() => state.value?.phase, (p) => {
         @seg-bg-mode="onSysSegBgMode"
         @npc-gen-sprite="onSysNpcGenSprite"
         @npc-del="onSysNpcDel"
+        @veh-enter-space="onSysVehEnterSpace"
         @veh-summon="onSysVehSummon"
         @veh-desummon="onSysVehDesummon"
         @veh-sell="onSysVehSell"
@@ -15284,6 +15560,26 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   border-color: #d4a13e !important;
+}
+
+/* ★ 副本 HUD（2026-12-14 M3b）：副本名徽章 + 邀请下拉 */
+.hud__dungeon {
+  color: #c8f0c8 !important;
+  font-weight: 600;
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-color: #4a9e5a !important;
+}
+.hud__invite {
+  font-size: 11px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(90, 155, 255, 0.6);
+  background: rgba(30, 50, 80, 0.8);
+  color: #cfe3ff;
+  max-width: 8rem;
 }
 
 .hud__diff {

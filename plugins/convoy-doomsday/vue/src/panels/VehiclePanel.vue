@@ -51,6 +51,8 @@ const emit = defineEmits<{
   (e: "summon", id: string): void;
   (e: "desummon", id: string): void;
   (e: "sell", id: string): void;
+  /** ★ 空间副本（2026-12-14 副本设计.详细.md M3a）：进入载具内部空间（舱室） */
+  (e: "enter-space", id: string, cabin: string): void;
   (e: "gift", id: string): void;
   (e: "do-upgrade", id: string): void;
   (e: "reroll", id: string): void;
@@ -170,6 +172,8 @@ registerStoreVehSpriteChanged(() => {
 // ---------- 升级四件套内联模态 ----------
 const upgradeFor = ref<string | null>(null);
 const upFs = ref(false);   // 升级弹窗全屏态
+/** ★ 空间副本：当前展开「内部空间」舱室按钮的车 id（'' = 全收起） */
+const spaceFor = ref("");
 function openUpgrade(id: string): void {
   upgradeFor.value = upgradeFor.value === id ? null : id;
   upFs.value = false;       // 每次打开回到常规尺寸
@@ -381,12 +385,21 @@ async function openPoolModal(): Promise<void> {
         <div class="vhp__row"><span class="vhp__k">攻/防</span><span>{{ v.atk }} / {{ v.def }}</span><span class="vhp__k">载重</span><span>{{ v.cargo.reduce((n, it) => n + it.count, 0) }}/{{ v.cargoCap }}</span></div>
         <div v-if="v.skills.length" class="vhp__row"><span class="vhp__k">技能</span><span class="vhp__skills">{{ v.skills.map((s) => s.name).join("、") }}</span></div>
         <div class="vhp__btns">
+          <button class="vhp__btn" :class="{ 'vhp__btn--on': spaceFor === v.id }" @click="spaceFor = spaceFor === v.id ? '' : v.id">🚪 内部空间</button>
           <button v-if="!v.summoned" class="vhp__btn" :disabled="stateOf(v) === 'broken'" @click="emit('summon', v.id)">🚗 召唤</button>
           <button v-else class="vhp__btn" :disabled="ridingId === v.id" @click="emit('desummon', v.id)">收回</button>
           <button class="vhp__btn" :class="{ 'vhp__btn--on': cardOpenFor === v.id }" @click="openCard(v.id)">📋 参数卡</button>
           <button class="vhp__btn" @click="emit('sell', v.id)">💰 卖出</button>
           <button class="vhp__btn" :class="{ 'vhp__btn--on': upgradeFor === v.id }" @click="openUpgrade(v.id)">🔧 升级</button>
           <button class="vhp__btn" @click="emit('gift', v.id)">🎁 赠送</button>
+        </div>
+        <!-- ★ 空间副本：四个舱室按载具卡派生（驾驶舱恒有 / 存储仓看载重 / 乘客仓看编制或载重 / 活动仓看改装技能） -->
+        <div v-if="spaceFor === v.id" class="vhp__row vhp__spaces">
+          <span class="vhp__k">舱室</span>
+          <button class="vhp__btn" @click="emit('enter-space', v.id, 'cockpit')">🛞 驾驶舱</button>
+          <button v-if="(v.cargoCap || 0) > 0" class="vhp__btn" @click="emit('enter-space', v.id, 'cargo')">📦 存储仓</button>
+          <button v-if="(v.passengersPerm || []).length > 0 || (v.cargoCap || 0) >= 5" class="vhp__btn" @click="emit('enter-space', v.id, 'passenger')">💺 乘客仓</button>
+          <button v-if="(v.skills || []).length > 0" class="vhp__btn" @click="emit('enter-space', v.id, 'activity')">🛋 活动仓</button>
         </div>
       </div>
     </template>

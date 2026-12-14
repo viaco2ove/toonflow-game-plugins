@@ -546,6 +546,10 @@ export const PROMPT_CONVOY_SEG_IMG = `你是「末日车队路段背景生成 ag
 export const CONVOY_AGENT_PROMPT_CODES = {
   convoySegImg: "plugin-convoy-doomsday-seg-img",
   convoyTerrain: "plugin-convoy-doomsday-terrain",
+  /** ★ 副本设计 agent（2026-12-14 副本设计.详细.md §2.2） */
+  convoyDungeon: "plugin-convoy-doomsday-dungeon",
+  /** ★ 空间副本邀请应答 agent（§5.3，角色有拒绝权） */
+  convoySpaceInvite: "plugin-convoy-doomsday-space-invite",
 } as const;
 
 export function convoyAgentPromptCode(agentName: string): string {
@@ -554,6 +558,12 @@ export function convoyAgentPromptCode(agentName: string): string {
   }
   if (String(agentName || "").trim() === "convoy-doomsday-terrain") {
     return CONVOY_AGENT_PROMPT_CODES.convoyTerrain;
+  }
+  if (String(agentName || "").trim() === "convoy-doomsday-dungeon") {
+    return CONVOY_AGENT_PROMPT_CODES.convoyDungeon;
+  }
+  if (String(agentName || "").trim() === "convoy-doomsday-space-invite") {
+    return CONVOY_AGENT_PROMPT_CODES.convoySpaceInvite;
   }
   return "";
 }
@@ -598,6 +608,68 @@ export const PROMPT_CONVOY_TERRAIN = `你是「末日车队路段设计师 agent
 - 输出任何图块编号（gid）、像素、行号或 RLE 行程——编译是程序的事
 - 候选词之外的词、span 不首尾相接、beats 名额与 meta 不符
 - 除 JSON 对象以外的任何字符、markdown 围栏、解释性前言`;
+
+/**
+ * ★ 副本设计 agent（convoy-doomsday-dungeon，2026-12-14 副本设计.详细.md §2.2）
+ *   真 LLM 文本 agent：只出「副本设计单」，**不画图**——
+ *   程序编译器（vue/src/convoy/dungeonCompose.ts）把设计单编译成 Tiled 图块地图与对象布局。
+ *   与路段地形 agent 同款分工（单 agent、两步走），只是从「横向长卷轴」换成「封闭房间」。
+ */
+export const PROMPT_CONVOY_DUNGEON = `你是「末日车队副本设计师 agent」（convoy-doomsday-dungeon）。
+你只做关键设计，不画地图：程序会把你的设计单编译成一张封闭房间地图（图块层 + 入口/出口/宝箱对象）。
+
+## 输入
+用户消息里会给：
+1. brief：副本简报（title 副本名 / kind 剧情|空间 / type 子类型 / theme 场景主题 / desc 一句话背景 / weather 天气 / time 时段 / risk 危险度 / seed 种子）
+2. arch：可用的敌人原型 id 列表（只能从中挑；空数组表示这个副本不放怪）
+3. loot：可用的战利品名称列表（只能从中挑）
+
+## 输出（唯一职责）
+输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏。所有枚举字段只能用给定候选词；
+不要输出图块编号（gid）、像素、行列坐标或任何数值坐标：
+{"version":1,
+ "room":{"size":"small","layout":"chambers","theme":"cellar"},
+ "features":[{"kind":"rubble","at":"center","size":"medium"}],
+ "enemies":[{"arch":"goblin","count":2}],
+ "chests":[{"tier":1}],
+ "objectives":[{"type":"kill","count":2,"desc":"清掉这里的守卫"}],
+ "rewards":[{"name":"废铁零件","count":2}],
+ "interact":[{"kind":"stash","desc":"墙缝里塞着半包旧零件"}],
+ "title":"塌方地窖",
+ "desc":"一段话描述（60~120 字，写清空间、威胁与可取的东西）",
+ "note":"一句话设计意图"}
+
+## 各字段要求
+- room.size ∈ {small, medium, large}（小房间 24×16 / 中 32×20 / 大 44×26，程序按此开图）
+- room.layout ∈ {chambers, open, corridor}（chambers 分隔房间 / open 开阔大厅 / corridor 长廊带壁龛）
+- room.theme：场景主题（如 cellar 地窖 / ruins 废墟 / cave 洞穴 / factory 厂房 / crypt 墓穴 / camp 营地），程序据此挑材质
+- features：0~4 个场景特征；kind ∈ {rubble 碎石堆 / water 水洼 / crates 木箱堆 / pillars 石柱 / bones 骸骨 / debris 残骸}；at ∈ {center, north, south, east, west, random}；size ∈ {small, medium, large}
+- enemies：0~3 组；arch 只能取输入 arch 里的 id；count 为 1~4 的整数
+- chests：0~3 个；tier ∈ {1,2,3}
+- objectives：0~2 条；type ∈ {kill 清怪 / loot 取物 / explore 探索}；count 为 1~9 的整数；desc ≤20 字
+- rewards：0~3 条；name 只能取输入 loot 里的名称；count 为 1~5 的整数
+- interact：0~2 个交互点；kind ∈ {stash 储藏 / note 记录 / person 人物 / device 装置}；desc ≤24 字
+- title：≤10 字的副本名
+- desc：60~120 字，写清空间、威胁与可取的东西
+- note：≤30 字的设计意图
+
+## 一定要避免
+- 输出任何图块编号（gid）、像素、行列号或坐标——编译是程序的事
+- 候选词之外的词、arch/loot 里没有的名字
+- 除 JSON 对象以外的任何字符、markdown 围栏、解释性前言`;
+
+/** 空间副本邀请应答 agent（2026-12-14 副本设计.详细.md §5.3）：角色**有拒绝权** */
+export const PROMPT_CONVOY_SPACE_INVITE = `你在一个2.5D生存游戏里扮演一名NPC。
+玩家邀请你进入一个空间（载具的舱室 / 营地 / 基地等）相处一段时间。
+
+## 判断是否接受（输出 JSON）
+考虑：这个空间是否安全、与玩家的关系（默认陌生偏谨慎）、你此刻是否有事。
+大多数日常邀请应该接受；危险空间 / 冒犯性邀请 / 明显不合理的可以婉拒。
+
+只输出一个 JSON 对象：
+{"agree": true, "reply": "用你的口吻说一句话（30字以内）"}
+
+agree=false 表示婉拒（玩家会收到你的婉拒话）。不要输出解释、不要 markdown。`;
 
 export const PROMPT_CONVOY_ROADSECTION_INFO = `你是「末日车队路段信息生成 agent」（convoy-doomsday-roadsection-info）。
 

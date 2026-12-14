@@ -10,6 +10,7 @@ import QuestLogPanel from "./panels/QuestLogPanel.vue";
 import AIPanel from "./panels/AIPanel.vue";
 import SoundPanel from "./panels/SoundPanel.vue";
 import SegmentPanel from "./panels/SegmentPanel.vue";
+import DungeonPanel from "./panels/DungeonPanel.vue";
 import VehiclePanel from "./panels/VehiclePanel.vue";
 import PlotPanel from "./panels/PlotPanel.vue";
 import NpcPanel from "./panels/NpcPanel.vue";
@@ -22,7 +23,7 @@ import type { AISettings } from "./ai/aiConfig";
 import { DEFAULT_AI_SETTINGS } from "./ai/aiConfig";
 import { getSampleRate, setSampleRate, getProtoRate, setProtoRate } from "./convoy/convoySegment";
 
-type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "role" | "event" | "quest" | "segment" | "vehicle" | "npc" | "plot" | "ai" | "config";
+type TabId = "sms" | "bag" | "ring" | "shop" | "skill" | "role" | "event" | "quest" | "segment" | "dungeon" | "vehicle" | "npc" | "plot" | "ai" | "config";
 
 const props = defineProps<{
   player: any;
@@ -138,6 +139,17 @@ const props = defineProps<{
   } | null;
   /** ★ 路段地图生成状态（2026-12-12）：失败原因要显示出来 */
   segmentGenState?: { state: "idle" | "pending" | "ok" | "failed"; reason: string } | null;
+  /** ★ 副本（2026-12-14 副本设计.详细.md M1b）：索引条目 / 空间副本 / 预制清单 / 两级上限 / 当前所在副本 */
+  dungeonList?: any[];
+  dungeonSpaces?: any[];
+  dungeonPresets?: any[];
+  dungeonLoading?: boolean;
+  dungeonSlotMax?: number;
+  dungeonArchiveMax?: number;
+  dungeonGenMode?: string;
+  dungeonCountMode?: string;
+  dungeonIn?: boolean;
+  dungeonTitle?: string;
 }>();
 
 const emit = defineEmits<{ (e: string, ...args: any[]): void }>();
@@ -155,6 +167,8 @@ const tabs: { id: TabId; label: string; icon: string }[] = [
   { id: "event", label: "事件", icon: "⚡" },
   { id: "quest", label: "任务", icon: "📜" },
   { id: "segment", label: "路段", icon: "🛣" },
+  // ★ 副本（2026-12-14 副本设计.详细.md）：储存位 / 空间副本 / 预制副本 + 设置
+  { id: "dungeon", label: "副本", icon: "🚪" },
   { id: "vehicle", label: "载具", icon: "🚚" },
   // ★ NPC 面板（2026-12-12 npc面板.md）：普通/扩充/入侵种三档管理
   { id: "npc", label: "NPC", icon: "👹" },
@@ -365,6 +379,29 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @set-map-mode="(m: string) => emit('seg-map-mode', m)"
         @set-bg-mode="(m: string) => emit('seg-bg-mode', m)"
       />
+      <DungeonPanel
+        v-else-if="activeTab === 'dungeon'"
+        :list="dungeonList || []"
+        :spaces="dungeonSpaces || []"
+        :presets="dungeonPresets || []"
+        :loading="dungeonLoading || false"
+        :slot-max="dungeonSlotMax ?? 10"
+        :archive-max="dungeonArchiveMax ?? 100"
+        :gen-mode="dungeonGenMode || 'auto'"
+        :count-mode="dungeonCountMode || 'auto'"
+        :in-dungeon="dungeonIn || false"
+        :dungeon-title="dungeonTitle || ''"
+        @load-list="() => emit('dungeon-load-list')"
+        @enter="(id: string) => emit('dungeon-enter', id)"
+        @generate="() => emit('dungeon-generate')"
+        @exit="() => emit('dungeon-exit')"
+        @lock="(k: string, v: boolean) => emit('dungeon-lock', k, v)"
+        @delete="(k: string) => emit('dungeon-delete', k)"
+        @set-slot-max="(n: number) => emit('dungeon-slot-max', n)"
+        @set-archive-max="(n: number) => emit('dungeon-archive-max', n)"
+        @set-gen-mode="(m: string) => emit('dungeon-gen-mode', m)"
+        @set-count-mode="(m: string) => emit('dungeon-count-mode', m)"
+      />
       <VehiclePanel
         v-else-if="activeTab === 'vehicle'"
         :vehicles="vehVehicles || []"
@@ -384,6 +421,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :sprite-busy-action="vehSpriteBusyAction || ''"
         :sprite-gen="vehSpriteGen || null"
         @summon="(id: string) => emit('veh-summon', id)"
+        @enter-space="(id: string, cabin: string) => emit('veh-enter-space', id, cabin)"
         @desummon="(id: string) => emit('veh-desummon', id)"
         @sell="(id: string) => emit('veh-sell', id)"
         @gift="(id: string) => emit('veh-gift', id)"

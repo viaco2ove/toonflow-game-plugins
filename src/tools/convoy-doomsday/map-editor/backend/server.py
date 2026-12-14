@@ -41,7 +41,9 @@ env_loader.load_env(force=True)
 import logger
 
 # 地图集列表要区分「Tiled 地图 / 参考地形 / 地形清单」（纯函数模块，不依赖本文件）
-from convoy_terrain.terrain_ref import KIND_MAP, KIND_TERRAIN, KIND_TERRAIN_LIST, classify_maps_entry
+from convoy_terrain.terrain_ref import (KIND_MAP, KIND_TERRAIN, KIND_TERRAIN_LIST,
+                                        KIND_DUNGEON_LIST, DUNGEON_SUBDIR,
+                                        classify_maps_entry)
 
 from fastapi import FastAPI, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
@@ -106,6 +108,13 @@ def ensure_collection(name: str) -> Path:
     return p
 
 
+def refuse_dungeon_list_file(map_file: Path, map_name: str, action: str) -> None:
+    """保存 / 删除前的防护：maps/dungeon/index.json 是**预制副本清单**（副本设计.详细.md §2.1），
+    不是编辑器画出来的地图 —— 覆盖或删掉会直接让插件读不到任何预制副本。"""
+    if classify_maps_entry(map_file) == KIND_DUNGEON_LIST:
+        raise HTTPException(400, f"「{map_name}」是预制副本清单（maps/dungeon/index.json），不是地图：编辑器不{action}它")
+
+
 def refuse_terrain_file(map_file: Path, map_name: str, action: str) -> None:
     """保存 / 删除前的防护：maps/（含 maps/terrain/ 子目录）下的路段地形说明文件
     （terrain.*.json、terrain-list.json）是末日车队插件的参考数据，不是编辑器画出来的地图
@@ -115,18 +124,26 @@ def refuse_terrain_file(map_file: Path, map_name: str, action: str) -> None:
 
 
 SAMPLE_SUBDIR = "terrain-sample"    # maps/ 下存放「地形样例地图」的子目录（真 Tiled 地图）
+DUNGEON_SUBDIR = "dungeon"           # ★ maps/ 下存放「预制副本地图」的子目录（真 Tiled 地图，可编辑）
 
 
 def resolve_map_file(coll_dir: Path, map_name: str) -> Path:
     """地图名 → maps/ 下的文件。允许 terrain-sample/<name> 子目录形式（样例地图是可编辑的真地图），
     其余带路径分隔符的名字一律拒绝。"""
     if "/" in map_name or "\\" in map_name or ".." in map_name:
-        if not map_name.startswith(f"{SAMPLE_SUBDIR}/") or "\\" in map_name or ".." in map_name:
-            raise HTTPException(400, "invalid map name")
-        rest = map_name[len(SAMPLE_SUBDIR) + 1:]
-        if "/" in rest or not rest.strip():
-            raise HTTPException(400, "invalid map name")
-        return safe_path(coll_dir / "maps" / SAMPLE_SUBDIR, f"{rest}.json")
+        # 允许两种子目录形式（都是「可编辑的真 Tiled 地图」）：
+        #   terrain-sample/<name> —— 地形样例地图
+        #   dungeon/<name>        —— 预制副本地图（2026-12-14 副本设计.详细.md）
+        for sub in (SAMPLE_SUBDIR, DUNGEON_SUBDIR):
+            if not map_name.startswith(f"{sub}/"):
+                continue
+            if "\\" in map_name or ".." in map_name:
+                raise HTTPException(400, "invalid map name")
+            rest = map_name[len(sub) + 1:]
+            if "/" in rest or not rest.strip():
+                raise HTTPException(400, "invalid map name")
+            return safe_path(coll_dir / "maps" / sub, f"{rest}.json")
+        raise HTTPException(400, "invalid map name")
     return safe_path(coll_dir / "maps", f"{map_name}.json")
 
 
@@ -136,7 +153,8 @@ class CollectionInfo(BaseModel):
     path: str
     map_count: int
     terrain_count: int = 0    # ★ maps/terrain/ 下的地形说明文件数（terrain.<id>.json 等），不算真地图
-    sample_count: int = 0     # ★ maps/terrain-sample/ 下的地形样例地图数（真 Tiled 地图，可编辑）
+    sample_count: int = 0
+    dungeon_count: int = 0     # ★ maps/dungeon/ 下的预制副本地图数（不含 index.json 清单）     # ★ maps/terrain-sample/ 下的地形样例地图数（真 Tiled 地图，可编辑）
     has_story: bool
     has_dawnlike: bool
 
@@ -196,6 +214,9 @@ def list_collections() -> List[CollectionInfo]:
         # 地形样例地图（真 Tiled 地图，可编辑）
         sample_dir = entry / "maps" / SAMPLE_SUBDIR
         sample_entries = list(sample_dir.glob("*.json")) if sample_dir.is_dir() else []
+        # ★ 预制副本地图（2026-12-14）：maps/dungeon/*.json（不含 index.json 清单）
+        dungeon_dir = entry / "maps" / DUNGEON_SUBDIR
+        dungeon_entries = [f for f in dungeon_dir.glob("*.json") if f.name != "index.json"] if dungeon_dir.is_dir() else []
         # 每个文件只读一次：map_count 只数真地图，地形清单和参考地形不算「张」
         kinds = [classify_maps_entry(f) for f in entries]
         out.append(CollectionInfo(
@@ -205,6 +226,7 @@ def list_collections() -> List[CollectionInfo]:
             # terrain_count 只数参考地形（不含清单本身）；顶层残留的 terrain* 文件忽略
             terrain_count=sum(1 for f in terrain_entries if classify_maps_entry(f) == KIND_TERRAIN),
             sample_count=len(sample_entries),
+            dungeon_count=len(dungeon_entries),
             has_story=(entry / "story.json").exists(),
             has_dawnlike=(entry / "compiled_dawnlike.json").exists(),
         ))
@@ -218,6 +240,7 @@ def get_collection(name: str) -> CollectionDetail:
     maps_dir = p / "maps"
     terrain_dir = maps_dir / "terrain"
     sample_dir = maps_dir / SAMPLE_SUBDIR
+    dungeon_dir = maps_dir / DUNGEON_SUBDIR
 
     def scan_entry(f: Path, subdir: str = "") -> MapEntry:
         map_name = f"{subdir}/{f.stem}" if subdir else f.stem
@@ -230,6 +253,9 @@ def get_collection(name: str) -> CollectionDetail:
         if subdir == SAMPLE_SUBDIR:
             kind = "terrain-sample"
             terrain_id = f.stem          # 样例文件名 = 对应地形说明的 id（ruins ↔ terrain.ruins.json）
+        elif subdir == DUNGEON_SUBDIR:
+            # ★ 预制副本地图（真 Tiled 地图，可编辑）；index.json 是副本清单 → kind=dungeon-list
+            kind = "dungeon-list" if f.name == "index.json" else "dungeon"
         try:
             # utf-8-sig：手写 / Windows 工具存出的 JSON 可能带 BOM，照常读
             with open(f, "r", encoding="utf-8-sig") as fp:
@@ -266,6 +292,8 @@ def get_collection(name: str) -> CollectionDetail:
                     display_name = n.strip()
                 elif kind == KIND_TERRAIN_LIST:
                     display_name = "路段地形清单"
+                elif kind == KIND_DUNGEON_LIST:
+                    display_name = "预制副本清单"
         except Exception:
             pass   # 读不出来：按文件名定的 kind 照常登记，前端会提示而不是画黑屏
         return MapEntry(
@@ -287,6 +315,11 @@ def get_collection(name: str) -> CollectionDetail:
     if sample_dir.is_dir():
         for f in sorted(sample_dir.glob("*.json")):
             maps.append(scan_entry(f, SAMPLE_SUBDIR))
+    # ④ maps/dungeon/ 子目录：预制副本地图（真 Tiled 地图，可编辑）+ 副本清单 index.json
+    #    （2026-12-14 副本设计.详细.md §2.1）
+    if dungeon_dir.is_dir():
+        for f in sorted(dungeon_dir.glob("*.json")):
+            maps.append(scan_entry(f, DUNGEON_SUBDIR))
 
     # first.map.json
     first_map = None
@@ -380,6 +413,7 @@ def save_map(name: str, map_name: str, body: dict = Body(...)) -> dict:
     p = ensure_collection(name)
     map_file = resolve_map_file(p, map_name)
     refuse_terrain_file(map_file, map_name, "覆盖")
+    refuse_dungeon_list_file(map_file, map_name, "覆盖")
     # 备份旧版本
     if map_file.exists():
         bak_dir = p / "maps" / "bak" / map_name
@@ -413,6 +447,7 @@ def delete_map(name: str, map_name: str) -> dict:
     p = ensure_collection(name)
     map_file = resolve_map_file(p, map_name)
     refuse_terrain_file(map_file, map_name, "删除")
+    refuse_dungeon_list_file(map_file, map_name, "删除")
     if not map_file.exists():
         raise HTTPException(404, f"map not found: {map_name}")
     bak_dir = p / "maps" / "bak" / map_name
