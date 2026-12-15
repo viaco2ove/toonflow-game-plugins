@@ -10,13 +10,13 @@
  "tilewidth": 32,
  "tileheight": 32,
  "nextlayerid": 4,
- "nextobjectid": 6,
+ "nextobjectid": 7,
  "name": "诡夜回廊",
  "theme": "weird",
- "narration": "灯每眨一次，地上就多一道影子",
+ "narration": "拉一下就亮的旧吊灯",
  "dungeon": {
   "id": "weirdCorridor",
-  "kind": "应急灯",
+  "kind": "吊灯",
   "type": "weird",
   "weather": "雾",
   "time": "深夜"
@@ -1457,6 +1457,48 @@
        "name": "full_name",
        "type": "string",
        "value": "应急灯"
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "name": "吊灯",
+     "x": 512,
+     "y": 576,
+     "width": 32,
+     "height": 32,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "entity_type",
+       "type": "string",
+       "value": "NPC"
+      },
+      {
+       "name": "dungeon_interact",
+       "type": "bool",
+       "value": true
+      },
+      {
+       "name": "dungeon_interact_desc",
+       "type": "string",
+       "value": "拉一下就亮的旧吊灯"
+      },
+      {
+       "name": "dungeon_interact_action",
+       "type": "string",
+       "value": "toggle"
+      },
+      {
+       "name": "full_name",
+       "type": "string",
+       "value": "吊灯"
+      },
+      {
+       "name": "init_state",
+       "type": "string",
+       "value": "off"
       }
      ]
     }

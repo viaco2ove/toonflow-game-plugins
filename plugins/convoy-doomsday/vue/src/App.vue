@@ -1203,6 +1203,8 @@ async function onSysSegLoadList(): Promise<void> {
    ════════════════════════════════════════════════════════════════ */
 const sysDungeonList = ref<any[]>([]);
 const sysDungeonSpaces = ref<any[]>([]);
+/** ★ 已发现的地点（宿主 state.dungeonPlaces，2026-12-15 补传递：漏传时 place 副本永不显示） */
+const sysDungeonPlaces = ref<string[]>([]);
 const sysDungeonPresets = ref<any[]>([]);
 const sysDungeonLoading = ref(false);
 const sysDungeonSlotMax = ref(10);
@@ -1218,6 +1220,7 @@ async function onSysDungeonLoadList(): Promise<void> {
   try {
     sysDungeonList.value = await dungeonStore.listAll();
     sysDungeonSpaces.value = await dungeonStore.listSpaces();
+    sysDungeonPlaces.value = (((state.value as any)?.dungeonPlaces as string[]) || []);
     sysDungeonPresets.value = await listPresetDungeons();
     sysDungeonSlotMax.value = await dungeonStore.getSlotMax();
     sysDungeonArchiveMax.value = await dungeonStore.getArchiveMax();
@@ -1232,6 +1235,8 @@ async function onSysDungeonLoadList(): Promise<void> {
 
 /** 进入副本（预制副本 id；首次进入会读地图集生成并存档） */
 async function onSysDungeonEnter(presetId: string): Promise<void> {
+  // ★ 空间副本条目缺入口（既非预制场所、舱室映射也没了——多半是原载具已卖出）→ 说清原因
+  if (!presetId) { showToast("⚠ 无法进入：这个空间副本没有可用入口——既不是预制场所，也没有对应的载具舱室映射（可能原载具已卖出，可删除该条目）"); return; }
   const r = await enterPresetDungeon(presetId);
   if (!r.ok) showToast(`⚠ ${r.msg}`);
   else showToast(r.msg, 1500);
@@ -1249,9 +1254,67 @@ async function onSysVehEnterSpace(id: string, cabin: string): Promise<void> {
 const dungeonGenOpen = ref(false);
 const dungeonGenBusy = ref(false);
 const dungeonGenBusyText = ref("");
-/** 打开弹窗 */
+/** ★ 正在修改的副本条目（null = 新建模式） */
+const dungeonEditing = ref<any>(null);
+const dungeonGenFormPrefill = ref<any>({ ...DEFAULT_GEN_FORM });
+/** 打开弹窗（新建模式） */
 function onSysDungeonOpenGen(): void {
+  dungeonEditing.value = null;
+  dungeonGenFormPrefill.value = { ...DEFAULT_GEN_FORM };
   dungeonGenOpen.value = true;
+}
+
+/** ★ 修改副本信息：打开弹窗（编辑模式，预填存档里的信息） */
+async function onSysDungeonEdit(entry: any): Promise<void> {
+  const key = String(entry?.key || "");
+  if (!key) return;
+  const loaded = await dungeonStore.loadDungeon(key);
+  if (loaded.status !== "ok") { showToast("⚠ 副本档读取失败"); return; }
+  const spec = (loaded.save.spec || {}) as any;
+  dungeonEditing.value = { key, kind: String(loaded.save.kind || "story"), subtype: String(loaded.save.subtype || "") };
+  dungeonGenFormPrefill.value = {
+    kind: String(loaded.save.kind || "story"),
+    subtype: String(loaded.save.subtype || ""),
+    genMode: "preset",           // 编辑不改地图 → 生成方式不参与
+    title: String(loaded.save.title || ""),
+    desc: String(spec.desc || ""),
+    props: String(spec.props || ""),
+    events: String(spec.events || ""),
+    weather: String(spec.weather || "阴"),
+    time: String(spec.time || "黄昏"),
+    risk: (String(spec.risk) === "danger" ? "danger" : "safe") as any,
+    dangerLv: Math.max(1, Math.min(3, Math.round(Number(spec.dangerLv) || 1))),
+  };
+  dungeonGenOpen.value = true;
+}
+
+/** ★ 保存修改：只改信息（title/desc/props/events/weather/time），**地图本体不动** */
+async function onSysDungeonSaveEdit(form: DungeonGenForm): Promise<void> {
+  const key = String(dungeonEditing.value?.key || "");
+  if (!key) return;
+  const loaded = await dungeonStore.loadDungeon(key);
+  if (loaded.status !== "ok") { showToast("⚠ 副本档读取失败"); return; }
+  const save = loaded.save;
+  save.title = form.title;
+  save.spec = {
+    ...(save.spec || {}),
+    title: form.title,
+    desc: form.desc,
+    props: form.props,
+    events: form.events,
+    weather: form.weather,
+    time: form.time,
+    risk: form.risk,
+    dangerLv: form.dangerLv,
+  };
+  const r = await dungeonStore.saveDungeon(save);   // 就位更新（key/编号/位置都不变）
+  if (!r.ok) { showToast(`⚠ 保存失败（${r.reason}）`); return; }
+  // HUD 若正开着这个副本，同步新标题
+  const dc = (state.value as any)?.dungeonContext;
+  if (dc && String(dc.key) === key) dc.title = form.title;
+  showToast(`「${form.title}」信息已更新`);
+  dungeonGenOpen.value = false;
+  void onSysDungeonLoadList();
 }
 
 /**
@@ -1262,6 +1325,12 @@ function onSysDungeonOpenGen(): void {
  *   sample/fallback/auto → 兜底拼装（零 LLM）
  */
 async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
+  // ★ 编辑模式：保存信息修改（不改地图本体）
+  if (dungeonEditing.value) {
+    await onSysDungeonSaveEdit(form);
+    dungeonEditing.value = null;
+    return;
+  }
   if (dungeonGenBusy.value) return;
   dungeonGenBusy.value = true;
   const label = `副本「${form.title}」`;
@@ -1354,10 +1423,14 @@ async function onSysDungeonLock(key: string, locked: boolean): Promise<void> {
   void onSysDungeonLoadList();
 }
 
-/** 删除副本（存档 + 索引条目） */
+/** 删除副本（存档 + 索引条目；含空间副本映射）——有二次确认 */
 async function onSysDungeonDelete(key: string): Promise<void> {
+  const entry = (sysDungeonList.value || []).find((e: any) => e.key === key);
+  const name = String(entry?.title || key);
+  const okGo = await evConfirmOpen("删除副本？", `将永久删除「${name}」的地图与档案，此操作不可恢复。`, { confirmText: "删除" });
+  if (!okGo) return;
   await dungeonStore.deleteDungeon(key);
-  showToast("已删除副本");
+  showToast(`已删除「${name}」`);
   void onSysDungeonLoadList();
 }
 
@@ -14786,10 +14859,11 @@ watch(() => state.value?.phase, (p) => {
       <!-- ★ 副本生成弹窗（可拖动 / 可全屏） -->
       <DungeonGenModal
         v-if="dungeonGenOpen"
-        :form="DEFAULT_GEN_FORM"
+        :form="dungeonEditing ? dungeonGenFormPrefill : DEFAULT_GEN_FORM"
+        :edit-mode="!!dungeonEditing"
         :busy="dungeonGenBusy"
         :busy-text="dungeonGenBusyText"
-        @close="dungeonGenOpen = false"
+        @close="dungeonGenOpen = false; dungeonEditing = null"
         @generate="onSysDungeonGenerate"
       />
       <!-- ★ 剧情副本弹窗（可拖动 / 可全屏，台词 / 历史双模式） -->
@@ -14920,6 +14994,7 @@ watch(() => state.value?.phase, (p) => {
         @seg-regen="onSysSegRegen"
         @seg-regen-map="onSysSegRegenMap"
         :dungeon-list="sysDungeonList"
+        :dungeon-places="sysDungeonPlaces"
         :dungeon-spaces="sysDungeonSpaces"
         :dungeon-presets="sysDungeonPresets"
         :dungeon-loading="sysDungeonLoading"
@@ -14931,9 +15006,11 @@ watch(() => state.value?.phase, (p) => {
         :dungeon-title="sysDungeonTitle"
         @dungeon-load-list="onSysDungeonLoadList"
         @dungeon-enter="onSysDungeonEnter"
+        @dungeon-enter-space="onSysVehEnterSpace"
         @dungeon-open-gen="onSysDungeonOpenGen"
         @dungeon-exit="onSysDungeonExit"
         @dungeon-lock="onSysDungeonLock"
+        @dungeon-edit="onSysDungeonEdit"
         @dungeon-delete="onSysDungeonDelete"
         @dungeon-slot-max="onSysDungeonSlotMax"
         @dungeon-archive-max="onSysDungeonArchiveMax"

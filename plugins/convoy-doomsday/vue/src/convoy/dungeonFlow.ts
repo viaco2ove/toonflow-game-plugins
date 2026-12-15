@@ -181,27 +181,81 @@ function spawnPointOf(tiled: any): { x: number; y: number } | null {
 }
 
 /**
- * 解析一个预制副本：有档读档，没档就用地图集里的图生成一档并落库。
- * 返回副本存档（null = 这个副本不存在或图读不到）。
+ * saveDungeon / registerSpace 的失败 reason → 人话（「为何无法进入」口径，2026-12-15）。
  */
-export async function resolvePresetDungeon(presetId: string): Promise<DungeonSave | null> {
+export function dungeonSaveFailMsg(reason: string): string {
+  if (reason === "archive_full") return "副本存档总量已满——先删除一些副本，或调大「存档总量上限」再进入";
+  if (reason === "invalid") return "副本数据结构不完整，存不了档";
+  if (reason === "write_failed") return "数据库写入失败——稍后再试";
+  return `副本落档失败（${reason || "未知原因"}）`;
+}
+
+/**
+ * 旧档的 objectives/rewards/rules/interact 按地图集清单对齐（原地改 save.spec）。
+ * 只在确实有差异时改（避免每次进入都产生写入）；用户在编辑弹窗里改的字段不在此列。
+ */
+export function alignPresetSpec(save: DungeonSave, preset: PresetDungeon): void {
+  if (String(save?.presetId || "") !== String(preset.id)) return;   // 只对齐同源预制档
+  const sp = (save.spec || {}) as Record<string, any>;
+  const want: Record<string, any> = {
+    objectives: Array.isArray(preset.objectives) ? preset.objectives : [],
+    rewards: Array.isArray(preset.rewards) ? preset.rewards : [],
+    rules: Array.isArray(preset.rules) ? preset.rules : [],
+    interact: Array.isArray(preset.interacts) ? preset.interacts : [],
+  };
+  for (const k of Object.keys(want)) {
+    if (JSON.stringify(sp[k]) !== JSON.stringify(want[k])) sp[k] = want[k];
+  }
+}
+
+/**
+ * 解析一个预制副本（带失败原因版）：有档读档，没档就用地图集里的图生成一档并落库。
+ * fail 是给人看的「为何进不去」（空串 = 成功）；2026-12-15 用户反馈失败提示要说明原因。
+ */
+export async function resolvePresetDungeonEx(presetId: string): Promise<{ save: DungeonSave | null; fail: string }> {
   const presets = await listPresetDungeons();
   const preset = presets.find((p) => p.id === presetId);
-  if (!preset) return null;
+  if (!preset) {
+    return { save: null, fail: `地图集（maps/dungeon/index.json）里没有 id=${presetId} 的副本——可能地图集还没加载，或副本已被改名/删除` };
+  }
   const key = dungeonLevelName(presetId);
 
   // ① 已有档 → 直接用（零等待、零 LLM）
   const loaded = await dungeonStore.loadDungeon(key);
   if (loaded.status === "ok") {
+    // ★ 配置对齐（2026-12-15 实测缺口）：地图集清单是 objectives/rewards/rules/interact
+    //   的唯一真相。旧档（清单升级前落的）固化着缺 at 的旧目标 → 目标永远达不成、
+    //   奖励永远不发。读档时按 presetId 对齐一次（只动这四个系统字段，用户的
+    //   title/desc/props/events/weather/time 不碰）。
+    alignPresetSpec(loaded.save, preset);
+    // ★ 地图对齐（2026-12-15）：预制图是静态资源，清单升级（补吊灯/守卫等对象层）后
+    //   旧档的 tiled 固化着旧图 → 重进还是旧图。读档时以地图集源图为准对齐一次
+    //   （运行时生效；「修改副本」不改地图的原则不受影响——那是用户编辑语义）。
+    if (String(loaded.save.presetId || "") === String(preset.id)) {
+      try {
+        const fresh = await readDungeonFile(preset.file);
+        if (fresh && typeof fresh === "object" && JSON.stringify(fresh) !== JSON.stringify(loaded.save.tiled)) {
+          loaded.save.tiled = fresh;
+        }
+      } catch { /* 图读不到 → 用旧档图 */ }
+    }
     registerStoryMapFile(key, loaded.save.tiled);
-    return loaded.save;
+    return { save: loaded.save, fail: "" };
+  }
+  if (loaded.status !== "missing") {
+    const why = loaded.status === "invalid"
+      ? "这个副本的存档损坏了（结构不完整）——从列表删除后重新进入即可重建"
+      : loaded.status === "timeout"
+        ? "读取副本存档超时——稍后再试"
+        : `读取副本存档失败（${loaded.status}）`;
+    return { save: null, fail: why };
   }
 
   // ② 没档 → 读预制图 → 落档
   const tiled = await readDungeonFile(preset.file);
   if (!tiled) {
     console.warn("[convoy] 预制副本图读不到：", preset.file);
-    return null;
+    return { save: null, fail: `副本地图文件（maps/dungeon/${preset.file}）读不到——文件缺失或没随插件打包` };
   }
   // 入口 / 出口：从图的对象层读真实坐标（玩家落在门口，不是房间正中）
   const anchors = parseDungeonAnchors(tiled);
@@ -237,10 +291,15 @@ export async function resolvePresetDungeon(presetId: string): Promise<DungeonSav
   const res = await dungeonStore.saveDungeon(save);
   if (!res.ok) {
     console.warn("[convoy] 预制副本落档失败：", res.reason);
-    return null;
+    return { save: null, fail: dungeonSaveFailMsg(String(res.reason || "")) };
   }
   registerStoryMapFile(key, tiled);
-  return save;
+  return { save, fail: "" };
+}
+
+/** 解析一个预制副本：null = 不存在或读不到（人话原因见 resolvePresetDungeonEx） */
+export async function resolvePresetDungeon(presetId: string): Promise<DungeonSave | null> {
+  return (await resolvePresetDungeonEx(presetId)).save;
 }
 
 /**
@@ -248,9 +307,16 @@ export async function resolvePresetDungeon(presetId: string): Promise<DungeonSav
  * 前端不直接切图：等宿主把 teleportTarget 推回来，App.vue 的 watch 会 switchLevel。
  */
 export async function enterPresetDungeon(presetId: string): Promise<{ ok: boolean; msg: string }> {
-  const save = await resolvePresetDungeon(presetId);
-  if (!save) return { ok: false, msg: "副本不可用" };
+  const id = String(presetId || "");
+  if (!id) return { ok: false, msg: "无法进入：没有指定要进入的副本" };
+  const { save, fail } = await resolvePresetDungeonEx(id);
+  if (!save) return { ok: false, msg: `无法进入「${id}」：${fail}` };
   const key = save.key;
+  // ★ 带玩家实时位姿（2026-12-15 实机发现）：回程锚点不能靠宿主镜像——
+  //   宿主玩家实体坐标可能停在上一张图（hidden/弱网下位姿上报停 → 滞后），
+  //   退出就会回到错坐标（实测回到副本出生点）。与载具召唤同款修法。
+  const st0: any = (window as any).__FS_DEBUG__?.state;
+  const me0 = st0?.entities?.find((e: any) => e.side === "player");
   sendTick("sys_dungeon_enter", {
     key,
     levelName: key,
@@ -259,6 +325,8 @@ export async function enterPresetDungeon(presetId: string): Promise<{ ok: boolea
     spec: save.spec || {},
     spawns: save.spawns || [],
     entrance: (save.spec as any)?.entrance || { x: 0, y: 0 },
+    fromX: Number(me0?.x),
+    fromY: Number(me0?.y),
   });
   return { ok: true, msg: `正在进入「${save.title || key}」` };
 }
@@ -558,7 +626,7 @@ export async function generateDungeon(opts?: {
   };
   const res2 = await dungeonStore.saveDungeon(save);
   if (!res2.ok) {
-    return { ok: false, msg: res2.reason === "archive_full" ? "副本存档已满（100），请先删除一些副本" : "副本落档失败" };
+    return { ok: false, msg: `无法进入：${dungeonSaveFailMsg(String((res2 as any).reason || ""))}` };
   }
   registerStoryMapFile(key, room.tiled);
   sendTick("sys_dungeon_enter", {
@@ -778,12 +846,27 @@ function hashSpaceSeed(spaceId: string): number {
   return h % 1000000;
 }
 
+/** 舱室不满足条件的原因（「为何无法进入」口径；与 CABIN_DEFS 的 available 一一对应） */
+function cabinUnavailableReason(cabinKind: string, veh: any): string {
+  if (cabinKind === "cargo") return "这辆车载重为 0（没有货舱）";
+  if (cabinKind === "passenger") return "这辆车没有乘客编制，载重也够不上独立乘客位（巴士/皮卡这类才有）";
+  if (cabinKind === "activity") return "这辆车没有任何改装技能（活动仓靠改装件撑起来）";
+  return "舱室条件不满足";
+}
+
 /** 进入某辆车的某个舱室（解析 + 注册关卡 + 发 action；等宿主 teleportTarget 切图） */
 export async function enterSpaceCabin(vehicleId: string, cabinKind: string): Promise<{ ok: boolean; msg: string }> {
   const veh: any = getVehicleCard(vehicleId);
-  if (!veh) return { ok: false, msg: "载具不存在" };
+  if (!veh) return { ok: false, msg: `无法进入：找不到载具（${vehicleId || "无 id"}）——可能已卖出或报废` };
+  const def = CABIN_DEFS.find((d) => d.kind === cabinKind);
+  if (!def) return { ok: false, msg: `无法进入：舱室类型「${cabinKind || "?"}」不认识` };
+  if (!def.available(veh)) {
+    return { ok: false, msg: `无法进入「${veh.name || "载具"}·${def.title}」：${cabinUnavailableReason(cabinKind, veh)}` };
+  }
   const save = await resolveSpaceCabin(vehicleId, veh.name || "载具", cabinKind);
-  if (!save) return { ok: false, msg: "这辆车没有这个舱室" };
+  if (!save) return { ok: false, msg: `无法进入「${veh.name || "载具"}·${def.title}」：舱室空间生成或落档失败——稍后再试` };
+  const stC: any = (window as any).__FS_DEBUG__?.state;
+  const meC = stC?.entities?.find((e: any) => e.side === "player");
   sendTick("sys_dungeon_enter", {
     key: save.key,
     levelName: save.key,
@@ -792,6 +875,8 @@ export async function enterSpaceCabin(vehicleId: string, cabinKind: string): Pro
     spec: save.spec,
     spawns: save.spawns || [],
     entrance: (save.spec as any)?.entrance || { x: 0, y: 0 },
+    fromX: Number(meC?.x),
+    fromY: Number(meC?.y),
   });
   return { ok: true, msg: `正在进入「${save.title}」` };
 }

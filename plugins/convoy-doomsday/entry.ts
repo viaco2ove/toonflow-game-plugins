@@ -3898,6 +3898,9 @@ function regionTick(s: FieldSurvivalState, player: Entity): void {
   // ★ 前端已接管敌怪管理（localEnemies 权威清单）→ 宿主世界野区排刷全部停用：
   //   否则宿主会把世界坐标的 mob_ 怪刷进小地图 bounds 内，城镇安全区也会出现野怪
   if (num(s.localMobsEpoch, 0) > 0) return;
+  // ★ 副本内绝不刷野区怪（2026-12-15 进咖啡厅被怪杀的保险丝）：localMobsEpoch=0 的
+  //   旧存档前端没上报过世代，旧排刷还活着 → 会按玩家坐标把 mob_ 怪刷进副本。
+  if ((s as any).dungeonContext) return;
   if (!Array.isArray(s.regions) || !s.regions.length) initRegions(s);
   if (!s.town || !(s.town as any).buildings) ensureTown(s);
   const cur = regionAt(player.x, player.y);
@@ -12359,7 +12362,7 @@ async function handle_action_inner(
     case "sys_dungeon_enter": {
       const key = str(params?.key);
       const levelName = str(params?.levelName) || key;
-      if (!key || !levelName) return okResp("缺少副本标识");
+      if (!key || !levelName) return okResp("无法进入：请求缺少副本标识（key/levelName 为空）");
       // ★ 防嵌套：已经在副本里就别再进（玩家自己是否在副本里，见设计文档 §6.5 第 4 条）
       if ((s as any).dungeonContext) return okResp("已经在副本里了，先离开当前副本");
 
@@ -12369,11 +12372,15 @@ async function handle_action_inner(
       const fromLevel = s.levelName || "";
 
       // ① 回程锚点（退出副本时按它回原坐标）
+      //    ★ 前端带的实时位姿优先（2026-12-15）：宿主玩家实体坐标可能滞后
+      //      （hidden/弱网下位姿上报停 → 停在上一张图的坐标），会把回程点记错。
+      const _fx = Number(params?.fromX);
+      const _fy = Number(params?.fromY);
       const vehicles = snapshotVehicles(s);
       const returnPoint = {
         fromLevel,
-        fromX: num(player?.x, 0),
-        fromY: num(player?.y, 0),
+        fromX: Number.isFinite(_fx) ? _fx : num(player?.x, 0),
+        fromY: Number.isFinite(_fy) ? _fy : num(player?.y, 0),
         vehicles: vehicles.map((v: any) => ({ id: str(v.id), x: num(v.x, 0), y: num(v.y, 0) })),
         segKey: segKeyOfLevel(fromLevel),
         enteredAt: Date.now(),
@@ -12393,6 +12400,21 @@ async function handle_action_inner(
         if (idx < 0) continue;
         const e: any = s.entities[idx];
         s.entities.splice(idx, 1);
+        e.mapName = fromLevel;
+        if (!Array.isArray(parkedAny.parked[fromLevel])) parkedAny.parked[fromLevel] = [];
+        parkedAny.parked[fromLevel].push(e);
+      }
+
+      // ②b 敌方实体一律挡在副本外（2026-12-15 用户实测：进咖啡厅被野怪杀死）。
+      //    handleLevelChange 只丢「本地怪」（mapmob_/localmob_/zone_/pfresh_ 前缀），
+      //    其它 side=enemy 的实体（敌对故事角色 / 旧版 mob_ 怪 / 一切非常规前缀）
+      //    会原样 stay 跟进副本 → 休闲场所里出现能杀玩家的怪。
+      //    这里把它们也摘出塞进 parked[fromLevel]：退出副本切回原路段时
+      //    handleLevelChange 的 parked 回填会原样放回（怪还在原来的野区）。
+      for (let i = s.entities.length - 1; i >= 0; i--) {
+        const e: any = s.entities[i];
+        if (String(e?.side) !== "enemy") continue;
+        s.entities.splice(i, 1);
         e.mapName = fromLevel;
         if (!Array.isArray(parkedAny.parked[fromLevel])) parkedAny.parked[fromLevel] = [];
         parkedAny.parked[fromLevel].push(e);
@@ -12437,7 +12459,7 @@ async function handle_action_inner(
       const _rules = Array.isArray((spec as any)?.rules) ? ((spec as any).rules as any[]) : [];
       (s as any).dungeonRules = _rules
         .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
-        .slice(0, 6)
+        .slice(0, 8)
         .map((r: any, i: number) => ({
           id: str(r.id) || `rule_${i}`,
           text: str(r.text).slice(0, 40) || "别乱动这里的东西",

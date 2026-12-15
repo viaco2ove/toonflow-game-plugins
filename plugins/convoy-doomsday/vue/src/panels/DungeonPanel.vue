@@ -38,6 +38,10 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "load-list"): void;
   (e: "enter", presetId: string): void;
+  /** ★ 进入载具舱室（空间副本：vehicleId + 舱室 kind） */
+  (e: "enter-space", vehicleId: string, cabin: string): void;
+  /** ★ 修改副本信息（复用生成弹窗；只改 title/desc/props/events/weather/time，不改地图） */
+  (e: "edit", entry: any): void;
   /** ★ 新鲜菜：打开「生成新副本」弹窗（选类型/子类型/生成方式/信息） */
   (e: "open-gen"): void;
   (e: "exit"): void;
@@ -65,6 +69,27 @@ const COUNT_MODE_OPTS = [
 const slots = computed<any[]>(() => (props.list || []).filter((e) => e?.kind !== "space"));
 /** 空间副本（不占名额，但内容存数据库） */
 const spaceList = computed<any[]>(() => (props.list || []).filter((e) => e?.kind === "space"));
+
+/**
+ * 空间副本条目的进入方式：
+ *   · 世界场所（预制副本落档，带 presetId）→ 走预制副本链（enter）
+ *   · 载具舱室（convoy_spaces 有映射）→ 进那辆车的舱室（enter-space）
+ */
+function spaceEntryOf(sp: any):
+  | { type: "cabin"; vehicleId: string; cabin: string }
+  | { type: "preset"; presetId: string }
+  | null {
+  if (sp?.presetId) return { type: "preset", presetId: String(sp.presetId) };
+  const spMap = (props.spaces || []).find((x: any) => String(x?.levelName) === String(sp?.key));
+  if (spMap) return { type: "cabin", vehicleId: String(spMap.vehicleId || ""), cabin: String(spMap.kind || "") };
+  return null;
+}
+function onEnterSpace(sp: any): void {
+  const e = spaceEntryOf(sp);
+  if (!e) { emit("enter", String(sp?.presetId || "")); return; }
+  if (e.type === "cabin") emit("enter-space", e.vehicleId, e.cabin);
+  else emit("enter", e.presetId);
+}
 /** 还没生成档的预制副本（生成过的在储存位里，不重复列） */
 const pendingPresets = computed<any[]>(() => {
   const used = new Set((props.list || []).map((e) => String(e?.presetId || "")));
@@ -157,6 +182,7 @@ function timeText(ts: number): string {
           <span class="dgp__tag dgp__tag--dim">进过 {{ e.visitedCount ?? 0 }} 次｜{{ timeText(e.lastVisitAt) }}</span>
           <span class="dgp__ops">
             <button v-if="e.presetId" class="dgp__btn" @click="emit('enter', e.presetId)">进入</button>
+            <button class="dgp__btn" @click="emit('edit', e)">修改</button>
             <button class="dgp__btn" @click="emit('lock', e.key, !e.locked)">{{ e.locked ? "解锁" : "锁定" }}</button>
             <button class="dgp__btn dgp__btn--danger" @click="emit('delete', e.key)">删除</button>
           </span>
@@ -166,14 +192,21 @@ function timeText(ts: number): string {
 
     <!-- ② 空间副本 -->
     <div class="dgp__card">
-      <div class="dgp__k">空间副本</div>
+      <div class="dgp__row">
+        <span class="dgp__k" style="margin-bottom: 0">空间副本</span>
+        <span class="dgp__hint" style="margin: 0 0 0 auto">不占储存位名额，但内容存数据库；删除有二次确认。</span>
+      </div>
       <div class="dgp__hint">载具内部空间 / 营地 / 基地 / 异空间等常驻场所：不占储存位名额，但内容存数据库。</div>
-      <div v-if="!spaceList.length && !(spaces || []).length" class="dgp__hint">暂无空间副本（载具内部空间在 M3 开放）</div>
+      <div v-if="!spaceList.length && !(spaces || []).length" class="dgp__hint">暂无空间副本（在载具面板点「🚪 内部空间」即可创建）</div>
       <div v-for="sp in spaceList" :key="sp.key" class="dgp__row-item">
         <span class="dgp__slot">空间</span>
         <span class="dgp__name">{{ sp.title || sp.key }}</span>
         <span class="dgp__tag">{{ subtypeText(sp.subtype) }}</span>
-        <span class="dgp__ops"><button class="dgp__btn" disabled>进入（M3）</button></span>
+        <span class="dgp__ops">
+          <button class="dgp__btn" @click="onEnterSpace(sp)">进入</button>
+          <button class="dgp__btn" @click="emit('edit', sp)">修改</button>
+          <button class="dgp__btn dgp__btn--danger" @click="emit('delete', sp.key)">删除</button>
+        </span>
       </div>
     </div>
 

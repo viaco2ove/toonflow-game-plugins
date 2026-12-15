@@ -10,7 +10,7 @@
  "tilewidth": 32,
  "tileheight": 32,
  "nextlayerid": 4,
- "nextobjectid": 6,
+ "nextobjectid": 9,
  "name": "狩猎委托",
  "theme": "quest",
  "narration": "夹口上还留着旧血",
@@ -1457,6 +1457,102 @@
        "name": "full_name",
        "type": "string",
        "value": "捕兽夹"
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "name": "哥布林守卫",
+     "x": 352,
+     "y": 320,
+     "width": 32,
+     "height": 32,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "entity_type",
+       "type": "string",
+       "value": "GOBLIN"
+      },
+      {
+       "name": "camp",
+       "type": "string",
+       "value": "hostile"
+      },
+      {
+       "name": "level",
+       "type": "int",
+       "value": 2
+      },
+      {
+       "name": "full_name",
+       "type": "string",
+       "value": "哥布林守卫"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "name": "哥布林哨兵",
+     "x": 576,
+     "y": 320,
+     "width": 32,
+     "height": 32,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "entity_type",
+       "type": "string",
+       "value": "GOBLIN"
+      },
+      {
+       "name": "camp",
+       "type": "string",
+       "value": "hostile"
+      },
+      {
+       "name": "level",
+       "type": "int",
+       "value": 2
+      },
+      {
+       "name": "full_name",
+       "type": "string",
+       "value": "哥布林哨兵"
+      }
+     ]
+    },
+    {
+     "id": 8,
+     "name": "头狼",
+     "x": 800,
+     "y": 320,
+     "width": 32,
+     "height": 32,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "entity_type",
+       "type": "string",
+       "value": "WOLF"
+      },
+      {
+       "name": "camp",
+       "type": "string",
+       "value": "hostile"
+      },
+      {
+       "name": "level",
+       "type": "int",
+       "value": 3
+      },
+      {
+       "name": "full_name",
+       "type": "string",
+       "value": "头狼"
       }
      ]
     }

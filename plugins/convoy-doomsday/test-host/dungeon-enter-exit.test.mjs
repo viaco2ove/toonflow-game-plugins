@@ -251,6 +251,39 @@ section("⑨ 副本击杀计数");
   ok(dp && dp.kills >= 1, "副本击杀计数 +1（" + JSON.stringify(dp) + "）");
 }
 
+/* ══════════════════════════════════════════════════════════════
+   ⑧ 敌怪挡外（2026-12-15 用户实测：进咖啡厅被野怪杀死）
+   handleLevelChange 只丢本地怪前缀（mapmob_/localmob_/zone_/pfresh_），
+   其它 side=enemy（敌对角色 / 旧版 mob_ 怪）会跟进副本 → 现在一律摘出，
+   塞 parked[fromLevel]，退出副本时原样放回原路段。
+   ══════════════════════════════════════════════════════════════ */
+section("⑧ 敌怪挡外（非本地敌实体不跟进副本）");
+{
+  const st = await newState();
+  // 路段上有三类敌方实体：旧版 mob_ 怪（非本地前缀）、敌对故事角色、本地 mapmob_ 怪
+  st.entities.push(
+    { id: "mob_r1_1", name: "荒野游荡者", side: "enemy", x: 70, y: 8, vx: 0, vy: 0, hp: 60, maxHp: 60, atk: 8, level: 2, facing: 0, cooldown: 0, alive: true, mapName: "convoySeg3", homeX: 70, homeY: 8, aiState: "idle" },
+    { id: "npc_foe", name: "敌对商人", side: "enemy", x: 66, y: 6, vx: 0, vy: 0, hp: 200, maxHp: 200, atk: 15, level: 3, facing: 0, cooldown: 0, alive: true, mapName: "convoySeg3" },
+    { id: "mapmob_9_1727", name: "哥布林", side: "enemy", x: 68, y: 7, vx: 0, vy: 0, hp: 40, maxHp: 40, atk: 6, level: 1, facing: 0, cooldown: 0, alive: true, mapName: "convoySeg3" },
+  );
+  const r1 = await call("sys_dungeon_enter", DUNGEON, st);
+  const s1 = r1.state;
+  ok(r1.state.entities.every((e) => String(e.side) !== "enemy" || String(e.id).startsWith("dungeon_")),
+    "进副本后场上只剩玩家/队友空间外实体与副本自己的怪（无外带敌怪）");
+  ok(!s1.entities.some((e) => e.id === "mob_r1_1"), "旧版 mob_ 怪没跟进副本");
+  ok(!s1.entities.some((e) => e.id === "npc_foe"), "敌对角色没跟进副本");
+  const parked = s1.parked["convoySeg3"] || [];
+  ok(parked.some((e) => e.id === "mob_r1_1") && parked.some((e) => e.id === "npc_foe"),
+    "两类敌怪都停在原路段 parked（退出时放回）");
+
+  // 退出副本 → 敌怪回到原路段
+  const r2 = await call("sys_dungeon_exit", { mapName: "convoySeg3", x: 50, y: 5 }, s1);
+  const s2 = r2.state;
+  ok(s2.entities.some((e) => e.id === "mob_r1_1") && s2.entities.some((e) => e.id === "npc_foe"),
+    "退出副本后敌怪回原路段");
+  ok(!s2.entities.some((e) => String(e.id).startsWith("dungeon_convoyDungeon7_")), "副本实体照常清理");
+}
+
 /* ══════════════════════════════════════════════════════════════ */
 console.log(`\n${"═".repeat(54)}`);
 console.log(`通过 ${passed} 项，失败 ${failures.length} 项`);

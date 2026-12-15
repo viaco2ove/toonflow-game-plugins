@@ -23,6 +23,8 @@ const props = defineProps<{
   busy?: boolean;
   /** 进度文案 */
   busyText?: string;
+  /** ★ 编辑模式（true = 修改已有副本的信息，按钮文案与标题随之变化） */
+  editMode?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -100,7 +102,7 @@ function submit(): void {
 <template>
   <div class="dgm" :class="{ 'dgm--full': fullscreen }" :style="fullscreen ? undefined : { transform: `translate(${pos.x}px, ${pos.y}px)` }">
     <div class="dgm__head" @pointerdown="onHeadDown" @pointermove="onHeadMove" @pointerup="onHeadUp" @pointercancel="onHeadUp">
-      <span class="dgm__title">生成新副本</span>
+      <span class="dgm__title">{{ editMode ? "修改副本" : "生成新副本" }}</span>
       <span class="dgm__drag" title="按住拖动">⠿</span>
       <button class="dgm__x" :title="fullscreen ? '退出全屏' : '全屏显示'" @pointerdown.stop @click="toggleFull">{{ fullscreen ? "◱" : "⛶" }}</button>
       <button class="dgm__x" title="关闭" @pointerdown.stop @click="emit('close')">×</button>
@@ -202,7 +204,7 @@ function submit(): void {
       <span class="dgm__busy" v-if="busy">{{ busyText || "生成中…" }}</span>
       <button class="dgm__btn dgm__btn--dice" title="随机填充副本名 / 背景 / 物件 / 事件 / 天气时段" :disabled="busy" @click="onRoll">🎲 随机填充</button>
       <button class="dgm__btn" @click="emit('close')">取消</button>
-      <button class="dgm__btn dgm__btn--main" :disabled="busy" @click="submit">开始生成</button>
+      <button class="dgm__btn dgm__btn--main" :disabled="busy" @click="submit">{{ editMode ? "保存修改" : "开始生成" }}</button>
     </div>
   </div>
 </template>
