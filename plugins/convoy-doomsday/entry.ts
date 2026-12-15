@@ -1057,7 +1057,7 @@ function consumeOneItem(s: FieldSurvivalState, name: string): boolean {
  */
 async function dungeonTalkAI(
   context: PluginGameContext | undefined,
-  p: { place: string; point: string; desc: string; player: string },
+  p: { place: string; point: string; desc: string; player: string; script?: string },
 ): Promise<string> {
   const fallback = p.desc || "这里没什么特别的。";
   const run = context?.tsApi?.agent?.run;
@@ -1070,6 +1070,7 @@ async function dungeonTalkAI(
           `【地点】${p.place}`,
           `【眼前的东西】${p.point}`,
           p.desc ? `【细节】${p.desc}` : "",
+          p.script ? `【这段剧情的走向】${p.script}` : "",
           `【看的人】${p.player}`,
           "请用一句话（40 字以内）写出此刻的感受或对白，不要解释、不要 markdown。",
         ].filter(Boolean).join("\n"),
@@ -1107,7 +1108,7 @@ async function dungeonTalkAI(
    ============================================================ */
 
 /** 规则 forbid 白名单 */
-const DUNGEON_RULE_FORBIDS = ["noise", "loot", "touch", "back"];
+const DUNGEON_RULE_FORBIDS = ["noise", "loot", "touch", "back", "timer", "area", "count"];
 /** 副本对话 agent（缺口②）：说一句话 */
 const DUNGEON_TALK_AGENT = "convoy-doomsday-dungeon-talk";
 const DUNGEON_TALK_TIMEOUT_MS = 45000;
@@ -3993,6 +3994,39 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     }
   }
 
+  // ★ 待补②：explore 中途检查点 —— 玩家走进检查点（点/区域）才算摸清
+  if (Array.isArray((s as any).dungeonExploreTargets)) {
+    const pl = playerEntity(s);
+    for (const t of (s as any).dungeonExploreTargets as any[]) {
+      if (!pl || !t) continue;
+      if (num(t.got, 0) >= num(t.need, 1)) continue;
+      const inAt = t.at && Math.hypot(pl.x - num(t.at.x, 0), pl.y - num(t.at.y, 0)) <= num(t.at.r, 3);
+      const inZone = t.zone && Math.hypot(pl.x - num(t.zone.x, 0), pl.y - num(t.zone.y, 0)) <= num(t.zone.r, 5);
+      if (!inAt && !inZone) continue;
+      t.got = num(t.got, 0) + 1;
+      pushEvent(s, `摸清了「${str(t.desc)}」（${num(t.got, 0)}/${num(t.need, 1)}）`);
+      if (num(t.got, 0) >= num(t.need, 1)) floater(s, "摸清了", pl.x, pl.y - 1.6);
+    }
+  }
+
+  // ★ 待补③：限时规则 —— 超时即失败
+  const _tRule = dungeonRules(s).find((r) => r.forbid === "timer");
+  if (_tRule && num(_tRule.limit, 0) > 0) {
+    const enteredAt = num((s as any)._dungeonEnteredAt, 0);
+    if (enteredAt > 0 && (Date.now() - enteredAt) / 1000 > num(_tRule.limit, 0)) {
+      checkDungeonRule(s, "timer", `已经待了 ${Math.round((Date.now() - enteredAt) / 1000)} 秒`);
+    }
+  }
+  // ★ 待补③：禁区规则 —— 走进禁用的矩形即失败
+  const _aRule = dungeonRules(s).find((r) => r.forbid === "area" && r.area);
+  if (_aRule && _aRule.area && playerEntity(s)) {
+    const pl2 = playerEntity(s)!;
+    const a = _aRule.area;
+    if (Math.abs(pl2.x - num(a.x, 0)) <= num(a.w, 4) / 2 && Math.abs(pl2.y - num(a.y, 0)) <= num(a.h, 4) / 2) {
+      checkDungeonRule(s, "area", "你走进了不能去的地方");
+    }
+  }
+
   // ★ 诡异规则「别回头」（缺口①）：连续往回走累计超阈值 → 违规即失败。
   //   判据用**玩家位姿的位移**（客户端权威，每拍上报一次）。
   if (dungeonRules(s).some((r) => r.forbid === "back")) {
@@ -4640,6 +4674,12 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     {
       // ★ 诡异规则「别开箱」：开箱即违规（缺口①）——先判再开，避免违规了还发东西
       if (checkDungeonRule(s, "loot", "你打开了箱子")) return;
+      // ★ 待补③：限开 N 个箱子 —— 超过上限即违规
+      const _cRule = dungeonRules(s).find((r) => r.forbid === "count");
+      if (_cRule && num(_cRule.limit, 0) > 0 && num((s as any).dungeonProgress?.chests, 0) + 1 > num(_cRule.limit, 0)) {
+        checkDungeonRule(s, "count", `你开了第 ${num((s as any).dungeonProgress?.chests, 0) + 1} 个箱子`);
+        return;
+      }
       c.opened = true;
       // ★ 副本开箱计数（副本 objectives 的 loot 型判定）
       if ((s as any).dungeonContext) {
@@ -12360,10 +12400,41 @@ async function handle_action_inner(
           id: str(r.id) || `rule_${i}`,
           text: str(r.text).slice(0, 40) || "别乱动这里的东西",
           forbid: String(r.forbid),
+          // ★ 规则参数：timer 限时秒数 / area 禁区矩形 / count 限开箱数
+          limit: Math.max(1, Math.round(num(r.limit, 0))) || undefined,
+          area: (r.area && typeof r.area === "object")
+            ? {
+              x: num((r.area as any).x, 0),
+              y: num((r.area as any).y, 0),
+              w: Math.max(1, Math.round(num((r.area as any).w, 4))),
+              h: Math.max(1, Math.round(num((r.area as any).h, 4))),
+            }
+            : undefined,
         }));
       (s as any).dungeonViolations = [];
       (s as any)._dungeonBackDist = 0;
       (s as any)._dungeonLastPos = null;
+      // ★ 待补②：explore 目标的中途检查点（at 一点 / zone 一片）→ 玩家靠近才算完成
+      const _objs = Array.isArray((spec as any)?.objectives) ? ((spec as any).objectives as any[]) : [];
+      (s as any).dungeonExploreTargets = _objs
+        .filter((o: any) => String(o?.type) === "explore")
+        .slice(0, 3)
+        .map((o: any, i: number) => {
+          const at0 = (o as any)?.at && typeof (o as any).at === "object" ? (o as any).at : null;
+          const zn = (o as any)?.zone && typeof (o as any).zone === "object" ? (o as any).zone : null;
+          return {
+            id: str(o?.id) || `exp_${i}`,
+            desc: str(o?.desc).slice(0, 20) || "摸清这里",
+            need: Math.max(1, Math.round(num(o?.count, 1))),
+            at: at0 ? { x: num(at0.x, 0), y: num(at0.y, 0), r: Math.max(1, num(at0.r, 3)) } : null,
+            zone: zn ? { x: num(zn.x, 0), y: num(zn.y, 0), r: Math.max(1, num(zn.r, 5)) } : null,
+            got: 0,
+          };
+        });
+      // ★ 待补③：限时规则的起算时刻（秒）
+      (s as any)._dungeonEnteredAt = Date.now();
+      // ★ 待补④：剧情触发器进度（按 seq 顺序推进）
+      (s as any).dungeonStoryStep = 0;
       s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
       issueTeleport(s, {
         mapName: levelName,
@@ -12462,6 +12533,18 @@ async function handle_action_inner(
       //   发现列表存 state.dungeonPlaces（宿主权威），副本面板按它过滤（没发现的不显示）。
       const placeId = str(params?.placeId).slice(0, 40);
       if (!placeId) return okResp("缺少 placeId");
+      // ★ 待补⑤：解锁条件（宿主侧复核，防止前端绕过）
+      const needLevel = Math.round(num(params?.needLevel, 0));
+      if (needLevel > 0) {
+        const lv = Math.round(num((s.playerCard as any)?.level, 0));
+        if (lv < needLevel) return okResp(`等级不够（需要 ${needLevel} 级，你 ${lv} 级）`);
+      }
+      const needItem = str(params?.needItem).slice(0, 20);
+      if (needItem) {
+        const bag = ((s.playerCard as any)?.items || []) as any[];
+        const has = bag.some((raw: any) => sameName(str(parseItemRaw(raw).name), needItem));
+        if (!has) return okResp(`还没有「${needItem}」`);
+      }
       const list: string[] = Array.isArray((s as any).dungeonPlaces) ? ((s as any).dungeonPlaces as string[]) : [];
       if (list.includes(placeId)) return okResp(`已发现过「${placeId}」`);
       list.push(placeId);
@@ -12514,19 +12597,42 @@ async function handle_action_inner(
         void persistSys(ctxRef(), s).catch(() => {});
         return okResp(`你在「${name}」喝了杯热的，状态回来了。`);
       }
+      if (action === "repair") {
+        // ★ 待补⑥：修车 —— 车库权威在**前端**（vehicleStore），宿主只发信号，
+        //   由前端把骑乘载具的耐久回满（宿主看不到车库数据）。
+        const ride0 = (s as any).vehicleRide as { vehicleId?: string } | null;
+        if (!ride0 || !ride0.vehicleId) return okResp("现在没有开着车，修不了。");
+        pushEvent(s, `你在「${name}」把车修了一遍`);
+        return okResp(`REPAIR:${ride0.vehicleId}`);
+      }
+      if (action === "store") {
+        // ★ 待补⑥：存物 → 前端打开纳戒（背包↔载具货舱那条链是 sys_vehicle_cargo）
+        pushEvent(s, `你在「${name}」整理了一下物资`);
+        return okResp("STORE_OPEN");
+      }
       if (action === "shop") {
         // ★ 买卖：宿主不代劳，直接告诉前端开商城（商城买卖走 sys_shop_buy/sell，金币在角色卡）
         pushEvent(s, `在「${name}」翻了翻货架`);
         return okResp(`SHOP_OPEN:${name}`);
       }
-      if (action === "talk") {
-        // ★ 说话（缺口②）：调剧情 agent 生成一句角色化旁白
+      if (action === "talk" || action === "story") {
+        // ★ 待补④：剧情触发器按 seq 顺序推进 —— 未轮到的点点了也不触发（先来后到）
+        const step = Math.round(num(params?.seq, 0));
+        const curStep = Math.round(num((s as any).dungeonStoryStep, 0));
+        if (action === "story" && step > curStep) {
+          return okResp(`这段剧情还没轮到（先触发第 ${curStep + 1} 段）。`);
+        }
+        // ★ 说话 / 剧情：调剧情 agent 生成一句角色化旁白
         const line = await dungeonTalkAI(ctxRef(), {
           place: String(dcCtx?.title || ""),
           point: name,
           desc: str(params?.desc),
           player: String(playerEntity(s)?.name || "玩家"),
+          script: str(params?.script),
         });
+        if (action === "story") {
+          (s as any).dungeonStoryStep = Math.max(curStep, step + 1);
+        }
         pushEvent(s, `${name}：${line}`);
         return okResp(line);
       }
@@ -12589,12 +12695,17 @@ async function handle_action_inner(
         ? (s as any).dungeonProgress
         : { kills: 0, chests: 0 };
       const objectives = Array.isArray((dc.spec as any)?.objectives) ? ((dc.spec as any).objectives as any[]) : [];
-      const objResults = objectives.map((o: any) => {
+      // ★ 待补②：explore 的进度取「中途检查点」实际摸清数（没有检查点时按走到出口算满）
+      const exploreTargets = Array.isArray((s as any).dungeonExploreTargets) ? ((s as any).dungeonExploreTargets as any[]) : [];
+      const objResults = objectives.map((o: any, oi: number) => {
         const type = str(o?.type);
         const need = Math.max(1, Math.round(num(o?.count, 1)));
+        const et = exploreTargets[oi];
         const got = type === "kill" ? Math.round(num(dp.kills, 0))
           : type === "loot" ? Math.round(num(dp.chests, 0))
-            : type === "explore" ? need : 0;
+            : type === "explore"
+              ? (et ? Math.round(num(et.got, 0)) : need)
+              : 0;
         return { desc: str(o?.desc) || type, type, need, got, done: got >= need };
       });
       const allDone = objResults.length === 0 || objResults.every((o) => o.done);
@@ -12612,6 +12723,9 @@ async function handle_action_inner(
       }
       (s as any).dungeonProgress = null;
       (s as any).dungeonRules = [];          // ★ 诡异规则（缺口①）：出副本即清
+      (s as any).dungeonExploreTargets = [];  // ★ 待补②：检查点进度出副本即清
+      (s as any)._dungeonEnteredAt = 0;
+      (s as any).dungeonStoryStep = 0;   // ★ 待补④：剧情进度出副本即清
       (s as any).dungeonViolations = [];
       (s as any)._dungeonBackDist = 0;
       (s as any)._dungeonLastPos = null;

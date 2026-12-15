@@ -916,7 +916,7 @@
       {
        "name": "dungeon_interact_action",
        "type": "string",
-       "value": "talk"
+       "value": "story"
       },
       {
        "name": "full_name",
@@ -953,7 +953,7 @@
       {
        "name": "dungeon_interact_action",
        "type": "string",
-       "value": "explore"
+       "value": "story"
       },
       {
        "name": "full_name",

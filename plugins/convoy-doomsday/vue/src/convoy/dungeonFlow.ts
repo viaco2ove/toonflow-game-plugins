@@ -55,6 +55,10 @@ export interface PresetDungeon {
   place?: boolean;
   /** ★ 走到第几段会自动发现这个地点（缺口③） */
   unlockSeg?: number;
+  /** ★ 额外解锁条件（待补⑤）：任务 id / 等级 / 持有物 */
+  unlockQuest?: string;
+  unlockLevel?: number;
+  unlockItem?: string;
   /** ★ 奖励（目标全达成才发） */
   rewards?: Array<{ name: string; count: number }>;
 }
@@ -142,6 +146,9 @@ export async function listPresetDungeons(): Promise<PresetDungeon[]> {
       rules: Array.isArray(d.rules) ? d.rules : undefined,
       place: d.place === true,
       unlockSeg: Number(d.unlockSeg) > 0 ? Number(d.unlockSeg) : undefined,
+      unlockQuest: d.unlockQuest ? String(d.unlockQuest) : undefined,
+      unlockLevel: Number(d.unlockLevel) > 0 ? Number(d.unlockLevel) : undefined,
+      unlockItem: d.unlockItem ? String(d.unlockItem) : undefined,
     }));
   return presetCache;
 }
@@ -815,12 +822,44 @@ export async function discoverPlacesForSegment(levelName: string): Promise<strin
   const presets = await listPresetDungeons();
   const found: string[] = [];
   for (const p of presets) {
-    if (!p.place || !p.unlockSeg) continue;
-    if (p.unlockSeg !== seg) continue;
-    const resp = await sendTickAwait("sys_dungeon_place_discover", { placeId: p.id, title: p.title });
-    if (resp && !/已发现过/.test(resp)) found.push(p.title || p.id);
+    if (!p.place) continue;
+    // 段号条件：有段号要求就必须在这一段
+    if (p.unlockSeg && p.unlockSeg !== seg) continue;
+    // ★ 待补⑤：其它解锁条件（任务 / 等级 / 持有物）——宿主侧还会复核一次
+    const okLevel = !p.unlockLevel || playerLevel() >= p.unlockLevel;
+    const okItem = !p.unlockItem || hasItem(p.unlockItem);
+    const okQuest = !p.unlockQuest || questDone(p.unlockQuest);
+    if (!okLevel || !okItem || !okQuest) continue;
+    const resp = await sendTickAwait("sys_dungeon_place_discover", {
+      placeId: p.id, title: p.title,
+      needLevel: p.unlockLevel || 0,
+      needItem: p.unlockItem || "",
+    });
+    if (resp && !/已发现过/.test(resp) && !/不够|还没有/.test(resp)) found.push(p.title || p.id);
   }
   return found;
+}
+
+/** 玩家等级（宿主参数卡） */
+function playerLevel(): number {
+  const s: any = (window as any).__FS_DEBUG__?.state;
+  return Math.round(Number(s?.playerCard?.level ?? 0));
+}
+
+/** 背包里有没有某物 */
+function hasItem(name: string): boolean {
+  const s: any = (window as any).__FS_DEBUG__?.state;
+  const items = (s?.playerCard?.items || []) as any[];
+  return items.some((raw: any) => String(typeof raw === "string" ? raw.split("×")[0] : (raw?.name || "")).includes(String(name)));
+}
+
+/** 任务是否已完成（任务栏那套：status=turned/done 都算完成） */
+function questDone(questId: string): boolean {
+  const s: any = (window as any).__FS_DEBUG__?.state;
+  const q = (s?.quests || {})[questId];
+  if (!q) return false;
+  const st = String(q.status || "");
+  return st === "turned" || st === "done";
 }
 
 /** 小工具：发 action 并等回执（受理型会自动转 opId 等待） */

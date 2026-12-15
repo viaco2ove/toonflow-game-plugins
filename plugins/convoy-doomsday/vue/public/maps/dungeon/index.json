@@ -93,19 +93,28 @@
     {
      "kind": "旧钢琴",
      "desc": "琴盖被掀开过",
-     "action": "talk"
+     "action": "story",
+     "seq": 0,
+     "script": "玩家发现这屋子的主人走得很急，但琴盖被自己掀开了。"
     },
     {
      "kind": "半杯冷茶",
      "desc": "茶面结了一层膜",
-     "action": "explore"
+     "action": "story",
+     "seq": 1,
+     "script": "茶早就凉了，说明没有人再回来喝第二杯。"
     }
    ],
    "objectives": [
     {
      "type": "explore",
      "count": 1,
-     "desc": "把这间屋子走一遍"
+     "desc": "看看那架钢琴",
+     "at": {
+      "x": 12,
+      "y": 9,
+      "r": 3
+     }
     }
    ],
    "rewards": [
@@ -142,7 +151,12 @@
     {
      "type": "explore",
      "count": 1,
-     "desc": "走到走廊尽头"
+     "desc": "走到走廊尽头",
+     "at": {
+      "x": 28,
+      "y": 4,
+      "r": 3.5
+     }
     }
    ],
    "rewards": [
@@ -170,6 +184,29 @@
      "id": "r_back",
      "text": "别往回走",
      "forbid": "back"
+    },
+    {
+     "id": "r_timer",
+     "text": "别待太久",
+     "forbid": "timer",
+     "limit": 180
+    },
+    {
+     "id": "r_area",
+     "text": "别进那间病房",
+     "forbid": "area",
+     "area": {
+      "x": 8,
+      "y": 6,
+      "w": 6,
+      "h": 6
+     }
+    },
+    {
+     "id": "r_count",
+     "text": "最多只开一个箱子",
+     "forbid": "count",
+     "limit": 1
     }
    ]
   },
@@ -321,11 +358,23 @@
    "time": "夜",
    "desc": "荒野里的临时营地，石块围出的火塘还留着灰，帐篷被风掀了半边。",
    "source": "proto-slice",
+   "place": true,
+   "unlockSeg": 2,
    "interacts": [
     {
      "kind": "火塘",
      "desc": "灰里还有余温",
      "action": "rest"
+    },
+    {
+     "kind": "维修台",
+     "desc": "扳手和零件摊了一地",
+     "action": "repair"
+    },
+    {
+     "kind": "物资堆",
+     "desc": "防水布下压着这趟的补给",
+     "action": "store"
     }
    ],
    "objectives": [
@@ -340,9 +389,7 @@
      "name": "干粮",
      "count": 2
     }
-   ],
-   "place": true,
-   "unlockSeg": 2
+   ]
   },
   {
    "id": "baseOutpost",
@@ -356,11 +403,23 @@
    "time": "正午",
    "desc": "废土里的据点，水泥墙与铁皮拼出的隔断，工作台上摊着拆了一半的零件。",
    "source": "proto-slice",
+   "place": true,
+   "unlockSeg": 6,
    "interacts": [
     {
      "kind": "工作台",
      "desc": "零件拆了一半",
      "action": "rest"
+    },
+    {
+     "kind": "维修架",
+     "desc": "车架子在这儿",
+     "action": "repair"
+    },
+    {
+     "kind": "仓库角",
+     "desc": "钢板块堆着",
+     "action": "store"
     }
    ],
    "objectives": [
@@ -379,9 +438,7 @@
      "name": "工具卷",
      "count": 1
     }
-   ],
-   "place": true,
-   "unlockSeg": 6
+   ]
   },
   {
    "id": "personalVault",
@@ -395,6 +452,8 @@
    "time": "灯光",
    "desc": "属于某人的储物间，柜子塞满了杂物，钉板上挂着工具和旧衣服。",
    "source": "proto-slice",
+   "place": true,
+   "unlockSeg": 4,
    "interacts": [
     {
      "kind": "铁皮箱",
@@ -418,9 +477,7 @@
      "name": "生锈的钥匙",
      "count": 1
     }
-   ],
-   "place": true,
-   "unlockSeg": 4
+   ]
   },
   {
    "id": "villa",
@@ -434,18 +491,25 @@
    "time": "正午",
    "desc": "荒野里的旧别墅，厚灰盖着沙发与钢琴，蒙布的相框还挂在墙上。",
    "source": "proto-slice",
+   "place": true,
+   "unlockSeg": 3,
    "interacts": [
     {
      "kind": "旧沙发",
      "desc": "坐垫上还有凹痕",
-     "action": "explore"
+     "action": "talk"
     }
    ],
    "objectives": [
     {
      "type": "explore",
      "count": 1,
-     "desc": "把这栋房子走一遍"
+     "desc": "去钢琴那边看看",
+     "at": {
+      "x": 22,
+      "y": 12,
+      "r": 3.5
+     }
     }
    ],
    "rewards": [
@@ -457,9 +521,7 @@
      "name": "荧光石",
      "count": 1
     }
-   ],
-   "place": true,
-   "unlockSeg": 3
+   ]
   },
   {
    "id": "community",
@@ -473,6 +535,8 @@
    "time": "黄昏",
    "desc": "废弃小区的内院，晾衣绳还挂着破布，健身器材锈成了一团。",
    "source": "proto-slice",
+   "place": true,
+   "unlockSeg": 5,
    "interacts": [
     {
      "kind": "花坛",
@@ -484,7 +548,12 @@
     {
      "type": "explore",
      "count": 1,
-     "desc": "在院子里走一圈"
+     "desc": "去花坛那边",
+     "at": {
+      "x": 34,
+      "y": 16,
+      "r": 4
+     }
     }
    ],
    "rewards": [
@@ -492,9 +561,7 @@
      "name": "废铁零件",
      "count": 2
     }
-   ],
-   "place": true,
-   "unlockSeg": 5
+   ]
   },
   {
    "id": "shop",
@@ -508,6 +575,8 @@
    "time": "灯光",
    "desc": "废土杂货铺，货架上摆着罐头与工具，柜台后的算盘珠子缺了几颗。",
    "source": "proto-slice",
+   "place": true,
+   "unlockSeg": 1,
    "interacts": [
     {
      "kind": "货架",
@@ -531,9 +600,7 @@
      "name": "干粮",
      "count": 1
     }
-   ],
-   "place": true,
-   "unlockSeg": 1
+   ]
   },
   {
    "id": "restaurant",
@@ -547,6 +614,8 @@
    "time": "夜",
    "desc": "公路边的小餐馆，铁锅还架在灶上，角落里堆着空啤酒箱。",
    "source": "proto-slice",
+   "place": true,
+   "unlockSeg": 3,
    "interacts": [
     {
      "kind": "灶台",
@@ -566,9 +635,7 @@
      "name": "干粮",
      "count": 2
     }
-   ],
-   "place": true,
-   "unlockSeg": 3
+   ]
   },
   {
    "id": "cafe",
@@ -582,6 +649,8 @@
    "time": "灯光",
    "desc": "街角的旧咖啡店，磨砂玻璃透进灰光，搪瓷杯还摆在吧台上。",
    "source": "proto-slice",
+   "place": true,
+   "unlockSeg": 2,
    "interacts": [
     {
      "kind": "吧台",
@@ -605,9 +674,7 @@
      "name": "荧光石",
      "count": 1
     }
-   ],
-   "place": true,
-   "unlockSeg": 2
+   ]
   }
  ]
 }

@@ -1451,7 +1451,7 @@
       {
        "name": "dungeon_interact_action",
        "type": "string",
-       "value": "explore"
+       "value": "talk"
       },
       {
        "name": "full_name",

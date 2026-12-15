@@ -343,3 +343,26 @@ export const SPACE_INTERACT_BONUS: Record<string, number> = {
 export function interactDelta(subtype: string): number {
   return 3 + (SPACE_INTERACT_BONUS[String(subtype || "")] || 0);
 }
+
+/* ============================================================
+   ★ 副本的天气 / 时段呈现（2026-12-15，待补①）
+   ------------------------------------------------------------
+   副本是**室内/封闭空间**（切图生成，没有天空层），所以天气时段不做背景图，
+   改成「HUD 文字 + 画面色调」两种呈现：
+     夜色（夜/深夜）→ 偏蓝压暗；黄昏 → 偏橙；雨/雾 → 偏灰降饱和；
+     雪 → 偏青提亮；晴/正午 → 不加滤镜。
+   ============================================================ */
+
+/** 天气/时段 → 画面滤镜（CSS filter；空串 = 不加滤镜） */
+export function dungeonTone(weather: string, time: string): string {
+  const w = String(weather || "");
+  const t = String(time || "");
+  if (/夜/.test(t)) return "brightness(0.78) saturate(0.82) hue-rotate(-8deg)";
+  if (/黄昏/.test(t)) return "brightness(0.92) sepia(0.18) saturate(1.08)";
+  if (/清晨/.test(t)) return "brightness(0.98) sepia(0.08)";
+  if (/雨/.test(w)) return "brightness(0.9) saturate(0.7) contrast(0.95)";
+  if (/雾/.test(w)) return "brightness(0.94) saturate(0.6) contrast(0.92)";
+  if (/雪/.test(w)) return "brightness(1.04) saturate(0.7) hue-rotate(6deg)";
+  if (/沙尘/.test(w)) return "brightness(0.92) sepia(0.22) saturate(1.05)";
+  return "";
+}

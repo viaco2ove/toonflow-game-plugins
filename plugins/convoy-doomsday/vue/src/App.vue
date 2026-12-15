@@ -44,7 +44,7 @@ import { enterPresetDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons
   enterSpaceCabin, removeVehicleSpaces } from "./convoy/dungeonFlow";
 // ★ 副本生成弹窗（可拖动/可全屏）：选类型→子类型→生成方式→副本信息
 import DungeonGenModal from "./panels/DungeonGenModal.vue";
-import { DEFAULT_GEN_FORM, interactDelta, type DungeonGenForm } from "./convoy/dungeonTypes";
+import { DEFAULT_GEN_FORM, interactDelta, dungeonTone, type DungeonGenForm } from "./convoy/dungeonTypes";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
 import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
@@ -1295,16 +1295,31 @@ async function onSysDungeonExit(): Promise<void> {
 }
 
 /* ── 副本 HUD（M3b）：在副本里时显示副本名 + 离开按钮 + 空间副本的邀请入口 ── */
+/** ★ 副本剧情气泡（待补④）：剧情触发器 / talk 的台词显示在这里 */
+const dungeonBubble = ref<{ text: string; who: string } | null>(null);
+let dungeonBubbleTimer: number | null = null;
+function showDungeonBubble(who: string, text: string): void {
+  dungeonBubble.value = { who, text };
+  if (dungeonBubbleTimer != null) window.clearTimeout(dungeonBubbleTimer);
+  dungeonBubbleTimer = window.setTimeout(() => { dungeonBubble.value = null; }, 6000);
+}
+
 const dungeonHud = computed(() => {
   const dc: any = (state.value as any)?.dungeonContext || null;
   if (!dc) return null;
   // ★ 诡异副本的规则（缺口①）：宿主在进副本时把 spec.rules 灌进 state.dungeonRules
   //   —— 玩家得先看见规矩，才谈得上「守住规矩」
   const rl = (state.value as any)?.dungeonRules;
+  const weather = String((dc.spec as any)?.weather || "");
+  const time = String((dc.spec as any)?.time || "");
   return {
     title: String(dc.title || dc.key || "副本"),
     isSpace: String(dc.kind) === "space",
     desc: String((dc.spec as any)?.desc || ""),
+    weather,
+    time,
+    // ★ 天气/时段的画面色调（待补①）
+    tone: dungeonTone(weather, time),
     rules: Array.isArray(rl) ? rl.map((r: any) => String(r?.text || "")).filter(Boolean) : [],
   };
 });
@@ -11690,7 +11705,31 @@ async function onDungeonExplore(): Promise<void> {
     showToast(`在「${resp.slice("SHOP_OPEN:".length)}」看了看货架`, 2000);
     return;
   }
-  showToast(resp || "这里没什么特别的。", 2600);
+  // ★ 修车（待补⑥）：宿主回 REPAIR:<vehicleId> → 前端把该车耐久回满（车库权威在前端）
+  if (resp && resp.startsWith("REPAIR:")) {
+    const vid = resp.slice("REPAIR:".length);
+    const card = getVehicle(vid);
+    if (card) {
+      updateVehicle(vid, { durability: 100 });
+      showToast(`把「${card.name}」修好了`, 2200);
+    } else {
+      showToast("车找不到了", 2000);
+    }
+    return;
+  }
+  // ★ 存物（待补⑥）：宿主回 STORE_OPEN → 打开纳戒页签
+  if (resp === "STORE_OPEN") {
+    sysPanelTab.value = "ring";
+    showSystemPanel.value = true;
+    showToast("打开纳戒整理物资", 2000);
+    return;
+  }
+  // ★ 剧情 / 台词 → 出气泡（待补④）；其它回执 → toast
+  if (resp) {
+    showDungeonBubble(pt.name, resp);
+    return;
+  }
+  showToast("这里没什么特别的。", 2600);
 }
 
 /** 互动一次 → 好感度 +3（按实体名找回对应角色卡 id 记账） */
@@ -14191,6 +14230,8 @@ watch(() => state.value?.phase, (p) => {
           <!-- ★ 副本 HUD（2026-12-14 M3b）：在副本里时显示副本名 + 离开 + 空间副本邀请 -->
           <template v-if="dungeonHud">
             <span class="hud__dungeon" :title="dungeonHud.desc">🚪 {{ dungeonHud.title }}{{ dungeonHud.isSpace ? "（空间）" : "" }}</span>
+            <!-- ★ 副本的天气 / 时段（待补①） -->
+            <span v-if="dungeonHud.weather || dungeonHud.time" class="hud__weather">{{ dungeonHud.weather }}·{{ dungeonHud.time }}</span>
             <!-- ★ 诡异副本的规矩（缺口①）：守不住就会被请出去 -->
             <span v-if="dungeonHud.rules.length" class="hud__rules" title="违反了就会被强制送回原路段">⚠ {{ dungeonHud.rules.join("｜") }}</span>
             <button class="btn btn--exit" title="离开副本：回到进入前的路段位置" @click="onSysDungeonExit()">🚪 离开副本</button>
@@ -14282,6 +14323,11 @@ watch(() => state.value?.phase, (p) => {
 
       <!-- ★ 睡眠恢复等 HUD 级提示（系统面板未打开时也能看到） -->
       <div v-if="hudToast" class="hud-toast" @click="hudToast = ''">{{ hudToast }}</div>
+      <!-- ★ 副本剧情气泡（待补④） -->
+      <div v-if="dungeonBubble" class="dungeon-bubble" @click="dungeonBubble = null">
+        <span class="dungeon-bubble__who">{{ dungeonBubble.who }}</span>
+        <span class="dungeon-bubble__text">{{ dungeonBubble.text }}</span>
+      </div>
 
       <!-- ★ 事件系统确认对话框（采集/交互确认） -->
       <div v-if="evConfirm" class="ev-confirm-overlay" @click.self="evConfirmClose(false)">
@@ -14519,6 +14565,7 @@ watch(() => state.value?.phase, (p) => {
           ref="canvasEl"
           class="stage"
           :class="{ 'stage--smooth': !pixelMode }"
+          :style="dungeonHud && dungeonHud.tone ? { filter: dungeonHud.tone } : undefined"
             :width="canvas_w_ref"
             :height="canvas_h_ref"
           @click="onCanvasClick"
@@ -15690,6 +15737,32 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   border-color: #4a9e5a !important;
+}
+.dungeon-bubble {
+  position: absolute;
+  left: 50%;
+  bottom: 12%;
+  transform: translateX(-50%);
+  max-width: 70%;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 215, 106, 0.4);
+  background: rgba(16, 18, 24, 0.92);
+  color: #e8eef5;
+  font-size: 13px;
+  line-height: 1.6;
+  z-index: 40;
+  cursor: pointer;
+}
+.dungeon-bubble__who {
+  color: #ffd76a;
+  margin-right: 8px;
+  font-weight: 600;
+}
+.hud__weather {
+  color: #bcd8ef !important;
+  font-weight: 600;
+  border-color: #4a7fa5 !important;
 }
 .hud__rules {
   color: #ffb3b3 !important;

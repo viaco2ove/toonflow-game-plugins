@@ -27,8 +27,12 @@ export interface DungeonDesign {
   rewards?: Array<{ name: string; count: number }>;
   /** 交互点；action ∈ explore|talk|rest|shop|eat|drink（缺口②+④） */
   interact?: Array<{ kind: string; desc?: string; action?: string }>;
-  /** ★ 诡异副本的规则（缺口①）：forbid ∈ noise/loot/touch/back */
-  rules?: Array<{ id?: string; text?: string; forbid: string }>;
+  /** ★ 诡异副本的规则（缺口①）：forbid ∈ noise/loot/touch/back/timer/area/count */
+  rules?: Array<{ id?: string; text?: string; forbid: string; limit?: number; area?: any }>;
+  /** ★ explore 目标的中途检查点（待补②）：at 一点 / zone 一片 */
+  objectives?: Array<{ type: string; count: number; desc?: string; at?: any; zone?: any }>;
+  /** ★ 剧情触发器（待补④）：带 seq 的按顺序推进 */
+  interact?: Array<{ kind: string; desc?: string; action?: string; seq?: number; script?: string }>;
   title?: string;
   desc?: string;
   note?: string;
@@ -268,6 +272,30 @@ export function composeDungeonRoom(
     });
   });
 
+  // ⑥a explore 检查点（待补②）→ 目标带 at/zone 时在地图上落一个标记
+  //   （玩家得看得见目标在哪；走近才算「摸清」）
+  const exploreObjs = (Array.isArray(design?.objectives) ? design.objectives : [])
+    .filter((o: any) => String(o?.type) === "explore")
+    .slice(0, 3);
+  exploreObjs.forEach((o: any) => {
+    const at0 = (o as any)?.at && typeof (o as any).at === "object" ? (o as any).at : null;
+    const zn = (o as any)?.zone && typeof (o as any).zone === "object" ? (o as any).zone : null;
+    const tx = at0 ? num(at0.x, W / 2) : (zn ? num(zn.x, W / 2) : Math.round(W / 2));
+    const ty = at0 ? num(at0.y, H / 2) : (zn ? num(zn.y, H / 2) : Math.round(H / 2));
+    const tc = Math.max(1, Math.min(W - 2, Math.round(tx)));
+    const tr = Math.max(1, Math.min(H - 2, Math.round(ty)));
+    if (isWall(tc, tr)) return;
+    obj(tc, tr, {
+      name: String(o?.desc || "要去的地方"),
+      properties: [
+        { name: "entity_type", type: "string", value: "NPC" },
+        { name: "dungeon_explore", type: "bool", value: true },
+        { name: "dungeon_explore_desc", type: "string", value: String(o?.desc || "要去的地方") },
+        { name: "full_name", type: "string", value: String(o?.desc || "要去的地方") },
+      ],
+    });
+  });
+
   // ⑥b 交互点（物件 / 事件）→ 对象层的 NPC 标记
   //   ★ 不注入实体、不出现在画面上 —— 前端按「dungeon_interact」单独检测，
   //     靠近出「🔍 探查」按钮（画成 NPC 会很怪：插画图集里没有角色贴图）。
@@ -287,6 +315,9 @@ export function composeDungeonRoom(
         { name: "dungeon_interact", type: "bool", value: true },
         { name: "dungeon_interact_desc", type: "string", value: String(it?.desc || "") },
         { name: "dungeon_interact_action", type: "string", value: String((it as any)?.action || "explore") },
+        // ★ 剧情触发器（待补④）：story 动作带序号，按顺序推进
+        { name: "dungeon_story_seq", type: "int", value: Math.round(num((it as any)?.seq, 0)) },
+        { name: "dungeon_story_script", type: "string", value: String((it as any)?.script || "") },
         { name: "full_name", type: "string", value: String(it?.kind || "痕迹") },
       ],
     });

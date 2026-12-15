@@ -598,6 +598,12 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
             dungeonInteractDesc: props.dungeon_interact_desc != null ? String(props.dungeon_interact_desc) : undefined,
             // ★ 交互动作（缺口②+④）：explore/talk/rest/shop/eat/drink
             dungeonInteractAction: props.dungeon_interact_action != null ? String(props.dungeon_interact_action) : "explore",
+            // ★ 剧情触发器（待补④）：story 动作 + 序号（按顺序推进）
+            dungeonStorySeq: props.dungeon_story_seq != null ? Number(props.dungeon_story_seq) : 0,
+            dungeonStoryScript: props.dungeon_story_script != null ? String(props.dungeon_story_script) : "",
+            // ★ explore 检查点（待补②）
+            dungeonExplore: props.dungeon_explore === true,
+            dungeonExploreDesc: props.dungeon_explore_desc != null ? String(props.dungeon_explore_desc) : undefined,
           });
         } else if ((normalizeCamp(props.camp) !== "neutral"
                    && (isKnownMobType(String(props.entity_type)) || normalizeCamp(props.camp) === "hostile"))

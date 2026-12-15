@@ -10,13 +10,13 @@
  "tilewidth": 32,
  "tileheight": 32,
  "nextlayerid": 4,
- "nextobjectid": 6,
+ "nextobjectid": 8,
  "name": "车队营地",
  "theme": "camp",
- "narration": "灰里还有余温",
+ "narration": "防水布下压着这趟的补给",
  "dungeon": {
   "id": "campFire",
-  "kind": "火塘",
+  "kind": "物资堆",
   "type": "camp",
   "weather": "阴",
   "time": "夜"
@@ -1457,6 +1457,80 @@
        "name": "full_name",
        "type": "string",
        "value": "火塘"
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "name": "维修台",
+     "x": 352,
+     "y": 576,
+     "width": 32,
+     "height": 32,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "entity_type",
+       "type": "string",
+       "value": "NPC"
+      },
+      {
+       "name": "dungeon_interact",
+       "type": "bool",
+       "value": true
+      },
+      {
+       "name": "dungeon_interact_desc",
+       "type": "string",
+       "value": "扳手和零件摊了一地"
+      },
+      {
+       "name": "dungeon_interact_action",
+       "type": "string",
+       "value": "repair"
+      },
+      {
+       "name": "full_name",
+       "type": "string",
+       "value": "维修台"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "name": "物资堆",
+     "x": 608,
+     "y": 576,
+     "width": 32,
+     "height": 32,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "entity_type",
+       "type": "string",
+       "value": "NPC"
+      },
+      {
+       "name": "dungeon_interact",
+       "type": "bool",
+       "value": true
+      },
+      {
+       "name": "dungeon_interact_desc",
+       "type": "string",
+       "value": "防水布下压着这趟的补给"
+      },
+      {
+       "name": "dungeon_interact_action",
+       "type": "string",
+       "value": "store"
+      },
+      {
+       "name": "full_name",
+       "type": "string",
+       "value": "物资堆"
       }
      ]
     }

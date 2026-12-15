@@ -10,13 +10,13 @@
  "tilewidth": 32,
  "tileheight": 32,
  "nextlayerid": 4,
- "nextobjectid": 7,
+ "nextobjectid": 9,
  "name": "荒原基地",
  "theme": "base",
- "narration": "零件拆了一半",
+ "narration": "钢板块堆着",
  "dungeon": {
   "id": "baseOutpost",
-  "kind": "工作台",
+  "kind": "仓库角",
   "type": "base",
   "weather": "沙尘",
   "time": "正午"
@@ -2488,6 +2488,80 @@
        "name": "full_name",
        "type": "string",
        "value": "工作台"
+      }
+     ]
+    },
+    {
+     "id": 7,
+     "name": "维修架",
+     "x": 480,
+     "y": 768,
+     "width": 32,
+     "height": 32,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "entity_type",
+       "type": "string",
+       "value": "NPC"
+      },
+      {
+       "name": "dungeon_interact",
+       "type": "bool",
+       "value": true
+      },
+      {
+       "name": "dungeon_interact_desc",
+       "type": "string",
+       "value": "车架子在这儿"
+      },
+      {
+       "name": "dungeon_interact_action",
+       "type": "string",
+       "value": "repair"
+      },
+      {
+       "name": "full_name",
+       "type": "string",
+       "value": "维修架"
+      }
+     ]
+    },
+    {
+     "id": 8,
+     "name": "仓库角",
+     "x": 864,
+     "y": 768,
+     "width": 32,
+     "height": 32,
+     "rotation": 0,
+     "visible": true,
+     "properties": [
+      {
+       "name": "entity_type",
+       "type": "string",
+       "value": "NPC"
+      },
+      {
+       "name": "dungeon_interact",
+       "type": "bool",
+       "value": true
+      },
+      {
+       "name": "dungeon_interact_desc",
+       "type": "string",
+       "value": "钢板块堆着"
+      },
+      {
+       "name": "dungeon_interact_action",
+       "type": "string",
+       "value": "store"
+      },
+      {
+       "name": "full_name",
+       "type": "string",
+       "value": "仓库角"
       }
      ]
     }
