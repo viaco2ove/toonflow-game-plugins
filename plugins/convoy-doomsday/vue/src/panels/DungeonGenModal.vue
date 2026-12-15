@@ -12,7 +12,8 @@
  */
 import { computed, ref, watch } from "vue";
 import {
-  DUNGEON_KINDS, DUNGEON_GEN_MODES, DEFAULT_GEN_FORM, defaultTitleFor, rollDungeonForm,
+  DUNGEON_KINDS, DUNGEON_GEN_MODES, DEFAULT_GEN_FORM, DEFAULT_WEIRD_FORM, defaultTitleFor, rollDungeonForm,
+  WEIRD_ORIGINS,
   type DungeonGenForm,
 } from "../convoy/dungeonTypes";
 
@@ -87,6 +88,20 @@ function pickMode(id: string): void {
 }
 
 const titlePlaceholder = computed(() => defaultTitleFor(form.value.kind, form.value.subtype));
+
+/* ---------- ★ 诡异设定区（2026-12-15，诡异副本专用） ---------- */
+const isWeird = computed(() => form.value.subtype === "weird");
+/** 来源与心结**成对**（避免"喜鹊楼等一个不会来的人"这种语义错位） */
+const originOptions = computed(() => WEIRD_ORIGINS.map((o) => ({ id: o.id, label: o.title, origin: o.origin, heart: o.heart })));
+function pickWeirdOrigin(id: string): void {
+  const o = WEIRD_ORIGINS.find((x) => x.id === id);
+  if (!o) return;
+  form.value.weirdOrigin = o.origin;
+  form.value.weirdHeart = o.heart;
+  if (!form.value.title || form.value.title === defaultTitleFor(form.value.kind, form.value.subtype)) {
+    form.value.title = o.title;
+  }
+}
 
 /** ★ 骰子：一键随机填满表单（名字 / 背景 / 物件 / 事件 / 天气时段 / 危险度 / 强度） */
 function onRoll(): void {
@@ -191,18 +206,71 @@ function submit(): void {
         </span>
       </div>
 
+      <!-- ★ 诡异设定区（诡异副本专用，2026-12-15） -->
+      <div v-if="isWeird" class="dgm__row dgm__row--weird">
+        <span class="dgm__k">诡异设定</span>
+        <span class="dgm__fields">
+          <label class="dgm__field dgm__field--wide">
+            <span>诡异来源</span>
+            <select :value="originOptions.find(o => o.origin === form.weirdOrigin)?.id || ''" @change="pickWeirdOrigin(($event.target as HTMLSelectElement).value)">
+              <option v-for="o in originOptions" :key="o.id" :value="o.id">{{ o.label }}</option>
+            </select>
+          </label>
+          <label class="dgm__field dgm__field--wide">
+            <span>心结（她要什么）</span>
+            <input v-model="form.weirdHeart" type="text" maxlength="30" />
+          </label>
+          <label class="dgm__field dgm__field--sm">
+            <span>真相碎片</span>
+            <select v-model.number="form.weirdTruthCount">
+              <option :value="1">1</option><option :value="2">2</option><option :value="3">3</option><option :value="4">4</option>
+            </select>
+          </label>
+          <label class="dgm__field dgm__field--sm">
+            <span>规则条数</span>
+            <select v-model.number="form.weirdRuleCount">
+              <option :value="3">3</option><option :value="4">4</option><option :value="5">5</option><option :value="6">6</option>
+            </select>
+          </label>
+          <label class="dgm__field dgm__field--sm">
+            <span>野怪数</span>
+            <select v-model.number="form.weirdMobCount">
+              <option :value="0">0</option><option :value="1">1</option><option :value="2">2</option><option :value="3">3</option><option :value="4">4</option><option :value="5">5</option>
+            </select>
+          </label>
+          <label class="dgm__field dgm__field--sm">
+            <span>NPC 数</span>
+            <select v-model.number="form.weirdNpcCount">
+              <option :value="0">0</option><option :value="1">1</option><option :value="2">2</option><option :value="3">3</option>
+            </select>
+          </label>
+          <label class="dgm__field dgm__field--sm">
+            <span>存活计时</span>
+            <select v-model.number="form.weirdSurviveSec">
+              <option :value="45">45 秒</option><option :value="60">60 秒</option><option :value="90">90 秒</option><option :value="120">120 秒</option>
+            </select>
+          </label>
+          <label class="dgm__field dgm__field--sm dgm__field--check">
+            <span>有 boss</span>
+            <input v-model="form.weirdHasBoss" type="checkbox" />
+          </label>
+        </span>
+        <span class="dgm__hint">诡异副本的玩法不是清怪，是**遵守忌讳活着出去**：设定 → 规则 → 实体 → 剧情 → 结局（SSS~D）。</span>
+      </div>
+
       <!-- 摘要 -->
       <div class="dgm__sum">
         <span class="dgm__k">摘要</span>
         <span>{{ curKind.label }} · {{ curKind.subtypes.find((s) => s.id === form.subtype)?.label || form.subtype }} · {{ curMode.label }} · {{ form.title || titlePlaceholder }} · {{ form.weather }}{{ form.time }} · {{ form.risk === 'danger' ? '高危' : '安全' }} · 强度{{ form.dangerLv }}</span>
         <span v-if="form.props" class="dgm__sum2">物件：{{ form.props }}</span>
         <span v-if="form.events" class="dgm__sum2">事件：{{ form.events }}</span>
+        <span v-if="isWeird" class="dgm__sum2">诡异：{{ form.weirdHeart }} · 真相{{ form.weirdTruthCount }} · 规则{{ form.weirdRuleCount }} · 怪{{ form.weirdMobCount }} · NPC{{ form.weirdNpcCount }}{{ form.weirdHasBoss ? " · 有boss" : "" }}</span>
       </div>
     </div>
 
     <div class="dgm__foot">
       <span class="dgm__busy" v-if="busy">{{ busyText || "生成中…" }}</span>
-      <button class="dgm__btn dgm__btn--dice" title="随机填充副本名 / 背景 / 物件 / 事件 / 天气时段" :disabled="busy" @click="onRoll">🎲 随机填充</button>
+      <button class="dgm__btn dgm__btn--dice" :title="isWeird ? '诡异骰：一键随机来源 / 心结 / 真相数 / 规则数 / 有无 boss / 怪数 / NPC 数' : '随机填充副本名 / 背景 / 物件 / 事件 / 天气时段'" :disabled="busy" @click="onRoll">🎲 {{ isWeird ? "诡异骰" : "随机填充" }}</button>
       <button class="dgm__btn" @click="emit('close')">取消</button>
       <button class="dgm__btn dgm__btn--main" :disabled="busy" @click="submit">{{ editMode ? "保存修改" : "开始生成" }}</button>
     </div>
@@ -285,6 +353,15 @@ function submit(): void {
 .dgm__field > span { font-size: 11px; color: #7d8b99; }
 .dgm__field--wide { flex: 1 1 220px; }
 .dgm__field--sm { flex: 0 0 84px; }
+.dgm__field--check { flex: 0 0 70px; align-items: flex-start; }
+.dgm__field--check input { width: 16px; height: 16px; }
+/* ★ 诡异设定区（2026-12-15） */
+.dgm__row--weird {
+  background: rgba(125, 75, 191, 0.1);
+  border: 1px solid rgba(160, 110, 220, 0.32);
+  border-radius: 6px;
+  padding: 8px;
+}
 .dgm__field input, .dgm__field select {
   font-size: 12px;
   padding: 4px 6px;

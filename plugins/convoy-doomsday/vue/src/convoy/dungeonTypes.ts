@@ -66,6 +66,44 @@ export function findSubtype(kindId: string, subtypeId: string): DungeonSubtype |
   return k.subtypes.find((s) => s.id === subtypeId) || null;
 }
 
+/* ============================================================
+   ★ 诡异副本内核（2026-12-15）—— 从 dungeonWeird.ts 转出
+   （设计文档：诡异副本.增强.v2.详细.md §2）
+   ============================================================ */
+export {
+  WEIRD_ORIGINS,
+  WEIRD_RULE_RECIPES,
+  WEIRD_THEME_RULES,
+  WEIRD_FALLBACK_RULES,
+  WEIRD_RANK_ORDER,
+  WEIRD_RANK_COLOR,
+  WEIRD_SCORE_MIN,
+  standardEndings,
+  scoreWeird,
+  ruleCarrierOk,
+  fillRuleDefaults,
+  themeRulesFor,
+  originDefFor,
+  weirdTemplates,
+} from "./dungeonWeird";
+export type {
+  WeirdSpec,
+  WeirdSetting,
+  WeirdRuleSpec,
+  WeirdTruth,
+  WeirdBoss,
+  WeirdMob,
+  WeirdNpc,
+  WeirdArea,
+  WeirdEnding,
+  WeirdStory,
+  WeirdPhase,
+  WeirdScore,
+  WeirdOriginDef,
+  WeirdTemplate,
+} from "./dungeonWeird";
+import { WEIRD_ORIGINS } from "./dungeonWeird";
+
 /** 全部子类型（扁平）——用于预制图批量生成与地图集清单 */
 export function allSubtypes(): Array<{ kind: string; subtype: DungeonSubtype }> {
   const out: Array<{ kind: string; subtype: DungeonSubtype }> = [];
@@ -117,7 +155,36 @@ export interface DungeonGenForm {
   risk: "safe" | "danger";
   /** 敌人强度档（1~3），影响设计单的敌人数量与属性 */
   dangerLv: number;
+  /* ---------- ★ 诡异副本的诡异设定（subtype=weird 时生效，2026-12-15） ---------- */
+  /** 诡异来源（与心结成对，见 WEIRD_ORIGINS） */
+  weirdOrigin: string;
+  /** 心结：她/它要什么 */
+  weirdHeart: string;
+  /** 真相碎片数（1~4）—— 决定 SSS/SS/S 的门槛 */
+  weirdTruthCount: number;
+  /** 规则条数（3~6） */
+  weirdRuleCount: number;
+  /** 有没有 boss */
+  weirdHasBoss: boolean;
+  /** 野怪组数（0~5） */
+  weirdMobCount: number;
+  /** NPC 数（0~3） */
+  weirdNpcCount: number;
+  /** B/C 结局的存活计时（秒） */
+  weirdSurviveSec: number;
 }
+
+/** 诡异设定的默认值（诡异副本用；来源与心结成对） */
+export const DEFAULT_WEIRD_FORM = {
+  weirdOrigin: WEIRD_ORIGINS[0].origin,
+  weirdHeart: WEIRD_ORIGINS[0].heart,
+  weirdTruthCount: 3,
+  weirdRuleCount: 4,
+  weirdHasBoss: true,
+  weirdMobCount: 2,
+  weirdNpcCount: 1,
+  weirdSurviveSec: 60,
+};
 
 export const DEFAULT_GEN_FORM: DungeonGenForm = {
   kind: "story",
@@ -131,6 +198,7 @@ export const DEFAULT_GEN_FORM: DungeonGenForm = {
   time: "黄昏",
   risk: "safe",
   dangerLv: 1,
+  ...DEFAULT_WEIRD_FORM,
 };
 
 /** 按类型给一个默认标题 */
@@ -310,7 +378,7 @@ export function rollDungeonForm(form: DungeonGenForm, seed?: number): DungeonGen
   const dangerBase = form.kind === "space" ? 0.25 : 0.65;
   const risk = rnd() < dangerBase ? "danger" : "safe";
   const dangerLv = risk === "danger" ? 1 + Math.floor(rnd() * 3) : 1 + Math.floor(rnd() * 2);
-  return {
+  const out: DungeonGenForm = {
     ...form,
     title: `${nameA}${nameB}`,
     desc,
@@ -321,6 +389,21 @@ export function rollDungeonForm(form: DungeonGenForm, seed?: number): DungeonGen
     risk,
     dangerLv,
   };
+  // ★ 诡异副本：骰子额外抽「诡异源 + 心结」（**成对**，避免语义错位）
+  if (form.subtype === "weird") {
+    const o = WEIRD_ORIGINS[Math.floor(rnd() * WEIRD_ORIGINS.length) % WEIRD_ORIGINS.length];
+    out.weirdOrigin = o.origin;
+    out.weirdHeart = o.heart;
+    out.weirdTruthCount = 2 + Math.floor(rnd() * 3);        // 2~4
+    out.weirdRuleCount = 3 + Math.floor(rnd() * 4);          // 3~6
+    out.weirdHasBoss = rnd() < 0.6;
+    out.weirdMobCount = Math.floor(rnd() * 4);               // 0~3
+    out.weirdNpcCount = 1 + Math.floor(rnd() * 3);           // 1~3
+    out.weirdSurviveSec = 45 + Math.floor(rnd() * 4) * 15;   // 45~90
+    // 副本名跟诡异源走（比「诡夜回廊」有信息量）
+    out.title = o.title;
+  }
+  return out;
 }
 
 /* ============================================================

@@ -23,16 +23,15 @@ export interface DungeonDesign {
   features?: Array<{ kind: string; at?: string; size?: string }>;
   enemies?: Array<{ arch: string; count: number }>;
   chests?: Array<{ tier: number }>;
-  objectives?: Array<{ type: string; count: number; desc?: string }>;
-  rewards?: Array<{ name: string; count: number }>;
-  /** 交互点；action ∈ explore|talk|rest|shop|eat|drink（缺口②+④） */
-  interact?: Array<{ kind: string; desc?: string; action?: string }>;
-  /** ★ 诡异副本的规则（缺口①）：forbid ∈ noise/loot/touch/back/timer/area/count */
-  rules?: Array<{ id?: string; text?: string; forbid: string; limit?: number; area?: any }>;
-  /** ★ explore 目标的中途检查点（待补②）：at 一点 / zone 一片 */
+  /** 目标；explore 可带 at 一点 / zone 一片（待补②） */
   objectives?: Array<{ type: string; count: number; desc?: string; at?: any; zone?: any }>;
-  /** ★ 剧情触发器（待补④）：带 seq 的按顺序推进 */
-  interact?: Array<{ kind: string; desc?: string; action?: string; seq?: number; script?: string }>;
+  rewards?: Array<{ name: string; count: number }>;
+  /** 交互点；action ∈ explore|talk|rest|shop|eat|drink|toggle|loot|truth|choice */
+  interact?: Array<{ kind: string; desc?: string; action?: string; seq?: number; script?: string; init_state?: string; at?: any }>;
+  /** ★ 诡异副本的规则（缺口①）：forbid ∈ noise/loot/touch/back/timer/area/count/state */
+  rules?: Array<{ id?: string; text?: string; forbid: string; limit?: number; area?: any; point?: string; value?: string; carrier?: string; tell?: string; punish?: string; activeFrom?: number; activeUntil?: number }>;
+  /** ★ 诡异副本的内容块（2026-12-15）：有它 → 房间固定 32×20 + 交互点可带落点 */
+  weird?: any;
   title?: string;
   desc?: string;
   note?: string;
@@ -119,7 +118,10 @@ export function composeDungeonRoom(
   opts?: { atlas?: DungeonAtlas | null },
 ): ComposedDungeon {
   const room = design?.room || { size: "small", layout: "open", theme: "cellar" };
-  const dim = SIZE_DIMS[String(room.size)] || SIZE_DIMS.small;
+  // ★ 诡异副本固定 32×20（诡异副本.增强.v2.详细.md §3.2：房间 32×20，模板落点按此设计）
+  const isWeird = !!(design as any)?.weird;
+  const sizeKey = isWeird ? "medium" : String(room.size);
+  const dim = SIZE_DIMS[sizeKey] || SIZE_DIMS.small;
   const W = dim.w;
   const H = dim.h;
   const layout = String(room.layout || "open");
@@ -161,7 +163,7 @@ export function composeDungeonRoom(
   }
 
   // ② 外墙（两圈：大房间墙厚一点）
-  const wallThick = String(room.size) === "large" ? 2 : 1;
+  const wallThick = sizeKey === "large" ? 2 : 1;
   for (let r = 0; r < H; r++) {
     for (let c = 0; c < W; c++) {
       if (c < wallThick || r < wallThick || c >= W - wallThick || r >= H - wallThick) {
@@ -299,9 +301,20 @@ export function composeDungeonRoom(
   // ⑥b 交互点（物件 / 事件）→ 对象层的 NPC 标记
   //   ★ 不注入实体、不出现在画面上 —— 前端按「dungeon_interact」单独检测，
   //     靠近出「🔍 探查」按钮（画成 NPC 会很怪：插画图集里没有角色贴图）。
-  const interactPoints = (Array.isArray(design?.interact) ? design.interact : []).slice(0, 3);
+  //   ★ 2026-12-15：诡异副本的交互点更多（真相碎片 3~4 + 心结点 1 + 可开关物 1）→
+  //     切片上限从 3 放宽到 8（否则 state 规则的载体被挤掉 → 规则永不触发）。
+  const interactPoints = (Array.isArray(design?.interact) ? design.interact : []).slice(0, isWeird ? 8 : 3);
   interactPoints.forEach((it: any, i: number) => {
     const spot = (() => {
+      // ★ 带落点的（诡异副本的真相碎片/心结点）→ 世界坐标换算成图块坐标
+      const at0 = (it as any)?.at;
+      if (at0 && typeof at0 === "object") {
+        const cc = Math.round(num(at0.x, 0) + W / 2);
+        const rr = Math.round(num(at0.y, 0) + 1 + H / 2);
+        if (cc > wallThick && rr > wallThick && cc < W - wallThick - 1 && rr < H - wallThick - 1 && !isWall(cc, rr)) {
+          return { cc, rr };
+        }
+      }
       const h = hash(i, 11, seed, 91);
       const cc = wallThick + 2 + (h % Math.max(1, W - wallThick * 2 - 4));
       const rr = wallThick + 2 + ((h >> 13) % Math.max(1, H - wallThick * 2 - 4));

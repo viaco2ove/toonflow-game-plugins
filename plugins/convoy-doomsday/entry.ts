@@ -947,6 +947,133 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType
     .slice(0, 2)
     .filter((i: any) => i && str(i.kind))
     .map((i: any) => ({ kind: str(i.kind).slice(0, 12), desc: str(i.desc).slice(0, 40) }));
+  /* ---------- ★ 诡异副本的 weird 块（2026-12-15） ---------- */
+  //   设定层（来源/真相/心结）+ 规则五元组（载体/线索/惩罚/阶段）+ 结局矩阵 + 实体 + 剧情。
+  //   ★ 数值（boss 血量/攻击）由程序在进副本时算（normalizeDungeonWeird）——LLM 不给数值。
+  const _weirdRaw = (doc.weird && typeof doc.weird === "object") ? doc.weird : null;
+  let _weirdOut: any = null;
+  if (subType === "weird" || _weirdRaw) {
+    const _st = (_weirdRaw?.setting && typeof _weirdRaw.setting === "object") ? _weirdRaw.setting : {};
+    const _rulesW = (Array.isArray(_weirdRaw?.rules) ? _weirdRaw.rules : [])
+      .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
+      .slice(0, 6)
+      .map((r: any, i: number) => {
+        const rec = DUNGEON_WEIRD_RECIPE[String(r.forbid)];
+        const carrier = str(r.carrier) || str(r.point) || "";
+        const ar0 = (r.area && typeof r.area === "object") ? r.area : null;
+        return {
+          id: str(r.id) || `rule_${i}`,
+          text: (str(r.text) || (rec?.text || "别乱动这里的东西").replace("{C}", carrier || "那个东西")).slice(0, 40),
+          forbid: String(r.forbid),
+          limit: Math.max(1, Math.round(num(r.limit, rec?.limit ?? 0))) || undefined,
+          area: ar0 ? {
+            x: num(ar0.x, 0), y: num(ar0.y, 0),
+            w: Math.max(1, Math.round(num(ar0.w, 6))),
+            h: Math.max(1, Math.round(num(ar0.h, 6))),
+          } : undefined,
+          point: str(r.point).slice(0, 24) || undefined,
+          value: str(r.value).slice(0, 12) || rec?.value || undefined,
+          // ★ 五元组：载体 / 线索 / 惩罚 / 生效阶段
+          carrier: carrier || "环境",
+          tell: str(r.tell).slice(0, 80) || rec?.tell || undefined,
+          punish: (["fail", "hp", "boss_wake"].includes(str(r.punish)) ? str(r.punish) : (rec?.punish || "fail")),
+          activeFrom: Math.max(0, Math.round(num(r.activeFrom, 0))) || undefined,
+          activeUntil: Math.max(0, Math.round(num(r.activeUntil, 0))) || undefined,
+        };
+      });
+    _weirdOut = {
+      setting: {
+        origin: str(_st.origin).slice(0, 80),
+        heart: str(_st.heart).slice(0, 60),
+        truth: (Array.isArray(_st.truth) ? _st.truth : []).map((t: any) => str(t).slice(0, 60)).filter(Boolean).slice(0, 3),
+        tell: str(_st.tell).slice(0, 120) || undefined,
+      },
+      truths: (Array.isArray(_weirdRaw?.truths) ? _weirdRaw.truths : [])
+        .filter((t: any) => t && (str(t.name) || str(t.id)))
+        .slice(0, 4)
+        .map((t: any, i: number) => ({
+          id: str(t.id) || `t${i + 1}`,
+          name: str(t.name).slice(0, 20) || `线索${i + 1}`,
+          desc: str(t.desc).slice(0, 60),
+        })),
+      boss: (_weirdRaw?.boss && typeof _weirdRaw.boss === "object") ? {
+        id: str(_weirdRaw.boss.id).slice(0, 24) || "boss",
+        name: str(_weirdRaw.boss.name).slice(0, 20) || "诡异",
+        desc: str(_weirdRaw.boss.desc).slice(0, 60),
+        entityType: str(_weirdRaw.boss.entityType).toUpperCase() || "ZOMBIE",
+        at: (_weirdRaw.boss.at && typeof _weirdRaw.boss.at === "object") ? _weirdRaw.boss.at : undefined,
+        // ★ 实体形象图（AI 生成立绘）：前端按「dungeon-weird:<插件内相对路径>」协议加载
+        sprite: str(_weirdRaw.boss.sprite).slice(0, 200) || undefined,
+        weakAfter: Math.max(1, Math.min(4, Math.round(num(_weirdRaw.boss.weakAfter, 3)))),
+        phases: Array.isArray(_weirdRaw.boss.phases) ? _weirdRaw.boss.phases : undefined,
+        onKill: (_weirdRaw.boss.onKill && typeof _weirdRaw.boss.onKill === "object") ? _weirdRaw.boss.onKill : undefined,
+      } : null,
+      mobs: (Array.isArray(_weirdRaw?.mobs) ? _weirdRaw.mobs : [])
+        .filter((m: any) => m && (str(m.name) || str(m.id)))
+        .slice(0, 5)
+        .map((m: any, i: number) => ({
+          id: str(m.id).slice(0, 24) || `m${i + 1}`,
+          name: str(m.name).slice(0, 20) || "诡异",
+          desc: str(m.desc).slice(0, 60),
+          entityType: str(m.entityType).toUpperCase() || "GOBLIN",
+          count: Math.max(1, Math.min(4, Math.round(num(m.count, 1)))),
+          // ★ 实体形象图（AI 生成立绘）
+          sprite: str(m.sprite).slice(0, 200) || undefined,
+          onHit: str(m.onHit).slice(0, 12) || undefined,
+          onHitPoint: str(m.onHitPoint).slice(0, 24) || undefined,
+          onHitPunish: (["fail", "hp", "boss_wake"].includes(str(m.onHitPunish)) ? str(m.onHitPunish) : "hp"),
+        })),
+      npcs: (Array.isArray(_weirdRaw?.npcs) ? _weirdRaw.npcs : [])
+        .filter((n: any) => n && (str(n.name) || str(n.id)))
+        .slice(0, 4)
+        .map((n: any, i: number) => ({
+          id: str(n.id).slice(0, 24) || `n${i + 1}`,
+          name: str(n.name).slice(0, 20) || "无名者",
+          desc: str(n.desc).slice(0, 60),
+          // ★ 实体形象图（AI 生成立绘）
+          sprite: str(n.sprite).slice(0, 200) || undefined,
+        })),
+      areas: (Array.isArray(_weirdRaw?.areas) ? _weirdRaw.areas : [])
+        .filter((a: any) => a && str(a.name))
+        .slice(0, 4)
+        .map((a: any, i: number) => ({
+          id: str(a.id).slice(0, 24) || `area${i + 1}`,
+          name: str(a.name).slice(0, 20),
+          x: num(a.x, 0), y: num(a.y, 0),
+          w: Math.max(1, Math.round(num(a.w, 6))),
+          h: Math.max(1, Math.round(num(a.h, 6))),
+        })),
+      rules: _rulesW,
+      endings: (Array.isArray(_weirdRaw?.endings) ? _weirdRaw.endings : [])
+        .filter((e: any) => e && str(e.rank))
+        .slice(0, 7)
+        .map((e: any) => ({
+          rank: str(e.rank).toUpperCase().slice(0, 3),
+          label: str(e.label).slice(0, 16) || str(e.rank),
+          need: (e.need && typeof e.need === "object") ? e.need : undefined,
+          reward: (Array.isArray(e.reward) ? e.reward : []).filter((r: any) => r && str(r.name)).slice(0, 3)
+            .map((r: any) => ({ name: str(r.name).slice(0, 20), count: Math.max(1, Math.min(9, Math.round(num(r.count, 1)))) })),
+          text: str(e.text).slice(0, 120),
+        })),
+      story: (_weirdRaw?.story && typeof _weirdRaw.story === "object") ? {
+        intro: (_weirdRaw.story.intro && typeof _weirdRaw.story.intro === "object")
+          ? { who: str(_weirdRaw.story.intro.who).slice(0, 20) || "入场", text: str(_weirdRaw.story.intro.text).slice(0, 200) }
+          : undefined,
+        beats: (Array.isArray(_weirdRaw.story.beats) ? _weirdRaw.story.beats : [])
+          .filter((b: any) => b && str(b.text)).slice(0, 8)
+          .map((b: any, i: number) => ({ seq: Math.max(0, Math.round(num(b.seq, i))), who: str(b.who).slice(0, 20) || "？？？", text: str(b.text).slice(0, 200) })),
+        choice: (_weirdRaw.story.choice && typeof _weirdRaw.story.choice === "object" && Array.isArray(_weirdRaw.story.choice.options))
+          ? {
+            who: str(_weirdRaw.story.choice.who).slice(0, 20) || "？？？",
+            text: str(_weirdRaw.story.choice.text).slice(0, 200),
+            options: _weirdRaw.story.choice.options.filter((o: any) => o && str(o.text)).slice(0, 4)
+              .map((o: any, i: number) => ({ id: str(o.id).slice(0, 24) || `opt${i + 1}`, text: str(o.text).slice(0, 40) })),
+          }
+          : undefined,
+      } : undefined,
+      surviveSec: Math.max(10, Math.min(600, Math.round(num(_weirdRaw?.surviveSec, 60)))),
+    };
+  }
   // ★ 诡异副本的规则（缺口①）：forbid 只接受能被系统判定的那几种
   // ★ 2026-12-15：以前映射时只留 id/text/forbid，把 limit/area/point/value 全丢了 →
   //   「别开灯」（state 规则）永远匹配不上，「别待太久」（timer）没有秒数。
@@ -973,7 +1100,12 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType
   // ★ 2026-12-15：诡异副本（subType=weird）兜底 ——
   //   ① rules 至少 3 条（agent 忘了给 / forbid 不在白名单 → 顶上默认规则集）
   //   ② objectives 至少一条 explore（诡异副本的目标不是清怪，是遵守规则/活着出去）
-  if (subType === "weird") {
+  if (subType === "weird" || _weirdOut) {
+    // ★ weird.rules 优先（它带载体/线索/惩罚/阶段）
+    if (_weirdOut && Array.isArray(_weirdOut.rules) && _weirdOut.rules.length) {
+      rulesOut.length = 0;
+      rulesOut.push(..._weirdOut.rules);
+    }
     if (rulesOut.length < 3) {
       for (const d of DUNGEON_WEIRD_DEFAULT_RULES) {
         if (rulesOut.length >= 3) break;
@@ -996,6 +1128,8 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType
     objectives: objectivesOut,
     rewards,
     interact,
+    // ★ 诡异副本的内容块（设定/规则五元组/结局矩阵/实体/剧情）
+    weird: _weirdOut || undefined,
     title,
     desc,
     note: str(doc.note).slice(0, 60),
@@ -1157,12 +1291,83 @@ const DUNGEON_BACK_JUMP_M = 5;
 const DUNGEON_BACK_GRACE_MS = 3000;
 /** ★ 诡异副本的兜底规则集（2026-12-15）：AI 生成的设计单没给 rules 时用这一组顶上 */
 const DUNGEON_WEIRD_DEFAULT_RULES = [
-  { id: "r_noise", text: "别出声", forbid: "noise" },
-  { id: "r_back", text: "别往回走", forbid: "back" },
-  { id: "r_timer", text: "别待太久", forbid: "timer", limit: 300 },
+  { id: "r_noise", text: "别出声", forbid: "noise", carrier: "环境", tell: "墙上那张纸条没写是什么规矩" },
+  { id: "r_back", text: "别往回走", forbid: "back", carrier: "环境", tell: "来时的脚印一直在增加" },
+  { id: "r_timer", text: "别待太久", forbid: "timer", limit: 300, carrier: "环境", tell: "墙上的倒计时还在走" },
 ];
 
-/** ★ 副本规则条目（带判定参数） */
+/**
+ * ★★ 诡异副本的「题材兜底规则库」（2026-12-15，诡异副本.增强.v2.详细.md §4.3）
+ * 按**来源关键词**匹配：origin 里出现「喜/婚/嫁」→ 优先给「别开嫁妆箱」「别点亮红烛」。
+ * ★ 为什么不能只有一条通用兜底：通用三条（别出声/别往回走/别待太久）跟场景毫无关系，
+ *   玩家在 HUD 上看到它们只会觉得是随机禁令 —— 诡异感来自「规矩跟这个地方有关」。
+ */
+const DUNGEON_WEIRD_THEME_RULES: Array<{ keys: string[]; rules: any[] }> = [
+  {
+    keys: ["喜", "婚", "嫁", "新娘", "喜铺"],
+    rules: [
+      { id: "r_voice", text: "别出声", forbid: "noise", carrier: "纸扎童", tell: "纸人嘴上贴着「噤声」纸条", punish: "fail" },
+      { id: "r_box", text: "别开那些嫁妆箱", forbid: "loot", carrier: "嫁妆箱", tell: "媒婆说：穿上的都回不来", punish: "fail" },
+      { id: "r_count", text: "最多只开一个箱", forbid: "count", limit: 1, carrier: "嫁妆箱", tell: "喜帖角注「只取一件」", punish: "fail" },
+      { id: "r_candle", text: "别点亮红烛", forbid: "state", point: "红烛", value: "on", carrier: "红烛", tell: "烛灭之前，别让她看见光", punish: "fail", activeFrom: 1, activeUntil: 2 },
+      { id: "r_room", text: "别进婚房", forbid: "area", carrier: "婚房", tell: "门外对联「新人未至」", punish: "fail", activeFrom: 1, activeUntil: 2 },
+      { id: "r_time", text: "别待太久", forbid: "timer", limit: 240, carrier: "环境", tell: "喜帖落款是一炷香", punish: "fail" },
+      { id: "r_back", text: "别往回走", forbid: "back", carrier: "环境", tell: "划痕墙：回来的路会变长", punish: "fail" },
+    ],
+  },
+  {
+    keys: ["医院", "住院", "病", "医护", "停电"],
+    rules: [
+      { id: "r_voice", text: "别出声", forbid: "noise", carrier: "走廊尽头", tell: "墙上写着「静默病房」", punish: "fail" },
+      { id: "r_touch", text: "别乱动这里的东西", forbid: "touch", carrier: "病床", tell: "床头卡被人反复描过", punish: "fail" },
+      { id: "r_area", text: "别进那间病房", forbid: "area", carrier: "病房", tell: "门牌上写着 404", punish: "fail" },
+      { id: "r_time", text: "别待太久", forbid: "timer", limit: 300, carrier: "环境", tell: "值班表上的日期停在那天", punish: "fail" },
+      { id: "r_back", text: "别往回走", forbid: "back", carrier: "环境", tell: "走廊的箭头越走越乱", punish: "fail" },
+    ],
+  },
+  {
+    keys: ["学校", "教学", "学生", "铃"],
+    rules: [
+      { id: "r_voice", text: "别出声", forbid: "noise", carrier: "走廊", tell: "黑板角落写着「别出声」", punish: "fail" },
+      { id: "r_touch", text: "别乱动这里的东西", forbid: "touch", carrier: "课桌", tell: "抽屉里塞着纸条", punish: "fail" },
+      { id: "r_time", text: "别待太久", forbid: "timer", limit: 270, carrier: "环境", tell: "挂钟停在放学那一刻", punish: "fail" },
+      { id: "r_back", text: "别往回走", forbid: "back", carrier: "环境", tell: "楼梯口的楼层牌在变", punish: "fail" },
+      { id: "r_count", text: "最多只开一个箱", forbid: "count", limit: 1, carrier: "储物柜", tell: "柜门上的编号只留了一个", punish: "fail" },
+    ],
+  },
+  {
+    keys: ["矿", "巷", "矿井", "岔口", "水厂", "泵", "闸"],
+    rules: [
+      { id: "r_back", text: "别往回走", forbid: "back", carrier: "环境", tell: "岔口的灯一直给你指着来路", punish: "fail" },
+      { id: "r_time", text: "别待太久", forbid: "timer", limit: 240, carrier: "环境", tell: "矿灯的油快烧完了", punish: "fail" },
+      { id: "r_voice", text: "别出声", forbid: "noise", carrier: "环境", tell: "墙上写着「塌方前禁声」", punish: "fail" },
+      { id: "r_area", text: "别进那条巷", forbid: "area", carrier: "塌方巷", tell: "巷口立着封条", punish: "fail" },
+    ],
+  },
+  {
+    keys: ["超市", "商场", "货架", "收银", "便利店"],
+    rules: [
+      { id: "r_loot", text: "别开那些货箱", forbid: "loot", carrier: "货箱", tell: "收银台小票：只取一件", punish: "fail" },
+      { id: "r_count", text: "最多只开一个箱", forbid: "count", limit: 1, carrier: "货箱", tell: "货架上的空位只有一个", punish: "fail" },
+      { id: "r_state", text: "别点亮招牌", forbid: "state", point: "招牌灯", value: "on", carrier: "招牌灯", tell: "灯亮了她就知道有人", punish: "fail" },
+      { id: "r_noise", text: "别出声", forbid: "noise", carrier: "环境", tell: "广播反复播同一句话", punish: "fail" },
+    ],
+  },
+];
+
+/** ★ 规则配方（forbid → 默认文案/线索/惩罚/参数）——AI 给的规则缺字段时按它补齐 */
+const DUNGEON_WEIRD_RECIPE: Record<string, { text: string; tell: string; punish: string; limit?: number; value?: string }> = {
+  noise: { text: "别出声", tell: "墙上贴着「噤声」，纸人嘴上封了纸条", punish: "fail" },
+  loot: { text: "别开那些{C}", tell: "有人临走前留了话：别动它们", punish: "fail" },
+  count: { text: "最多只开{C}个", tell: "箱子上贴着编号，只取一件", punish: "fail", limit: 1 },
+  state: { text: "别点亮{C}", tell: "纸条：烛灭之前，别让她看见光", punish: "fail", value: "on" },
+  area: { text: "别进{C}", tell: "门帘上写着「未至」", punish: "fail" },
+  timer: { text: "别待太久", tell: "墙上有个倒计时，或者一炷香", punish: "fail", limit: 240 },
+  back: { text: "别往回走", tell: "墙上的划痕在反向计数", punish: "fail" },
+  touch: { text: "别乱动这里的东西", tell: "每件东西上都贴了封条", punish: "fail" },
+};
+
+/** ★ 副本规则条目（带判定参数 + ★ 规则五元组的三个新字段） */
 interface DungeonRuleItem {
   id: string;
   text: string;
@@ -1175,7 +1380,221 @@ interface DungeonRuleItem {
   point?: string;
   /** state 规则：禁止的目标状态（on/off） */
   value?: string;
+  /* ---------- ★ 规则五元组（2026-12-15，诡异副本.增强.v2.详细.md §2.3） ---------- */
+  /** 载体：谁在守这条规矩（物件名 / 空间名 / 敌人名 / "环境"） */
+  carrier?: string;
+  /** 线索：玩家从哪能看出这条规矩（环境叙事，HUD 上展示） */
+  tell?: string;
+  /** 惩罚：fail 立刻失败 / hp 扣血继续 / boss_wake 提前唤醒 */
+  punish?: "fail" | "hp" | "boss_wake";
+  /** 生效阶段区间（boss 分阶段时规则会变） */
+  activeFrom?: number;
+  activeUntil?: number;
 }
+
+/* ============================================================
+   ★ 诡异副本内核（2026-12-15，诡异副本.增强.v2.详细.md §2）
+   ------------------------------------------------------------
+   三层诡异模型：
+     设定层 setting（来源/真相/心结）→ 规则层 rules（五元组）→ 表现层（实体/剧情/结局）
+   宿主负责**执行**：灌上下文、跑规则、算阶段、结算结局矩阵。
+   内容层（设定/文案/配方）在前端 dungeonWeird.ts 与提示词里。
+   ============================================================ */
+
+/** 诡异结局档位顺序（SSS → D，取第一个达成的） */
+const DUNGEON_WEIRD_RANKS = ["SSS", "SS", "S", "A", "B", "C", "D"];
+
+/** 按 origin 关键词取题材规则组（都不匹配 → 通用兜底三条） */
+function dungeonWeirdRulesByOrigin(origin: string): any[] {
+  const o = str(origin);
+  for (const g of DUNGEON_WEIRD_THEME_RULES) {
+    if (g.keys.some((k) => o.includes(k))) return g.rules.map((r) => ({ ...r }));
+  }
+  return DUNGEON_WEIRD_DEFAULT_RULES.map((r) => ({ ...r }));
+}
+
+/**
+ * 取副本的诡异块（spec.weird）——老档没有就返回 null（按普通诡异副本跑，向后兼容）。
+ */
+function dungeonWeirdOf(spec: any): any | null {
+  const w = (spec as any)?.weird;
+  if (!w || typeof w !== "object") return null;
+  return w;
+}
+
+/**
+ * 归一化诡异块：把 AI/清单里的写法收成宿主内部结构。
+ * ★ 数值一律**程序算**（LLM 只给名字与描述），避免 AI 给 boss 血量 99999。
+ */
+function normalizeDungeonWeird(w: any, dangerLv: number): any | null {
+  if (!w || typeof w !== "object") return null;
+  const lv = Math.max(1, Math.min(3, Math.round(num(dangerLv, 1))));
+  const setting = (w.setting && typeof w.setting === "object") ? w.setting : {};
+  const origin = str(setting.origin).slice(0, 80);
+  const heart = str(setting.heart).slice(0, 60);
+  const truth = (Array.isArray(setting.truth) ? setting.truth : [])
+    .map((t: any) => str(t).slice(0, 60)).filter(Boolean).slice(0, 3);
+  if (!origin && !heart && !truth.length) return null;
+
+  const truths = (Array.isArray(w.truths) ? w.truths : [])
+    .filter((t: any) => t && (str(t.name) || str(t.id)))
+    .slice(0, 4)
+    .map((t: any, i: number) => ({
+      id: str(t.id) || `t${i + 1}`,
+      name: str(t.name).slice(0, 20) || `线索${i + 1}`,
+      desc: str(t.desc).slice(0, 60),
+      at: (t.at && typeof t.at === "object") ? { x: num(t.at.x, 0), y: num(t.at.y, 0) } : undefined,
+    }));
+
+  // ★ boss：数值程序算（hp = 300 + 120×dangerLv，atk = 12 + 6×dangerLv，level = 8 + 2×dangerLv）
+  const b0 = (w.boss && typeof w.boss === "object") ? w.boss : null;
+  const boss = b0 ? {
+    id: str(b0.id).slice(0, 24) || "boss",
+    name: str(b0.name).slice(0, 20) || "诡异",
+    desc: str(b0.desc).slice(0, 60),
+    entityType: str(b0.entityType).toUpperCase() || "ZOMBIE",
+    hp: Math.max(60, Math.round(300 + 120 * lv)),
+    atk: Math.max(4, Math.round(12 + 6 * lv)),
+    level: Math.max(2, Math.round(8 + 2 * lv)),
+    at: (b0.at && typeof b0.at === "object") ? { x: num(b0.at.x, 0), y: num(b0.at.y, 0) } : undefined,
+    // ★ 实体形象图（AI 生成立绘）：前端按「dungeon-weird:<插件内相对路径>」协议加载
+    sprite: str(b0.sprite).slice(0, 200) || undefined,
+    weakAfter: Math.max(1, Math.min(4, Math.round(num(b0.weakAfter, 3)))),
+    phases: normalizeDungeonPhases(b0.phases),
+    onKill: (b0.onKill && typeof b0.onKill === "object")
+      ? { drop: str(b0.onKill.drop).slice(0, 20) || "残片", count: Math.max(1, Math.min(3, Math.round(num(b0.onKill.count, 1)))) }
+      : undefined,
+  } : null;
+
+  const mobs = (Array.isArray(w.mobs) ? w.mobs : [])
+    .filter((m: any) => m && (str(m.name) || str(m.id)))
+    .slice(0, 5)
+    .map((m: any, i: number) => ({
+      id: str(m.id).slice(0, 24) || `m${i + 1}`,
+      name: str(m.name).slice(0, 20) || "诡异",
+      desc: str(m.desc).slice(0, 60),
+      entityType: str(m.entityType).toUpperCase() || "GOBLIN",
+      hp: Math.max(10, Math.round(30 + 20 * lv)),
+      atk: Math.max(2, Math.round(4 + 2 * lv)),
+      level: Math.max(1, Math.round(2 + lv)),
+      count: Math.max(1, Math.min(4, Math.round(num(m.count, 1)))),
+      onHit: str(m.onHit).slice(0, 12) || undefined,
+      onHitPoint: str(m.onHitPoint).slice(0, 24) || undefined,
+      // ★ onHit 的惩罚形态：默认 hp（渐进）——被 roaming 怪撞一下就立刻失败太狠
+      onHitPunish: (["fail", "hp", "boss_wake"].includes(str(m.onHitPunish)) ? str(m.onHitPunish) : "hp"),
+      at: (m.at && typeof m.at === "object") ? { x: num(m.at.x, 0), y: num(m.at.y, 0) } : undefined,
+      // ★ 实体形象图（AI 生成立绘）
+      sprite: str(m.sprite).slice(0, 200) || undefined,
+    }));
+
+  const npcs = (Array.isArray(w.npcs) ? w.npcs : [])
+    .filter((n: any) => n && (str(n.name) || str(n.id)))
+    .slice(0, 4)
+    .map((n: any, i: number) => ({
+      id: str(n.id).slice(0, 24) || `n${i + 1}`,
+      name: str(n.name).slice(0, 20) || "无名者",
+      desc: str(n.desc).slice(0, 60),
+      at: (n.at && typeof n.at === "object") ? { x: num(n.at.x, 0), y: num(n.at.y, 0) } : undefined,
+      // ★ 实体形象图（AI 生成立绘）
+      sprite: str(n.sprite).slice(0, 200) || undefined,
+    }));
+
+  const areas = (Array.isArray(w.areas) ? w.areas : [])
+    .filter((a: any) => a && str(a.name))
+    .slice(0, 4)
+    .map((a: any, i: number) => ({
+      id: str(a.id).slice(0, 24) || `area${i + 1}`,
+      name: str(a.name).slice(0, 20),
+      x: num(a.x, 0), y: num(a.y, 0),
+      w: Math.max(1, Math.round(num(a.w, 6))),
+      h: Math.max(1, Math.round(num(a.h, 6))),
+    }));
+
+  const endings = (Array.isArray(w.endings) ? w.endings : [])
+    .filter((e: any) => e && str(e.rank))
+    .slice(0, 7)
+    .map((e: any) => ({
+      rank: str(e.rank).toUpperCase().slice(0, 3),
+      label: str(e.label).slice(0, 16) || str(e.rank),
+      need: (e.need && typeof e.need === "object") ? {
+        truths: e.need.truths != null ? Math.max(0, Math.round(num(e.need.truths, 0))) : undefined,
+        choice: str(e.need.choice).slice(0, 24) || undefined,
+        bossKilled: e.need.bossKilled === true ? true : undefined,
+        surviveSec: e.need.surviveSec != null ? Math.max(0, Math.round(num(e.need.surviveSec, 0))) : undefined,
+        interacts: e.need.interacts != null ? Math.max(0, Math.round(num(e.need.interacts, 0))) : undefined,
+      } : undefined,
+      reward: (Array.isArray(e.reward) ? e.reward : [])
+        .filter((r: any) => r && str(r.name))
+        .slice(0, 3)
+        .map((r: any) => ({ name: str(r.name).slice(0, 20), count: Math.max(1, Math.min(9, Math.round(num(r.count, 1)))) })),
+      text: str(e.text).slice(0, 120),
+    }));
+
+  const story = (w.story && typeof w.story === "object") ? {
+    intro: (w.story.intro && typeof w.story.intro === "object")
+      ? { who: str(w.story.intro.who).slice(0, 20) || "入场", text: str(w.story.intro.text).slice(0, 200) }
+      : undefined,
+    beats: (Array.isArray(w.story.beats) ? w.story.beats : [])
+      .filter((b: any) => b && str(b.text))
+      .slice(0, 8)
+      .map((b: any, i: number) => ({
+        seq: Math.max(0, Math.round(num(b.seq, i))),
+        at: (b.at && typeof b.at === "object") ? b.at : undefined,
+        who: str(b.who).slice(0, 20) || "？？？",
+        text: str(b.text).slice(0, 200),
+      })),
+    choice: (w.story.choice && typeof w.story.choice === "object" && Array.isArray(w.story.choice.options))
+      ? {
+        who: str(w.story.choice.who).slice(0, 20) || "？？？",
+        text: str(w.story.choice.text).slice(0, 200),
+        // ★ point：心结点的物件名 —— 心结点常常和某条真相碎片是**同一个物件**
+        //   （红衣新娘的「铜镜」既是真相也是心结）。玩家先收真相再来互动时，
+        //   宿主要靠这个字段把交互回落到心结三选项，否则心结永远触发不了。
+        point: str(w.story.choice.point).slice(0, 24) || undefined,
+        options: w.story.choice.options.filter((o: any) => o && str(o.text)).slice(0, 4)
+          .map((o: any, i: number) => ({ id: str(o.id).slice(0, 24) || `opt${i + 1}`, text: str(o.text).slice(0, 40) })),
+      }
+      : undefined,
+  } : undefined;
+
+  return {
+    setting: { origin, heart, truth, tell: str(setting.tell).slice(0, 120) },
+    truths,
+    boss,
+    mobs,
+    npcs,
+    areas,
+    rules: Array.isArray(w.rules) ? w.rules : [],
+    endings,
+    story,
+    surviveSec: Math.max(10, Math.min(600, Math.round(num(w.surviveSec, 60)))),
+  };
+}
+
+/** boss 阶段表归一化（至少两档：p1 免疫 → 最后阶段可杀） */
+function normalizeDungeonPhases(raw: any): any[] {
+  const list = Array.isArray(raw) ? raw.filter((p: any) => p && typeof p === "object") : [];
+  const out = list.slice(0, 4).map((p: any, i: number) => ({
+    id: str(p.id).slice(0, 12) || `p${i + 1}`,
+    until: Math.max(1, Math.round(num(p.until, i + 1))),
+    immune: p.immune === true,
+    reduce: Math.max(0, Math.min(0.95, num(p.reduce, 0))),
+    desc: str(p.desc).slice(0, 60),
+  }));
+  if (!out.length) {
+    return [
+      { id: "p1", until: 1, immune: true, reduce: 0, desc: "她只是站着，谁也伤不了她" },
+      { id: "p2", until: 2, immune: false, reduce: 0.9, desc: "伤害几乎打不动" },
+      { id: "p3", until: 99, immune: false, reduce: 0, desc: "现在可以杀死她了" },
+    ];
+  }
+  // 最后一档必须可杀（否则玩家永远打不死 → 副本无解）
+  const last = out[out.length - 1];
+  last.immune = false;
+  last.reduce = 0;
+  return out;
+}
+
 
 /* ============================================================
    ★ 副本坐标归一化（2026-12-15）
@@ -1269,24 +1688,141 @@ function dungeonWeatherOf(s: FieldSurvivalState): { playerAtkMul: number; enemyA
 
 function dungeonRules(s: FieldSurvivalState): DungeonRuleItem[] {
   const list = (s as any).dungeonRules;
-  return Array.isArray(list) ? (list as DungeonRuleItem[]) : [];
+  const all = Array.isArray(list) ? (list as DungeonRuleItem[]) : [];
+  // ★ 阶段过滤（2026-12-15）：规则带 activeFrom/activeUntil → boss 换阶段时规则会变。
+  //   典型：红衣新娘 p3 之后「别点亮红烛 / 别进婚房」失效（她不再需要仪式保护）。
+  const ph = dungeonBossPhase(s);
+  return all.filter((r: any) => {
+    const from = Math.round(num((r as any).activeFrom, 0));
+    const until = Math.round(num((r as any).activeUntil, 0));
+    if (from > 0 && ph < from) return false;
+    if (until > 0 && ph > until) return false;
+    return true;
+  });
+}
+
+/** 已收集的真相碎片数 */
+function dungeonTruthCount(s: FieldSurvivalState): number {
+  const list = (s as any).dungeonTruths;
+  if (!Array.isArray(list)) return 0;
+  return list.filter((t: any) => t && t.got === true).length;
 }
 
 /**
- * 检查是否触犯了副本规则；触犯 → 立即失败（送回原路段）。
- * @param forbid 触发类型（noise/loot/touch/back）
- * @param detail 补充说明（写进事件流）
+ * ★ boss 阶段（由「已收集真相碎片数」驱动）：
+ *   阶段 i 生效条件 = 真相数 ≤ phases[i].until
+ *   （p1 until=1 → 真相 0~1；p2 until=2 → 真相 2；p3 until=99 → 真相 ≥3）
+ * 没有 boss 的副本恒为 1。
+ * ★ 2026-12-15 修正：原来这里只按真相数算，导致「违规惩罚 boss_wake」推进的阶段
+ *   在下一次收真相时被**算回去**（提前唤醒白醒了）。现在把唤醒次数记在
+ *   state.dungeonBossWake 里，有效阶段 = max(真相阶段, 1+唤醒次数)。
  */
-function checkDungeonRule(s: FieldSurvivalState, forbid: string, detail = ""): boolean {
-  const hit = dungeonRules(s).find((r) => String(r.forbid) === String(forbid));
+function dungeonBossPhase(s: FieldSurvivalState): number {
+  const w = (s as any).dungeonWeird;
+  const phases = Array.isArray(w?.boss?.phases) ? (w.boss.phases as any[]) : [];
+  if (!phases.length) return 1;
+  const truths = dungeonTruthCount(s);
+  let base = phases.length;
+  for (let i = 0; i < phases.length; i++) {
+    const until = Math.max(1, Math.round(num(phases[i]?.until, i + 1)));
+    if (truths <= until) { base = i + 1; break; }
+  }
+  const wake = Math.max(0, Math.round(num((s as any).dungeonBossWake, 0)));
+  return Math.max(base, Math.min(phases.length, 1 + wake));
+}
+
+/** 当前 boss 阶段的战斗参数（免疫 / 减免 / 描述） */
+function dungeonBossPhaseInfo(s: FieldSurvivalState): { phase: number; immune: boolean; reduce: number; desc: string } {
+  const w = (s as any).dungeonWeird;
+  const phases = Array.isArray(w?.boss?.phases) ? (w.boss.phases as any[]) : [];
+  const ph = dungeonBossPhase(s);
+  const p = phases[Math.min(ph, phases.length) - 1] || {};
+  return {
+    phase: ph,
+    immune: p.immune === true,
+    reduce: Math.max(0, Math.min(0.95, num(p.reduce, 0))),
+    desc: str(p.desc),
+  };
+}
+
+/**
+ * ★ 检查是否触犯了副本规则。
+ * @param forbid 触发类型（noise/loot/touch/back/timer/area/count/state）
+ * @param detail 补充说明（写进事件流）
+ * @param opts   point/value：state 类规则要匹配到具体物件与目标状态
+ * @returns true = **副本真的失败了**（调用方据此中止后续动作）；
+ *          false = 没违规，或违规了但惩罚不是 fail（hp / boss_wake → 继续玩）
+ */
+function checkDungeonRule(s: FieldSurvivalState, forbid: string, detail = "", opts?: { point?: string; value?: string; punish?: string; id?: string }): boolean {
+  const hit = dungeonRules(s).find((r) => {
+    if (String(r.forbid) !== String(forbid)) return false;
+    if (opts?.id != null && str(r.id) !== str(opts.id)) return false;
+    if (forbid === "state") {
+      if (opts?.point != null && str(r.point) !== str(opts.point)) return false;
+      if (opts?.value != null && str(r.value) !== str(opts.value)) return false;
+    }
+    return true;
+  });
   if (!hit) return false;
   const text = String(hit.text || "违反了这里的规矩");
-  pushEvent(s, `你违反了「${text}」${detail ? "：" + detail : ""}`);
+  // ★ 惩罚形态（2026-12-15）：fail 立刻失败 / hp 扣血继续 / boss_wake 提前唤醒。
+  //   opts.punish 可覆盖（怪的 onHit 触发时用它做渐进惩罚）。
+  const punish = (opts?.punish || str(hit.punish) || "fail") as "fail" | "hp" | "boss_wake";
   const pe = playerEntity(s);
+  const viol = (s as any).dungeonViolations;
+  if (Array.isArray(viol)) viol.push({ id: hit.id, text, at: Date.now(), punish });
+
+  if (punish === "hp") {
+    // 渐进惩罚：扣血但继续玩（玩家还能读线索、找解法）
+    const dmg = Math.max(1, Math.round(num(pe?.maxHp, 100) * 0.15));
+    if (pe) {
+      pe.hp = clamp(num(pe.hp, 100) - dmg, 0, num(pe.maxHp, 100));
+      floater(s, `-${dmg}`, pe.x, pe.y - 1.6, { kind: "damage", color: "#ff5a5a" });
+    }
+    pushEvent(s, `你违反了「${text}」${detail ? "：" + detail : ""}（代价：${dmg} 点血）`);
+    return false;    // 没失败 → 调用方继续
+  }
+  if (punish === "boss_wake") {
+    // 渐进惩罚：把 boss 提前推进一个阶段（仪式被打断，她醒了）
+    const cur = Math.max(0, Math.round(num((s as any).dungeonBossWake, 0)));
+    (s as any).dungeonBossWake = cur + 1;
+    (s as any).dungeonBossPhase = dungeonBossPhase(s);
+    pushEvent(s, `你违反了「${text}」${detail ? "：" + detail : ""}——有什么东西醒了`);
+    const pe2 = playerEntity(s);
+    if (pe2) floater(s, "她醒了", pe2.x, pe2.y - 1.6);
+    return false;
+  }
+
+  pushEvent(s, `你违反了「${text}」${detail ? "：" + detail : ""}`);
   if (pe) floater(s, "违规！", pe.x, pe.y - 1.6);
   failDungeon(s, text);
   return true;
 }
+
+/**
+ * ★ 结局矩阵匹配（2026-12-15）：按 SSS→D 顺序取**第一个全部达成**的档位。
+ * @param e     结局定义
+ * @param stats 统计：{truths, choice, bossKilled, survivedSec, interacts}
+ */
+function dungeonEndingMatch(e: any, stats: { truths: number; choice: string; bossKilled: boolean; survivedSec: number; interacts: number }): boolean {
+  const need = (e && typeof e.need === "object") ? e.need : {};
+  if (need.truths != null && stats.truths < Math.max(0, Math.round(num(need.truths, 0)))) return false;
+  if (need.choice != null && stats.choice !== str(need.choice)) return false;
+  if (need.bossKilled === true && !stats.bossKilled) return false;
+  if (need.surviveSec != null && stats.survivedSec < Math.max(0, Math.round(num(need.surviveSec, 0)))) return false;
+  if (need.interacts != null && stats.interacts < Math.max(0, Math.round(num(need.interacts, 0)))) return false;
+  return true;
+}
+
+/** 结局档位排序（SSS → D） */
+function dungeonSortEndings(list: any[]): any[] {
+  return list.slice().sort((a: any, b: any) => {
+    const ia = DUNGEON_WEIRD_RANKS.indexOf(str(a?.rank).toUpperCase());
+    const ib = DUNGEON_WEIRD_RANKS.indexOf(str(b?.rank).toUpperCase());
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
+}
+
 
 /**
  * ★ 副本失败：清副本内部实体 → 切回进入前的路段 → 送回原坐标 → 清上下文（不发奖励）。
@@ -1315,6 +1851,30 @@ function failDungeon(s: FieldSurvivalState, reason: string): void {
   (s as any).dungeonViolations = [];
   (s as any).dungeonOpened = {};
   (s as any)._dungeonBackDist = 0;
+  // ★ 失败也要有结算（rank=D「被规矩请出去了」——前端弹结算面板）
+  const _ft = (s as any).dungeonTruths;
+  (s as any).dungeonResult = {
+    rank: "D",
+    label: "被规矩请出去",
+    text: `你违反了「${reason}」，被送了回来。`,
+    reward: [],
+    stats: {
+      truths: Array.isArray(_ft) ? _ft.filter((t: any) => t?.got).length : 0,
+      choice: str((s as any).dungeonChoice),
+      bossKilled: (s as any).dungeonBossKilled === true,
+      survivedSec: 0,
+      interacts: Math.round(num((s as any).dungeonInteracts, 0)),
+    },
+    gap: "",
+  };
+  // ★ 诡异上下文（失败时也要清，别把 boss/真相残留到下一个副本）
+  (s as any).dungeonWeird = null;
+  (s as any).dungeonTruths = [];
+  (s as any).dungeonChoice = "";
+  (s as any).dungeonBossPhase = 1;
+  (s as any).dungeonBossWake = 0;
+  (s as any).dungeonBossKilled = false;
+  (s as any).dungeonInteracts = 0;
   s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
   issueTeleport(s, {
     mapName: target,
@@ -3038,6 +3598,18 @@ function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?
     const wm = dungeonWeatherOf(s);
     if (wm && wm.enemyAtkMul !== 1) amount = Math.max(1, Math.round(amount * wm.enemyAtkMul));
   }
+  // ★ 诡异副本 boss 阶段（2026-12-15）：p1 免疫（打不动）/ p2 减伤 90% / p3 可杀。
+  //   阶段由「已收集真相碎片数」驱动 → 玩家必须先探索真相才打得死她（解谜线与战斗线自然分流）。
+  if ((target as any)?.dungeonBoss === true && amount > 0) {
+    const pinfo = dungeonBossPhaseInfo(s);
+    if (pinfo.immune) {
+      amount = 0;
+      floater(s, "打不动", target.x, target.y - 1.6);
+      pushEvent(s, `${target.name} 挡下了这一击（${pinfo.desc || "现在伤不了她"}）`);
+    } else if (pinfo.reduce > 0) {
+      amount = Math.max(1, Math.round(amount * (1 - pinfo.reduce)));
+    }
+  }
   // ★ 2026-12-12 载具代伤（用户口径）：驾驶/乘坐中玩家受伤 → 伤害整体转给载具实体（先扣载具血，
   //   玩家不掉血）；载具血尽走 side==="vehicle" 损毁链路（convoyVehicleDown 回包 → 前端自动
   //   回库+强制下车+toast）。载具实体已不在（收回/丢失）→ 清乘坐镜像防悬挂。
@@ -3071,6 +3643,21 @@ function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?
     }
   }
   target.hp = clamp(target.hp - amount, 0, target.maxHp);
+  // ★ 诡异副本：怪打中玩家 = **帮你违规**（onHit）——同拍只判定一次（否则多只怪同帧会连判）
+  //   惩罚默认 hp（渐进）→ 被撞一下掉血，而不是直接被踢出副本。
+  if (target.side === "player" && attacker && amount > 0 && str((attacker as any).dungeonOnHit)) {
+    const tickNow = Math.round(num(s.tick, 0));
+    if ((s as any)._dungeonOnHitTick !== tickNow) {
+      (s as any)._dungeonOnHitTick = tickNow;
+      const forbid = str((attacker as any).dungeonOnHit);
+      const pt = str((attacker as any).dungeonOnHitPoint);
+      checkDungeonRule(s, forbid, `${str(attacker.name) || "它"} 撞上了你`, {
+        point: pt || undefined,
+        value: pt ? "on" : undefined,
+        punish: str((attacker as any).dungeonOnHitPunish) || "hp",
+      });
+    }
+  }
   // ★ game.md 普攻特效：被击者白闪 + 命中火花/爆炸；攻击者小跳（amount=0 的「未命中」占位不触发）
   if (amount > 0) {
     (target as any).hitFlashMs = 250;
@@ -3201,6 +3788,18 @@ function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?
       }
     } else if (target.side === "enemy") {
       s.kills += 1;
+      // ★ 诡异副本 boss 被击杀 → 记 A 结局条件（bossKilled）
+      if ((target as any).dungeonBoss === true) {
+        (s as any).dungeonBossKilled = true;
+        const _wk = (s as any).dungeonWeird;
+        const _drop = str(_wk?.boss?.onKill?.drop);
+        if (_drop) {
+          addBagItemToCard(s, _drop, Math.max(1, Math.round(num(_wk?.boss?.onKill?.count, 1))));
+          pushEvent(s, `你打碎了「${target.name}」——地上只剩一${_drop}`);
+        } else {
+          pushEvent(s, `你打碎了「${target.name}」`);
+        }
+      }
       // 优先地图 archetype 的赏金（map-gener agent 产出）
       const bounty = (target as any).bounty as { exp?: number; money?: number } | undefined;
       const expGain = bounty?.exp != null ? Math.round(num(bounty.exp, 10)) : 8 + target.level * 4;
@@ -3696,6 +4295,12 @@ function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
   if (lx > 0 && ly > 0) {
     s.entities = s.entities.filter((e) => {
       if (e.side !== "enemy" || isLocalEnemyId(e.id)) return true;
+      // ★ 副本实体（dungeon_<key>_w_*）：**不受本图 bounds 约束**。
+      //   这段清理的语义是「前端权威清单代表当前关卡 → 宿主世界野区刷出的怪要全清」，
+      //   只针对宿主自己刷的 mob_* 与界外的非本地怪。副本怪是副本地图的内容，
+      //   坐标按副本地图尺寸口径（32×20 → ±15/±9），拿上一张图的 bounds 一夹就会被误删
+      //   （实测：进副本瞬间前端上报的还是上一张图的 bounds → boss 与野怪被整只清掉）。
+      if (str((e as any).dungeonKey)) return true;
       return String(e.id).startsWith("mob_")
         ? false
         : Math.abs(e.x) <= lx && Math.abs(e.y) <= ly;
@@ -4181,14 +4786,18 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
   }
   // ★ 待补③：禁区规则 —— 走进禁用的矩形即失败
   //   ★ 2026-12-15：area 中心点做一次归一化兜底（老存档 / 直写 state 的路径可能存的是图块坐标）
-  const _aRule = dungeonRules(s).find((r) => r.forbid === "area" && r.area);
-  if (_aRule && _aRule.area && playerEntity(s)) {
+  const _aRules = dungeonRules(s).filter((r) => r.forbid === "area" && r.area);
+  if (_aRules.length && playerEntity(s)) {
     const pl2 = playerEntity(s)!;
     const _dcSpec = ((s as any).dungeonContext as any)?.spec;
-    const _ac = dungeonToWorld(_dcSpec, num(_aRule.area.x, 0), num(_aRule.area.y, 0));
-    const a = { ..._aRule.area, x: _ac.x, y: _ac.y };
-    if (Math.abs(pl2.x - num(a.x, 0)) <= num(a.w, 4) / 2 && Math.abs(pl2.y - num(a.y, 0)) <= num(a.h, 4) / 2) {
-      checkDungeonRule(s, "area", "你走进了不能去的地方");
+    for (const _aRule of _aRules) {
+      const a0 = _aRule.area!;
+      const _ac = dungeonToWorld(_dcSpec, num(a0.x, 0), num(a0.y, 0));
+      const a = { ...a0, x: _ac.x, y: _ac.y };
+      if (Math.abs(pl2.x - num(a.x, 0)) <= num(a.w, 4) / 2 && Math.abs(pl2.y - num(a.y, 0)) <= num(a.h, 4) / 2) {
+        // ★ 命中禁区 → 用这条规则自己的文案（「别进婚房」而不是「你走进了不能去的地方」）
+        if (checkDungeonRule(s, "area", `你走进了${str(_aRule.carrier) || "不能去的地方"}`, { id: str(_aRule.id) })) break;
+      }
     }
   }
 
@@ -8531,6 +9140,19 @@ function handleLevelChange(s: FieldSurvivalState, snapParty: boolean): void {
       seen.add(roleKeyOf(e2));
       return;
     }
+    // ★★★ 2026-12-15 副本实体（诡异副本的 boss / 野怪 / NPC）：**所有阵营**都要跟着切图。
+    //   它们是宿主在 sys_dungeon_enter 里手写的 —— 不在地图对象层里，
+    //   · 敌怪不会走下面「本地怪丢弃」分支（否则进副本下一瞬 boss 与野怪全消失：
+    //     本地怪由前端 localEnemies 按图重建，而副本怪不在图上 → 永远重建不出来）
+    //   · NPC（spectator）也不该被 parkRole 停回旧图。
+    //   副本实体归**副本生命周期**管：退出/失败时 clearDungeonEntities 按副本 key 清干净。
+    const _dk = str((e2 as any).dungeonKey);
+    if (_dk && str((e2 as any).id).startsWith(`${DUNGEON_ENTITY_PREFIX}${_dk}_`)) {
+      (e2 as any).mapName = lv;
+      stay.push(e2);
+      seen.add(roleKeyOf(e2));
+      return;
+    }
     if (String(e2.side) === "enemy") {
       // 本地怪（mapmob_/localmob_/zone_）由前端 localEnemies 按当前地图重建；
       // 切图时若不丢弃，会被带入下一张图（如 Town 出现 Dungeon 的怪）。
@@ -8671,6 +9293,145 @@ function clearDungeonEntities(s: FieldSurvivalState, dungeonKey: string): number
     }
   }
   return before - (s.entities || []).length;
+}
+
+/* ============================================================
+   ★ 诡异副本的实体落地（2026-12-15）
+   ------------------------------------------------------------
+   boss / 野怪 / NPC 统一由 spec.weird 落地 —— 预制副本（清单里的 weird 块）
+   与 AI 生成副本（设计单里的 weird 块）走**同一条路**，不需要两套代码。
+   位置：weird 里给了 at 就用它（世界坐标）；没给 → 在副本里按 id 散开（确定性）。
+   ============================================================ */
+
+/** 稳定的字符串哈希（落点用） */
+function dungeonWeirdHash(s: string): number {
+  let h = 5381;
+  const str = String(s || "");
+  for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+function spawnDungeonWeirdEntities(s: FieldSurvivalState, dungeonKey: string, weird: any, spec: any): number {
+  const prefix = `${DUNGEON_ENTITY_PREFIX}${dungeonKey}_w_`;
+  const size = dungeonSpecSize(spec);
+  const halfW = size.W > 0 ? size.W / 2 : 12;
+  const halfH = size.H > 0 ? size.H / 2 : 9;
+  let n = 0;
+  // ★ 落点：设计单给了 at 就照抄，没给就按 (副本key|实体id|盐) 哈希散到图里。
+  //   ★ 2026-12-15 修正：同一批怪共用一个 at 时会**完全重叠**（纸扎童 4 只叠在一个点）
+  //   → 战斗手感崩了、也看不见「一群纸人」。所以给同批的第 i 只套一个**黄金角螺旋**偏移，
+  //   保证彼此隔开又不跑出设计者指定的范围。
+  const place = (id: string, at: any, salt: number, index = 0): { x: number; y: number } => {
+    if (at && typeof at === "object") {
+      const ax = num(at.x, NaN);
+      const ay = num(at.y, NaN);
+      if (Number.isFinite(ax) || Number.isFinite(ay)) {
+        const bx = Number.isFinite(ax) ? ax : 0;
+        const by = Number.isFinite(ay) ? ay : 0;
+        if (index <= 0) return { x: bx, y: by };
+        // 黄金角 ≈ 2.39996 rad，半径随序号线性增长
+        const ang = index * 2.39996323;
+        const rad = 1.15 + index * 0.85;
+        return { x: bx + Math.cos(ang) * rad, y: by + Math.sin(ang) * rad };
+      }
+    }
+    const h = dungeonWeirdHash(`${dungeonKey}|${id}|${salt}`);
+    const spanX = Math.max(1, Math.round(halfW * 2 - 4));
+    const spanY = Math.max(1, Math.round(halfH * 2 - 4));
+    return {
+      x: -halfW + 2 + (h % spanX),
+      y: -halfH + 2 + ((h >> 11) % spanY),
+    };
+  };
+
+  // ① boss
+  const boss = weird?.boss;
+  if (boss) {
+    const p = place(str(boss.id), boss.at, 1);
+    const e: any = makeEntity({
+      id: `${prefix}boss_${str(boss.id)}`,
+      name: str(boss.name) || "诡异",
+      hp: Math.max(30, Math.round(num(boss.hp, 300))),
+      level: Math.max(1, Math.round(num(boss.level, 8))),
+    }, "enemy" as any, p.x, p.y, s.entities.length);
+    e.maxHp = e.hp;
+    e.atk = Math.max(1, Math.round(num(boss.atk, 12)));
+    e.alive = true;
+    e.homeX = e.x;
+    e.homeY = e.y;
+    (e as any).mapName = s.levelName || "";
+    (e as any).dungeonKey = dungeonKey;
+    (e as any).dungeonBoss = true;
+    (e as any).is_boss = true;
+    (e as any).bossScale = 1.4;
+    (e as any).entity_type = str(boss.entityType) || "ZOMBIE";
+    if (str(boss.desc)) (e as any).desc = str(boss.desc);
+    // ★ 实体形象图（AI 生成立绘）：前端 customSprite 优先于图集小兵
+    if (str(boss.sprite)) (e as any).customSprite = { image: str(boss.sprite), source: "dungeon_weird" };
+    (e as any).isLocal = true;
+    s.entities.push(e);
+    n += 1;
+  }
+
+  // ② 野怪（onHit = 打中玩家时帮你违规）
+  const mobs = Array.isArray(weird?.mobs) ? (weird.mobs as any[]) : [];
+  for (const m of mobs) {
+    const count = Math.max(1, Math.min(4, Math.round(num(m?.count, 1))));
+    for (let i = 0; i < count; i++) {
+      const p = place(`${str(m?.id)}_${i}`, m?.at, 10 + i, i);
+      const e: any = makeEntity({
+        id: `${prefix}m_${str(m?.id)}_${i}`,
+        name: str(m?.name) || "诡异",
+        hp: Math.max(8, Math.round(num(m?.hp, 40))),
+        level: Math.max(1, Math.round(num(m?.level, 3))),
+      }, "enemy" as any, p.x, p.y, s.entities.length);
+      e.maxHp = e.hp;
+      e.atk = Math.max(1, Math.round(num(m?.atk, 6)));
+      e.alive = true;
+      e.homeX = e.x;
+      e.homeY = e.y;
+      (e as any).mapName = s.levelName || "";
+      (e as any).dungeonKey = dungeonKey;
+      (e as any).entity_type = str(m?.entityType) || "GOBLIN";
+      if (str(m?.desc)) (e as any).desc = str(m?.desc);
+      // ★ onHit：命中玩家时触发对应规则（渐进惩罚由规则自己的 punish 决定）
+      if (str(m?.onHit)) (e as any).dungeonOnHit = str(m.onHit);
+      if (str(m?.onHitPoint)) (e as any).dungeonOnHitPoint = str(m.onHitPoint);
+      if (str(m?.onHit)) (e as any).dungeonOnHitPunish = str(m.onHitPunish) || "hp";
+      // ★ 实体形象图（AI 生成立绘）
+      if (str(m?.sprite)) (e as any).customSprite = { image: str(m.sprite), source: "dungeon_weird" };
+      (e as any).isLocal = true;
+      s.entities.push(e);
+      n += 1;
+    }
+  }
+
+  // ③ NPC（不攻击，站在场上给线索）
+  const npcs = Array.isArray(weird?.npcs) ? (weird.npcs as any[]) : [];
+  for (const np of npcs) {
+    const p = place(str(np?.id), np?.at, 40);
+    const e: any = makeEntity({
+      id: `${prefix}n_${str(np?.id)}`,
+      name: str(np?.name) || "无名者",
+      hp: 30,
+      level: 1,
+    }, "spectator" as any, p.x, p.y, s.entities.length);
+    e.maxHp = 30;
+    e.hp = 30;
+    e.atk = 0;
+    e.alive = true;
+    e.homeX = e.x;
+    e.homeY = e.y;
+    (e as any).mapName = s.levelName || "";
+    (e as any).dungeonKey = dungeonKey;
+    (e as any).desc = str(np?.desc);
+    // ★ 实体形象图（AI 生成立绘）
+    if (str(np?.sprite)) (e as any).customSprite = { image: str(np.sprite), source: "dungeon_weird" };
+    (e as any).isLocal = true;
+    s.entities.push(e);
+    n += 1;
+  }
+  return n;
 }
 
 /** 组队角色随击杀获得经验并升级 */
@@ -12593,37 +13354,97 @@ async function handle_action_inner(
       // ★ 2026-12-15：诡异副本（type=weird）若没给 rules → 顶上默认规则集。
       //   否则玩家看不到忌讳、永远不会失败，诡异副本退化成普通任务副本。
       const _isWeird = String((spec as any)?.type || (spec as any)?.subtype || "") === "weird";
-      let _rules = Array.isArray((spec as any)?.rules) ? ((spec as any).rules as any[]) : [];
+      // ★★★ 诡异内核（2026-12-15）：先把 spec.weird 归一化（设定/真相/boss/怪/NPC/结局）
+      const _weirdRaw = dungeonWeirdOf(spec);
+      const _weird = _weirdRaw ? normalizeDungeonWeird(_weirdRaw, num((spec as any)?.dangerLv, 2)) : null;
+      (s as any).dungeonWeird = _weird;
+      // ★ 诡异副本的实体（boss / 野怪 / NPC）统一由 spec.weird 落地（预制与 AI 两条路同一套）
+      if (_weird) spawnDungeonWeirdEntities(s, key, _weird, spec);
+      // ★ 规则来源优先级：weird.rules（诡异专属，带载体/线索）→ spec.rules → 题材兜底 → 通用兜底
+      let _rules: any[] = [];
+      if (_weird && Array.isArray(_weird.rules) && _weird.rules.length) _rules = _weird.rules as any[];
+      else if (Array.isArray((spec as any)?.rules)) _rules = (spec as any).rules as any[];
+      else if (_isWeird) _rules = dungeonWeirdRulesByOrigin(str(_weird?.setting?.origin));
+      else _rules = Array.isArray((spec as any)?.rules) ? ((spec as any).rules as any[]) : [];
       if (_isWeird && !_rules.some((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))) {
-        _rules = DUNGEON_WEIRD_DEFAULT_RULES as any[];
+        _rules = dungeonWeirdRulesByOrigin(str(_weird?.setting?.origin));
       }
-      (s as any).dungeonRules = _rules
-        .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
+      // ★★ 载体校验（硬门，2026-12-15）：规则没有载体 = 运行时永不触发 = 假诡异 → 直接丢弃。
+      //   state 规则的 point 必须真在副本的 interact 列表里；
+      //   loot/count 必须真有可开箱物；area 必须有命名空间。
+      const _itNames: string[] = (Array.isArray((spec as any)?.interact) ? ((spec as any).interact as any[]) : [])
+        .map((it: any) => str(it?.kind)).filter(Boolean);
+      const _toggles: string[] = (Array.isArray((spec as any)?.interact) ? ((spec as any).interact as any[]) : [])
+        .filter((it: any) => str(it?.action) === "toggle").map((it: any) => str(it?.kind)).filter(Boolean);
+      const _loots: string[] = _itNames.filter((n) => {
+        const it = (Array.isArray((spec as any)?.interact) ? ((spec as any).interact as any[]) : []).find((x: any) => str(x?.kind) === n);
+        return str(it?.action) === "loot";
+      });
+      const _areaNames: string[] = (_weird?.areas || []).map((a: any) => str(a?.name)).filter(Boolean);
+      const _dropped: string[] = [];
+      const _rulesKeep = _rules.filter((r: any) => {
+        if (!r || !DUNGEON_RULE_FORBIDS.includes(String(r.forbid))) return false;
+        const f = String(r.forbid);
+        if (f === "state" && !_toggles.includes(str(r.point))) { _dropped.push(`${str(r.text) || r.forbid}（没有「${str(r.point) || "?"}」这个可开关的物件）`); return false; }
+        if ((f === "loot" || f === "count") && !_loots.length) { _dropped.push(`${str(r.text) || r.forbid}（这个副本里没有可开的东西）`); return false; }
+        if (f === "area") {
+          const nm = str(r.carrier);
+          const hasNamed = !!nm && _areaNames.includes(nm);
+          const hasRect = !!(r.area && typeof r.area === "object");
+          if (!hasNamed && !hasRect) { _dropped.push(`${str(r.text) || r.forbid}（禁区没有位置也没有名字）`); return false; }
+        }
+        return true;
+      });
+      (s as any).dungeonRules = _rulesKeep
         .slice(0, 8)
         .map((r: any, i: number) => {
           // ★ area 禁区的中心点归一化成世界坐标（1 格 = 1 米，w/h 两口径同值不换算）
           const _ar = (r.area && typeof r.area === "object") ? r.area : null;
           const _ac = _ar ? dungeonToWorld(spec, num((_ar as any).x, 0), num((_ar as any).y, 0)) : null;
+          // ★ area 规则优先用命名空间（weird.areas 里找同名）→ HUD 上显示"别进婚房"而不是坐标
+          let _ax = _ac ? _ac.x : 0;
+          let _ay = _ac ? _ac.y : 0;
+          let _aw = _ar ? Math.max(1, Math.round(num((_ar as any).w, 4))) : 0;
+          let _ah = _ar ? Math.max(1, Math.round(num((_ar as any).h, 4))) : 0;
+          if (String(r.forbid) === "area") {
+            const _named = (_weird?.areas || []).find((a: any) => str(a?.name) === str(r.carrier) || str(a?.id) === str(r.carrier));
+            if (_named) {
+              const _nc = dungeonToWorld(spec, num(_named.x, 0), num(_named.y, 0));
+              _ax = _nc.x; _ay = _nc.y;
+              _aw = Math.max(1, Math.round(num(_named.w, 6)));
+              _ah = Math.max(1, Math.round(num(_named.h, 6)));
+            }
+          }
           return {
             id: str(r.id) || `rule_${i}`,
             text: str(r.text).slice(0, 40) || "别乱动这里的东西",
             forbid: String(r.forbid),
             // ★ 规则参数：timer 限时秒数 / area 禁区矩形 / count 限开箱数
             limit: Math.max(1, Math.round(num(r.limit, 0))) || undefined,
-            area: (_ar && _ac)
-              ? {
-                x: _ac.x,
-                y: _ac.y,
-                w: Math.max(1, Math.round(num((_ar as any).w, 4))),
-                h: Math.max(1, Math.round(num((_ar as any).h, 4))),
-              }
+            area: (_ar || String(r.forbid) === "area")
+              ? { x: _ax, y: _ay, w: _aw || 4, h: _ah || 4 }
               : undefined,
             // ★ 2026-12-15：state 规则的「物件名 + 禁止状态」——以前映射时丢了这两个字段，
             //   「别开灯」（forbid=state / point=吊灯 / value=on）永远匹配不上 → 从不判违规。
             point: str(r.point).slice(0, 24) || undefined,
             value: str(r.value).slice(0, 12) || undefined,
+            // ★★ 规则五元组：载体 / 线索 / 惩罚 / 生效阶段
+            carrier: str(r.carrier).slice(0, 24) || undefined,
+            tell: str(r.tell).slice(0, 80) || undefined,
+            punish: (["fail", "hp", "boss_wake"].includes(str(r.punish)) ? str(r.punish) : "fail") as any,
+            activeFrom: Math.max(0, Math.round(num(r.activeFrom, 0))) || undefined,
+            activeUntil: Math.max(0, Math.round(num(r.activeUntil, 0))) || undefined,
           } as DungeonRuleItem;
         });
+      for (const d of _dropped) pushEvent(s, `（这条规矩在这里没有载体，已失效：${d}）`);
+      // ★ 诡异副本上下文：真相碎片 / 选择 / boss 阶段 / 击杀 / 交互计数
+      (s as any).dungeonTruths = (_weird?.truths || []).map((t: any) => ({ id: t.id, name: t.name, desc: t.desc, got: false }));
+      (s as any).dungeonChoice = "";
+      (s as any).dungeonBossPhase = 1;
+      (s as any).dungeonBossWake = 0;
+      (s as any).dungeonBossKilled = false;
+      (s as any).dungeonInteracts = 0;
+      (s as any).dungeonResult = null;
       (s as any).dungeonViolations = [];
       (s as any)._dungeonBackDist = 0;
       (s as any)._dungeonLastPos = null;
@@ -12701,6 +13522,16 @@ async function handle_action_inner(
         weather: str(params?.weather) || "阴",
         time: str(params?.time) || "黄昏",
         risk: str(params?.risk) || "safe",
+        dangerLv: Math.max(1, Math.min(3, Math.round(num(params?.dangerLv, 1)))),
+        // ★ 诡异副本的设定（2026-12-15）：来源与心结由玩家/骰子定，agent 照此写 setting
+        weirdOrigin: str(params?.weirdOrigin).slice(0, 80),
+        weirdHeart: str(params?.weirdHeart).slice(0, 60),
+        weirdTruthCount: Math.max(1, Math.min(4, Math.round(num(params?.weirdTruthCount, 3)))),
+        weirdRuleCount: Math.max(3, Math.min(6, Math.round(num(params?.weirdRuleCount, 4)))),
+        weirdHasBoss: params?.weirdHasBoss === true,
+        weirdMobCount: Math.max(0, Math.min(5, Math.round(num(params?.weirdMobCount, 2)))),
+        weirdNpcCount: Math.max(0, Math.min(3, Math.round(num(params?.weirdNpcCount, 1)))),
+        weirdSurviveSec: Math.max(30, Math.min(300, Math.round(num(params?.weirdSurviveSec, 60)))),
         seed: Math.round(num(params?.seed, 0)) || Math.floor(Math.random() * 1e6),
       };
       const arch = (Array.isArray(params?.arch) ? params.arch : []).map((x: any) => str(x)).filter(Boolean).slice(0, 12);
@@ -12741,6 +13572,8 @@ async function handle_action_inner(
         time: str(params?.time) || "黄昏",
         risk: str(params?.risk) || "safe",
         dangerLv: Math.max(1, Math.min(3, Math.round(num(params?.dangerLv, 1)))),
+        // ★ 诡异副本：把「诡异来源」也带进生图 prompt（构图要"诡异"）
+        weirdOrigin: str(params?.weirdOrigin).slice(0, 80),
       };
       const prompt = [
         `${brief.title}｜${brief.kind === "space" ? "空间副本" : "剧情副本"}｜${brief.subtype}`,
@@ -12748,6 +13581,17 @@ async function handle_action_inner(
         brief.props ? `里面要有这些物件：${brief.props}。` : "",
         brief.events ? `场景里要有这些事件/痕迹：${brief.events}。` : "",
         `天气${brief.weather}，时段${brief.time}，危险度${brief.risk === "danger" ? "高" : "低"}，强度${brief.dangerLv}。`,
+        // ★ 诡异副本的构图约束（2026-12-15，诡异副本.增强.v2.详细.md §4.5）
+        ...(brief.subtype === "weird" ? [
+          "",
+          "【构图】俯视偏横版 16:9 概念插画；画面正中留出一块空地；视线尽头的门/帘作为焦点；",
+          "大量**重复的同款物件**（一排朝向外的椅子 / 一堆一模一样的纸人 / 同款空碗）；",
+          "画面只允许**一个暖光源**（一支烛/一盏灯），其余全部冷青；",
+          "至少有**一处不该在那里的东西**（一双朝向玩家的鞋 / 一个空轿子 / 多出来的第三把椅子）。",
+          "【禁止】不要现代家具、不要暖黄室内光、不要干净整洁、不要现代标识、不要人物正面特写。",
+          "【氛围】末世废土 + 民俗诡异；一切正常，除了那处不该在的东西。",
+          brief.weirdOrigin ? `【诡异来源】${brief.weirdOrigin}` : "",
+        ].filter(Boolean) : []),
         "末世废土风格，16:9 横向概念插画，俯视偏横版的室内/场地场景，用于切成图块地图。",
       ].join("\n");
       const img = await generateProtoImageAI(context, prompt);
@@ -12796,13 +13640,67 @@ async function handle_action_inner(
       if (!dc) return okResp("当前不在副本里");
       const name = str(params?.name).slice(0, 24);
       if (!name) return okResp("缺少探查目标");
-      // ★ 诡异规则「别乱动」：探查场景物件即违规（缺口①）
-      if (checkDungeonRule(s, "touch", `你动了「${name}」`)) return okResp("副本失败：违反了这里的规矩");
-      // ★ 交互动作（缺口②+④）：探查点可以带 action（rest/shop/eat/drink/talk/explore）
+      // ★ 交互动作（缺口②+④）：探查点可以带 action（rest/shop/eat/drink/talk/explore/truth/choice）
       const act = str(params?.action || "explore");
       const dcCtx = (s as any).dungeonContext as any;
       const specAct = findDungeonInteractAction(dcCtx, name);
-      const action = specAct || (act !== "explore" ? act : "");
+      const action = specAct || act;
+      // ★ 诡异规则「别乱动」：只对**普通探查**判定。
+      //   ★ 2026-12-15 修正：以前放在动作分支之前 → 任何交互（收集真相 / 剧情 / 开关 / 开箱）
+      //     都会触发「别乱动」→ 玩家根本没法收集线索、也没法看剧情（诡异副本直接死锁）。
+      if (action === "explore" && checkDungeonRule(s, "touch", `你动了「${name}」`)) {
+        return okResp("副本失败：违反了这里的规矩");
+      }
+      // ★ 交互计数（结局 B 档需要「触发交互点 ≥3」）
+      (s as any).dungeonInteracts = Math.round(num((s as any).dungeonInteracts, 0)) + 1;
+      // ★★ 真相碎片（action=truth）：收集数决定结局档位，也驱动 boss 阶段
+      if (action === "truth") {
+        const truths = Array.isArray((s as any).dungeonTruths) ? ((s as any).dungeonTruths as any[]) : [];
+        const t = truths.find((x: any) => str(x?.name) === name || str(x?.id) === name);
+        if (!t) {
+          pushEvent(s, `你看了看「${name}」，看不出更多。`);
+          return okResp(str(params?.desc) || "这里没什么特别的。");
+        }
+        // ★ 心结点可能与真相点是**同一个物件**（红衣新娘的「铜镜」既是真相也是心结）
+        const _w0 = (s as any).dungeonWeird;
+        const _ch0 = _w0?.story?.choice;
+        const _isChoice = !!(_ch0 && str(_ch0.point) === name && Array.isArray(_ch0.options) && _ch0.options.length);
+        if (t.got) {
+          // 已经收过 → 若这就是心结点，回落到三选项；否则只提示看过
+          if (_isChoice) {
+            if (str((s as any).dungeonChoice)) return okResp(str(_ch0.text) || "你已经回答过了。");
+            pushEvent(s, `${str(_ch0.who) || "？？？"}：${str(_ch0.text)}`);
+            return okResp("CHOICE:" + JSON.stringify({ who: str(_ch0.who), text: str(_ch0.text), options: _ch0.options }));
+          }
+          return okResp(`「${t.name}」你已经看过了。${str(t.desc) || ""}`);
+        }
+        t.got = true;
+        (s as any).dungeonBossPhase = dungeonBossPhase(s);
+        const peT = playerEntity(s);
+        floater(s, "找到真相", peT?.x ?? 0, (peT?.y ?? 0) - 1.6);
+        pushEvent(s, `你找到了真相碎片「${t.name}」（${dungeonTruthCount(s)}/${truths.length}）`);
+        const pinfo = dungeonBossPhaseInfo(s);
+        if (pinfo.desc) pushEvent(s, pinfo.desc);
+        void persistSys(context, s).catch(() => {});
+        // ★ 心结点与真相点同体 → 一次交互同时给「真相」与「三选项」
+        if (_isChoice) {
+          const _q = `${str(t.desc) || ""}${str(t.desc) ? "\n" : ""}${str(_ch0.text)}`.trim();
+          pushEvent(s, `${str(_ch0.who) || "？？？"}：${str(_ch0.text)}`);
+          return okResp("CHOICE:" + JSON.stringify({ who: str(_ch0.who), text: _q, options: _ch0.options }));
+        }
+        return okResp(`${str(t.desc) || "你看清了这里发生过什么。"}（真相 ${dungeonTruthCount(s)}/${truths.length}）`);
+      }
+      // ★★ 心结点（action=choice）：宿主回 CHOICE:<json> → 前端渲染三个选项
+      if (action === "choice") {
+        const w = (s as any).dungeonWeird;
+        const ch = w?.story?.choice;
+        if (!ch || !Array.isArray(ch.options) || !ch.options.length) {
+          return okResp(str(params?.desc) || "她看着你，没有再说话。");
+        }
+        if (str((s as any).dungeonChoice)) return okResp(str(ch.text) || "你已经回答过了。");
+        pushEvent(s, `${str(ch.who) || "？？？"}：${str(ch.text)}`);
+        return okResp("CHOICE:" + JSON.stringify({ who: str(ch.who), text: str(ch.text), options: ch.options }));
+      }
       if (action === "rest") {
         const pe2 = playerEntity(s);
         if (pe2) {
@@ -12908,6 +13806,24 @@ async function handle_action_inner(
         if (action === "story" && step > curStep) {
           return okResp(`这段剧情还没轮到（先触发第 ${curStep + 1} 段）。`);
         }
+        // ★★ 2026-12-15：诡异副本的剧情**优先用设计单里写好的台词**（weird.story.beats），
+        //   匹配上就直接回，不去调 AI —— 预制副本必须**离线可跑**（debug-host 无 AI 时
+        //   调 agent 会卡住/失败 → 剧情点全哑），而且诡异副本的台词本就该是定稿的。
+        const _beats = ((s as any).dungeonWeird?.story?.beats || []) as any[];
+        const _beat = _beats.find((b: any) => {
+          if (!b) return false;
+          const at0 = b.at;
+          if (typeof at0 === "string") return str(at0) === name || str(b.point) === name;
+          if (at0 && typeof at0 === "object") return str((at0 as any).name) === name;
+          return str(b.point) === name || str(b.name) === name;
+        });
+        if (_beat && str(_beat.text)) {
+          if (action === "story") (s as any).dungeonStoryStep = Math.max(curStep, step + 1);
+          const _line = `${str(_beat.who) ? str(_beat.who) + "：" : ""}${str(_beat.text)}`;
+          pushEvent(s, _line);
+          void persistSys(ctxRef(), s).catch(() => {});
+          return okResp(_line);
+        }
         // ★ 说话 / 剧情：调剧情 agent 生成一句角色化旁白
         const line = await dungeonTalkAI(ctxRef(), {
           place: String(dcCtx?.title || ""),
@@ -12941,6 +13857,32 @@ async function handle_action_inner(
         return okResp(`「${name}」：${str(params?.desc) || "没什么特别的。"}（获得 ${clue}×1）`);
       }
       return okResp(`「${name}」：${str(params?.desc) || "这里已经被你翻过一遍了。"}`);
+    }
+
+    case "sys_dungeon_choice": {
+      // ★★ 心结点的回答（2026-12-15）：玩家在剧情弹窗里选了「我愿意」之类 →
+      //   记 choice（决定 SSS / SS），「我愿意」还会让 boss 化开（战斗线关闭）。
+      const dc = (s as any).dungeonContext as any;
+      if (!dc) return okResp("当前不在副本里");
+      const choice = str(params?.choice).slice(0, 24);
+      if (!choice) return okResp("缺少选项标识");
+      const text = str(params?.text).slice(0, 40) || choice;
+      (s as any).dungeonChoice = choice;
+      pushEvent(s, `你说：「${text}」`);
+      if (choice === "answer") {
+        // 她化开了 → boss 消失（A 结局「亲手了结」路线关闭）
+        const bossIdx = s.entities.findIndex((e: any) => (e as any).dungeonBoss);
+        if (bossIdx >= 0) {
+          const bossEnt: any = s.entities[bossIdx];
+          bossEnt.alive = false;
+          bossEnt.hp = 0;
+          s.entities.splice(bossIdx, 1);
+          pushEvent(s, "她愣了很久，然后像水一样化开。");
+        }
+      }
+      (s as any).dungeonBossPhase = dungeonBossPhase(s);
+      void persistSys(context, s).catch(() => {});
+      return okResp(choice === "answer" ? "你的回答被她听见了。" : "你说出口了，但似乎不够。");
     }
 
     case "sys_dungeon_exit": {
@@ -13002,9 +13944,62 @@ async function handle_action_inner(
       });
       const allDone = objResults.length === 0 || objResults.every((o) => o.done);
       const specRewards = Array.isArray((dc.spec as any)?.rewards) ? ((dc.spec as any).rewards as any[]) : [];
-      const rewards = allDone
-        ? [...specRewards, ...(Array.isArray(params?.rewards) ? (params.rewards as any[]) : [])]
-        : (Array.isArray(params?.rewards) ? (params.rewards as any[]) : []);
+      // ★★★ 结局矩阵（2026-12-15，诡异副本.增强.v2.详细.md §2.4）
+      //   诡异副本**只走结局矩阵**（SSS~D）——与 objectives 的「全达成才发」二元逻辑**互斥**。
+      //   统计项：真相碎片数 / 心结选择 / 是否击杀 boss / 存活秒数 / 交互次数
+      const weird = (s as any).dungeonWeird;
+      const endings = Array.isArray(weird?.endings) ? (weird.endings as any[]) : [];
+      const _enteredAt = num((s as any)._dungeonEnteredAt, 0);
+      const stats = {
+        truths: dungeonTruthCount(s),
+        // ★ 真相碎片总数（前端结算面板要显示「收集 x/y」——只给收集数的话分母也是它）
+        truthsTotal: Array.isArray((s as any).dungeonTruths) ? (s as any).dungeonTruths.length : 0,
+        choice: str((s as any).dungeonChoice),
+        bossKilled: (s as any).dungeonBossKilled === true,
+        survivedSec: _enteredAt > 0 ? Math.round((Date.now() - _enteredAt) / 1000) : 0,
+        interacts: Math.round(num((s as any).dungeonInteracts, 0)),
+      };
+      let endingHit: any = null;
+      if (endings.length) {
+        const sorted = dungeonSortEndings(endings);
+        endingHit = sorted.find((e: any) => dungeonEndingMatch(e, stats)) || null;
+        const rank = str(endingHit?.rank).toUpperCase() || "D";
+        // ★ 「差一步」提示：找出比当前高一档的结局，说清还缺什么（给玩家下一次的动机）
+        const idx = endingHit ? sorted.indexOf(endingHit) : -1;
+        const better = idx > 0 ? sorted[idx - 1] : null;
+        let gap = "";
+        if (better) {
+          const need = (better.need && typeof better.need === "object") ? better.need : {};
+          const miss: string[] = [];
+          if (need.truths != null && stats.truths < Math.max(0, Math.round(num(need.truths, 0)))) {
+            miss.push(`真相还差 ${Math.round(num(need.truths, 0)) - stats.truths} 条`);
+          }
+          if (need.choice != null && stats.choice !== str(need.choice)) miss.push("没有回答她");
+          if (need.bossKilled === true && !stats.bossKilled) miss.push(`没有杀死${str(weird?.boss?.name) || "那个东西"}`);
+          if (need.surviveSec != null && stats.survivedSec < Math.max(0, Math.round(num(need.surviveSec, 0)))) {
+            miss.push(`存活不足 ${Math.round(num(need.surviveSec, 0))} 秒`);
+          }
+          if (need.interacts != null && stats.interacts < Math.max(0, Math.round(num(need.interacts, 0)))) {
+            miss.push(`探查不足 ${Math.round(num(need.interacts, 0))} 次`);
+          }
+          gap = miss.length ? `${str(better.rank)} 差一步：${miss.join("、")}` : "";
+        }
+        (s as any).dungeonResult = {
+          rank,
+          label: str(endingHit?.label) || "转身就走",
+          text: str(endingHit?.text),
+          // D 结局（转身就走）明确不给奖励
+          reward: rank === "D" ? [] : (Array.isArray(endingHit?.reward) ? endingHit.reward : []),
+          stats,
+          gap,
+        };
+      }
+      const rewards = endings.length
+        // 诡异副本：只发结局档位的奖励（D 档没有）
+        ? (str((s as any).dungeonResult?.rank).toUpperCase() === "D" ? [] : ((s as any).dungeonResult?.reward as any[]) || [])
+        : (allDone
+          ? [...specRewards, ...(Array.isArray(params?.rewards) ? (params.rewards as any[]) : [])]
+          : (Array.isArray(params?.rewards) ? (params.rewards as any[]) : []));
       let granted = 0;
       for (const r of rewards) {
         const name = str(r?.name);
@@ -13024,6 +14019,14 @@ async function handle_action_inner(
       (s as any).dungeonViolations = [];
       (s as any)._dungeonBackDist = 0;
       (s as any)._dungeonLastPos = null;
+      // ★ 诡异上下文出副本即清（dungeonResult **保留** —— 前端要展示评级）
+      (s as any).dungeonWeird = null;
+      (s as any).dungeonTruths = [];
+      (s as any).dungeonChoice = "";
+      (s as any).dungeonBossPhase = 1;
+      (s as any).dungeonBossWake = 0;
+      (s as any).dungeonBossKilled = false;
+      (s as any).dungeonInteracts = 0;
 
       // ⑥ 清副本上下文 + 下发落点
       (s as any).dungeonContext = null;
@@ -13038,9 +14041,12 @@ async function handle_action_inner(
       const objText = objResults.length
         ? `｜目标 ${objResults.map((o) => `${o.desc}${o.done ? "✓" : `(${o.got}/${o.need})`}`).join("，")}`
         : "";
-      pushEvent(s, `离开副本「${str(dc.title) || str(dc.key)}」${granted ? `（战利品 ${granted} 件）` : ""}`);
+      // ★ 结局文案（诡异副本）
+      const _res = (s as any).dungeonResult as any;
+      const endText = _res ? `｜结局 ${_res.rank}·${_res.label}${_res.text ? "：" + _res.text : ""}` : "";
+      pushEvent(s, `离开副本「${str(dc.title) || str(dc.key)}」${granted ? `（战利品 ${granted} 件）` : ""}${_res ? `｜${_res.rank}·${_res.label}` : ""}`);
       void persistSys(context, s).catch(() => {});
-      return okResp(`已离开副本（清理副本实体 ${killed} 个）${allDone ? "，目标达成" : "，目标未达成（无副本奖励）"}${objText}`);
+      return okResp(`已离开副本（清理副本实体 ${killed} 个）${_res ? `，结局 ${_res.rank}·${_res.label}` : (allDone ? "，目标达成" : "，目标未达成（无副本奖励）")}${endText}${objText}`);
     }
 
     case "sys_chat": {

@@ -713,6 +713,462 @@
           "count": 1
         }
       ]
+    },
+    {
+      "id": "redBride",
+      "title": "红衣新娘",
+      "file": "redBride.json",
+      "kind": "story",
+      "type": "weird",
+      "width": 32,
+      "height": 20,
+      "weather": "阴",
+      "time": "深夜",
+      "desc": "城郊「喜鹊楼」——末世前是专做阴婚的红娘喜铺。铺子最里面挂着一件红嫁衣，样衣，试过的人都「没回来」。",
+      "source": "proto-slice",
+      "interacts": [
+        {
+          "kind": "轿子",
+          "desc": "空轿子。轿杆是热的 —— 刚才还有人抬过。",
+          "action": "story",
+          "seq": 0
+        },
+        {
+          "kind": "纸人堆",
+          "desc": "一堆白纸糊的童像，嘴上都贴着「噤声」纸条。",
+          "action": "explore"
+        },
+        {
+          "kind": "守夜人",
+          "desc": "他提着一盏灭着的灯，一直在看墙上的划痕。",
+          "action": "talk"
+        },
+        {
+          "kind": "喜帖",
+          "desc": "烛灭之前，别让她看见光。——落款是一个时辰前",
+          "action": "truth"
+        },
+        {
+          "kind": "媒婆",
+          "desc": "一个满面皱纹的老妪，正在数货架上的嫁妆盒。",
+          "action": "talk"
+        },
+        {
+          "kind": "划痕墙",
+          "desc": "墙上每隔一格一道划痕。你数到第二十三道，就数不下去了。",
+          "action": "truth"
+        },
+        {
+          "kind": "铜镜",
+          "desc": "镜里的人穿着同一件嫁衣。",
+          "action": "truth"
+        },
+        {
+          "kind": "红烛",
+          "desc": "一支还没点的红烛。烛台是热的。",
+          "action": "toggle",
+          "init_state": "off"
+        }
+      ],
+      "objectives": [
+        {
+          "type": "explore",
+          "count": 1,
+          "desc": "活着走出去",
+          "at": {
+            "x": 14,
+            "y": 6,
+            "r": 3.5
+          }
+        }
+      ],
+      "rewards": [
+        {
+          "name": "干粮",
+          "count": 1
+        }
+      ],
+      "weird": {
+        "setting": {
+          "origin": "城郊「喜鹊楼」——末世前是婚庆一条街尽头的阴婚红娘喜铺",
+          "heart": "有人亲口回答她一次",
+          "truth": [
+            "红衣新娘不是人 —— 是那件被反复试穿的红嫁衣",
+            "试它的是同一个人：二十三年前那场婚礼的新娘",
+            "她等的不是新郎，是一句「我愿意」"
+          ],
+          "tell": "墙上每隔一格一道划痕，数到二十三就断了；喜帖上同一个名字被反复描过；铜镜里穿着同一件嫁衣的人"
+        },
+        "truths": [
+          {
+            "id": "t_scratch",
+            "name": "划痕墙",
+            "desc": "墙上每隔一格一道划痕。你数到第二十三道，就数不下去了。",
+            "at": {
+              "x": 5,
+              "y": -7
+            }
+          },
+          {
+            "id": "t_notice",
+            "name": "喜帖",
+            "desc": "烛灭之前，别让她看见光。落款是一个时辰前——同一个名字被描了很多遍。",
+            "at": {
+              "x": -6,
+              "y": 3
+            }
+          },
+          {
+            "id": "t_mirror",
+            "name": "铜镜",
+            "desc": "镜子里的人穿着同一件嫁衣。她抬起头看你。",
+            "at": {
+              "x": 11,
+              "y": -2
+            }
+          }
+        ],
+        "boss": {
+          "id": "bride",
+          "name": "红衣新娘",
+          "desc": "盖头遮脸，站着不动。她的名字从帘子后面传出来。",
+          "entityType": "ZOMBIE",
+          "at": {
+            "x": 12,
+            "y": -8
+          },
+          "phases": [
+            {
+              "id": "p1",
+              "until": 1,
+              "immune": true,
+              "desc": "她只是站着，谁也伤不了她"
+            },
+            {
+              "id": "p2",
+              "until": 2,
+              "reduce": 0.9,
+              "desc": "嫁衣显形了，伤害几乎打不动"
+            },
+            {
+              "id": "p3",
+              "until": 99,
+              "desc": "红烛燃尽 —— 现在可以杀死她了"
+            }
+          ],
+          "onKill": {
+            "drop": "红嫁衣",
+            "count": 1
+          },
+          "sprite": "dungeon-weird:images/dungeon/entities/bride-boss.png"
+        },
+        "mobs": [
+          {
+            "id": "paper",
+            "name": "纸扎童",
+            "desc": "白纸糊的童像，纸面画着红腮，嘴上贴着「噤声」纸条。",
+            "entityType": "GOBLIN",
+            "count": 3,
+            "onHit": "noise",
+            "onHitPunish": "hp",
+            "at": {
+              "x": -6,
+              "y": -4
+            },
+            "sprite": "dungeon-weird:images/dungeon/entities/mob-paper-boy.png"
+          },
+          {
+            "id": "hag",
+            "name": "提灯婆",
+            "desc": "佝偻老妪，提一盏纸灯。",
+            "entityType": "WITCH",
+            "count": 1,
+            "onHit": "state",
+            "onHitPoint": "红烛",
+            "onHitPunish": "hp",
+            "at": {
+              "x": -2,
+              "y": 1
+            },
+            "sprite": "dungeon-weird:images/dungeon/entities/mob-lantern-hag.png"
+          },
+          {
+            "id": "horse",
+            "name": "纸马",
+            "desc": "纸扎白马，没有眼睛。",
+            "entityType": "ZOMBIE",
+            "count": 2,
+            "onHit": "back",
+            "onHitPunish": "hp",
+            "at": {
+              "x": 1,
+              "y": -2
+            },
+            "sprite": "dungeon-weird:images/dungeon/entities/mob-paper-horse.png"
+          }
+        ],
+        "npcs": [
+          {
+            "id": "watchman",
+            "name": "守夜人",
+            "desc": "提一盏灭着的灯，一直在看墙上的划痕。",
+            "at": {
+              "x": -10,
+              "y": -1
+            },
+            "sprite": "dungeon-weird:images/dungeon/entities/npc-watchman.png"
+          },
+          {
+            "id": "matchmaker",
+            "name": "媒婆",
+            "desc": "满面皱纹的新娘媒人，正在数货架上的嫁妆盒。",
+            "at": {
+              "x": 0,
+              "y": -5
+            },
+            "sprite": "dungeon-weird:images/dungeon/entities/npc-matchmaker.png"
+          }
+        ],
+        "areas": [
+          {
+            "id": "bride_inner",
+            "name": "内堂",
+            "x": 12,
+            "y": -8,
+            "w": 5,
+            "h": 5
+          }
+        ],
+        "rules": [
+          {
+            "id": "r_voice",
+            "text": "别出声",
+            "forbid": "noise",
+            "carrier": "纸扎童",
+            "tell": "纸人堆上的「噤声」纸条",
+            "punish": "fail",
+            "activeFrom": 1,
+            "activeUntil": 2
+          },
+          {
+            "id": "r_box",
+            "text": "别开嫁妆箱",
+            "forbid": "loot",
+            "carrier": "嫁妆箱",
+            "tell": "媒婆的台词：穿上的都回不来",
+            "punish": "fail",
+            "activeFrom": 1,
+            "activeUntil": 0
+          },
+          {
+            "id": "r_count",
+            "text": "最多只开一个箱",
+            "forbid": "count",
+            "limit": 1,
+            "carrier": "嫁妆箱",
+            "tell": "喜帖角注：只取一件",
+            "punish": "fail",
+            "activeFrom": 1,
+            "activeUntil": 0
+          },
+          {
+            "id": "r_candle",
+            "text": "别点亮红烛",
+            "forbid": "state",
+            "point": "红烛",
+            "value": "on",
+            "carrier": "红烛",
+            "tell": "喜帖：烛灭之前，别让她看见光",
+            "punish": "fail",
+            "activeFrom": 1,
+            "activeUntil": 2
+          },
+          {
+            "id": "r_room",
+            "text": "别进内堂",
+            "forbid": "area",
+            "carrier": "内堂",
+            "tell": "帘上的对联：新人未至",
+            "punish": "fail",
+            "activeFrom": 1,
+            "activeUntil": 2
+          },
+          {
+            "id": "r_time",
+            "text": "别待太久",
+            "forbid": "timer",
+            "limit": 240,
+            "carrier": "环境",
+            "tell": "喜帖落款的一炷香时间",
+            "punish": "fail",
+            "activeFrom": 1,
+            "activeUntil": 0
+          },
+          {
+            "id": "r_back",
+            "text": "别往回走",
+            "forbid": "back",
+            "carrier": "环境",
+            "tell": "划痕墙：回来的路会变长",
+            "punish": "fail",
+            "activeFrom": 1,
+            "activeUntil": 2
+          }
+        ],
+        "endings": [
+          {
+            "rank": "SSS",
+            "label": "我愿意",
+            "need": {
+              "truths": 3,
+              "choice": "answer"
+            },
+            "text": "你说出了那三个字。她愣了很久，然后像水一样化开。",
+            "reward": [
+              {
+                "name": "红嫁衣",
+                "count": 1
+              },
+              {
+                "name": "荧光石",
+                "count": 3
+              }
+            ]
+          },
+          {
+            "rank": "SS",
+            "label": "亲手了结",
+            "need": {
+              "bossKilled": true
+            },
+            "text": "红衣散了。地上只剩一只空袖子。",
+            "reward": [
+              {
+                "name": "红嫁衣",
+                "count": 1
+              },
+              {
+                "name": "废铁零件",
+                "count": 2
+              }
+            ]
+          },
+          {
+            "rank": "S",
+            "label": "知情者",
+            "need": {
+              "truths": 3
+            },
+            "text": "你知道发生了什么。你什么也没说。",
+            "reward": [
+              {
+                "name": "荧光石",
+                "count": 2
+              },
+              {
+                "name": "银簪",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "rank": "A",
+            "label": "半个答案",
+            "need": {
+              "truths": 1
+            },
+            "text": "你只知道了一半，剩下那一半留在楼里。",
+            "reward": [
+              {
+                "name": "荧光石",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "rank": "B",
+            "label": "活着",
+            "need": {
+              "surviveSec": 60,
+              "interacts": 3
+            },
+            "text": "你什么都没弄明白，但你活着出来了。",
+            "reward": [
+              {
+                "name": "干粮",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "rank": "C",
+            "label": "没死",
+            "need": {
+              "surviveSec": 60
+            },
+            "text": "你只是没死。",
+            "reward": [
+              {
+                "name": "荧光石",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "rank": "D",
+            "label": "转身就走",
+            "need": {},
+            "text": "你在门口就退了回去。",
+            "reward": []
+          }
+        ],
+        "story": {
+          "intro": {
+            "who": "喜鹊楼",
+            "text": "门上的红纸还湿着。你推门进去，轿子空着，红烛却已经点了一半。"
+          },
+          "beats": [
+            {
+              "seq": 0,
+              "at": "轿子",
+              "who": "？？？",
+              "text": "轿杆是热的。刚才还有人抬过。"
+            },
+            {
+              "seq": 1,
+              "at": "守夜人",
+              "who": "守夜人",
+              "text": "……（他朝墙上的划痕指了指，然后捂住你的嘴）"
+            },
+            {
+              "seq": 3,
+              "at": "媒婆",
+              "who": "媒婆",
+              "text": "穿上的都回不来。你要当第三个？"
+            }
+          ],
+          "choice": {
+            "who": "红衣新娘",
+            "text": "你也是来试的吗？……那你愿意吗？",
+            "point": "铜镜",
+            "options": [
+              {
+                "id": "answer",
+                "text": "我愿意"
+              },
+              {
+                "id": "late",
+                "text": "对不起，我来晚了"
+              },
+              {
+                "id": "silent",
+                "text": "（沉默，转身离开）"
+              }
+            ]
+          }
+        },
+        "surviveSec": 240
+      }
     }
   ]
 }

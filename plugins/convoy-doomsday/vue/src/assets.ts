@@ -35,14 +35,14 @@ import { TILE_ANIM_ID } from "./assets/tilesetAnim";
  */
 
 /** ① 本地地图集 URL（dev 模式经 vite 的 /story-data 中间件实时读盘） */
-export function resolveLocalTilesetUrl(): string | null {
+export function resolveLocalTilesetUrl(dir = "toonflow-field-survival"): string | null {
   if (typeof window === "undefined") return null;
   try {
     const sp = new URLSearchParams(location.search);
     const story = sp.get("story") || (window as any).__STORY__ || "";
     if (!story) return null;
     return (
-      `/story-data/toonflow-field-survival/map_design/${encodeURIComponent(story)}` +
+      `/story-data/${dir}/map_design/${encodeURIComponent(story)}` +
       `/images/compiled_tileset_32x32.png` +
       // ★ cache-busting：图集内容会变（补瓦片 / 贴图替换），但路径固定 →
       //   浏览器缓存住旧图集 → 新 gid 在旧图集里是空槽 → 渲染出棋盘格空洞。
@@ -53,6 +53,22 @@ export function resolveLocalTilesetUrl(): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * ★ 图集**退路链**（2026-12-15 实机踩坑）：
+ *   dev 通道的 /story-data 路径前缀是硬编码的旧插件名（toonflow-field-survival），
+ *   而本插件自己的故事根在 workshops/convoy-doomsday/ → 主 URL 直接 404；
+ *   之前 loadSheet 没有退路 → SHEET_TILESET 永远 ready=false →
+ *   bakeTiledMap 返回 null → **整张 Tiled 地图都画不出来**（只剩实体和纯色底）。
+ *   这里给出「插件真实故事根 → public 兜底」两级退路，主 URL 失效时自动换。
+ */
+export function resolveLocalTilesetFallbackUrls(): string[] {
+  const out: string[] = [];
+  const alt = resolveLocalTilesetUrl("convoy-doomsday");
+  if (alt) out.push(alt);
+  out.push(resolveTilesetFallbackUrl());
+  return out;
 }
 
 /**

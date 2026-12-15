@@ -626,6 +626,9 @@ export const PROMPT_CONVOY_DUNGEON = `你是「末日车队副本设计师 agent
 ## 输入
 用户消息里会给：
 1. brief：副本简报（title 副本名 / kind 剧情|空间 / type 子类型 / theme 场景主题 / desc 一句话背景 / weather 天气 / time 时段 / risk 危险度 / seed 种子）
+   ★ type=weird 时 brief 里还有：weirdOrigin 诡异来源 / weirdHeart 心结 / weirdTruthCount 真相碎片数 /
+     weirdRuleCount 规则条数 / weirdHasBoss 有无 boss / weirdMobCount 野怪数 / weirdNpcCount NPC 数 /
+     weirdSurviveSec 存活计时秒数 —— 这些是**玩家定的**，照着写，不要另起炉灶
 2. arch：可用的敌人原型 id 列表（只能从中挑；空数组表示这个副本不放怪）
 3. loot：可用的战利品名称列表（只能从中挑）
 
@@ -641,6 +644,17 @@ export const PROMPT_CONVOY_DUNGEON = `你是「末日车队副本设计师 agent
  "objectives":[{"type":"kill","count":2,"desc":"清掉这里的守卫"}],
  "rewards":[{"name":"废铁零件","count":2}],
  "interact":[{"kind":"stash","desc":"墙缝里塞着半包旧零件"}],
+ "weird":{
+   "setting":{"origin":"诡异来源（一句话，≤40字）","heart":"心结：她/它要什么（≤20字）","truth":["表层真相","中层真相","深层真相"]},
+   "truths":[{"id":"t1","name":"划痕墙","desc":"二十三道划痕，最后一道没划完"}],
+   "boss":{"id":"bride","name":"红衣新娘","desc":"盖头遮脸的新娘","weakAfter":3,"phases":[{"id":"p1","until":1,"immune":true,"reduce":0,"desc":"她只是站着，谁也伤不了她"},{"id":"p2","until":2,"immune":false,"reduce":0.9,"desc":"伤害几乎打不动"},{"id":"p3","until":99,"immune":false,"reduce":0,"desc":"现在可以杀死她"}],"onKill":{"drop":"红嫁衣","count":1}},
+   "mobs":[{"id":"paper","name":"纸扎童","desc":"白纸糊的童像","count":4,"onHit":"noise"}],
+   "npcs":[{"id":"watchman","name":"守夜人","desc":"他不会说话，只朝墙上的划痕指"}],
+   "areas":[{"id":"bride_room","name":"婚房","x":10,"y":-3,"w":8,"h":7}],
+   "rules":[{"id":"r_candle","text":"别点亮红烛","forbid":"state","point":"红烛","value":"on","carrier":"红烛","tell":"烛灭之前，别让她看见光","punish":"fail"}],
+   "endings":[{"rank":"SSS","label":"解开心结","need":{"truths":3,"choice":"answer"},"reward":[{"name":"红嫁衣","count":1}],"text":"你说出了那三个字。"}],
+   "story":{"intro":{"who":"喜鹊楼","text":"门上的红纸还湿着。"},"beats":[{"seq":0,"who":"守夜人","text":"……（他朝墙上的划痕指了指）"}],"choice":{"who":"红衣新娘","text":"你也是来试的吗？……那你愿意吗？","point":"铜镜","options":[{"id":"answer","text":"我愿意"},{"id":"late","text":"对不起，我来晚了"}]}}
+ },
  "title":"塌方地窖",
  "desc":"一段话描述（60~120 字，写清空间、威胁与可取的东西）",
  "note":"一句话设计意图"}
@@ -674,10 +688,44 @@ export const PROMPT_CONVOY_DUNGEON = `你是「末日车队副本设计师 agent
   别待太久（timer/limit）、别往回走（back）——挑 3~5 条最贴这个场景的
 - enemies 可以是 0 组（诡异副本往往没有怪，威胁来自规矩本身）
 
+### ★★ 诡异副本必须输出 weird 块（三层诡异模型）
+不输出 weird 的诡异副本 = 一间普通房间 + 几条禁令，**不算诡异副本**。
+
+**① 设定层 setting**（这是所有内容的唯一真相源）
+- origin：这件诡异从哪来（≤40 字）。若 brief 里给了 weirdOrigin 就照它写，不要换题材。
+- heart：她/它**要什么**（≤20 字，玩家最终能给出的东西）。若 brief 给了 weirdHeart 就照它写。
+- truth：3 条真相，**由表层到深层**递进（各 ≤30 字）：
+  表层「她/它是什么」→ 中层「为什么会这样」→ 深层「她/它真正想要什么」。
+  深层真相必须与 heart 对上（例：她等的不是新郎，是一句没人说出口的「我愿意」）。
+
+**② 规则层 rules**（五元组，3~5 条）
+每条规则必须写全：**忌讳 text + 载体 carrier + 线索 tell + 惩罚 punish**。
+- text：≤10 字的忌讳短语（玩家在 HUD 上看到它）
+- forbid：只能用上面 8 种之一
+- carrier：**谁在守这条规矩**（物件名 / 空间名 / 敌人名 / "环境"）——必须真实存在
+- tell：**玩家从哪能看出这条规矩**（环境叙事的一句话，≤30 字）——玩家要先看见、后违反
+- punish：fail（立刻失败）/ hp（扣血继续）/ boss_wake（提前唤醒她）
+- state 规则的 point 必须与 interact 里的物件名**一字不差**（否则这条规则永远不会触发）
+- area 规则的 carrier 必须与 areas[].name 一致
+
+**③ 表现层 entities / story / endings**
+- truth：1~4 个真相碎片（name/desc）——收集数决定结局档位
+- boss：有 boss 时写 name/desc/weakAfter（几条真相后可伤）与 phases（至少 3 档：
+  p1 免疫 → p2 减伤 0.9 → p3 可杀）；**不要写 hp/atk/level**（数值由程序算）
+- mobs：0~4 种怪，每种写 name/desc/count 与 onHit（打中玩家时帮你违规：noise/state/back）
+- npcs：0~3 个不攻击的角色（守夜人 / 媒婆这类），写 name/desc
+- areas：0~3 个命名空间（name + x/y/w/h 矩形，世界坐标）
+- story：intro（入场剧情）+ beats（2~5 段触发剧情）+ choice（心结点三选项）
+  ★ choice.options 的 id 必须含 "answer"（对应最高档结局）与 "late"
+- endings：**至少 2 档**，rank ∈ {SSS,SS,S,A,B,C,D}；need 可用
+  {truths:条数, choice:"answer", bossKilled:true, surviveSec:秒, interacts:次数}；
+  D 档（转身就走）不给奖励
+
 ## 一定要避免
 - 输出任何图块编号（gid）、像素、行列号或坐标——编译是程序的事
 - 候选词之外的词、arch/loot 里没有的名字
-- 诡异副本却一条 rules 都不给
+- 诡异副本却一条 rules 都不给，或**不给 weird 块**
+- 规则没有 carrier / 没有 tell（那只是随机禁令，不是规矩）
 - 除 JSON 对象以外的任何字符、markdown 围栏、解释性前言`;
 
 /** 空间副本邀请应答 agent（2026-12-14 副本设计.详细.md §5.3）：角色**有拒绝权** */

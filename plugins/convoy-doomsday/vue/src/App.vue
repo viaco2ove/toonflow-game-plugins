@@ -46,6 +46,8 @@ import { enterPresetDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons
 import DungeonGenModal from "./panels/DungeonGenModal.vue";
 // ★ 剧情副本弹窗（可拖动/可全屏，台词/历史双模式）
 import DungeonStoryModal from "./panels/DungeonStoryModal.vue";
+// ★ 诡异副本结算面板（2026-12-15）
+import DungeonResultModal from "./panels/DungeonResultModal.vue";
 import { DEFAULT_GEN_FORM, interactDelta, dungeonTone, type DungeonGenForm } from "./convoy/dungeonTypes";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
@@ -386,6 +388,7 @@ import {
   MOB_TILES, IMG_PLAYER, IMG_ALLY, IMG_ENEMY_CHAR,
   spriteTileId, walkTileId, resolveAssetPath,
   isSpriteAssetRef, loadSpriteAssetData,
+  resolveLocalTilesetFallbackUrls,
 } from "./assets";
 import {
   TerrainScaleConfig, DEFAULT_SCALE,
@@ -1346,6 +1349,15 @@ async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
       time: form.time,
       risk: form.risk,
       dangerLv: form.dangerLv,
+      // ★ 诡异副本的诡异设定（2026-12-15）
+      weirdOrigin: form.weirdOrigin,
+      weirdHeart: form.weirdHeart,
+      weirdTruthCount: form.weirdTruthCount,
+      weirdRuleCount: form.weirdRuleCount,
+      weirdHasBoss: form.weirdHasBoss,
+      weirdMobCount: form.weirdMobCount,
+      weirdNpcCount: form.weirdNpcCount,
+      weirdSurviveSec: form.weirdSurviveSec,
       onProgress: (t: string) => { dungeonGenBusyText.value = t; },
     });
     if (!r.ok) showToast(`⚠ ${r.msg}`);
@@ -1383,6 +1395,20 @@ const dungeonHud = computed(() => {
   const rl = (state.value as any)?.dungeonRules;
   const weather = String((dc.spec as any)?.weather || "");
   const time = String((dc.spec as any)?.time || "");
+  // ★ 诡异副本：阶段（boss 分阶段时规则会变 → 只显示当前生效的）
+  const phase = Math.max(1, Math.round(Number((state.value as any)?.dungeonBossPhase) || 1));
+  const ruleList = (Array.isArray(rl) ? rl : [])
+    .map((r: any) => ({
+      text: String(r?.text || ""),
+      carrier: String(r?.carrier || ""),
+      tell: String(r?.tell || ""),
+      punish: String(r?.punish || "fail"),
+      active: (Math.round(Number(r?.activeFrom) || 0) <= phase)
+        && (!Math.round(Number(r?.activeUntil) || 0) || phase <= Math.round(Number(r.activeUntil))),
+    }))
+    .filter((r: any) => r.text);
+  // ★ 诡异设定（2026-12-15）：来源 / 心结 / 真相碎片进度
+  const weird = (state.value as any)?.dungeonWeird || null;
   return {
     title: String(dc.title || dc.key || "副本"),
     isSpace: String(dc.kind) === "space",
@@ -1391,7 +1417,18 @@ const dungeonHud = computed(() => {
     time,
     // ★ 天气/时段的画面色调（待补①）
     tone: dungeonTone(weather, time),
-    rules: Array.isArray(rl) ? rl.map((r: any) => String(r?.text || "")).filter(Boolean) : [],
+    rules: ruleList,
+    weird: weird ? {
+      origin: String((weird as any)?.setting?.origin || ""),
+      heart: String((weird as any)?.setting?.heart || ""),
+      truth: ((weird as any)?.setting?.truth || []).map((t: any) => String(t || "")).filter(Boolean),
+      truths: ((state.value as any)?.dungeonTruths || []).map((t: any) => ({
+        name: String(t?.name || ""),
+        got: t?.got === true,
+      })),
+      phase,
+      bossName: String((weird as any)?.boss?.name || ""),
+    } : null,
   };
 });
 /** 邀请候选：已结识角色（npcCards，排除已经在场上的） */
@@ -5564,12 +5601,18 @@ interface SpriteSheet {
 }
 
 /** 通用 PNG 精灵（单图或多帧横排，frameH=单帧高度） */
-function loadSheet(src: string, fw: number, fh: number, cols = 1): SpriteSheet {
+function loadSheet(src: string, fw: number, fh: number, cols = 1, fallbacks: string[] = []): SpriteSheet {
   const img = new Image();
   // ★ 必须先声明 sheet，再注册 onload 闭包（data URL 同步触发 onload，闭包若捕获未声明的 const 会 TDZ 抛错）
   const sheet: SpriteSheet = { img, fw, fh, cols, ready: !!(img.complete && img.naturalWidth > 0) };
   img.onload = () => { sheet.ready = true; };
+  // ★ 退路链（2026-12-15）：主 URL 失败（dev 路径前缀过期 → 404 / 包内字节解码失败）时
+  //   逐个换下一条。**没有退路的后果很重**：SHEET_TILESET 永远 ready=false →
+  //   bakeTiledMap 返回 null → 整张 Tiled 地图都画不出来（只剩实体 + 纯色底）。
+  let fi = -1;
   img.onerror = () => {
+    fi++;
+    if (fi < fallbacks.length) { img.src = fallbacks[fi]; return; }
     console.warn('[field-survival] sprite load failed', src.substring(0, 30));
   };
   img.src = src;
@@ -5611,7 +5654,7 @@ const SHEET_ENEMY_CHAR  = loadSheet(IMG_ENEMY_CHAR, 32, 32);
 // ★ 2026-10-22：改为 let + 可替换。生产环境（已安装插件）拿到数据库 map_visual 包后，
 //   包内 images/compiled_tileset_32x32.png 才是权威图集 → 用 applyTilesetImage() 换掉。
 //   dev 模式初值已是本地地图集 URL（/story-data 实时读盘），无需替换。
-let SHEET_TILESET    = loadSheet(TILESET_URL, TILE_SIZE, TILE_SIZE, TILESET_COLS);
+let SHEET_TILESET    = loadSheet(TILESET_URL, TILE_SIZE, TILE_SIZE, TILESET_COLS, resolveLocalTilesetFallbackUrls());
 
 /**
  * ★ 替换图集（生产：从数据库故事视觉包取到图集字节后调用）。
@@ -5698,10 +5741,91 @@ function ensureCustomSprite(path: string): { frames: HTMLImageElement[]; ready: 
     }).catch(() => { slot.ready = true; });
     return slot;
   }
+  // ★ 诡异副本立绘：走「故事包 → /maps/ 直出 → getAsset」三级退路（异步到位后填 slot）
+  if (path.startsWith("dungeon-weird:")) {
+    const rel = path.slice("dungeon-weird:".length);
+    loadDungeonWeirdSprite(rel).then((u) => {
+      if (u) fillSlot(u);
+      else slot.ready = true;
+    }).catch(() => { slot.ready = true; });
+    return slot;
+  }
   // ★ 走 resolveAssetPath：data: / http / ./ 都会被它正确处理（保留 data: 原样）
   const url = resolveAssetPath(path);
   fillSlot(url);
   return slot;
+}
+
+/* ============================================================
+ * ★ 诡异副本立绘（2026-12-15）
+ * ============================================================
+ * 协议串：`dungeon-weird:<相对 maps/ 的路径>`，例如
+ *   dungeon-weird:images/dungeon/entities/bride-boss.png
+ * 为什么要自定义协议：副本立绘是**插件包内**的静态 PNG，
+ *   dev-host（/maps/ 直出）、故事包（/story-data/...）、安装态（getAsset + token）
+ *   三种部署形态的取图路径都不同 → 走和「专属图集」一样的多退路。
+ */
+const dungeonWeirdSpriteUrls = (rel: string): string[] => {
+  const urls: string[] = [];
+  const story = new URLSearchParams(location.search).get("story") || (window as any).__STORY__ || "";
+  if (story) urls.push(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/maps/${rel}`);
+  urls.push(`/maps/${rel}`);                                  // dev-host / 未打包场景
+  urls.push(resolveAssetPath(`maps/${rel}`));                // 安装态：插件包内资源
+  return urls;
+};
+
+/** 取副本立绘的可用 URL（取不到返回空串） */
+async function loadDungeonWeirdSprite(rel: string): Promise<string> {
+  for (const u of dungeonWeirdSpriteUrls(rel)) {
+    try {
+      const r = await fetch(u);
+      if (!r.ok) continue;
+      const b = await r.blob();
+      // ★ 必须校验是真图片：SPA fallback 会把 404 变成 200 text/html
+      if (b && b.size > 0 && /^image\//.test(String(b.type || ""))) return URL.createObjectURL(b);
+    } catch { /* 换下一条退路 */ }
+  }
+  return "";
+}
+
+/**
+ * ★ 诡异副本立绘绘制：**按原图宽高比**画，不压扁。
+ *   AI 生成的立绘是竖版（2:3），而通用 sprite 框是正方形（1 格宽 × 1 格高）
+ *   —— 直接塞进去会被拉成胖墩。这里宽度沿用实体基准宽，高度按原图比例，
+ *   底部对齐脚底 → 竖版立绘保持原貌，且比普通小兵高一截（诡异感）。
+ */
+function drawDungeonWeirdSprite(
+  ctx: CanvasRenderingContext2D,
+  image: string,
+  px: number, py: number, baseW: number,
+  flipX: boolean, animTick: number,
+): void {
+  const slot = ensureCustomSprite(image);
+  const img = slot.frames[0];
+  const dw = Math.max(6, Math.round(baseW));
+  if (!img || !img.complete || img.naturalWidth === 0) {
+    // 图还没到位（异步加载中）→ 占位块，不让实体凭空消失
+    ctx.save();
+    ctx.fillStyle = "rgba(190, 80, 80, 0.45)";
+    ctx.fillRect(px - dw / 2, py - dw, dw, dw);
+    ctx.restore();
+    return;
+  }
+  const ratio = img.naturalHeight / Math.max(1, img.naturalWidth);
+  const dh = Math.max(4, Math.round(dw * ratio));
+  const dx = px - dw / 2;
+  const dy = py - dh + 4;
+  const phase = Math.floor(animTick / 8) % 2;   // 2 帧呼吸（与角色一致）
+  const yJitter = phase === 0 ? 0 : 1;
+  if (flipX) {
+    ctx.save();
+    ctx.translate(dx + dw, dy);
+    ctx.scale(-1, 1);
+    ctx.drawImage(img, 0, yJitter, dw, dh);
+    ctx.restore();
+  } else {
+    ctx.drawImage(img, dx, dy + yJitter, dw, dh);
+  }
 }
 
 function drawAvatarCustomSprite(
@@ -6285,6 +6409,11 @@ function localEnemiesPayload(): { epoch: number; bounds: { lx: number; ly: numbe
   const list = ((state.value?.entities || []) as Array<any>).filter(
     (e) =>
       typeof e?.id === "string" &&
+      // ★ 副本实体（dungeon_*）是**宿主权威实体**（宿主 sys_dungeon_enter 手写并管其生命周期）。
+      //   一旦上报，宿主 applyLocalEnemies 会把它**重建**成普通野怪（makeEntity 只带 id/name/hp/level）
+      //   → dungeonKey / dungeonBoss / phases / onHit 全丢 → boss 三阶段免疫与「怪的 onHit 触发规则」失效。
+      //   所以副本实体不进前端敌怪清单。
+      !String(e.id).startsWith("dungeon_") &&
       // ★ 2026-12-12「杀不死的野怪」第一道前端防线：死亡淡出中的尸体（hp<=0/alive=false，
       //   宿主回推同步产物）与已判定死亡的本地敌怪（deadLocalEnemyIds）不再上报 ——
       //   否则淡出窗口内 payload 持续到达，宿主重建循环会把 0 血尸体重建成活怪
@@ -6707,7 +6836,13 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
     //   新图的 NPC 在下方从 next.npcs 重新注入（injectMapNpcsToState）。
     if (s)
       s.entities = s.entities.filter(
-        (e) => e.side !== "enemy" && !String(e.id).startsWith("mapnpc_"),
+        (e) =>
+          (e.side !== "enemy" && !String(e.id).startsWith("mapnpc_")) ||
+          // ★ 副本实体（诡异副本的 boss / 野怪，id=dungeon_<key>_w_*）：**归副本生命周期管，切图不清**。
+          //   副本怪是 side="enemy"，此前被这句一刀切掉 → 宿主刚推来的副本实体在切图瞬间
+          //   被前端抹掉 → 进副本后 boss 与野怪凭空消失（NPC 是 spectator 才幸存）。
+          //   副本实体的去留由宿主按副本 key 统一清理（clearDungeonEntities：退出/失败时）。
+          String(e.id).startsWith("dungeon_") || !!(e as any).dungeonKey,
       );
     // ★ ally 只在 start_map 出现：玩家离开起始地图后清除所有 allies，
     //   避免"所有地图都出现霍魁"的全图漫游 bug。
@@ -7533,14 +7668,37 @@ let spawnSafetyDone = false;
 watch(() => (state.value as any)?.dungeonContext, (dc: any) => {
   if (dc && String(dc.kind) === "story") {
     dungeonStoryLog.value = [];
-    const entry = String(dc.spec?.desc || "").trim();
-    dungeonStoryLog.value.push({ who: "入场", text: entry || "你走进了这个地方。" });
+    // ★ 诡异副本：入场剧情取 spec.weird.story.intro（不是 spec.desc 的一句话）
+    const intro = dc.spec?.weird?.story?.intro;
+    const entry = String(intro?.text || "").trim()
+      || String(dc.spec?.desc || "").trim();
+    dungeonStoryLog.value.push({ who: String(intro?.who || "入场"), text: entry || "你走进了这个地方。" });
     dungeonStoryOpen.value = true;
   } else {
     dungeonStoryOpen.value = false;
     dungeonStoryLog.value = [];
   }
 });
+/* ---------------- ★ 诡异副本：结算面板 + 心结点选项（2026-12-15） ---------------- */
+/** 结算数据（宿主 state.dungeonResult） */
+const dungeonResult = ref<any>(null);
+const dungeonResultOpen = ref(false);
+watch(() => (state.value as any)?.dungeonResult, (r: any) => {
+  if (!r) { dungeonResult.value = null; dungeonResultOpen.value = false; return; }
+  dungeonResult.value = r;
+  dungeonResultOpen.value = true;
+});
+/** 心结点的三个选项（宿主回 CHOICE:<json>） */
+const dungeonChoice = ref<{ who?: string; text?: string; options: Array<{ id: string; text: string }> } | null>(null);
+/** 选了哪个选项 */
+async function onDungeonChoose(opt: { id: string; text: string }): Promise<void> {
+  if (!opt) return;
+  dungeonChoice.value = null;
+  const resp = await sendSysCmdAwait("sys_dungeon_choice", { choice: opt.id, text: opt.text }, 8000);
+  dungeonStoryLog.value.push({ who: "你", text: opt.text });
+  if (resp) dungeonStoryLog.value.push({ who: "？？？", text: resp });
+  dungeonStoryOpen.value = true;
+}
 /** ★ 副本储存位启动自愈只跑一次（M0 数据层；每次进 playing 都会触发 phase watch） */
 let dungeonInitDone = false;
 /** ★ 副本进入中（防一帧内重复触发感应圈；切图后由 level watch 复位） */
@@ -8427,7 +8585,12 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
       drawTile(ctx, tileId, dx, dy, dw, dh, !facingLeft);
     }
   } else if (customSprite && customSprite.image) {
-    drawAvatarCustomSprite(ctx, customSprite.image, dx, dy, dw, dh, !facingLeft, _animTick);
+    // ★ 诡异副本立绘（竖版 AI 生图）：按原图比例画，不压扁成正方形
+    if (customSprite.source === "dungeon_weird") {
+      drawDungeonWeirdSprite(ctx, customSprite.image, px, py, dw, !facingLeft, _animTick);
+    } else {
+      drawAvatarCustomSprite(ctx, customSprite.image, dx, dy, dw, dh, !facingLeft, _animTick);
+    }
   } else if (SHEET_TILESET.ready) {
     drawTile(ctx, tileId, dx, dy, dw, dh, !facingLeft);
   } else {
@@ -8689,7 +8852,15 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
   // ★ npc_ex（2026-12-07）：故事专属 png 形象优先于图集 tile（boss 按 bossScale 放大）
   const exImg = (e as any).exSprite ? exSpriteOf(String((e as any).exSprite)) : null;
   const exScale = entScale;
-  if (exImg && exImg.complete && exImg.naturalWidth > 0) {
+  // ★ 诡异副本立绘（2026-12-15）：boss / 小怪的 AI 竖版立绘优先于图集小兵，
+  //   按原图比例绘制（dw 已含 bossScale → boss 更大）。
+  const dwSprite = (e as any).customSprite;
+  if (dwSprite && dwSprite.image) {
+    if (flashAM < 1) { ctx.save(); ctx.globalAlpha *= flashAM; }
+    const dLeft = e.facing >= 135 && e.facing < 315;
+    drawDungeonWeirdSprite(ctx, dwSprite.image, px, py, dw, !dLeft, _animTick);
+    if (flashAM < 1) ctx.restore();
+  } else if (exImg && exImg.complete && exImg.naturalWidth > 0) {
     const ew = dw * exScale;
     const eh = dh * exScale;
     const exx = px - ew / 2 + hsM.ox;
@@ -11749,7 +11920,7 @@ function updateNearSpacePoint(): void {
 }
 /* ---------------- ★ 副本交互点探查（2026-12-14 M1f） ---------------- */
 /** 最近的副本探查点（地图 NPC 里的 dungeonInteract 标记；不进实体、只做热点） */
-const nearDungeonPoint = ref<{ name: string; desc: string; action: string; x: number; y: number } | null>(null);
+const nearDungeonPoint = ref<{ name: string; desc: string; action: string; seq: number; x: number; y: number } | null>(null);
 /** ★ 剧情副本弹窗（待补④）：进剧情副本自动弹；入场剧情 + 触发剧情都进这里的记录 */
 const dungeonStoryOpen = ref(false);
 const dungeonStoryLog = ref<Array<{ who: string; text: string }>>([]);
@@ -11771,6 +11942,8 @@ function updateNearDungeonPoint(): void {
         name: String(npc.fullName || npc.name || "痕迹"),
         desc: String((npc as any).dungeonInteractDesc || ""),
         action: String((npc as any).dungeonInteractAction || "explore"),
+        // ★ 剧情段序（宿主按 seq 顺序推进剧情点）
+        seq: Number((npc as any).dungeonStorySeq) || 0,
         x: Number(npc.x) || 0,
         y: Number(npc.y) || 0,
       };
@@ -11805,9 +11978,19 @@ async function onDungeonExplore(): Promise<void> {
   if (!pt) return;
   const resp = await sendSysCmdAwait(
     "sys_dungeon_interact",
-    { name: pt.name, desc: pt.desc, action: pt.action },
+    { name: pt.name, desc: pt.desc, action: pt.action, seq: pt.seq || 0 },
     60000,
   );
+  // ★ 诡异副本：心结点（宿主回 CHOICE:<json>）→ 剧情弹窗进入「选择」态
+  if (resp && resp.startsWith("CHOICE:")) {
+    try {
+      const c = JSON.parse(resp.slice("CHOICE:".length));
+      dungeonChoice.value = { who: c.who, text: c.text, options: Array.isArray(c.options) ? c.options : [] };
+      dungeonStoryLog.value.push({ who: String(c.who || "？？？"), text: String(c.text || "") });
+      dungeonStoryOpen.value = true;
+    } catch { /* 解析失败 → 落回普通剧情 */ }
+    return;
+  }
   // ★ 商店动作（缺口④）：宿主回 SHOP_OPEN:<名字> → 切系统面板到「商城」页签
   if (resp && resp.startsWith("SHOP_OPEN:")) {
     sysPanelTab.value = "shop";
@@ -13495,6 +13678,9 @@ onMounted(async () => {
         (e: any) =>
           e?.side === "enemy" &&
           typeof e?.id === "string" &&
+          // ★ 副本实体（dungeon_*）是**宿主权威**（宿主推什么就是什么）→ 不进「客户端权威怪」合并基准。
+          //   否则宿主清掉副本实体（退出/失败）后，前端会把 prevEntities 里的旧副本怪回补回来 → 副本残留。
+          !String(e.id).startsWith("dungeon_") &&
           (isCurrentMapMob(e.id) || e.id.startsWith("localmob_") || e.id.startsWith("zone_") ||
           // ★ 进段 boss（2026-12-10）：宿主收编前的窗口内 boss 只在前端本地
           //   （trySpawnSegmentBoss push → epoch+1 上报 → 宿主重建），不在基准里
@@ -14344,7 +14530,18 @@ watch(() => state.value?.phase, (p) => {
             <!-- ★ 副本的天气 / 时段（待补①） -->
             <span v-if="dungeonHud.weather || dungeonHud.time" class="hud__weather">{{ dungeonHud.weather }}·{{ dungeonHud.time }}</span>
             <!-- ★ 诡异副本的规矩（缺口①）：守不住就会被请出去 -->
-            <span v-if="dungeonHud.rules.length" class="hud__rules" title="违反了就会被强制送回原路段">⚠ {{ dungeonHud.rules.join("｜") }}</span>
+            <span v-if="dungeonHud.rules.length" class="hud__rules" :title="dungeonHud.rules.map(r => (r.carrier ? r.carrier + '：' : '') + r.text + (r.tell ? '（' + r.tell + '）' : '')).join('\n')">
+              ⚠ {{ dungeonHud.rules.filter(r => r.active).map(r => r.text).join("｜") || dungeonHud.rules.map(r => r.text).join("｜") }}
+            </span>
+            <!-- ★ 诡异副本的设定与真相进度（2026-12-15） -->
+            <span
+              v-if="dungeonHud.weird"
+              class="hud__weird"
+              :title="[dungeonHud.weird.origin, '心结：' + dungeonHud.weird.heart, ...dungeonHud.weird.truth.map((t, i) => '真相' + (i + 1) + '：' + t)].join('\n')"
+            >
+              🩸 {{ dungeonHud.weird.truths.filter(t => t.got).length }}/{{ dungeonHud.weird.truths.length }} 真相
+              <i v-if="dungeonHud.weird.phase > 1" class="hud__phase">第{{ dungeonHud.weird.phase }}阶段</i>
+            </span>
             <button class="btn btn--exit" title="离开副本：回到进入前的路段位置" @click="onSysDungeonExit()">🚪 离开副本</button>
             <select
               v-if="dungeonHud.isSpace && dungeonInviteCandidates.length"
@@ -14866,14 +15063,11 @@ watch(() => state.value?.phase, (p) => {
         @close="dungeonGenOpen = false; dungeonEditing = null"
         @generate="onSysDungeonGenerate"
       />
-      <!-- ★ 剧情副本弹窗（可拖动 / 可全屏，台词 / 历史双模式） -->
-      <DungeonStoryModal
-        v-if="dungeonStoryOpen"
-        :title="dungeonHud?.title"
-        :desc="dungeonHud?.desc"
-        :log="dungeonStoryLog"
-        @close="dungeonStoryOpen = false"
-      />
+      <!-- ★ 剧情副本弹窗（可拖动 / 可全屏，台词 / 历史双模式 / 心结点选择态）
+           ★★ 已移到「系统面板」外层（见模板末尾）：副本入场剧情与诡异副本结算面板
+              是**必须自动弹出**的提示，嵌在系统面板里（v-if="showSystemPanel"，默认关闭）
+              就永远不显示 → 玩家看不到入场剧情、也看不到结算评级。 -->
+      <!-- ★ 诡异副本结算面板（评级 / 文案 / 奖励 / 差一步）→ 同上，移到外层 -->
       <SystemPanel
         :tab="sysPanelTab"
         :player="sysPlayerRole"
@@ -15063,6 +15257,26 @@ watch(() => state.value?.phase, (p) => {
       />
 
     </div>
+
+    <!-- ★ 剧情副本弹窗（副本入场剧情 / 台词 / 心结点三选项）——**独立浮层**：
+         必须在系统面板关闭时也能弹出（副本入场时系统面板通常没开）。 -->
+    <DungeonStoryModal
+      v-if="dungeonStoryOpen"
+      :title="dungeonHud?.title"
+      :desc="dungeonHud?.desc"
+      :log="dungeonStoryLog"
+      :choice="dungeonChoice"
+      @choose="onDungeonChoose"
+      @close="dungeonStoryOpen = false"
+    />
+    <!-- ★ 诡异副本结算面板（评级 / 文案 / 奖励 / 差一步）——独立浮层，同上 -->
+    <DungeonResultModal
+      v-if="dungeonResultOpen && dungeonResult"
+      :result="dungeonResult"
+      :title="dungeonResult?.title"
+      :truths-total="dungeonResult?.stats?.truthsTotal"
+      @close="dungeonResultOpen = false"
+    />
 
     <!-- 实体形象弹窗 -->
     <AppearanceModal
@@ -15902,6 +16116,25 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* ★ 诡异副本：真相进度 + 阶段（2026-12-15） */
+.hud__weird {
+  color: #e2b6ff !important;
+  font-weight: 600;
+  border-color: #7d4bbf !important;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hud__phase {
+  font-style: normal;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(125, 75, 191, 0.4);
+  color: #f0d8ff;
+  font-size: 10px;
 }
 .hud__invite {
   font-size: 11px;

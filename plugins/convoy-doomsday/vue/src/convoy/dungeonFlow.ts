@@ -26,6 +26,8 @@ import { sliceProtoImage } from "./protoSlice";
 import { toonflowJsApi } from "../toonflowJsApi";
 // ★ 副本类型矩阵与生成方式枚举
 import { defaultTitleFor, findSubtype, type DungeonGenMode } from "./dungeonTypes";
+// ★ 诡异副本内核（2026-12-15）：校验 + 自动补齐 + 兜底模板
+import { validateWeirdDesign, weirdTemplates } from "./dungeonWeird";
 
 /** 预制副本清单文件名（与路段 terrain-sample/index.json 同款约定） */
 const DUNGEON_INDEX_FILE = "index.json";
@@ -50,10 +52,13 @@ export interface PresetDungeon {
   height?: number;
   /** ★ 目标（预制副本带目标 → 退出时按 objectives 判定发奖励） */
   objectives?: Array<{ type: string; count: number; desc?: string }>;
-  /** ★ 交互点（缺口②+④）：kind/desc/action */
-  interacts?: Array<{ kind: string; desc?: string; action?: string }>;
+  /** ★ 交互点（缺口②+④）：kind/desc/action
+   *  ★ init_state：物件初始状态（"on"/"off"）——红烛这类「别点它」规则的对象要带 */
+  interacts?: Array<{ kind: string; desc?: string; action?: string; init_state?: string }>;
   /** ★ 诡异副本的规则（缺口①） */
   rules?: Array<{ id?: string; text?: string; forbid: string }>;
+  /** ★ 诡异副本的内容块（设定/真相/boss/怪/NPC/禁区/结局/剧情）——2026-12-15 */
+  weird?: any;
   /** ★ 是不是「地点」（世界场所类：营地/基地/商店…，需要被发现才出现） */
   place?: boolean;
   /** ★ 走到第几段会自动发现这个地点（缺口③） */
@@ -164,6 +169,8 @@ export async function listPresetDungeons(): Promise<PresetDungeon[]> {
       rewards: Array.isArray(d.rewards) ? d.rewards : undefined,
       interacts: Array.isArray(d.interacts) ? d.interacts : undefined,
       rules: Array.isArray(d.rules) ? d.rules : undefined,
+      // ★ 诡异副本的内容块（预制副本的 weird 块在清单里）
+      weird: (d.weird && typeof d.weird === "object") ? d.weird : undefined,
       place: d.place === true,
       unlockSeg: Number(d.unlockSeg) > 0 ? Number(d.unlockSeg) : undefined,
       unlockQuest: d.unlockQuest ? String(d.unlockQuest) : undefined,
@@ -211,6 +218,31 @@ export function dungeonSaveFailMsg(reason: string): string {
 }
 
 /**
+ * 从 Tiled 对象层里找**宝箱**（entity_type=CHEST）。
+ * ★ 为什么要有这个：loot / count 规则（「别开那些箱子」「最多只开一个箱」）的载体
+ *   是地图上的宝箱 —— 但宝箱在**图**里，不在 spec.interact 里 → 宿主的载体校验
+ *   会误判「没有载体」→ 把本来能触发的规则丢掉。
+ *   所以把宝箱名补进 spec.interact（action=loot）—— 地图前端本来就把 CHEST
+ *   当成探查点（action=loot），两边口径一致。
+ */
+function chestNamesOf(tiled: any): Array<{ kind: string; desc?: string; action: string }> {
+  const out: Array<{ kind: string; desc?: string; action: string }> = [];
+  for (const layer of (tiled?.layers || [])) {
+    if (layer?.type !== "objectgroup" || !Array.isArray(layer.objects)) continue;
+    for (const o of layer.objects) {
+      const props: Record<string, any> = Array.isArray(o.properties)
+        ? Object.fromEntries(o.properties.map((p: any) => [p.name, p.value]))
+        : {};
+      if (String(props.entity_type) !== "CHEST") continue;
+      const nm = String(o.name || "箱子").slice(0, 20);
+      if (out.some((x) => x.kind === nm)) continue;
+      out.push({ kind: nm, desc: "落满灰的箱子", action: "loot" });
+    }
+  }
+  return out;
+}
+
+/**
  * 旧档的 objectives/rewards/rules/interact 按地图集清单对齐（原地改 save.spec）。
  * 只在确实有差异时改（避免每次进入都产生写入）；用户在编辑弹窗里改的字段不在此列。
  */
@@ -221,11 +253,18 @@ export function alignPresetSpec(save: DungeonSave, preset: PresetDungeon): void 
     objectives: Array.isArray(preset.objectives) ? preset.objectives : [],
     rewards: Array.isArray(preset.rewards) ? preset.rewards : [],
     rules: Array.isArray(preset.rules) ? preset.rules : [],
-    interact: Array.isArray(preset.interacts) ? preset.interacts : [],
+    // ★ 宝箱也要算进去 —— 宝箱在**图**里（entity_type=CHEST），不在清单的 interacts 里。
+    //   loot / count 规则的载体就是宝箱 → 少了它，宿主的载体校验会把规则当"没载体"丢掉。
+    interact: [
+      ...(Array.isArray(preset.interacts) ? preset.interacts : []),
+      ...chestNamesOf(save.tiled),
+    ],
     // ★ 2026-12-15：地图尺寸也要对齐 —— 旧档没有它 → 宿主没法把 objectives.at
     //   （图块口径）归一化成世界坐标 → 探索目标落在图外 → 奖励永不发。
     width: Number(preset.width) > 0 ? Number(preset.width) : undefined,
     height: Number(preset.height) > 0 ? Number(preset.height) : undefined,
+    // ★ 诡异副本的内容块也要对齐（旧档没有 weird → 拿不到设定/结局矩阵）
+    weird: (preset.weird && typeof preset.weird === "object") ? preset.weird : undefined,
   };
   for (const k of Object.keys(want)) {
     if (JSON.stringify(sp[k]) !== JSON.stringify(want[k])) sp[k] = want[k];
@@ -294,8 +333,14 @@ export async function resolvePresetDungeonEx(presetId: string): Promise<{ save: 
     objectives: Array.isArray(preset.objectives) ? preset.objectives : [],
     rewards: Array.isArray(preset.rewards) ? preset.rewards : [],
     // ★ 交互点与规则（缺口①②④）
-    interact: Array.isArray(preset.interacts) ? preset.interacts : [],
+    //   + 宝箱（loot/count 规则的载体 —— 宝箱在图里，不在清单里）
+    interact: [
+      ...(Array.isArray(preset.interacts) ? preset.interacts : []),
+      ...chestNamesOf(tiled),
+    ],
     rules: Array.isArray(preset.rules) ? preset.rules : [],
+    // ★ 诡异副本的内容块（设定/真相/boss/怪/NPC/禁区/结局矩阵/剧情）
+    weird: (preset.weird && typeof preset.weird === "object") ? preset.weird : undefined,
     // ★ 2026-12-15：地图尺寸（格）——宿主靠它把设计单里的坐标统一成世界坐标
     //   （老数据 objectives.at 混用了图块坐标，不带尺寸就没法归一化 → 目标落在图外 → 奖励永不发）
     width: Number(preset.width) || Number((tiled as any)?.width) || 0,
@@ -468,6 +513,38 @@ async function readDungeonTerrain(file: string): Promise<any | null> {
  */
 function fallbackDesign(title: string, kind: string, subtype: string, dangerLv: number, desc: string): DungeonDesign {
   const space = kind === "space";
+  // ★ 诡异副本的兜底（2026-12-15）：agent 挂了也要「诡异」——
+  //   用内置诡异模板（喜铺/医院/矿道）拼一整套：设定 + 真相 + boss + 怪 + NPC + 规则 + 结局 + 剧情。
+  if (subtype === "weird" && !space) {
+    const tpls = weirdTemplates();
+    const tpl = tpls[Math.abs(Math.round(dangerLv * 7)) % tpls.length];
+    return {
+      version: 1,
+      room: { size: "medium", layout: "chambers", theme: "cellar" },
+      features: [{ kind: "rubble", at: "center", size: "medium" }],
+      enemies: [],
+      chests: [],
+      objectives: [{ type: "explore", count: 1, desc: "摸清这里的规矩" }],
+      rewards: [],
+      interact: tpl.interact.map((it) => ({ ...it })),
+      rules: tpl.rules.map((r) => ({ ...r })),
+      weird: {
+        setting: { origin: tpl.origin.origin, heart: tpl.origin.heart, truth: tpl.origin.truth.slice() },
+        truths: tpl.truths.map((t) => ({ id: t.id, name: t.name, desc: t.desc })),
+        boss: { ...tpl.boss },
+        mobs: tpl.mobs.map((m) => ({ ...m })),
+        npcs: tpl.npcs.map((n) => ({ ...n })),
+        areas: tpl.areas.map((a) => ({ ...a })),
+        rules: tpl.rules.map((r) => ({ ...r })),
+        endings: tpl.endings.map((e) => ({ ...e })),
+        story: JSON.parse(JSON.stringify(tpl.story || {})),
+        surviveSec: 60,
+      },
+      title: tpl.origin.title,
+      desc: desc || tpl.origin.origin,
+      note: "兜底拼装（诡异模板）",
+    };
+  }
   const mobCount = space ? 0 : Math.min(3, dangerLv);
   return {
     version: 1,
@@ -511,6 +588,15 @@ export async function generateDungeon(opts?: {
   time?: string;
   risk?: string;
   dangerLv?: number;
+  /* ---------- ★ 诡异副本的诡异设定（2026-12-15） ---------- */
+  weirdOrigin?: string;
+  weirdHeart?: string;
+  weirdTruthCount?: number;
+  weirdRuleCount?: number;
+  weirdHasBoss?: boolean;
+  weirdMobCount?: number;
+  weirdNpcCount?: number;
+  weirdSurviveSec?: number;
   onProgress?: (t: string) => void;
 }): Promise<{ ok: boolean; msg: string; key?: string }> {
   const seed = Math.floor(Math.random() * 1e6);
@@ -567,6 +653,15 @@ export async function generateDungeon(opts?: {
       sendTick("sys_dungeon_generate", {
         opId, key, title, kind, subtype, desc, weather, time, risk, dangerLv, seed,
         props: propText, events: eventText,
+        // ★ 诡异副本：把「来源/心结/规模」带进提示词（agent 照此写 setting）
+        weirdOrigin: opts?.weirdOrigin || "",
+        weirdHeart: opts?.weirdHeart || "",
+        weirdTruthCount: opts?.weirdTruthCount ?? 3,
+        weirdRuleCount: opts?.weirdRuleCount ?? 4,
+        weirdHasBoss: opts?.weirdHasBoss !== false,
+        weirdMobCount: opts?.weirdMobCount ?? 2,
+        weirdNpcCount: opts?.weirdNpcCount ?? 1,
+        weirdSurviveSec: opts?.weirdSurviveSec ?? 60,
       });
       const res = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 120000);
       if (res.ok && res.response) {
@@ -612,6 +707,35 @@ export async function generateDungeon(opts?: {
 
   const [design, atlas] = await Promise.all([designP, protoP]);
 
+  // ★★★ 诡异副本：校验 + 自动补齐（2026-12-15）
+  //   agent 出的 weird 块可能缺设定/缺规则/缺结局 → validateWeirdDesign 补齐，
+  //   并做**载体校验**（没有载体的规则直接丢）→ 副本不会退化成「普通房间 + 几条禁令」。
+  const isWeird = subtype === "weird";
+  if (isWeird) {
+    progress("补齐诡异设定…");
+    const v = validateWeirdDesign(design, {
+      origin: opts?.weirdOrigin || "",
+      heart: opts?.weirdHeart || "",
+      truthCount: opts?.weirdTruthCount ?? 3,
+      ruleCount: opts?.weirdRuleCount ?? 4,
+      hasBoss: opts?.weirdHasBoss !== false,
+      mobCount: opts?.weirdMobCount ?? 2,
+      npcCount: opts?.weirdNpcCount ?? 1,
+      surviveSec: opts?.weirdSurviveSec ?? 60,
+      seed,
+      interact: Array.isArray(design.interact) ? design.interact : [],
+    });
+    (design as any).weird = v.weird;
+    // ★ 交互点：真相碎片与心结点的探查点（action=truth / choice）
+    const merged = (Array.isArray(design.interact) ? design.interact.slice() : []);
+    for (const it of v.interact) {
+      if (!merged.some((x: any) => String(x?.kind) === String(it.kind))) merged.push(it);
+    }
+    (design as any).interact = merged;
+    (design as any).rules = v.weird.rules;
+    console.info(`[convoy] 诡异副本诡异度 ${v.score.score}/15（${v.score.gaps.join("、") || "完整"}）`);
+  }
+
   // ④ 编译成图
   const theme = design.room?.theme || "cellar";
   const terrainId = themeToTerrainId(theme);
@@ -641,12 +765,20 @@ export async function generateDungeon(opts?: {
       events: eventText || (design as any)?.events || "",
       // ★ 诡异副本的规则（缺口①）：进副本时宿主会灌进 state.dungeonRules，触发即失败
       rules: Array.isArray((design as any)?.rules) ? (design as any).rules : [],
+      // ★ 诡异副本的内容块（设定/真相/boss/怪/NPC/禁区/结局矩阵/剧情）
+      weird: (design as any)?.weird || undefined,
+      // ★ 强度档（宿主靠它算 boss/怪的数值 —— LLM 不给数值）
+      dangerLv,
       weather,
       time,
       theme,
       objectives: design.objectives || [],
       rewards: design.rewards || [],
-      interact: design.interact || [],
+      interact: [
+        ...(Array.isArray(design.interact) ? design.interact : []),
+        // ★ 宝箱（loot/count 规则的载体）
+        ...chestNamesOf(room.tiled),
+      ],
       // ★ 2026-12-15：地图尺寸（格）——宿主靠它归一化坐标（at / area）
       width: Number((room.tiled as any)?.width) || 0,
       height: Number((room.tiled as any)?.height) || 0,

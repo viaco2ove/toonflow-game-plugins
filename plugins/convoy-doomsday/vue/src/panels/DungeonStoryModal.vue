@@ -18,9 +18,18 @@ const props = defineProps<{
   log?: Array<{ who: string; text: string; at?: number }>;
   /** 未读数（有新剧情时历史按钮上提示） */
   unread?: number;
+  /**
+   * ★ 心结点的选项（2026-12-15，诡异副本.增强.v2.详细.md §3.9）
+   *   有它 → 弹窗进入「选择」态：显示提问 + 三个选项按钮。
+   *   玩家点了 → emit("choose", option) → 前端发 sys_dungeon_choice。
+   */
+  choice?: { who?: string; text?: string; options: Array<{ id: string; text: string }> } | null;
 }>();
 
-const emit = defineEmits<{ (e: "close"): void }>();
+const emit = defineEmits<{
+  (e: "close"): void;
+  (e: "choose", option: { id: string; text: string }): void;
+}>();
 
 /* ---------- 拖动 ---------- */
 const pos = ref({ x: 0, y: 0 });
@@ -83,7 +92,22 @@ watch(() => logList.value.length, () => { /* 台词模式直接绑 last，自动
 
     <!-- 台词模式：最新一段剧情大字显示 -->
     <div v-if="mode === 'line'" class="dsm__line">
-      <div v-if="last" class="dsm__stage">
+      <!-- ★ 选择态：心结点的三个选项（诡异副本） -->
+      <div v-if="choice && choice.options && choice.options.length" class="dsm__stage dsm__stage--choice">
+        <div class="dsm__who">{{ choice.who || "？？？" }}</div>
+        <div class="dsm__text">{{ choice.text || "她在等你的回答。" }}</div>
+        <div class="dsm__opts">
+          <button
+            v-for="o in choice.options"
+            :key="o.id"
+            class="dsm__opt"
+            @pointerdown.stop
+            @click="emit('choose', o)"
+          >{{ o.text }}</button>
+        </div>
+        <div class="dsm__tip">你的回答会被记住 —— 它决定你能不能解开她的心结</div>
+      </div>
+      <div v-else-if="last" class="dsm__stage">
         <div class="dsm__who">{{ last.who }}</div>
         <div class="dsm__text">{{ last.text }}</div>
       </div>
@@ -91,7 +115,7 @@ watch(() => logList.value.length, () => { /* 台词模式直接绑 last，自动
         <div class="dsm__who">入场</div>
         <div class="dsm__text">{{ desc || "走近场景里的物件，剧情会在这里展开。" }}</div>
       </div>
-      <div class="dsm__tip">去场景里的物件前「🔍 探查」，剧情会继续展开</div>
+      <div v-if="!(choice && choice.options && choice.options.length)" class="dsm__tip">去场景里的物件前「🔍 探查」，剧情会继续展开</div>
     </div>
 
     <!-- 历史模式：全部记录 -->
@@ -122,7 +146,9 @@ watch(() => logList.value.length, () => { /* 台词模式直接绑 last，自动
   border: 1px solid rgba(255, 215, 106, 0.28);
   border-radius: 10px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
-  z-index: 58;
+  /* ★ 独立浮层（已移出系统面板）：z-index 高于 HUD/系统面板(9997~10002)，
+     否则副本入场剧情与心结点选项会被 HUD 盖住。 */
+  z-index: 10004;
 }
 .dsm--full {
   left: 0;
@@ -161,6 +187,21 @@ watch(() => logList.value.length, () => { /* 台词模式直接绑 last，自动
 .dsm__line { flex: 1; display: flex; flex-direction: column; padding: 14px 18px; overflow: auto; }
 .dsm__stage { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
 .dsm__stage--empty { opacity: 0.75; }
+.dsm__stage--choice { justify-content: center; }
+/* ★ 选择态的选项按钮 */
+.dsm__opts { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.dsm__opt {
+  font-size: 13px;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 215, 106, 0.35);
+  background: rgba(255, 215, 106, 0.1);
+  color: #ffe6a8;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+.dsm__opt:hover { background: rgba(255, 215, 106, 0.24); transform: translateX(2px); }
 .dsm__who { font-size: 12px; color: #ffd76a; font-weight: 600; }
 .dsm__text { font-size: 16px; color: #e8eef5; line-height: 1.8; }
 .dsm__tip { font-size: 11px; color: #6f7d8b; border-top: 1px dashed rgba(255, 255, 255, 0.08); padding-top: 8px; }
