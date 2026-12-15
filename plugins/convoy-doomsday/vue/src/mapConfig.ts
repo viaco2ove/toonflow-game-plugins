@@ -216,15 +216,20 @@ function isTrainingDummy(props: Record<string, any>): boolean {
 
 /**
  * ★ CHEST 是否是「可交互设施」（而非普通掉落宝箱占位）。
- *   判据：有 full_name / name / dialog 属性中任意一个有效值。
+ *   判据：有 full_name / name / dialog 属性中任意一个有效值，**或 Tiled 对象本身有名字**。
  *   - 炼丹炉（uid=257，full_name="炼丹炉"）→ true，进 npcs[] 可走近触发事件
  *   - 无名 CHEST（id=157/158/204 等掉落宝箱占位）→ false，保持原行为不生成实体
+ *   ★ 2026-12-15：副本地图的宝箱只叫「宝箱1」（Tiled **对象名**，不是属性），
+ *     没有 full_name/name/dialog → 以前全被当成无名占位丢弃 → 副本里一个箱子都没有
+ *     → 「别开箱」「最多只开一个箱子」两条规则没有触发载体，loot 型目标也永远不达成。
  */
-function hasChestName(props: Record<string, any>): boolean {
+function hasChestName(props: Record<string, any>, objName = ""): boolean {
   const fullName = props.full_name != null ? String(props.full_name).trim() : "";
   const propName = String(props.name || "").trim();
   const dialog = typeof props.dialog === "string" ? props.dialog.trim() : "";
-  return !!fullName || !!propName || !!dialog;
+  const obj = String(objName || "").trim();
+  const objNamed = !!obj && obj !== "NPC" && obj !== "CHEST" && obj !== "chest";
+  return !!fullName || !!propName || !!dialog || objNamed;
 }
 
 /**
@@ -510,7 +515,7 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
             y: obj.y / 32 - 1 - H / 2,
           };
         } else if (props.entity_type === "NPC"
-                   || (props.entity_type === "CHEST" && hasChestName(props))
+                   || (props.entity_type === "CHEST" && hasChestName(props, obj.name))
                    // ★ 可拾取物（pickup_item）：**不论 entity_type 是什么**都收进 npcs[]。
                    //   实测坑（2026-11-11）：编辑器的「类型」下拉把可拾取物的 entity_type
                   //   改成了 PICKUP（编辑器自己的放置类型名，不是运行时词汇），
@@ -594,10 +599,16 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
             // ★ 副本交互点（2026-12-14 M1f）：副本里的「物件 / 事件」标记
             //   —— 不注入实体（画成 NPC 会很怪：插画图集里没有角色贴图），
             //   前端单独检测 → 靠近出「🔍 探查」按钮
-            dungeonInteract: props.dungeon_interact === true,
-            dungeonInteractDesc: props.dungeon_interact_desc != null ? String(props.dungeon_interact_desc) : undefined,
-            // ★ 交互动作（缺口②+④）：explore/talk/rest/shop/eat/drink
-            dungeonInteractAction: props.dungeon_interact_action != null ? String(props.dungeon_interact_action) : "explore",
+            // ★ 2026-12-15：CHEST（宝箱）**自动**标成探查点、动作 loot ——
+            //   以前副本地图里的「宝箱1/宝箱2」既没生成实体也没探查点 →
+            //   「别开箱」「最多只开一个箱子」两条规则没有触发载体，loot 型目标也永远不达成。
+            //   前端只在 dungeonContext 存在时显示探查按钮，所以主世界不受影响。
+            dungeonInteract: props.dungeon_interact === true || props.entity_type === "CHEST",
+            dungeonInteractDesc: props.dungeon_interact_desc != null ? String(props.dungeon_interact_desc)
+              : (props.entity_type === "CHEST" ? "落满灰的箱子" : undefined),
+            // ★ 交互动作（缺口②+④）：explore/talk/rest/shop/eat/drink/loot
+            dungeonInteractAction: props.dungeon_interact_action != null ? String(props.dungeon_interact_action)
+              : (props.entity_type === "CHEST" ? "loot" : "explore"),
             // ★ 剧情触发器（待补④）：story 动作 + 序号（按顺序推进）
             dungeonStorySeq: props.dungeon_story_seq != null ? Number(props.dungeon_story_seq) : 0,
             dungeonStoryScript: props.dungeon_story_script != null ? String(props.dungeon_story_script) : "",

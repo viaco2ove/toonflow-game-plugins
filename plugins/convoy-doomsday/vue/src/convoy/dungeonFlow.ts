@@ -14,7 +14,7 @@
  *   读取顺序与路段地形一致：故事地图包 → /story-data 直读 → 插件包内 getAsset
  */
 import { sendTick } from "../bridge";
-import { getStoryMapEntry, registerStoryMapFile } from "../storyMap";
+import { getStoryMapEntry, registerStoryMapFile, envInfo } from "../storyMap";
 import { resolveAssetPath } from "../assets";
 import { dungeonStore } from "./dungeonRuntime";
 import type { DungeonSave } from "./convoyDungeon";
@@ -45,6 +45,9 @@ export interface PresetDungeon {
   desc?: string;
   weather?: string;
   time?: string;
+  /** ★ 地图尺寸（格）——宿主靠它把 objectives.at / rules.area 归一化成世界坐标 */
+  width?: number;
+  height?: number;
   /** ★ 目标（预制副本带目标 → 退出时按 objectives 判定发奖励） */
   objectives?: Array<{ type: string; count: number; desc?: string }>;
   /** ★ 交互点（缺口②+④）：kind/desc/action */
@@ -90,17 +93,31 @@ export function dungeonLevelName(presetId: string): string {
   return `${DUNGEON_LEVEL_PREFIX}Preset${slug || "d"}${h ? "_" + h : ""}`;
 }
 
-/** 读副本文件（清单 / 地图）：故事包 → story-data → 插件包内 */
+/** 读副本文件（清单 / 地图）：dev 走 story-data 实时读盘 → 故事包 → 插件包内 */
 async function readDungeonFile(file: string): Promise<any | null> {
-  for (const path of [`maps/dungeon/${file}`, `maps/${file}`]) {
-    const entry = getStoryMapEntry(path);
-    if (entry != null && typeof entry === "object") return entry;
-  }
   let story = "";
   try {
     story = new URLSearchParams(location.search).get("story") || (window as any).__STORY__ || "";
   } catch { /* ignore */ }
   const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
+  // ★ 2026-12-15：dev/debug 态**优先**走 /story-data 实时读盘。
+  //   以前 bundle（会话上传的 map_visual 包快照）排在前面 → 改 workshops 里的
+  //   副本清单（objectives.at / rules.area）不生效，宿主一直拿旧坐标。
+  //   安装态仍以故事包为准 —— 副本清单是地图集的一部分，随包走。
+  if (story && envInfo().runtime === "debug") {
+    for (const dir of ["maps/dungeon", "maps"]) {
+      try {
+        const r = await fetch(`/story-data/convoy-doomsday/map_design/${encodeURIComponent(story)}/${dir}/${enc(file)}`);
+        if (!r.ok) continue;
+        const data = await r.json();
+        if (data != null && typeof data === "object") return data;
+      } catch { /* try next */ }
+    }
+  }
+  for (const path of [`maps/dungeon/${file}`, `maps/${file}`]) {
+    const entry = getStoryMapEntry(path);
+    if (entry != null && typeof entry === "object") return entry;
+  }
   if (story) {
     for (const dir of ["maps/dungeon", "maps"]) {
       try {
@@ -140,6 +157,9 @@ export async function listPresetDungeons(): Promise<PresetDungeon[]> {
       desc: d.desc ? String(d.desc) : undefined,
       weather: d.weather ? String(d.weather) : undefined,
       time: d.time ? String(d.time) : undefined,
+      // ★ 2026-12-15：地图尺寸（格）——没它宿主没法归一化 objectives.at / rules.area
+      width: Number(d.width) > 0 ? Number(d.width) : undefined,
+      height: Number(d.height) > 0 ? Number(d.height) : undefined,
       objectives: Array.isArray(d.objectives) ? d.objectives : undefined,
       rewards: Array.isArray(d.rewards) ? d.rewards : undefined,
       interacts: Array.isArray(d.interacts) ? d.interacts : undefined,
@@ -202,6 +222,10 @@ export function alignPresetSpec(save: DungeonSave, preset: PresetDungeon): void 
     rewards: Array.isArray(preset.rewards) ? preset.rewards : [],
     rules: Array.isArray(preset.rules) ? preset.rules : [],
     interact: Array.isArray(preset.interacts) ? preset.interacts : [],
+    // ★ 2026-12-15：地图尺寸也要对齐 —— 旧档没有它 → 宿主没法把 objectives.at
+    //   （图块口径）归一化成世界坐标 → 探索目标落在图外 → 奖励永不发。
+    width: Number(preset.width) > 0 ? Number(preset.width) : undefined,
+    height: Number(preset.height) > 0 ? Number(preset.height) : undefined,
   };
   for (const k of Object.keys(want)) {
     if (JSON.stringify(sp[k]) !== JSON.stringify(want[k])) sp[k] = want[k];
@@ -272,6 +296,10 @@ export async function resolvePresetDungeonEx(presetId: string): Promise<{ save: 
     // ★ 交互点与规则（缺口①②④）
     interact: Array.isArray(preset.interacts) ? preset.interacts : [],
     rules: Array.isArray(preset.rules) ? preset.rules : [],
+    // ★ 2026-12-15：地图尺寸（格）——宿主靠它把设计单里的坐标统一成世界坐标
+    //   （老数据 objectives.at 混用了图块坐标，不带尺寸就没法归一化 → 目标落在图外 → 奖励永不发）
+    width: Number(preset.width) || Number((tiled as any)?.width) || 0,
+    height: Number(preset.height) || Number((tiled as any)?.height) || 0,
     entrance: anchors.entrance,
     exits: [{ levelName: "", x: anchors.exit.x, y: anchors.exit.y, label: "离开副本" }],
   };
@@ -619,6 +647,9 @@ export async function generateDungeon(opts?: {
       objectives: design.objectives || [],
       rewards: design.rewards || [],
       interact: design.interact || [],
+      // ★ 2026-12-15：地图尺寸（格）——宿主靠它归一化坐标（at / area）
+      width: Number((room.tiled as any)?.width) || 0,
+      height: Number((room.tiled as any)?.height) || 0,
       entrance: room.entrance,
       exits: [{ levelName: "", x: room.exit.x, y: room.exit.y, label: "离开副本" }],
     },
@@ -780,6 +811,9 @@ export async function resolveSpaceCabin(vehicleId: string, vehicleName: string, 
       objectives: [],
       rewards: [],
       interact: design.interact || [],
+      // ★ 2026-12-15：地图尺寸（格）——宿主靠它归一化坐标
+      width: Number((room.tiled as any)?.width) || 0,
+      height: Number((room.tiled as any)?.height) || 0,
       entrance: room.entrance,
       exits: [{ levelName: "", x: room.exit.x, y: room.exit.y, label: "离开" }],
     },

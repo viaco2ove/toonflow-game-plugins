@@ -637,6 +637,7 @@ export const PROMPT_CONVOY_DUNGEON = `你是「末日车队副本设计师 agent
  "features":[{"kind":"rubble","at":"center","size":"medium"}],
  "enemies":[{"arch":"goblin","count":2}],
  "chests":[{"tier":1}],
+ "rules":[{"id":"r_1","text":"别出声","forbid":"noise"}],
  "objectives":[{"type":"kill","count":2,"desc":"清掉这里的守卫"}],
  "rewards":[{"name":"废铁零件","count":2}],
  "interact":[{"kind":"stash","desc":"墙缝里塞着半包旧零件"}],
@@ -651,6 +652,13 @@ export const PROMPT_CONVOY_DUNGEON = `你是「末日车队副本设计师 agent
 - features：0~4 个场景特征；kind ∈ {rubble 碎石堆 / water 水洼 / crates 木箱堆 / pillars 石柱 / bones 骸骨 / debris 残骸}；at ∈ {center, north, south, east, west, random}；size ∈ {small, medium, large}
 - enemies：0~3 组；arch 只能取输入 arch 里的 id；count 为 1~4 的整数
 - chests：0~3 个；tier ∈ {1,2,3}
+- rules：0~6 条**忌讳**（玩家触犯即副本失败）。forbid 只能取：
+  noise 别出声（挥武器/放技能会响）｜ loot 别开箱（开箱即违规）
+  back 别往回走（累计往回退 6 米即违规）｜ timer 别待太久（必须带 limit=秒数，如 180）
+  count 最多只开 N 个箱（必须带 limit=整数，如 1）｜ touch 别乱动（探查场景物件即违规）
+  area 别进某处（必须带 area={x,y,w,h}，以副本入口为原点、往里为正）
+  state 别开某物（必须带 point=物件名 与 value=on|off，如 {"forbid":"state","point":"吊灯","value":"on"}）
+  每条都要写 text（≤10 字的忌讳短语，玩家会在 HUD 上看到它）
 - objectives：0~2 条；type ∈ {kill 清怪 / loot 取物 / explore 探索}；count 为 1~9 的整数；desc ≤20 字
 - rewards：0~3 条；name 只能取输入 loot 里的名称；count 为 1~5 的整数
 - interact：0~2 个交互点；kind ∈ {stash 储藏 / note 记录 / person 人物 / device 装置}；desc ≤24 字
@@ -658,9 +666,18 @@ export const PROMPT_CONVOY_DUNGEON = `你是「末日车队副本设计师 agent
 - desc：60~120 字，写清空间、威胁与可取的东西
 - note：≤30 字的设计意图
 
+## ★ 诡异副本（brief.type = weird）的硬性要求
+诡异副本的玩法**不是清怪，是遵守忌讳活着出去**：
+- rules **必须给 3~5 条**（少了玩家看不到忌讳、永远不会失败，这副本就白设计了）
+- objectives **至少一条 type=explore**（"摸清这里的规矩"之类），不要只给 kill
+- 忌讳要与场景自洽：别开灯（state/point=灯名/value=on）、别开箱（loot）、别出声（noise）、
+  别待太久（timer/limit）、别往回走（back）——挑 3~5 条最贴这个场景的
+- enemies 可以是 0 组（诡异副本往往没有怪，威胁来自规矩本身）
+
 ## 一定要避免
 - 输出任何图块编号（gid）、像素、行列号或坐标——编译是程序的事
 - 候选词之外的词、arch/loot 里没有的名字
+- 诡异副本却一条 rules 都不给
 - 除 JSON 对象以外的任何字符、markdown 围栏、解释性前言`;
 
 /** 空间副本邀请应答 agent（2026-12-14 副本设计.详细.md §5.3）：角色**有拒绝权** */

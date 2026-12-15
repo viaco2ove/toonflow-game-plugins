@@ -896,7 +896,7 @@ const DUNGEON_OBJECTIVE_TYPES = ["kill", "loot", "explore"];
  * ★ 校验失败就整单作废（宁可回退兜底拼装，也不要半张设计单）。
  * 返回 null = 不合规。
  */
-function validateDungeonDesign(doc: any, arch: string[], loot: string[]): any {
+function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType = ""): any {
   if (!doc || typeof doc !== "object") return null;
   const room = (doc.room && typeof doc.room === "object") ? doc.room : {};
   const size = DUNGEON_ROOM_SIZES.includes(String(room.size)) ? String(room.size) : "";
@@ -926,11 +926,19 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[]): any {
   const objectives = (Array.isArray(doc.objectives) ? doc.objectives : [])
     .slice(0, 2)
     .filter((o: any) => o && DUNGEON_OBJECTIVE_TYPES.includes(String(o.type)))
-    .map((o: any) => ({
-      type: String(o.type),
-      count: Math.max(1, Math.min(9, Math.round(num(o.count, 1)))),
-      desc: str(o.desc).slice(0, 30),
-    }));
+    .map((o: any) => {
+      const at0 = (o.at && typeof o.at === "object") ? o.at : null;
+      const zn0 = (o.zone && typeof o.zone === "object") ? o.zone : null;
+      return {
+        type: String(o.type),
+        count: Math.max(1, Math.min(9, Math.round(num(o.count, 1)))),
+        desc: str(o.desc).slice(0, 30),
+        // ★ 2026-12-15：explore 的落点以前在这里被丢掉 → 副本没有目标坐标，
+        //   「摸清这里」永远摸不到 → 奖励永不发。at/zone 保留（没有就不给，退出时按到达处理）。
+        at: at0 ? { x: num(at0.x, 0), y: num(at0.y, 0), r: Math.max(1, num(at0.r, 3)) } : undefined,
+        zone: zn0 ? { x: num(zn0.x, 0), y: num(zn0.y, 0), r: Math.max(1, num(zn0.r, 5)) } : undefined,
+      };
+    });
   const rewards = (Array.isArray(doc.rewards) ? doc.rewards : [])
     .slice(0, 3)
     .filter((r: any) => r && str(r.name) && (loot.length ? loot.includes(str(r.name)) : true))
@@ -939,24 +947,53 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[]): any {
     .slice(0, 2)
     .filter((i: any) => i && str(i.kind))
     .map((i: any) => ({ kind: str(i.kind).slice(0, 12), desc: str(i.desc).slice(0, 40) }));
+  // ★ 诡异副本的规则（缺口①）：forbid 只接受能被系统判定的那几种
+  // ★ 2026-12-15：以前映射时只留 id/text/forbid，把 limit/area/point/value 全丢了 →
+  //   「别开灯」（state 规则）永远匹配不上，「别待太久」（timer）没有秒数。
+  const rulesOut: any[] = (Array.isArray(doc.rules) ? doc.rules : [])
+    .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
+    .slice(0, 6)
+    .map((r: any, i: number) => {
+      const ar = (r.area && typeof r.area === "object") ? r.area : null;
+      return {
+        id: str(r.id) || `rule_${i}`,
+        text: str(r.text).slice(0, 40) || "别乱动这里的东西",
+        forbid: String(r.forbid),
+        limit: Math.max(1, Math.round(num(r.limit, 0))) || undefined,
+        area: ar ? {
+          x: num(ar.x, 0), y: num(ar.y, 0),
+          w: Math.max(1, Math.round(num(ar.w, 4))),
+          h: Math.max(1, Math.round(num(ar.h, 4))),
+        } : undefined,
+        point: str(r.point).slice(0, 24) || undefined,
+        value: str(r.value).slice(0, 12) || undefined,
+      };
+    });
+  const objectivesOut: any[] = objectives.slice();
+  // ★ 2026-12-15：诡异副本（subType=weird）兜底 ——
+  //   ① rules 至少 3 条（agent 忘了给 / forbid 不在白名单 → 顶上默认规则集）
+  //   ② objectives 至少一条 explore（诡异副本的目标不是清怪，是遵守规则/活着出去）
+  if (subType === "weird") {
+    if (rulesOut.length < 3) {
+      for (const d of DUNGEON_WEIRD_DEFAULT_RULES) {
+        if (rulesOut.length >= 3) break;
+        if (!rulesOut.some((r: any) => r.forbid === d.forbid)) rulesOut.push({ ...(d as any) });
+      }
+    }
+    if (!objectivesOut.some((o: any) => o.type === "explore")) {
+      objectivesOut.unshift({ type: "explore", count: 1, desc: "摸清这里的规矩" });
+    }
+  }
   return {
     version: 1,
     props: str(doc.props).slice(0, 160),
     events: str(doc.events).slice(0, 160),
-    // ★ 诡异副本的规则（缺口①）：forbid 只接受能被系统判定的那几种
-    rules: (Array.isArray(doc.rules) ? doc.rules : [])
-      .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
-      .slice(0, 6)
-      .map((r: any, i: number) => ({
-        id: str(r.id) || `rule_${i}`,
-        text: str(r.text).slice(0, 40) || "别乱动这里的东西",
-        forbid: String(r.forbid),
-      })),
+    rules: rulesOut,
     room: { size, layout, theme: str(room.theme).slice(0, 16) || "cellar" },
     features,
     enemies,
     chests,
-    objectives,
+    objectives: objectivesOut,
     rewards,
     interact,
     title,
@@ -1002,7 +1039,7 @@ ${loot.join("、") || "（无）"}`,
     if (!raw) return null;
     let doc: any;
     try { doc = JSON.parse(raw); } catch { return null; }
-    return validateDungeonDesign(doc, arch, loot);
+    return validateDungeonDesign(doc, arch, loot, str(brief?.type));
   } catch {
     return null;
   }
@@ -1114,6 +1151,88 @@ const DUNGEON_TALK_AGENT = "convoy-doomsday-dungeon-talk";
 const DUNGEON_TALK_TIMEOUT_MS = 45000;
 /** 「别回头」的累计距离阈值（米） */
 const DUNGEON_BACK_LIMIT_M = 6;
+/** 「别回头」的**单拍位移跳变阈值**（米）：超过它说明是切图/落点跳变，不是玩家真的走了 */
+const DUNGEON_BACK_JUMP_M = 5;
+/** 「别回头」的**进副本宽限期**（毫秒）：进副本后这段时间内的位姿上报不算「往回走」 */
+const DUNGEON_BACK_GRACE_MS = 3000;
+/** ★ 诡异副本的兜底规则集（2026-12-15）：AI 生成的设计单没给 rules 时用这一组顶上 */
+const DUNGEON_WEIRD_DEFAULT_RULES = [
+  { id: "r_noise", text: "别出声", forbid: "noise" },
+  { id: "r_back", text: "别往回走", forbid: "back" },
+  { id: "r_timer", text: "别待太久", forbid: "timer", limit: 300 },
+];
+
+/** ★ 副本规则条目（带判定参数） */
+interface DungeonRuleItem {
+  id: string;
+  text: string;
+  forbid: string;
+  /** timer 限时秒数 / count 限开箱数 */
+  limit?: number;
+  /** area 禁区矩形（**世界坐标**，米） */
+  area?: { x: number; y: number; w: number; h: number };
+  /** state 规则：禁止被切换到的物件名 */
+  point?: string;
+  /** state 规则：禁止的目标状态（on/off） */
+  value?: string;
+}
+
+/* ============================================================
+   ★ 副本坐标归一化（2026-12-15）
+   ------------------------------------------------------------
+   副本设计单里坐标有两种口径，早期数据**混用**：
+     · 世界坐标（米）：x ∈ [-W/2, W/2]，y ∈ [-1-H/2, H/2]
+     · Tiled 图块坐标（格）：x ∈ [0, W-1]，y ∈ [0, H-1]
+   （1 格 = 1 米，所以尺寸 w/h 与半径 r 两种口径数值相同，**只需换算中心点**。）
+
+   运行时一律按世界坐标判定 → 图块坐标的目标落在地图外 →
+   探索目标永远摸不到 → 副本奖励永不发（实测 weirdCorridor at={28,4}）。
+
+   判定口径（dungeonToWorld）：
+     ① 落在世界范围内 → 已是世界坐标（歧义时优先世界，兼容既有 6 个正确数据）
+     ② 否则落在图块范围内 → 按图块换算：world = tile - W/2 , tile.y - 1 - H/2
+        （与 mapConfig.ts 的 spawn 换算同口径）
+   ============================================================ */
+
+/** 取副本地图尺寸（宽高，单位=格） */
+function dungeonSpecSize(spec: any): { W: number; H: number } {
+  const W = Math.round(num((spec as any)?.width, 0));
+  const H = Math.round(num((spec as any)?.height, 0));
+  return { W: W > 0 ? W : 0, H: H > 0 ? H : 0 };
+}
+
+/**
+ * 把副本设计单里的坐标统一成**世界坐标**（米）。
+ * @param spec 副本 spec（含 width/height）
+ */
+function dungeonToWorld(spec: any, x: number, y: number): { x: number; y: number } {
+  const wx = num(x, 0);
+  const wy = num(y, 0);
+  const { W, H } = dungeonSpecSize(spec);
+  if (!W || !H) return { x: wx, y: wy };
+  const halfW = W / 2;
+  const halfH = H / 2;
+  // ① 世界坐标范围内 → 直接用（歧义优先世界）
+  if (Math.abs(wx) <= halfW + 0.01 && Math.abs(wy) <= halfH + 0.01) return { x: wx, y: wy };
+  // ② 图块坐标范围内 → 换算成世界坐标
+  if (wx >= -0.01 && wx <= W - 0.99 && wy >= -0.01 && wy <= H - 0.99) {
+    return { x: wx - halfW, y: wy - 1 - halfH };
+  }
+  return { x: wx, y: wy };
+}
+
+/**
+ * ★ explore 目标是否「走到出口即达成」（2026-12-15）
+ * 「走到走廊尽头」这类目标，其落点就是出口 → 玩家在出口触发离开副本时，
+ * 可能没来得及让 tick 跑完探索判定 → 这里按「离出口够近」兜底算完成。
+ */
+function dungeonExploreExitDone(spec: any, et: any): number {
+  const exits = Array.isArray((spec as any)?.exits) ? (spec as any).exits : [];
+  const e0 = exits[0];
+  if (!e0 || !et || !et.at) return 0;
+  const d = Math.hypot(num(e0.x, 0) - num(et.at.x, 0), num(e0.y, 0) - num(et.at.y, 0));
+  return d <= num(et.at.r, 3) + 2 ? 1 : 0;
+}
 
 /* ============================================================
    ★ 副本天气机制（2026-12-15，v0.7.0）
@@ -1148,9 +1267,9 @@ function dungeonWeatherOf(s: FieldSurvivalState): { playerAtkMul: number; enemyA
   return (w && typeof w === "object") ? w : null;
 }
 
-function dungeonRules(s: FieldSurvivalState): Array<{ id: string; text: string; forbid: string }> {
+function dungeonRules(s: FieldSurvivalState): DungeonRuleItem[] {
   const list = (s as any).dungeonRules;
-  return Array.isArray(list) ? list : [];
+  return Array.isArray(list) ? (list as DungeonRuleItem[]) : [];
 }
 
 /**
@@ -1194,6 +1313,7 @@ function failDungeon(s: FieldSurvivalState, reason: string): void {
   (s as any).dungeonContext = null;
   (s as any).dungeonRules = [];
   (s as any).dungeonViolations = [];
+  (s as any).dungeonOpened = {};
   (s as any)._dungeonBackDist = 0;
   s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
   issueTeleport(s, {
@@ -4060,10 +4180,13 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     }
   }
   // ★ 待补③：禁区规则 —— 走进禁用的矩形即失败
+  //   ★ 2026-12-15：area 中心点做一次归一化兜底（老存档 / 直写 state 的路径可能存的是图块坐标）
   const _aRule = dungeonRules(s).find((r) => r.forbid === "area" && r.area);
   if (_aRule && _aRule.area && playerEntity(s)) {
     const pl2 = playerEntity(s)!;
-    const a = _aRule.area;
+    const _dcSpec = ((s as any).dungeonContext as any)?.spec;
+    const _ac = dungeonToWorld(_dcSpec, num(_aRule.area.x, 0), num(_aRule.area.y, 0));
+    const a = { ..._aRule.area, x: _ac.x, y: _ac.y };
     if (Math.abs(pl2.x - num(a.x, 0)) <= num(a.w, 4) / 2 && Math.abs(pl2.y - num(a.y, 0)) <= num(a.h, 4) / 2) {
       checkDungeonRule(s, "area", "你走进了不能去的地方");
     }
@@ -4071,13 +4194,24 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
 
   // ★ 诡异规则「别回头」（缺口①）：连续往回走累计超阈值 → 违规即失败。
   //   判据用**玩家位姿的位移**（客户端权威，每拍上报一次）。
+  // ★ 2026-12-15 误判修复：进副本第一拍客户端上报的还是**路段旧坐标**，
+  //   与副本入口点相差几十米 → 一次 dx=-35 直接越过 6m 阈值 → 当场判违规被踢回。
+  //   现在加两道护栏：
+  //     ① 单拍位移 > DUNGEON_BACK_JUMP_M(5m) → 判为切图/落点跳变，**不累计**
+  //     ② 进副本后 DUNGEON_BACK_GRACE_MS(3s) 内 → **不累计**（等客户端位姿刷新）
   if (dungeonRules(s).some((r) => r.forbid === "back")) {
     const last = (s as any)._dungeonLastPos as any;
     const cur = { x: num(player.x, 0), y: num(player.y, 0) };
     if (last && Number.isFinite(num(last.x, NaN))) {
       const dx = cur.x - num(last.x, 0);
-      // 路段是横向卷轴：往回走 = x 变小（>0.6m/拍 算「跑回去」）
-      if (dx < -0.6) {
+      const jump = Math.hypot(dx, cur.y - num(last.y, 0)) > DUNGEON_BACK_JUMP_M;
+      const enteredAt = num((s as any)._dungeonEnteredAt, 0);
+      const inGrace = enteredAt > 0 && Date.now() - enteredAt < DUNGEON_BACK_GRACE_MS;
+      if (jump || inGrace) {
+        // 跳变 / 宽限期 → 只更新基准位姿，不累计回头距离
+        if (dx > 0.2) (s as any)._dungeonBackDist = 0;
+      } else if (dx < -0.6) {
+        // 路段是横向卷轴：往回走 = x 变小（>0.6m/拍 算「跑回去」）
         const acc = num((s as any)._dungeonBackDist, 0) + Math.abs(dx);
         (s as any)._dungeonBackDist = acc;
         if (acc >= DUNGEON_BACK_LIMIT_M) {
@@ -12456,42 +12590,64 @@ async function handle_action_inner(
       (s as any).dungeonProgress = { kills: 0, chests: 0 };
       // ★ 诡异副本的规则（缺口①）：设计单里的 rules 灌进 state.dungeonRules，
       //   触发即失败（checkDungeonRule → failDungeon → 送回原路段）。
-      const _rules = Array.isArray((spec as any)?.rules) ? ((spec as any).rules as any[]) : [];
+      // ★ 2026-12-15：诡异副本（type=weird）若没给 rules → 顶上默认规则集。
+      //   否则玩家看不到忌讳、永远不会失败，诡异副本退化成普通任务副本。
+      const _isWeird = String((spec as any)?.type || (spec as any)?.subtype || "") === "weird";
+      let _rules = Array.isArray((spec as any)?.rules) ? ((spec as any).rules as any[]) : [];
+      if (_isWeird && !_rules.some((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))) {
+        _rules = DUNGEON_WEIRD_DEFAULT_RULES as any[];
+      }
       (s as any).dungeonRules = _rules
         .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
         .slice(0, 8)
-        .map((r: any, i: number) => ({
-          id: str(r.id) || `rule_${i}`,
-          text: str(r.text).slice(0, 40) || "别乱动这里的东西",
-          forbid: String(r.forbid),
-          // ★ 规则参数：timer 限时秒数 / area 禁区矩形 / count 限开箱数
-          limit: Math.max(1, Math.round(num(r.limit, 0))) || undefined,
-          area: (r.area && typeof r.area === "object")
-            ? {
-              x: num((r.area as any).x, 0),
-              y: num((r.area as any).y, 0),
-              w: Math.max(1, Math.round(num((r.area as any).w, 4))),
-              h: Math.max(1, Math.round(num((r.area as any).h, 4))),
-            }
-            : undefined,
-        }));
+        .map((r: any, i: number) => {
+          // ★ area 禁区的中心点归一化成世界坐标（1 格 = 1 米，w/h 两口径同值不换算）
+          const _ar = (r.area && typeof r.area === "object") ? r.area : null;
+          const _ac = _ar ? dungeonToWorld(spec, num((_ar as any).x, 0), num((_ar as any).y, 0)) : null;
+          return {
+            id: str(r.id) || `rule_${i}`,
+            text: str(r.text).slice(0, 40) || "别乱动这里的东西",
+            forbid: String(r.forbid),
+            // ★ 规则参数：timer 限时秒数 / area 禁区矩形 / count 限开箱数
+            limit: Math.max(1, Math.round(num(r.limit, 0))) || undefined,
+            area: (_ar && _ac)
+              ? {
+                x: _ac.x,
+                y: _ac.y,
+                w: Math.max(1, Math.round(num((_ar as any).w, 4))),
+                h: Math.max(1, Math.round(num((_ar as any).h, 4))),
+              }
+              : undefined,
+            // ★ 2026-12-15：state 规则的「物件名 + 禁止状态」——以前映射时丢了这两个字段，
+            //   「别开灯」（forbid=state / point=吊灯 / value=on）永远匹配不上 → 从不判违规。
+            point: str(r.point).slice(0, 24) || undefined,
+            value: str(r.value).slice(0, 12) || undefined,
+          } as DungeonRuleItem;
+        });
       (s as any).dungeonViolations = [];
       (s as any)._dungeonBackDist = 0;
       (s as any)._dungeonLastPos = null;
       // ★ 待补②：explore 目标的中途检查点（at 一点 / zone 一片）→ 玩家靠近才算完成
+      // ★ 2026-12-15：坐标归一化（图块 → 世界），否则目标落在地图外 → 摸不到 → 奖励永不发
       const _objs = Array.isArray((spec as any)?.objectives) ? ((spec as any).objectives as any[]) : [];
-      (s as any).dungeonExploreTargets = _objs
+      // ★ 诡异副本兜底：至少一条 explore 目标（诡异副本的目标不是清怪，是「摸清规矩」活着出去）
+      const _objsUse = (_objs.some((o: any) => String(o?.type) === "explore")
+        ? _objs
+        : (_isWeird ? [{ type: "explore", count: 1, desc: "摸清这里的规矩" }] : _objs));
+      (s as any).dungeonExploreTargets = _objsUse
         .filter((o: any) => String(o?.type) === "explore")
         .slice(0, 3)
         .map((o: any, i: number) => {
           const at0 = (o as any)?.at && typeof (o as any).at === "object" ? (o as any).at : null;
           const zn = (o as any)?.zone && typeof (o as any).zone === "object" ? (o as any).zone : null;
+          const atW = at0 ? dungeonToWorld(spec, num(at0.x, 0), num(at0.y, 0)) : null;
+          const znW = zn ? dungeonToWorld(spec, num(zn.x, 0), num(zn.y, 0)) : null;
           return {
             id: str(o?.id) || `exp_${i}`,
             desc: str(o?.desc).slice(0, 20) || "摸清这里",
             need: Math.max(1, Math.round(num(o?.count, 1))),
-            at: at0 ? { x: num(at0.x, 0), y: num(at0.y, 0), r: Math.max(1, num(at0.r, 3)) } : null,
-            zone: zn ? { x: num(zn.x, 0), y: num(zn.y, 0), r: Math.max(1, num(zn.r, 5)) } : null,
+            at: atW ? { x: atW.x, y: atW.y, r: Math.max(1, num(at0!.r, 3)) } : null,
+            zone: znW ? { x: znW.x, y: znW.y, r: Math.max(1, num(zn!.r, 5)) } : null,
             got: 0,
           };
         });
@@ -12552,7 +12708,7 @@ async function handle_action_inner(
       // ★ 重放：同一个 key 生成过就落盘复用（刷新不变样，也不重复花 LLM 钱）
       try {
         const saved: any = await context?.tsApi?.pluginData?.get?.(`convoy_dungeon_design:${key}`);
-        if (saved && saved.design && validateDungeonDesign(saved.design, arch, loot)) {
+        if (saved && saved.design && validateDungeonDesign(saved.design, arch, loot, str(brief?.type))) {
           return { code: 0, message: "ok", state: s, response: JSON.stringify(saved.design) };
         }
       } catch { /* 读失败 → 重新生成 */ }
@@ -12697,6 +12853,36 @@ async function handle_action_inner(
         pushEvent(s, `「${name}」${next === "on" ? "亮了" : "灭了"}`);
         return okResp(next === "on" ? `你点亮了「${name}」。` : `你熄灭了「${name}」。`);
       }
+      if (action === "loot") {
+        // ★ 2026-12-15：副本开箱（宝箱是探查点，action=loot）——
+        //   「别开箱」（forbid=loot）→ 开箱即违规 → 副本失败
+        //   「最多只开一个箱子」（forbid=count）→ 超过上限即违规 → 副本失败
+        //   正常开箱 → 副本开箱计数 +1（loot 型目标的判定依据）+ 掉一件战利品
+        const dcKey = str(dc.key);
+        const openedMap: Record<string, boolean> = ((s as any).dungeonOpened && typeof (s as any).dungeonOpened === "object")
+          ? (s as any).dungeonOpened
+          : ((s as any).dungeonOpened = {});
+        if (openedMap[dcKey + "|" + name]) return okResp(`「${name}」已经被翻空了。`);
+        if (checkDungeonRule(s, "loot", `你打开了「${name}」`)) return okResp("副本失败：违反了这里的规矩");
+        const _cRule = dungeonRules(s).find((r) => r.forbid === "count");
+        if (_cRule && num(_cRule.limit, 0) > 0 && num((s as any).dungeonProgress?.chests, 0) + 1 > num(_cRule.limit, 0)) {
+          checkDungeonRule(s, "count", `你开了第 ${num((s as any).dungeonProgress?.chests, 0) + 1} 个箱子`);
+          return okResp("副本失败：违反了这里的规矩");
+        }
+        openedMap[dcKey + "|" + name] = true;
+        const _dp = ((s as any).dungeonProgress && typeof (s as any).dungeonProgress === "object")
+          ? (s as any).dungeonProgress
+          : ((s as any).dungeonProgress = { kills: 0, chests: 0 });
+        _dp.chests = Math.round(num(_dp.chests, 0)) + 1;
+        const _drops = ["生锈的钥匙", "干粮", "荧光石", "废铁零件"];
+        const _drop = _drops[Math.floor(Math.random() * _drops.length)];
+        addBagItemToCard(s, _drop, 1);
+        const _peLoot = playerEntity(s);
+        floater(s, `开箱：${name}`, _peLoot?.x ?? 0, (_peLoot?.y ?? 0) - 1.5);
+        pushEvent(s, `打开了「${name}」（获得 ${_drop}×1）`);
+        void persistSys(context, s).catch(() => {});
+        return okResp(`你打开了「${name}」（获得 ${_drop}×1）`);
+      }
       if (action === "repair") {
         // ★ 待补⑥：修车 —— 车库权威在**前端**（vehicleStore），宿主只发信号，
         //   由前端把骑乘载具的耐久回满（宿主看不到车库数据）。
@@ -12804,7 +12990,13 @@ async function handle_action_inner(
         const got = type === "kill" ? Math.round(num(dp.kills, 0))
           : type === "loot" ? Math.round(num(dp.chests, 0))
             : type === "explore"
-              ? (et ? Math.round(num(et.got, 0)) : need)
+              ? (et
+              ? ((et.at || et.zone)
+                  // 有落点 → 必须真摸到（或走到出口兜底）
+                  ? Math.max(Math.round(num(et.got, 0)), dungeonExploreExitDone(dc.spec, et))
+                  // 没有落点 → 走到出口即算完成（与「explore 型 = 走到出口」的口径一致）
+                  : need)
+              : need)
               : 0;
         return { desc: str(o?.desc) || type, type, need, got, done: got >= need };
       });
@@ -12828,6 +13020,7 @@ async function handle_action_inner(
       (s as any).dungeonStoryStep = 0;   // ★ 待补④：剧情进度出副本即清
       (s as any).dungeonWeather = null;  // ★ 天气修正出副本即清
       (s as any).dungeonPointStates = null;
+      (s as any).dungeonOpened = {};     // ★ 2026-12-15：已开宝箱记录出副本即清
       (s as any).dungeonViolations = [];
       (s as any)._dungeonBackDist = 0;
       (s as any)._dungeonLastPos = null;
