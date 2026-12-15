@@ -210,13 +210,13 @@ section("④ 预制副本清单");
   const withRules = list.filter((d) => Array.isArray(d.rules) && d.rules.length);
   ok(withRules.length >= 1, "至少一个副本配了规则（诡异副本）：" + withRules.map((d) => d.id).join(","));
   // ★ 规则白名单已扩展（待补③）：noise/loot/touch/back + timer/area/count
-  const badForbid = withRules.flatMap((d) => d.rules).filter((r) => !["noise", "loot", "touch", "back", "timer", "area", "count"].includes(String(r.forbid)));
-  ok(badForbid.length === 0, "规则的 forbid 都在可判定范围（7 种）");
+  const badForbid = withRules.flatMap((d) => d.rules).filter((r) => !["noise", "loot", "touch", "back", "timer", "area", "count", "state"].includes(String(r.forbid)));
+  ok(badForbid.length === 0, "规则的 forbid 都在可判定范围（8 种）");
   const withActs = list.filter((d) => Array.isArray(d.interacts) && d.interacts.length);
   ok(withActs.length >= 10, `多数副本配了交互点（${withActs.length} 个）`);
   // ★ 动作白名单已扩展（待补④⑥）：+ story（剧情触发器）/ repair（修车）/ store（存物）
-  const badAct = withActs.flatMap((d) => d.interacts).filter((it) => !["explore", "talk", "rest", "shop", "eat", "drink", "story", "repair", "store"].includes(String(it.action || "explore")));
-  ok(badAct.length === 0, "交互动作都在支持范围（9 种）");
+  const badAct = withActs.flatMap((d) => d.interacts).filter((it) => !["explore", "talk", "rest", "shop", "eat", "drink", "story", "repair", "store", "toggle"].includes(String(it.action || "explore")));
+  ok(badAct.length === 0, "交互动作都在支持范围（10 种）");
   const places = list.filter((d) => d.place === true);
   ok(places.length >= 6, `世界场所标了 place（${places.length} 个）`);
   ok(places.every((d) => Number(d.unlockSeg) > 0), "每个地点都有 unlockSeg（在哪一段被发现）");

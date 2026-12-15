@@ -44,6 +44,8 @@ import { enterPresetDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons
   enterSpaceCabin, removeVehicleSpaces } from "./convoy/dungeonFlow";
 // ★ 副本生成弹窗（可拖动/可全屏）：选类型→子类型→生成方式→副本信息
 import DungeonGenModal from "./panels/DungeonGenModal.vue";
+// ★ 剧情副本弹窗（可拖动/可全屏，台词/历史双模式）
+import DungeonStoryModal from "./panels/DungeonStoryModal.vue";
 import { DEFAULT_GEN_FORM, interactDelta, dungeonTone, type DungeonGenForm } from "./convoy/dungeonTypes";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
@@ -7454,6 +7456,18 @@ const TICK_DT = 0.1;              // 与 loop() 的 TICK_MS=100 对应
 const tickHalted = ref(false);
 /** ★ 出生点安全化只跑一次（首次进入 playing），后续切图走 switchLevel 自己的 settleSpawn */
 let spawnSafetyDone = false;
+/** ★ 进剧情副本自动弹剧情窗 + 入场剧情（2026-12-15 待补④） */
+watch(() => (state.value as any)?.dungeonContext, (dc: any) => {
+  if (dc && String(dc.kind) === "story") {
+    dungeonStoryLog.value = [];
+    const entry = String(dc.spec?.desc || "").trim();
+    dungeonStoryLog.value.push({ who: "入场", text: entry || "你走进了这个地方。" });
+    dungeonStoryOpen.value = true;
+  } else {
+    dungeonStoryOpen.value = false;
+    dungeonStoryLog.value = [];
+  }
+});
 /** ★ 副本储存位启动自愈只跑一次（M0 数据层；每次进 playing 都会触发 phase watch） */
 let dungeonInitDone = false;
 /** ★ 副本进入中（防一帧内重复触发感应圈；切图后由 level watch 复位） */
@@ -11663,6 +11677,9 @@ function updateNearSpacePoint(): void {
 /* ---------------- ★ 副本交互点探查（2026-12-14 M1f） ---------------- */
 /** 最近的副本探查点（地图 NPC 里的 dungeonInteract 标记；不进实体、只做热点） */
 const nearDungeonPoint = ref<{ name: string; desc: string; action: string; x: number; y: number } | null>(null);
+/** ★ 剧情副本弹窗（待补④）：进剧情副本自动弹；入场剧情 + 触发剧情都进这里的记录 */
+const dungeonStoryOpen = ref(false);
+const dungeonStoryLog = ref<Array<{ who: string; text: string }>>([]);
 const DUNGEON_POINT_RADIUS_M = 2.5;
 function updateNearDungeonPoint(): void {
   const s = state.value;
@@ -11687,6 +11704,26 @@ function updateNearDungeonPoint(): void {
     }
   }
   if ((best?.name || "") !== (nearDungeonPoint.value?.name || "")) nearDungeonPoint.value = best;
+}
+
+/** ★ 物件当前状态（开灯/关灯按钮显示用；宿主权威 state.dungeonPointStates） */
+function dungeonPointState(name: string): string {
+  const ps: any = (state.value as any)?.dungeonPointStates;
+  const key = String((state.value as any)?.dungeonContext?.key || "");
+  return String(ps?.[key]?.[name] || "off");
+}
+
+/** ★ 开灯 / 关灯（toggle 探查点）：宿主切状态 + 检查 state 规则（违规即失败） */
+async function onDungeonToggle(name: string): Promise<void> {
+  const resp = await sendSysCmdAwait(
+    "sys_dungeon_interact",
+    { name, desc: nearDungeonPoint.value?.desc || "", action: "toggle" },
+    8000,
+  );
+  if (!resp) { showToast("没什么反应。", 1800); return; }
+  // 剧情弹窗也记一笔（灯亮了/灭了是场景变化）
+  dungeonStoryLog.value.push({ who: name, text: resp });
+  showToast(resp, 2200);
 }
 
 /** 探查一次 → 宿主返回描述 + 首次给线索物品 */
@@ -11724,9 +11761,10 @@ async function onDungeonExplore(): Promise<void> {
     showToast("打开纳戒整理物资", 2000);
     return;
   }
-  // ★ 剧情 / 台词 → 出气泡（待补④）；其它回执 → toast
+  // ★ 剧情 / 台词 → 进剧情弹窗记录（待补④）；其它回执 → toast
   if (resp) {
-    showDungeonBubble(pt.name, resp);
+    dungeonStoryLog.value.push({ who: pt.name, text: resp });
+    dungeonStoryOpen.value = true;
     return;
   }
   showToast("这里没什么特别的。", 2600);
@@ -14263,7 +14301,14 @@ watch(() => state.value?.phase, (p) => {
         <!-- ★ game.md 对话功能：靠近角色触发出聊按钮 -->
         <button v-if="nearChat" class="btn btn--chat" title="与角色对话" @click="onChatStart">💬 聊天</button>
         <!-- ★ 副本交互点探查（2026-12-14 M1f）：靠近出「探查」→ 描述 + 首次给线索 -->
-        <button v-if="nearDungeonPoint" class="btn btn--chat" :title="nearDungeonPoint.desc" @click="onDungeonExplore">🔍 探查（{{ nearDungeonPoint.name }}）</button>
+        <button v-if="nearDungeonPoint && nearDungeonPoint.action !== 'toggle'" class="btn btn--chat" :title="nearDungeonPoint.desc" @click="onDungeonExplore">🔍 探查（{{ nearDungeonPoint.name }}）</button>
+        <!-- ★ 物件状态开关（2026-12-15 v0.7.0）：toggle 探查点 → 「💡 开灯 / 关灯」（不需要实体形象） -->
+        <button
+          v-if="nearDungeonPoint && nearDungeonPoint.action === 'toggle'"
+          class="btn btn--chat"
+          :title="nearDungeonPoint.desc"
+          @click="onDungeonToggle(nearDungeonPoint.name)"
+        >💡 {{ dungeonPointState(nearDungeonPoint.name) === "on" ? "关灯" : "开灯" }}（{{ nearDungeonPoint.name }}）</button>
         <!-- ★ 空间副本互动点（2026-12-14 M4）：靠近出「互动」→ 好感度 +3 -->
         <button v-if="nearSpacePoint" class="btn btn--chat" :title="nearSpacePoint.desc" @click="onSpaceInteract">✨ 互动（{{ nearSpacePoint.name }}）</button>
         <!-- ★ 任务板：靠近任务板触发出任务按钮 -->
@@ -14746,6 +14791,14 @@ watch(() => state.value?.phase, (p) => {
         :busy-text="dungeonGenBusyText"
         @close="dungeonGenOpen = false"
         @generate="onSysDungeonGenerate"
+      />
+      <!-- ★ 剧情副本弹窗（可拖动 / 可全屏，台词 / 历史双模式） -->
+      <DungeonStoryModal
+        v-if="dungeonStoryOpen"
+        :title="dungeonHud?.title"
+        :desc="dungeonHud?.desc"
+        :log="dungeonStoryLog"
+        @close="dungeonStoryOpen = false"
       />
       <SystemPanel
         :tab="sysPanelTab"

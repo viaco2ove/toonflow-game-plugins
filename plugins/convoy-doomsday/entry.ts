@@ -946,7 +946,7 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[]): any {
     // ★ 诡异副本的规则（缺口①）：forbid 只接受能被系统判定的那几种
     rules: (Array.isArray(doc.rules) ? doc.rules : [])
       .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
-      .slice(0, 3)
+      .slice(0, 6)
       .map((r: any, i: number) => ({
         id: str(r.id) || `rule_${i}`,
         text: str(r.text).slice(0, 40) || "别乱动这里的东西",
@@ -1108,12 +1108,45 @@ async function dungeonTalkAI(
    ============================================================ */
 
 /** 规则 forbid 白名单 */
-const DUNGEON_RULE_FORBIDS = ["noise", "loot", "touch", "back", "timer", "area", "count"];
+const DUNGEON_RULE_FORBIDS = ["noise", "loot", "touch", "back", "timer", "area", "count", "state"];
 /** 副本对话 agent（缺口②）：说一句话 */
 const DUNGEON_TALK_AGENT = "convoy-doomsday-dungeon-talk";
 const DUNGEON_TALK_TIMEOUT_MS = 45000;
 /** 「别回头」的累计距离阈值（米） */
 const DUNGEON_BACK_LIMIT_M = 6;
+
+/* ============================================================
+   ★ 副本天气机制（2026-12-15，v0.7.0）
+   ------------------------------------------------------------
+   天气/时段不只改色调，还有**玩法修正**（只对副本内生效）：
+     夜/深夜 → 敌人攻击 +20%（夜袭）
+     雨      → 玩家攻击 -15%（器械湿滑）
+     雾      → 敌人攻击 -10%（它也看不清你）
+     雪      → 玩家攻击 -10%（手冷）
+     沙尘    → 双方 -10%（谁都睁不开眼）
+     晴/正午/室内 → 无修正
+   进副本时算好存 state.dungeonWeather；damage() 入口与玩家普攻结算处消费。
+   ============================================================ */
+
+/** 按天气/时段算副本内的攻防修正 */
+function dungeonWeatherMods(weather: string, time: string): { playerAtkMul: number; enemyAtkMul: number } {
+  const w = str(weather);
+  const t = str(time);
+  let pMul = 1;
+  let eMul = 1;
+  if (/夜|深夜/.test(t)) eMul += 0.2;
+  if (/雨/.test(w)) pMul -= 0.15;
+  if (/雾/.test(w)) eMul -= 0.1;
+  if (/雪/.test(w)) pMul -= 0.1;
+  if (/沙尘/.test(w)) { pMul -= 0.1; eMul -= 0.1; }
+  return { playerAtkMul: Math.max(0.5, pMul), enemyAtkMul: Math.max(0.5, eMul) };
+}
+
+/** 当前副本的天气修正（不在副本里返回 null） */
+function dungeonWeatherOf(s: FieldSurvivalState): { playerAtkMul: number; enemyAtkMul: number } | null {
+  const w = (s as any).dungeonWeather;
+  return (w && typeof w === "object") ? w : null;
+}
 
 function dungeonRules(s: FieldSurvivalState): Array<{ id: string; text: string; forbid: string }> {
   const list = (s as any).dungeonRules;
@@ -2878,6 +2911,12 @@ function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?
   if (attacker && attacker.side === "enemy" && !src) {
     const reach = mobAttackReach(attacker);
     if (dist(attacker, target) > reach + 0.75) return;
+  }
+  // ★ 副本天气机制（v0.7.0）：副本内敌人打玩家 → 伤害 × 天气修正（夜袭 +20% / 雾 -10%…）。
+  //   只对「副本内、敌人打玩家」生效；玩家打敌人 / 副本外不受影响。
+  if (target.side === "player" && attacker && attacker.side === "enemy" && amount > 0) {
+    const wm = dungeonWeatherOf(s);
+    if (wm && wm.enemyAtkMul !== 1) amount = Math.max(1, Math.round(amount * wm.enemyAtkMul));
   }
   // ★ 2026-12-12 载具代伤（用户口径）：驾驶/乘坐中玩家受伤 → 伤害整体转给载具实体（先扣载具血，
   //   玩家不掉血）；载具血尽走 side==="vehicle" 损毁链路（convoyVehicleDown 回包 → 前端自动
@@ -9888,7 +9927,10 @@ async function handle_action_inner(
       const vsAtk = vs ? Math.max(0, Math.round(num(vs.atk, 0))) : 0;
       const vsPower = vs ? Math.max(0, Math.round(num(vs.power, 0))) : 0;
       const atkBase = (vehAtkEnt ? num(vehAtkEnt.atk, player.atk) : player.atk) + vsAtk;
-      const dmg = Math.max(1, Math.round(atkBase * 0.6 + vsPower));
+      let dmg = Math.max(1, Math.round(atkBase * 0.6 + vsPower));
+      // ★ 副本天气机制（v0.7.0）：雨雪沙尘天器械湿滑 → 玩家普攻伤害 × 修正
+      const _wm = dungeonWeatherOf(s);
+      if (_wm && _wm.playerAtkMul !== 1) dmg = Math.max(1, Math.round(dmg * _wm.playerAtkMul));
       (player as any).actionBobMs = 200;
       const atkLabel = vs ? str(params?.skillName || "载具技能") : (vehAtkEnt ? str(params?.skillName || "载具攻击") : "普攻");
       floater(s, atkLabel, player.x, player.y - 1.7);
@@ -12395,7 +12437,7 @@ async function handle_action_inner(
       const _rules = Array.isArray((spec as any)?.rules) ? ((spec as any).rules as any[]) : [];
       (s as any).dungeonRules = _rules
         .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
-        .slice(0, 3)
+        .slice(0, 6)
         .map((r: any, i: number) => ({
           id: str(r.id) || `rule_${i}`,
           text: str(r.text).slice(0, 40) || "别乱动这里的东西",
@@ -12433,6 +12475,19 @@ async function handle_action_inner(
         });
       // ★ 待补③：限时规则的起算时刻（秒）
       (s as any)._dungeonEnteredAt = Date.now();
+      // ★ 天气机制（v0.7.0）：按副本天气/时段算攻防修正（只对副本内生效）
+      (s as any).dungeonWeather = dungeonWeatherMods(
+        str((spec as any)?.weather) || "阴",
+        str((spec as any)?.time) || "黄昏",
+      );
+      // ★ 物件状态（v0.7.0）：交互点带 init_state 的灌初始状态（如「吊灯」= off）
+      const _ps: Record<string, string> = {};
+      for (const it of (Array.isArray((spec as any)?.interact) ? ((spec as any).interact as any[]) : [])) {
+        const nm = str(it?.kind).slice(0, 24);
+        const st0 = str(it?.init_state);
+        if (nm && st0) _ps[nm] = st0;
+      }
+      (s as any).dungeonPointStates = { [key]: _ps };
       // ★ 待补④：剧情触发器进度（按 seq 顺序推进）
       (s as any).dungeonStoryStep = 0;
       s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
@@ -12597,6 +12652,29 @@ async function handle_action_inner(
         void persistSys(ctxRef(), s).catch(() => {});
         return okResp(`你在「${name}」喝了杯热的，状态回来了。`);
       }
+      if (action === "toggle") {
+        // ★ 物件状态（v0.7.0）：「灯」这类可开关物件 —— 探查点带 init_state 就能开关。
+        //   实体形象都不需要（前端只显示状态文字），除非玩家用「AI 实体形象」生成替换。
+        const cur = num(((s as any).dungeonPointStates || {})[str(dc.key)]?.[name] === "on" ? 1 : 0, 0);
+        const next = cur === 1 ? "off" : "on";
+        const ps = ((s as any).dungeonPointStates && typeof (s as any).dungeonPointStates === "object")
+          ? (s as any).dungeonPointStates
+          : ((s as any).dungeonPointStates = {});
+        const bucket = (ps[str(dc.key)] && typeof ps[str(dc.key)] === "object") ? ps[str(dc.key)] : (ps[str(dc.key)] = {});
+        bucket[name] = next;
+        // ★ state 规则（缺口「别开灯」）：规则可指定某物件的**禁止状态**
+        //   （{"forbid":"state","point":"吊灯","value":"on","text":"别开灯"}）→ 切到禁止状态即失败
+        const hit = dungeonRules(s).find((r) => String(r.forbid) === "state"
+          && str((r as any).point) === name && str((r as any).value) === next);
+        if (hit) {
+          pushEvent(s, `你打开了「${name}」—— ${str(hit.text)}`);
+          floater(s, "违规！", playerEntity(s)?.x ?? 0, (playerEntity(s)?.y ?? 0) - 1.6);
+          failDungeon(s, str(hit.text));
+          return okResp("副本失败：违反了这里的规矩");
+        }
+        pushEvent(s, `「${name}」${next === "on" ? "亮了" : "灭了"}`);
+        return okResp(next === "on" ? `你点亮了「${name}」。` : `你熄灭了「${name}」。`);
+      }
       if (action === "repair") {
         // ★ 待补⑥：修车 —— 车库权威在**前端**（vehicleStore），宿主只发信号，
         //   由前端把骑乘载具的耐久回满（宿主看不到车库数据）。
@@ -12726,6 +12804,8 @@ async function handle_action_inner(
       (s as any).dungeonExploreTargets = [];  // ★ 待补②：检查点进度出副本即清
       (s as any)._dungeonEnteredAt = 0;
       (s as any).dungeonStoryStep = 0;   // ★ 待补④：剧情进度出副本即清
+      (s as any).dungeonWeather = null;  // ★ 天气修正出副本即清
+      (s as any).dungeonPointStates = null;
       (s as any).dungeonViolations = [];
       (s as any)._dungeonBackDist = 0;
       (s as any)._dungeonLastPos = null;

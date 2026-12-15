@@ -145,6 +145,12 @@
      "kind": "应急灯",
      "desc": "灯每眨一次，地上就多一道影子",
      "action": "talk"
+    },
+    {
+     "kind": "吊灯",
+     "desc": "拉绳开关就在旁边，灯罩里还有灯泡",
+     "action": "toggle",
+     "init_state": "off"
     }
    ],
    "objectives": [
@@ -207,6 +213,13 @@
      "text": "最多只开一个箱子",
      "forbid": "count",
      "limit": 1
+    },
+    {
+     "id": "r_light",
+     "text": "别开灯",
+     "forbid": "state",
+     "point": "吊灯",
+     "value": "on"
     }
    ]
   },
