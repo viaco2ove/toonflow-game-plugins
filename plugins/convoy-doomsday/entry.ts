@@ -37,6 +37,7 @@ import {
   PROMPT_CONVOY_SEG_IMG,
   PROMPT_CONVOY_TERRAIN,
   PROMPT_CONVOY_DUNGEON,
+  PROMPT_CONVOY_DUNGEON_TALK,
   PROMPT_CONVOY_SPACE_INVITE,
   PROMPT_CONVOY_ROADSECTION_INFO,
   PROMPT_CONVOY_VEHICLE_BLUEPRINT,
@@ -940,6 +941,17 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[]): any {
     .map((i: any) => ({ kind: str(i.kind).slice(0, 12), desc: str(i.desc).slice(0, 40) }));
   return {
     version: 1,
+    props: str(doc.props).slice(0, 160),
+    events: str(doc.events).slice(0, 160),
+    // ★ 诡异副本的规则（缺口①）：forbid 只接受能被系统判定的那几种
+    rules: (Array.isArray(doc.rules) ? doc.rules : [])
+      .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
+      .slice(0, 3)
+      .map((r: any, i: number) => ({
+        id: str(r.id) || `rule_${i}`,
+        text: str(r.text).slice(0, 40) || "别乱动这里的东西",
+        forbid: String(r.forbid),
+      })),
     room: { size, layout, theme: str(room.theme).slice(0, 16) || "cellar" },
     features,
     enemies,
@@ -994,6 +1006,170 @@ ${loot.join("、") || "（无）"}`,
   } catch {
     return null;
   }
+}
+
+/* ============================================================
+   ★ 副本交互动作（2026-12-14，缺口②+④）
+   ------------------------------------------------------------
+   探查点带 action 就能干别的事：
+     explore 探查（默认）｜ talk 说话（调剧情 agent）｜ rest 休息（回满状态）
+     shop 买卖（前端开商城）｜ eat 吃饭（耗干粮回 HP）｜ drink 喝一杯（回 MP）
+   ============================================================ */
+
+/** 从副本 spec 的 interact 列表里找某个点的 action */
+function findDungeonInteractAction(dc: any, pointName: string): string {
+  const list = (dc?.spec as any)?.interact;
+  if (!Array.isArray(list)) return "";
+  const hit = list.find((it: any) => String(it?.kind || "") === String(pointName || ""));
+  return str(hit?.action).slice(0, 16);
+}
+
+/** 消耗背包里一个指定物品（成功 true / 没有 false）
+ *  ★ 背包条目是「名称×N」字符串（项目口径）→ 必须用 parseItemRaw 解析，
+ *    自己 split 会把「干粮×2」当成 1 个，吃一次整条没了。 */
+function consumeOneItem(s: FieldSurvivalState, name: string): boolean {
+  const card = (s.playerCard || {}) as Record<string, any>;
+  const items = Array.isArray(card.items) ? card.items : [];
+  const rest: any[] = [];
+  let used = false;
+  for (const raw of items) {
+    if (used) { rest.push(raw); continue; }
+    const it = parseItemRaw(raw);
+    if (!it.name || !sameName(it.name, name)) { rest.push(raw); continue; }
+    const c = Math.max(1, Math.round(num(it.count, 1)));
+    if (c > 1) {
+      // 还有剩 → 数量减一（写回同格式）
+      rest.push(`${it.name}×${c - 1}`);
+    }
+    used = true;
+  }
+  if (!used) return false;
+  card.items = rest;
+  s.playerCard = card;
+  s.items = buildItems(card, QUICKBAR_PAGE_SIZE, s.itemMeta);
+  s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
+  return true;
+}
+
+/**
+ * ★ 副本里说一句话（缺口②）：调宿主 agent 通道生成一句角色化旁白。
+ * agent 不可用 / 超时 → 回退到静态描述（玩法零阻断）。
+ */
+async function dungeonTalkAI(
+  context: PluginGameContext | undefined,
+  p: { place: string; point: string; desc: string; player: string },
+): Promise<string> {
+  const fallback = p.desc || "这里没什么特别的。";
+  const run = context?.tsApi?.agent?.run;
+  if (!run) return fallback;
+  try {
+    const r = await withTimeout(
+      run(DUNGEON_TALK_AGENT, {
+        systemPrompt: PROMPT_CONVOY_DUNGEON_TALK,
+        userPrompt: [
+          `【地点】${p.place}`,
+          `【眼前的东西】${p.point}`,
+          p.desc ? `【细节】${p.desc}` : "",
+          `【看的人】${p.player}`,
+          "请用一句话（40 字以内）写出此刻的感受或对白，不要解释、不要 markdown。",
+        ].filter(Boolean).join("\n"),
+        channel: "text",
+        timeoutMs: DUNGEON_TALK_TIMEOUT_MS,
+        reasoningEffort: "none",
+      } as any),
+      DUNGEON_TALK_TIMEOUT_MS,
+      `副本对话超时（>${Math.round(DUNGEON_TALK_TIMEOUT_MS / 1000)}s）`,
+    );
+    if (!r || r.ok === false) return fallback;
+    const out: any = (r as any).output ?? {};
+    let raw = "";
+    if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+    else if (typeof out === "string") raw = out;
+    raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+      .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+    const line = str(raw).slice(0, 80);
+    return line || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/* ============================================================
+   ★ 诡异副本：规则型目标 + 失败态（2026-12-14，缺口①）
+   ------------------------------------------------------------
+   规则（forbid）只取**能被系统判定**的几条 —— 玩家走路与跑步同速（6m/s），
+   所以「别跑」判不了，改用这几条：
+     noise  别出声   → 使用技能 / 普攻
+     loot   别开箱   → 打开宝箱
+     touch  别乱动   → 探查场景里的物件
+     back   别回头   → 连续往回走累计超阈值
+   违规 = **立即失败**：清副本实体 → 送回进入前的路段原坐标 → 不发奖励。
+   ============================================================ */
+
+/** 规则 forbid 白名单 */
+const DUNGEON_RULE_FORBIDS = ["noise", "loot", "touch", "back"];
+/** 副本对话 agent（缺口②）：说一句话 */
+const DUNGEON_TALK_AGENT = "convoy-doomsday-dungeon-talk";
+const DUNGEON_TALK_TIMEOUT_MS = 45000;
+/** 「别回头」的累计距离阈值（米） */
+const DUNGEON_BACK_LIMIT_M = 6;
+
+function dungeonRules(s: FieldSurvivalState): Array<{ id: string; text: string; forbid: string }> {
+  const list = (s as any).dungeonRules;
+  return Array.isArray(list) ? list : [];
+}
+
+/**
+ * 检查是否触犯了副本规则；触犯 → 立即失败（送回原路段）。
+ * @param forbid 触发类型（noise/loot/touch/back）
+ * @param detail 补充说明（写进事件流）
+ */
+function checkDungeonRule(s: FieldSurvivalState, forbid: string, detail = ""): boolean {
+  const hit = dungeonRules(s).find((r) => String(r.forbid) === String(forbid));
+  if (!hit) return false;
+  const text = String(hit.text || "违反了这里的规矩");
+  pushEvent(s, `你违反了「${text}」${detail ? "：" + detail : ""}`);
+  const pe = playerEntity(s);
+  if (pe) floater(s, "违规！", pe.x, pe.y - 1.6);
+  failDungeon(s, text);
+  return true;
+}
+
+/**
+ * ★ 副本失败：清副本内部实体 → 切回进入前的路段 → 送回原坐标 → 清上下文（不发奖励）。
+ * 复用退出流程的口径（returnPoint 在 dungeonContext 里）。
+ */
+function failDungeon(s: FieldSurvivalState, reason: string): void {
+  const dc = (s as any).dungeonContext as any;
+  if (!dc) return;
+  const rp = (dc.returnPoint || {}) as Record<string, any>;
+  clearDungeonEntities(s, String(dc.key || ""));
+  const target = str(rp.fromLevel) || s.levelName || "";
+  s.levelName = target;
+  (s as any)._levelAt = target;
+  (s as any)._travelPending = true;
+  handleLevelChange(s, false);
+  const vehList = Array.isArray(rp.vehicles) ? (rp.vehicles as any[]) : [];
+  for (const v of vehList) {
+    const e = s.entities.find((x) => String(x.id) === str(v.id));
+    if (!e) continue;
+    e.x = num(v.x, e.x);
+    e.y = num(v.y, e.y);
+    (e as any).mapName = target;
+  }
+  (s as any).dungeonContext = null;
+  (s as any).dungeonRules = [];
+  (s as any).dungeonViolations = [];
+  (s as any)._dungeonBackDist = 0;
+  s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
+  issueTeleport(s, {
+    mapName: target,
+    x: num(rp.fromX, 0),
+    y: num(rp.fromY, 0),
+    name: str(rp.fromLevel) || "原路段",
+    rev: s.sysRevision,
+  });
+  void persistSys(ctxRef(), s).catch(() => {});
 }
 
 /* ============================================================
@@ -2870,7 +3046,7 @@ function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?
       const expGain = bounty?.exp != null ? Math.round(num(bounty.exp, 10)) : 8 + target.level * 4;
       const moneyGain = bounty?.money != null ? Math.round(num(bounty.money, 8)) : 5 + target.level * 3;
       gainPlayerExp(s, expGain);      // ★ 等级系统：经验累加 + 升级判定（满血满蓝重算）
-      s.money += moneyGain;
+      grantGold(s, moneyGain);          // ★ 金币账本统一（2026-12-15）：进角色卡金币，不再只进 s.money
       if (Math.random() < 0.5) {
         const drop = ["野兽皮", "锋利的爪", "兽骨"][Math.floor(Math.random() * 3)];
         s.drops.push(drop);
@@ -3817,6 +3993,27 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     }
   }
 
+  // ★ 诡异规则「别回头」（缺口①）：连续往回走累计超阈值 → 违规即失败。
+  //   判据用**玩家位姿的位移**（客户端权威，每拍上报一次）。
+  if (dungeonRules(s).some((r) => r.forbid === "back")) {
+    const last = (s as any)._dungeonLastPos as any;
+    const cur = { x: num(player.x, 0), y: num(player.y, 0) };
+    if (last && Number.isFinite(num(last.x, NaN))) {
+      const dx = cur.x - num(last.x, 0);
+      // 路段是横向卷轴：往回走 = x 变小（>0.6m/拍 算「跑回去」）
+      if (dx < -0.6) {
+        const acc = num((s as any)._dungeonBackDist, 0) + Math.abs(dx);
+        (s as any)._dungeonBackDist = acc;
+        if (acc >= DUNGEON_BACK_LIMIT_M) {
+          checkDungeonRule(s, "back", "你一直往回走");
+        }
+      } else if (dx > 0.2) {
+        (s as any)._dungeonBackDist = 0;   // 往前走了 → 计数清零
+      }
+    }
+    (s as any)._dungeonLastPos = cur;
+  }
+
   const enemies = s.entities.filter((e) => e.side === "enemy" && e.alive);
   // ★ 载具（2026-12-07 载具功能）：乘坐/驾驶态——载具实体贴身吸附玩家位姿
   //   （玩家位姿客户端权威、tick 上报；载具只做视觉跟随，战斗改判见猎物名单与 damage 分支）
@@ -4441,6 +4638,8 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     const opener = [player, ...allyPickers(s)].find((t) => t && dist(t, c) < CHEST_PICKUP_M);
     if (!opener) return;
     {
+      // ★ 诡异规则「别开箱」：开箱即违规（缺口①）——先判再开，避免违规了还发东西
+      if (checkDungeonRule(s, "loot", "你打开了箱子")) return;
       c.opened = true;
       // ★ 副本开箱计数（副本 objectives 的 loot 型判定）
       if ((s as any).dungeonContext) {
@@ -4454,7 +4653,7 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       const moneyGain = loot?.money != null ? Math.round(num(loot.money, 12)) : 15 + Math.floor(rnd(0, 20));
       const drop = loot?.item || ["生锈的钥匙", "干粮", "荧光石"][Math.floor(Math.random() * 3)];
       gainPlayerExp(s, expGain);      // ★ 等级系统：开箱经验同样走升级判定
-      s.money += moneyGain;
+      grantGold(s, moneyGain);          // ★ 金币账本统一（2026-12-15）
       s.drops.push(drop);
       // ★ 野怪击杀奖励：开箱物资真的进背包（原本只进 s.drops 日志，暗核点不到「使用」）
       addBagItemToCard(s, drop, 1);
@@ -6587,7 +6786,7 @@ async function chainTurninNode(context: PluginGameContext | undefined, s: FieldS
   const exp = Math.round(num(qdef.reward?.exp, 0));
   const money = Math.round(num(qdef.reward?.money, 0));
   if (exp > 0) gainPlayerExp(s, exp);
-  if (money > 0) s.money += money;
+  if (money > 0) grantGold(s, money);      // ★ 金币账本统一（2026-12-15）：任务奖励进角色卡金币
   const got: string[] = [];
   for (const it of qdef.reward?.items || []) {
     if (!str(it.name)) continue;
@@ -7325,6 +7524,68 @@ function patchCard(s: FieldSurvivalState, patch: Record<string, any>): void {
   s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
   if (Array.isArray(patch.items)) { s.items = buildItems(card, QUICKBAR_PAGE_SIZE, s.itemMeta); clampQuickbarPages(s); }
   if (Array.isArray(patch.skills)) { s.skills = buildSkills(card, QUICKBAR_PAGE_SIZE, s.skillMeta); clampQuickbarPages(s); }
+}
+
+/* ============================================================
+   ★ 金币账本统一（2026-12-15 修「任务提示奖励金币，但角色卡金币没增加」）
+   ------------------------------------------------------------
+   根因：车队插件历史上存在**两本独立的账**——
+     · 账本 A `s.money`（插件 state 里的「瓶盖」）：击杀赏金 / 开箱 / 任务奖励**往这里加**；
+       NPC 交易也从这里扣。
+     · 账本 B `playerCard.money`（宿主角色卡金币）：**商城 / 载具 / 召唤任务板从这里扣**，
+       只有「卖车 / 卖技能 / 暗核吸收」才往这里加。
+   → 任务赚的钱进了 A、花钱却扣 B → **角色卡金币只出不进**，赚的钱还花不出去。
+
+   修法（统一成一本）：
+     · **唯一账本 = 账本 B `playerCard.money`**（消费侧本来就在用它，且它是宿主权威）；
+     · `s.money` 降级为**镜像**（HUD 与 NPC 交易面板仍读它，但不再独立增减）；
+     · 老存档归一：取两本**较大值**写进 B（不扣玩家已赚的钱），之后两本恒等。
+   ============================================================ */
+
+/** 当前金币（唯一账本：宿主角色卡 playerCard.money） */
+function goldOf(s: FieldSurvivalState): number {
+  return Math.round(num((s as any)?.playerCard?.money, 0));
+}
+
+/** 同步镜像（s.money ← 角色卡金币）。改钱后必须调它，保证 HUD 与交易面板显示一致。 */
+function syncGoldMirror(s: FieldSurvivalState): number {
+  s.money = goldOf(s);
+  return s.money;
+}
+
+/** 加钱（进唯一账本 = 角色卡金币），返回当前总额 */
+function grantGold(s: FieldSurvivalState, amount: number): number {
+  const add = Math.max(0, Math.round(num(amount, 0)));
+  if (!add) return syncGoldMirror(s);
+  patchCard(s, { money: goldOf(s) + add });
+  return syncGoldMirror(s);
+}
+
+/** 扣钱（从唯一账本 = 角色卡金币扣）；不够返回 null（不扣） */
+function spendGold(s: FieldSurvivalState, amount: number): number | null {
+  const cost = Math.max(0, Math.round(num(amount, 0)));
+  const cur = goldOf(s);
+  if (cur < cost) return null;
+  patchCard(s, { money: cur - cost });
+  syncGoldMirror(s);
+  return cur - cost;
+}
+
+/**
+ * ★ 老存档金币账本归一（每局开始时跑一次）。
+ *   取两本**较大值**写进角色卡 —— 方向对玩家有利（任务赚的钱变成能花的钱），
+ *   不会「钱变少」；偏差只在玩家已花过账本 A 的钱时略有出入（幅度很小）。
+ */
+function normalizeGoldLedger(s: FieldSurvivalState): { raised: boolean; delta: number } {
+  const card = goldOf(s);
+  const legacy = Math.round(num(s.money, 0));
+  let delta = 0;
+  if (legacy > card) {
+    delta = legacy - card;
+    patchCard(s, { money: legacy });
+  }
+  syncGoldMirror(s);
+  return { raised: delta > 0, delta };
 }
 
 /** 宿主注入的参数卡若被外部改动，以宿主为准（保证与动态参数卡同步）
@@ -8784,6 +9045,8 @@ const ASYNC_ACTION_NAMES = new Set<string>([
     "sys_dungeon_generate",
     // ★ 空间副本邀请应答（§5.3）：角色有拒绝权，走 LLM → 两段式
     "sys_space_invite",
+    // ★ 副本「agent图」模式：先生成原型插画再切图（生图耗时长 → 两段式）
+    "sys_dungeon_generate_proto",
 ]);
 
 /** 取权威 state（与 handle_action_inner 同一套版本校验，避免两处逻辑漂移） */
@@ -9066,6 +9329,10 @@ async function handle_action_inner(
       //   否则 ally 会先按 start_map 默认落点生成，库里的驻留位置被覆盖（上一局白玩）。
       await restoreSys(context, s);
       (s as any)._sysRestored = true;
+      // ★ 金币账本归一（2026-12-15）：老存档里 s.money（瓶盖账）与 playerCard.money（角色卡账）
+      //   是两本独立的账 → 任务赚的钱进不了角色卡。恢复完立刻归一（取两本较大值，
+      //   方向对玩家有利、不扣已赚的钱），之后以角色卡金币为唯一账本、s.money 只做镜像。
+      (s as any)._goldRaised = normalizeGoldLedger(s);
       if (!(s as any).parked || typeof (s as any).parked !== "object") (s as any).parked = {};
       // ★ 任务板：库里没恢复出任务定义时，读 CLI 上传的 quest_defs（故事包自带任务表）
       await ensureQuestDefs(context, s);
@@ -9222,7 +9489,10 @@ async function handle_action_inner(
       // ★ v5：恢复系统面板持久化数据（纳戒 / 队伍 / 角色卡 / 背包顺序 / 商城）
       // ★ 已在实体生成前恢复过一次（要拿角色位置）；这里不再重复，
       //   否则库里的旧 parked 会覆盖刚按 ai_story_roles 归位好的驻留数据。
-      if (!(s as any)._sysRestored) await restoreSys(context, s);
+      if (!(s as any)._sysRestored) {
+        await restoreSys(context, s);
+        (s as any)._goldRaised = normalizeGoldLedger(s);   // ★ 金币账本归一（2026-12-15）
+      }
       // ★ 修复：restoreSys 恢复 skillMeta 后必须重跑 buildSkills（否则 syncCardFromContext
       //   可能因 card 未变而 return，skills 仍是空 effects_type）
       s.skills = buildSkills(s.playerCard || {}, QUICKBAR_PAGE_SIZE, s.skillMeta);
@@ -9279,6 +9549,11 @@ async function handle_action_inner(
       s.events = [
         narration || `进入「${theme}」：操作你的角色，击杀敌人、开启宝箱、拾取血瓶。`,
       ];
+      // ★ 金币账本归一的提示补在这里（上面 s.events 会被整体重置 → 提示必须放在重置之后）
+      const _gr = (s as any)._goldRaised;
+      if (_gr && _gr.raised) {
+        pushEvent(s, `金币账本已对齐：+${_gr.delta} 金（旧任务/开箱奖励结算，现已可花）`);
+      }
       return okResp(`进入「${theme}」`);
     }
 
@@ -9378,6 +9653,8 @@ async function handle_action_inner(
     }
 
     case "skill": {
+      // ★ 诡异规则「别出声」：技能更响 → 违规即失败（缺口①）
+      if (checkDungeonRule(s, "noise", "你释放了技能")) return okResp("副本失败：违反了这里的规矩");
       if (s.phase !== "playing") return okResp("");
       s.axeMode = false; // ★ 斧头破坏模式：使用技能即收起
       const idx = num(params?.index, 0);
@@ -9481,6 +9758,8 @@ async function handle_action_inner(
       if (s.phase !== "playing") return okResp("");
       const player = s.entities.find((e) => e.side === "player");
       if (!player || !player.alive) return okResp("");
+      // ★ 诡异规则「别出声」：普攻会出声 → 违规即失败（缺口①）
+      if (checkDungeonRule(s, "noise", "你挥了一下")) return okResp("副本失败：违反了这里的规矩");
       // ★ 方案三：普攻——在主手武器射程内找最近活敌，短冷却无消耗
       //   ★ 练习假人（trainingDummy，side=neutral）也算合法攻击目标——
       //   玩家点了假人 → damage() 正常结算；kills/exp 走下面的 dummy 特判（不给经验）
@@ -9793,7 +10072,7 @@ async function handle_action_inner(
       const exp = Math.round(num(def.reward?.exp, 0));
       const money = Math.round(num(def.reward?.money, 0));
       if (exp > 0) gainPlayerExp(s, exp);
-      if (money > 0) s.money += money;
+      if (money > 0) grantGold(s, money);  // ★ 金币账本统一（2026-12-15）：任务奖励进角色卡金币
       const got: string[] = [];
       for (const it of def.reward?.items || []) {
         if (!str(it.name)) continue;
@@ -10842,7 +11121,7 @@ async function handle_action_inner(
           npcMoney: w.money,
           npcBag: w.bag,
           goods: tradeGoodsFor(s, npcId),
-          playerMoney: Math.round(num(s.money, 0)),
+          playerMoney: goldOf(s),        // ★ 金币账本统一（2026-12-15）：与角色卡金币同源
           playerBag: (s.items || []).map((x) => ({ name: String(x?.name || ""), count: Number(x?.count) || 0 })),
         },
       }));
@@ -10856,8 +11135,7 @@ async function handle_action_inner(
       const good = tradeGoodsFor(s, npcId).find((g) => sameName(g.name, name));
       if (!good) return okResp(`对方没有「${name}」出售`);
       const price = good.price;
-      if (num(s.money, 0) < price) return okResp(`你的钱不够（需要 ${price}，你有 ${Math.round(num(s.money, 0))}）`);
-      s.money = Math.round(num(s.money, 0)) - price;
+      if (spendGold(s, price) === null) return okResp(`你的钱不够（需要 ${price}，你有 ${goldOf(s)}）`);   // ★ 金币账本统一（2026-12-15）
       const w = tradeWallet(s, npcId);
       w.money += price;
       addBagItemToCard(s, name, 1);
@@ -10879,7 +11157,7 @@ async function handle_action_inner(
       if (!takePlayerItem(s, name)) return okResp(`你的背包里没有「${name}」`);
       w.money -= price;
       walletAddItem(w, name, base);
-      s.money = Math.round(num(s.money, 0)) + price;
+      grantGold(s, price);              // ★ 金币账本统一（2026-12-15）
       void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`卖出「${name}」，得到 ${price} 金钱`);
     }
@@ -12072,6 +12350,20 @@ async function handle_action_inner(
       };
       // ★ 副本进度（清怪 / 开箱）：退出时按 objectives 判定并结算奖励
       (s as any).dungeonProgress = { kills: 0, chests: 0 };
+      // ★ 诡异副本的规则（缺口①）：设计单里的 rules 灌进 state.dungeonRules，
+      //   触发即失败（checkDungeonRule → failDungeon → 送回原路段）。
+      const _rules = Array.isArray((spec as any)?.rules) ? ((spec as any).rules as any[]) : [];
+      (s as any).dungeonRules = _rules
+        .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
+        .slice(0, 3)
+        .map((r: any, i: number) => ({
+          id: str(r.id) || `rule_${i}`,
+          text: str(r.text).slice(0, 40) || "别乱动这里的东西",
+          forbid: String(r.forbid),
+        }));
+      (s as any).dungeonViolations = [];
+      (s as any)._dungeonBackDist = 0;
+      (s as any)._dungeonLastPos = null;
       s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
       issueTeleport(s, {
         mapName: levelName,
@@ -12099,6 +12391,9 @@ async function handle_action_inner(
         type: str(params?.type) || "quest",
         theme: str(params?.theme).slice(0, 16) || "cellar",
         desc: str(params?.desc).slice(0, 200),
+        // ★ 玩家指定的「里面有什么物件 / 有什么事件」——直接写进提示词，agent 照此布置
+        props: str(params?.props).slice(0, 160),
+        events: str(params?.events).slice(0, 160),
         weather: str(params?.weather) || "阴",
         time: str(params?.time) || "黄昏",
         risk: str(params?.risk) || "safe",
@@ -12121,6 +12416,139 @@ async function handle_action_inner(
         await context?.tsApi?.pluginData?.set?.(`convoy_dungeon_design:${key}`, { design, at: Date.now() });
       } catch { /* 落盘失败不影响本次生成 */ }
       return { code: 0, message: "ok", state: s, response: JSON.stringify(design) };
+    }
+
+    case "sys_dungeon_generate_proto": {
+      // ★ 副本「agent图」模式（2026-12-14）：先生成 16:9 **原型插画**，再由前端切图成图集、
+      //   拼成副本地图（复刻路段 V2 的 proto 链路，但走**两段式**：结论一定经 pendingOps 回推，
+      //   不用 fire-and-forget + 轮询那套 —— 路段踩过「state 推送时序导致回包永远到不了前端」的坑）。
+      //   宿主只管生图 + 外置 pluginData；切片/拼图全在前端（宿主无图像库）。
+      const key = str(params?.key);
+      if (!key) return okResp("缺少副本 key");
+      const brief = {
+        title: str(params?.title).slice(0, 20) || "无名副本",
+        kind: str(params?.kind) || "story",
+        subtype: str(params?.subtype) || "quest",
+        theme: str(params?.theme).slice(0, 40),
+        desc: str(params?.desc).slice(0, 200),
+        props: str(params?.props).slice(0, 160),
+        events: str(params?.events).slice(0, 160),
+        weather: str(params?.weather) || "阴",
+        time: str(params?.time) || "黄昏",
+        risk: str(params?.risk) || "safe",
+        dangerLv: Math.max(1, Math.min(3, Math.round(num(params?.dangerLv, 1)))),
+      };
+      const prompt = [
+        `${brief.title}｜${brief.kind === "space" ? "空间副本" : "剧情副本"}｜${brief.subtype}`,
+        `场景：${brief.theme || brief.subtype}。${brief.desc}`,
+        brief.props ? `里面要有这些物件：${brief.props}。` : "",
+        brief.events ? `场景里要有这些事件/痕迹：${brief.events}。` : "",
+        `天气${brief.weather}，时段${brief.time}，危险度${brief.risk === "danger" ? "高" : "低"}，强度${brief.dangerLv}。`,
+        "末世废土风格，16:9 横向概念插画，俯视偏横版的室内/场地场景，用于切成图块地图。",
+      ].join("\n");
+      const img = await generateProtoImageAI(context, prompt);
+      if (!img.ok || !img.image) {
+        return { code: 0, message: "ok", state: s, response: "" };   // 空响应 → 前端回落兜底
+      }
+      const refKey = `convoy_dungeon_proto_img:${key}`;
+      try {
+        await context?.tsApi?.pluginData?.set?.(refKey, img.image);
+      } catch { /* 外置失败 → 前端拿不到图 → 回落兜底 */ }
+      return { code: 0, message: "ok", state: s, response: JSON.stringify({ ref: refKey, key }) };
+    }
+
+    case "sys_dungeon_place_discover": {
+      // ★ 地点发现（缺口③）：玩家走到某一段时自动「发现」那个地点（营地 / 基地 / 商店…）。
+      //   发现列表存 state.dungeonPlaces（宿主权威），副本面板按它过滤（没发现的不显示）。
+      const placeId = str(params?.placeId).slice(0, 40);
+      if (!placeId) return okResp("缺少 placeId");
+      const list: string[] = Array.isArray((s as any).dungeonPlaces) ? ((s as any).dungeonPlaces as string[]) : [];
+      if (list.includes(placeId)) return okResp(`已发现过「${placeId}」`);
+      list.push(placeId);
+      (s as any).dungeonPlaces = list;
+      const title = str(params?.title).slice(0, 20);
+      pushEvent(s, `你发现了${title ? "「" + title + "」" : "一个地方"}`);
+      void persistSys(ctxRef(), s).catch(() => {});
+      return okResp(`发现了「${title || placeId}」`);
+    }
+
+    case "sys_dungeon_interact": {
+      // ★ 副本交互点探查（2026-12-14 M1f）：玩家在副本里靠近一个「物件 / 事件」热点，
+      //   点「🔍 探查」→ 宿主返回这段描述，并把「线索」按**首次探查**给进背包（同一热点只给一次）。
+      //   探查过的热点记在 state.dungeonExplored[副本key] 里，刷新/重进不重复给。
+      const dc = (s as any).dungeonContext as any;
+      if (!dc) return okResp("当前不在副本里");
+      const name = str(params?.name).slice(0, 24);
+      if (!name) return okResp("缺少探查目标");
+      // ★ 诡异规则「别乱动」：探查场景物件即违规（缺口①）
+      if (checkDungeonRule(s, "touch", `你动了「${name}」`)) return okResp("副本失败：违反了这里的规矩");
+      // ★ 交互动作（缺口②+④）：探查点可以带 action（rest/shop/eat/drink/talk/explore）
+      const act = str(params?.action || "explore");
+      const dcCtx = (s as any).dungeonContext as any;
+      const specAct = findDungeonInteractAction(dcCtx, name);
+      const action = specAct || (act !== "explore" ? act : "");
+      if (action === "rest") {
+        const pe2 = playerEntity(s);
+        if (pe2) {
+          pe2.hp = pe2.maxHp;
+          pe2.mp = pe2.maxMp ?? 0;
+        }
+        pushEvent(s, `在「${name}」歇了一会儿`);
+        void persistSys(ctxRef(), s).catch(() => {});
+        return okResp(`在「${name}」休息了一会儿，体力与状态都恢复了。`);
+      }
+      if (action === "eat") {
+        // 吃一份干粮回 HP（背包里有才吃）
+        const ate = consumeOneItem(s, "干粮");
+        if (!ate) return okResp("背包里没有干粮，吃不了。");
+        const pe3 = playerEntity(s);
+        if (pe3) pe3.hp = Math.min(pe3.maxHp, num(pe3.hp, 0) + 40);
+        pushEvent(s, `在「${name}」吃了顿干粮`);
+        void persistSys(ctxRef(), s).catch(() => {});
+        return okResp(`你在「${name}」吃了顿干粮，恢复了些体力。`);
+      }
+      if (action === "drink") {
+        const pe4 = playerEntity(s);
+        if (pe4) pe4.mp = pe4.maxMp ?? 0;
+        pushEvent(s, `在「${name}」喝了杯热的`);
+        void persistSys(ctxRef(), s).catch(() => {});
+        return okResp(`你在「${name}」喝了杯热的，状态回来了。`);
+      }
+      if (action === "shop") {
+        // ★ 买卖：宿主不代劳，直接告诉前端开商城（商城买卖走 sys_shop_buy/sell，金币在角色卡）
+        pushEvent(s, `在「${name}」翻了翻货架`);
+        return okResp(`SHOP_OPEN:${name}`);
+      }
+      if (action === "talk") {
+        // ★ 说话（缺口②）：调剧情 agent 生成一句角色化旁白
+        const line = await dungeonTalkAI(ctxRef(), {
+          place: String(dcCtx?.title || ""),
+          point: name,
+          desc: str(params?.desc),
+          player: String(playerEntity(s)?.name || "玩家"),
+        });
+        pushEvent(s, `${name}：${line}`);
+        return okResp(line);
+      }
+      const key = str(dc.key);
+      const explored: Record<string, boolean> = ((s as any).dungeonExplored && typeof (s as any).dungeonExplored === "object")
+        ? (s as any).dungeonExplored
+        : ((s as any).dungeonExplored = {});
+      const first = !explored[key + "|" + name];
+      if (first) {
+        explored[key + "|" + name] = true;
+        // 线索物品：按副本类型给一件（剧情副本给线索类，空间副本给补给类）
+        const isStory = str(dc.kind) !== "space";
+        const clue = isStory
+          ? (str(dc.spec?.props) ? "残页" : "干粮")
+          : "废铁零件";
+        addBagItemToCard(s, clue, 1);
+        floater(s, `探查：${name}`, playerEntity(s)?.x ?? 0, (playerEntity(s)?.y ?? 0) - 1.5);
+        pushEvent(s, `探查了「${name}」${str(params?.desc) ? "：" + str(params?.desc).slice(0, 40) : ""}（获得 ${clue}×1）`);
+        void persistSys(context, s).catch(() => {});
+        return okResp(`「${name}」：${str(params?.desc) || "没什么特别的。"}（获得 ${clue}×1）`);
+      }
+      return okResp(`「${name}」：${str(params?.desc) || "这里已经被你翻过一遍了。"}`);
     }
 
     case "sys_dungeon_exit": {
@@ -12183,6 +12611,10 @@ async function handle_action_inner(
         granted += count;
       }
       (s as any).dungeonProgress = null;
+      (s as any).dungeonRules = [];          // ★ 诡异规则（缺口①）：出副本即清
+      (s as any).dungeonViolations = [];
+      (s as any)._dungeonBackDist = 0;
+      (s as any)._dungeonLastPos = null;
 
       // ⑥ 清副本上下文 + 下发落点
       (s as any).dungeonContext = null;

@@ -1,7 +1,7 @@
 {
  "version": 1,
- "updated": "2026-12-14",
- "purpose": "预制副本清单（\"预制菜\"）。文件在同目录 dungeon/<file>.json；地图编辑器可在此目录新增副本地图。",
+ "updated": "2026-12-15",
+ "purpose": "预制副本清单（\"预制菜\"）。每种副本类型/子类型各一张**原型切图**预制图（16:9 原型插画 → 切成图集 → 逐格映射成地图），文件在同目录 dungeon/<id>.json，专属图集在 images/dungeon/<id>.png。地图编辑器可在此目录继续新增副本地图。",
  "dungeons": [
   {
    "id": "basementCellar",
@@ -9,9 +9,605 @@
    "file": "basementCellar.json",
    "kind": "story",
    "type": "quest",
+   "width": 24,
+   "height": 16,
    "weather": "阴",
    "time": "夜",
-   "desc": "塌方的旧地窖，空气里混着铁锈与霉味。两只箱子被人翻过，角落还剩些废铁零件。"
+   "desc": "塌方的旧地窖，空气里混着铁锈与霉味。两口箱子被人翻过，角落还剩些废铁零件。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "旧货箱",
+     "desc": "箱底压着半包旧零件",
+     "action": "explore"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "loot",
+     "count": 2,
+     "desc": "翻完这里的箱子"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "废铁零件",
+     "count": 2
+    },
+    {
+     "name": "干粮",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "id": "questHunt",
+   "title": "狩猎委托",
+   "file": "questHunt.json",
+   "kind": "story",
+   "type": "quest",
+   "width": 32,
+   "height": 20,
+   "weather": "阴",
+   "time": "黄昏",
+   "desc": "荒废的狩猎据点，锈蚀的铁笼与捕兽夹围出一小片空地，兽骨散在泥里。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "捕兽夹",
+     "desc": "夹口上还留着旧血",
+     "action": "explore"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "kill",
+     "count": 3,
+     "desc": "清掉这里的守卫"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "兽皮",
+     "count": 2
+    },
+    {
+     "name": "工具卷",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "id": "storyRuins",
+   "title": "往事残章",
+   "file": "storyRuins.json",
+   "kind": "story",
+   "type": "pure_story",
+   "width": 24,
+   "height": 16,
+   "weather": "晴",
+   "time": "清晨",
+   "desc": "久无人住的旧屋，灰尘盖住了所有东西；有人在这里留下过一双鞋。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "旧钢琴",
+     "desc": "琴盖被掀开过",
+     "action": "talk"
+    },
+    {
+     "kind": "半杯冷茶",
+     "desc": "茶面结了一层膜",
+     "action": "explore"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "explore",
+     "count": 1,
+     "desc": "把这间屋子走一遍"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "干粮",
+     "count": 1
+    },
+    {
+     "name": "生锈的钥匙",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "id": "weirdCorridor",
+   "title": "诡夜回廊",
+   "file": "weirdCorridor.json",
+   "kind": "story",
+   "type": "weird",
+   "width": 32,
+   "height": 20,
+   "weather": "雾",
+   "time": "深夜",
+   "desc": "废弃实验楼的走廊，警示标褪了色，应急灯一明一灭。规则就写在墙上的划痕里。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "应急灯",
+     "desc": "灯每眨一次，地上就多一道影子",
+     "action": "talk"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "explore",
+     "count": 1,
+     "desc": "走到走廊尽头"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "荧光石",
+     "count": 1
+    },
+    {
+     "name": "干粮",
+     "count": 1
+    }
+   ],
+   "rules": [
+    {
+     "id": "r_noise",
+     "text": "别出声",
+     "forbid": "noise"
+    },
+    {
+     "id": "r_loot",
+     "text": "别开那些箱子",
+     "forbid": "loot"
+    },
+    {
+     "id": "r_back",
+     "text": "别往回走",
+     "forbid": "back"
+    }
+   ]
+  },
+  {
+   "id": "cockpit",
+   "title": "驾驶舱",
+   "file": "cockpit.json",
+   "kind": "space",
+   "type": "cockpit",
+   "width": 24,
+   "height": 16,
+   "weather": "室内",
+   "time": "灯光",
+   "desc": "改装皮卡的驾驶位，方向盘上落了一层灰，中控台塞着扳手与空罐。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "方向盘",
+     "desc": "灰厚得能写字",
+     "action": "explore"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "explore",
+     "count": 1,
+     "desc": "看清这辆车的状况"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "废铁零件",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "id": "cargoHold",
+   "title": "存储仓",
+   "file": "cargoHold.json",
+   "kind": "space",
+   "type": "cargo",
+   "width": 32,
+   "height": 20,
+   "weather": "室内",
+   "time": "灯光",
+   "desc": "货舱里成排的货架与绑带，货箱油桶堆得只剩一条缝能侧身过去。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "货架",
+     "desc": "有一格被清空了，只剩压痕",
+     "action": "explore"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "loot",
+     "count": 1,
+     "desc": "检查货架"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "废铁零件",
+     "count": 2
+    }
+   ]
+  },
+  {
+   "id": "passengerCabin",
+   "title": "乘客仓",
+   "file": "passengerCabin.json",
+   "kind": "space",
+   "type": "passenger",
+   "width": 24,
+   "height": 16,
+   "weather": "室内",
+   "time": "灯光",
+   "desc": "巴士的乘客舱，座位上还留着没人带走的毯子。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "空座位",
+     "desc": "毯子还在，人不见了",
+     "action": "talk"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "explore",
+     "count": 1,
+     "desc": "走一趟车厢"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "干粮",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "id": "activityLounge",
+   "title": "活动仓",
+   "file": "activityLounge.json",
+   "kind": "space",
+   "type": "activity",
+   "width": 24,
+   "height": 16,
+   "weather": "室内",
+   "time": "灯光",
+   "desc": "货车后厢改装出的活动空间，串灯亮着，角落那台收音机还在滋滋响。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "收音机",
+     "desc": "还在滋滋响",
+     "action": "talk"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "explore",
+     "count": 1,
+     "desc": "在这个角落待一会儿"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "干粮",
+     "count": 1
+    },
+    {
+     "name": "荧光石",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "id": "campFire",
+   "title": "车队营地",
+   "file": "campFire.json",
+   "kind": "space",
+   "type": "camp",
+   "width": 32,
+   "height": 20,
+   "weather": "阴",
+   "time": "夜",
+   "desc": "荒野里的临时营地，石块围出的火塘还留着灰，帐篷被风掀了半边。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "火塘",
+     "desc": "灰里还有余温",
+     "action": "rest"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "explore",
+     "count": 1,
+     "desc": "在营地走一圈"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "干粮",
+     "count": 2
+    }
+   ],
+   "place": true,
+   "unlockSeg": 2
+  },
+  {
+   "id": "baseOutpost",
+   "title": "荒原基地",
+   "file": "baseOutpost.json",
+   "kind": "space",
+   "type": "base",
+   "width": 44,
+   "height": 26,
+   "weather": "沙尘",
+   "time": "正午",
+   "desc": "废土里的据点，水泥墙与铁皮拼出的隔断，工作台上摊着拆了一半的零件。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "工作台",
+     "desc": "零件拆了一半",
+     "action": "rest"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "loot",
+     "count": 2,
+     "desc": "翻一翻工作台"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "废铁零件",
+     "count": 3
+    },
+    {
+     "name": "工具卷",
+     "count": 1
+    }
+   ],
+   "place": true,
+   "unlockSeg": 6
+  },
+  {
+   "id": "personalVault",
+   "title": "个人异空间",
+   "file": "personalVault.json",
+   "kind": "space",
+   "type": "personal",
+   "width": 24,
+   "height": 16,
+   "weather": "室内",
+   "time": "灯光",
+   "desc": "属于某人的储物间，柜子塞满了杂物，钉板上挂着工具和旧衣服。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "铁皮箱",
+     "desc": "抽屉半开着",
+     "action": "explore"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "loot",
+     "count": 1,
+     "desc": "打开那个铁皮箱"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "工具卷",
+     "count": 1
+    },
+    {
+     "name": "生锈的钥匙",
+     "count": 1
+    }
+   ],
+   "place": true,
+   "unlockSeg": 4
+  },
+  {
+   "id": "villa",
+   "title": "郊野别墅",
+   "file": "villa.json",
+   "kind": "space",
+   "type": "villa",
+   "width": 32,
+   "height": 20,
+   "weather": "晴",
+   "time": "正午",
+   "desc": "荒野里的旧别墅，厚灰盖着沙发与钢琴，蒙布的相框还挂在墙上。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "旧沙发",
+     "desc": "坐垫上还有凹痕",
+     "action": "explore"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "explore",
+     "count": 1,
+     "desc": "把这栋房子走一遍"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "干粮",
+     "count": 1
+    },
+    {
+     "name": "荧光石",
+     "count": 1
+    }
+   ],
+   "place": true,
+   "unlockSeg": 3
+  },
+  {
+   "id": "community",
+   "title": "旧城小区",
+   "file": "community.json",
+   "kind": "space",
+   "type": "community",
+   "width": 44,
+   "height": 26,
+   "weather": "雾",
+   "time": "黄昏",
+   "desc": "废弃小区的内院，晾衣绳还挂着破布，健身器材锈成了一团。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "花坛",
+     "desc": "有人种了新东西",
+     "action": "talk"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "explore",
+     "count": 1,
+     "desc": "在院子里走一圈"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "废铁零件",
+     "count": 2
+    }
+   ],
+   "place": true,
+   "unlockSeg": 5
+  },
+  {
+   "id": "shop",
+   "title": "杂货商店",
+   "file": "shop.json",
+   "kind": "space",
+   "type": "shop",
+   "width": 32,
+   "height": 20,
+   "weather": "室内",
+   "time": "灯光",
+   "desc": "废土杂货铺，货架上摆着罐头与工具，柜台后的算盘珠子缺了几颗。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "货架",
+     "desc": "有一格空着",
+     "action": "shop"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "loot",
+     "count": 1,
+     "desc": "看看货架上还剩什么"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "工具卷",
+     "count": 1
+    },
+    {
+     "name": "干粮",
+     "count": 1
+    }
+   ],
+   "place": true,
+   "unlockSeg": 1
+  },
+  {
+   "id": "restaurant",
+   "title": "路边餐馆",
+   "file": "restaurant.json",
+   "kind": "space",
+   "type": "restaurant",
+   "width": 32,
+   "height": 20,
+   "weather": "阴",
+   "time": "夜",
+   "desc": "公路边的小餐馆，铁锅还架在灶上，角落里堆着空啤酒箱。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "灶台",
+     "desc": "锅还是温的",
+     "action": "eat"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "loot",
+     "count": 1,
+     "desc": "翻一翻那些空箱子"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "干粮",
+     "count": 2
+    }
+   ],
+   "place": true,
+   "unlockSeg": 3
+  },
+  {
+   "id": "cafe",
+   "title": "街角咖啡店",
+   "file": "cafe.json",
+   "kind": "space",
+   "type": "cafe",
+   "width": 24,
+   "height": 16,
+   "weather": "室内",
+   "time": "灯光",
+   "desc": "街角的旧咖啡店，磨砂玻璃透进灰光，搪瓷杯还摆在吧台上。",
+   "source": "proto-slice",
+   "interacts": [
+    {
+     "kind": "吧台",
+     "desc": "角落那杯还没喝完",
+     "action": "drink"
+    }
+   ],
+   "objectives": [
+    {
+     "type": "explore",
+     "count": 1,
+     "desc": "在吧台边坐一会儿"
+    }
+   ],
+   "rewards": [
+    {
+     "name": "干粮",
+     "count": 1
+    },
+    {
+     "name": "荧光石",
+     "count": 1
+    }
+   ],
+   "place": true,
+   "unlockSeg": 2
   }
  ]
 }

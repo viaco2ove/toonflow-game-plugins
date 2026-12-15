@@ -1,0 +1,320 @@
+<script setup lang="ts">
+/**
+ * DungeonGenModal.vue —— 「生成新副本」弹窗（可拖动 / 可全屏）
+ * ============================================================
+ * 2026-12-14 副本设计.详细.md：选**副本类型 → 子类型 → 生成方式 → 副本信息**再生成。
+ * 生成方式含 **agent图**（先生成 16:9 原型插画，再切图成图集拼成副本地图）。
+ *
+ * 交互：
+ *   · 标题栏 @pointerdown 拖动（可拖动），右上角 ⛶/◱ 切换全屏；
+ *   · 类型/子类型/生成方式都是即时切换，改动即时反映到表单预览；
+ *   · 「开始生成」emit('generate', form)；「取消」emit('close')。
+ */
+import { computed, ref, watch } from "vue";
+import {
+  DUNGEON_KINDS, DUNGEON_GEN_MODES, DEFAULT_GEN_FORM, defaultTitleFor, rollDungeonForm,
+  type DungeonGenForm,
+} from "../convoy/dungeonTypes";
+
+const props = defineProps<{
+  /** 打开时带入的初始表单 */
+  form?: Partial<DungeonGenForm>;
+  /** 生成中（禁用按钮、显示进度） */
+  busy?: boolean;
+  /** 进度文案 */
+  busyText?: string;
+}>();
+
+const emit = defineEmits<{
+  (e: "close"): void;
+  (e: "generate", form: DungeonGenForm): void;
+}>();
+
+const form = ref<DungeonGenForm>({ ...DEFAULT_GEN_FORM, ...(props.form || {}) });
+watch(() => props.form, (v) => { if (v) form.value = { ...form.value, ...v }; });
+
+/* ---------- 拖动 ---------- */
+const pos = ref({ x: 0, y: 0 });
+const dragging = ref(false);
+let dragFrom = { x: 0, y: 0, ox: 0, oy: 0 };
+
+function onHeadDown(e: PointerEvent): void {
+  if (fullscreen.value) return;
+  const t = e.target as HTMLElement;
+  if (t && t.closest("button")) return;          // 按钮不触发拖动
+  dragging.value = true;
+  dragFrom = { x: e.clientX, y: e.clientY, ox: pos.value.x, oy: pos.value.y };
+  (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+}
+function onHeadMove(e: PointerEvent): void {
+  if (!dragging.value) return;
+  pos.value = { x: dragFrom.ox + (e.clientX - dragFrom.x), y: dragFrom.oy + (e.clientY - dragFrom.y) };
+}
+function onHeadUp(e: PointerEvent): void {
+  dragging.value = false;
+  (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
+}
+
+/* ---------- 全屏 ---------- */
+const fullscreen = ref(false);
+function toggleFull(): void {
+  fullscreen.value = !fullscreen.value;
+  if (!fullscreen.value) pos.value = { x: 0, y: 0 };
+}
+
+/* ---------- 表单联动 ---------- */
+const curKind = computed(() => DUNGEON_KINDS.find((k) => k.id === form.value.kind) || DUNGEON_KINDS[0]);
+const curMode = computed(() => DUNGEON_GEN_MODES.find((m) => m.id === form.value.genMode) || DUNGEON_GEN_MODES[0]);
+
+function pickKind(id: string): void {
+  form.value.kind = id;
+  const k = DUNGEON_KINDS.find((x) => x.id === id);
+  if (k && !k.subtypes.some((s) => s.id === form.value.subtype)) {
+    form.value.subtype = k.subtypes[0]?.id || "";
+    form.value.title = defaultTitleFor(form.value.kind, form.value.subtype);
+  }
+}
+function pickSubtype(id: string): void {
+  form.value.subtype = id;
+  if (!form.value.title || form.value.title === defaultTitleFor(form.value.kind, "")) {
+    form.value.title = defaultTitleFor(form.value.kind, id);
+  }
+}
+function pickMode(id: string): void {
+  form.value.genMode = id as any;
+}
+
+const titlePlaceholder = computed(() => defaultTitleFor(form.value.kind, form.value.subtype));
+
+/** ★ 骰子：一键随机填满表单（名字 / 背景 / 物件 / 事件 / 天气时段 / 危险度 / 强度） */
+function onRoll(): void {
+  form.value = rollDungeonForm(form.value);
+}
+
+function submit(): void {
+  const t = String(form.value.title || "").trim() || titlePlaceholder.value;
+  emit("generate", { ...form.value, title: t });
+}
+</script>
+
+<template>
+  <div class="dgm" :class="{ 'dgm--full': fullscreen }" :style="fullscreen ? undefined : { transform: `translate(${pos.x}px, ${pos.y}px)` }">
+    <div class="dgm__head" @pointerdown="onHeadDown" @pointermove="onHeadMove" @pointerup="onHeadUp" @pointercancel="onHeadUp">
+      <span class="dgm__title">生成新副本</span>
+      <span class="dgm__drag" title="按住拖动">⠿</span>
+      <button class="dgm__x" :title="fullscreen ? '退出全屏' : '全屏显示'" @pointerdown.stop @click="toggleFull">{{ fullscreen ? "◱" : "⛶" }}</button>
+      <button class="dgm__x" title="关闭" @pointerdown.stop @click="emit('close')">×</button>
+    </div>
+
+    <div class="dgm__body">
+      <!-- ① 副本类型 -->
+      <div class="dgm__row">
+        <span class="dgm__k">副本类型</span>
+        <span class="dgm__opts">
+          <button v-for="k in DUNGEON_KINDS" :key="k.id" class="dgm__opt" :class="{ 'dgm__opt--on': form.kind === k.id }" @click="pickKind(k.id)">
+            {{ k.label }}
+          </button>
+        </span>
+        <span class="dgm__hint">{{ curKind.hint }}</span>
+      </div>
+
+      <!-- ② 子类型 -->
+      <div class="dgm__row">
+        <span class="dgm__k">子类型</span>
+        <span class="dgm__opts dgm__opts--wrap">
+          <button v-for="s in curKind.subtypes" :key="s.id" class="dgm__opt dgm__opt--sm" :class="{ 'dgm__opt--on': form.subtype === s.id }" @click="pickSubtype(s.id)">
+            {{ s.label }}
+          </button>
+        </span>
+      </div>
+
+      <!-- ③ 生成方式 -->
+      <div class="dgm__row">
+        <span class="dgm__k">生成方式</span>
+        <span class="dgm__opts dgm__opts--wrap">
+          <button v-for="m in DUNGEON_GEN_MODES" :key="m.id" class="dgm__opt dgm__opt--sm" :class="{ 'dgm__opt--on': form.genMode === m.id }" :title="m.hint" @click="pickMode(m.id)">
+            {{ m.label }}<i v-if="m.cost === 'image'" class="dgm__cost">图</i><i v-else-if="m.cost === 'llm'" class="dgm__cost dgm__cost--llm">AI</i>
+          </button>
+        </span>
+        <span class="dgm__hint">{{ curMode.hint }}</span>
+      </div>
+
+      <!-- ④ 副本信息 -->
+      <div class="dgm__row">
+        <span class="dgm__k">副本信息</span>
+        <span class="dgm__fields">
+          <label class="dgm__field">
+            <span>副本名</span>
+            <input v-model="form.title" type="text" :placeholder="titlePlaceholder" maxlength="16" />
+          </label>
+          <label class="dgm__field dgm__field--wide">
+            <span>背景</span>
+            <input v-model="form.desc" type="text" placeholder="一句话背景（会写进生成提示词）" maxlength="60" />
+          </label>
+          <label class="dgm__field dgm__field--wide">
+            <span>里面有什么物件</span>
+            <input v-model="form.props" type="text" placeholder="如：锈蚀的铁笼、翻倒的兽箱、石块火塘（骰子会自动填）" maxlength="80" />
+          </label>
+          <label class="dgm__field dgm__field--wide">
+            <span>有什么事件 / 痕迹</span>
+            <input v-model="form.events" type="text" placeholder="如：地上留着新鲜的车辙印，有人刚来过（骰子会自动填）" maxlength="80" />
+          </label>
+          <label class="dgm__field dgm__field--sm">
+            <span>天气</span>
+            <select v-model="form.weather">
+              <option v-for="w in ['阴', '雨', '雾', '雪', '晴', '沙尘']" :key="w" :value="w">{{ w }}</option>
+            </select>
+          </label>
+          <label class="dgm__field dgm__field--sm">
+            <span>时段</span>
+            <select v-model="form.time">
+              <option v-for="t in ['清晨', '正午', '黄昏', '夜', '深夜']" :key="t" :value="t">{{ t }}</option>
+            </select>
+          </label>
+          <label class="dgm__field dgm__field--sm">
+            <span>危险度</span>
+            <select v-model="form.risk">
+              <option value="safe">安全</option>
+              <option value="danger">高危</option>
+            </select>
+          </label>
+          <label class="dgm__field dgm__field--sm">
+            <span>强度</span>
+            <select v-model.number="form.dangerLv">
+              <option :value="1">1</option>
+              <option :value="2">2</option>
+              <option :value="3">3</option>
+            </select>
+          </label>
+        </span>
+      </div>
+
+      <!-- 摘要 -->
+      <div class="dgm__sum">
+        <span class="dgm__k">摘要</span>
+        <span>{{ curKind.label }} · {{ curKind.subtypes.find((s) => s.id === form.subtype)?.label || form.subtype }} · {{ curMode.label }} · {{ form.title || titlePlaceholder }} · {{ form.weather }}{{ form.time }} · {{ form.risk === 'danger' ? '高危' : '安全' }} · 强度{{ form.dangerLv }}</span>
+        <span v-if="form.props" class="dgm__sum2">物件：{{ form.props }}</span>
+        <span v-if="form.events" class="dgm__sum2">事件：{{ form.events }}</span>
+      </div>
+    </div>
+
+    <div class="dgm__foot">
+      <span class="dgm__busy" v-if="busy">{{ busyText || "生成中…" }}</span>
+      <button class="dgm__btn dgm__btn--dice" title="随机填充副本名 / 背景 / 物件 / 事件 / 天气时段" :disabled="busy" @click="onRoll">🎲 随机填充</button>
+      <button class="dgm__btn" @click="emit('close')">取消</button>
+      <button class="dgm__btn dgm__btn--main" :disabled="busy" @click="submit">开始生成</button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.dgm {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  margin-left: -300px;
+  margin-top: -220px;
+  width: 600px;
+  max-width: 92vw;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(16, 18, 24, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  z-index: 60;
+}
+.dgm--full {
+  left: 0;
+  top: 0;
+  margin: 0;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+}
+.dgm__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: grab;
+  user-select: none;
+}
+.dgm__head:active { cursor: grabbing; }
+.dgm__title { font-size: 13px; color: #ffd76a; font-weight: 600; }
+.dgm__drag { font-size: 12px; color: #5c6a78; }
+.dgm__x {
+  margin-left: auto;
+  font-size: 12px;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cfd8e3;
+  cursor: pointer;
+}
+.dgm__x + .dgm__x { margin-left: 0; }
+.dgm__body { padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.dgm__row { display: flex; flex-direction: column; gap: 6px; }
+.dgm__k { font-size: 12px; color: #9fb4c8; }
+.dgm__opts { display: flex; gap: 6px; }
+.dgm__opts--wrap { flex-wrap: wrap; }
+.dgm__opt {
+  font-size: 12px;
+  padding: 5px 12px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dfe8f0;
+  cursor: pointer;
+}
+.dgm__opt--sm { padding: 4px 9px; font-size: 11px; }
+.dgm__opt--on { background: rgba(255, 215, 106, 0.22); border-color: rgba(255, 215, 106, 0.5); color: #ffe6a8; }
+.dgm__cost { font-style: normal; font-size: 9px; margin-left: 4px; color: #7ed07e; }
+.dgm__cost--llm { color: #9fc4ff; }
+.dgm__hint { font-size: 11px; color: #7d8b99; line-height: 1.5; }
+.dgm__fields { display: flex; flex-wrap: wrap; gap: 8px; }
+.dgm__field { display: flex; flex-direction: column; gap: 3px; }
+.dgm__field > span { font-size: 11px; color: #7d8b99; }
+.dgm__field--wide { flex: 1 1 220px; }
+.dgm__field--sm { flex: 0 0 84px; }
+.dgm__field input, .dgm__field select {
+  font-size: 12px;
+  padding: 4px 6px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #dfe8f0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+}
+.dgm__sum {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: #8fa3b5;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 5px;
+  padding: 6px 8px;
+}
+.dgm__sum2 { color: #9fb4c8; }
+.dgm__btn--dice { border-color: rgba(159, 196, 255, 0.45); color: #cfe3ff; }
+.dgm__btn--dice:hover:not(:disabled) { background: rgba(90, 155, 255, 0.28); }
+.dgm__foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.dgm__busy { font-size: 11px; color: #ffd76a; margin-right: auto; }
+.dgm__btn {
+  font-size: 12px;
+  padding: 5px 14px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.07);
+  color: #dfe8f0;
+  cursor: pointer;
+}
+.dgm__btn--main { background: rgba(255, 215, 106, 0.22); border-color: rgba(255, 215, 106, 0.5); color: #ffe6a8; }
+.dgm__btn:disabled { opacity: 0.5; cursor: not-allowed; }
+</style>

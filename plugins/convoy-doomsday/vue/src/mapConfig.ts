@@ -591,6 +591,13 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
             arch_id: props.arch_id != null ? String(props.arch_id) : undefined,
             // ★ 扩充标记（2026-12-10 设计原文「浮标：扩充」）→ 实体 ex_pack → 头顶浮标
             ex_pack: props.ex_pack === true,
+            // ★ 副本交互点（2026-12-14 M1f）：副本里的「物件 / 事件」标记
+            //   —— 不注入实体（画成 NPC 会很怪：插画图集里没有角色贴图），
+            //   前端单独检测 → 靠近出「🔍 探查」按钮
+            dungeonInteract: props.dungeon_interact === true,
+            dungeonInteractDesc: props.dungeon_interact_desc != null ? String(props.dungeon_interact_desc) : undefined,
+            // ★ 交互动作（缺口②+④）：explore/talk/rest/shop/eat/drink
+            dungeonInteractAction: props.dungeon_interact_action != null ? String(props.dungeon_interact_action) : "explore",
           });
         } else if ((normalizeCamp(props.camp) !== "neutral"
                    && (isKnownMobType(String(props.entity_type)) || normalizeCamp(props.camp) === "hostile"))

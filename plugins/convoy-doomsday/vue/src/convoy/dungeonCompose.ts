@@ -25,7 +25,10 @@ export interface DungeonDesign {
   chests?: Array<{ tier: number }>;
   objectives?: Array<{ type: string; count: number; desc?: string }>;
   rewards?: Array<{ name: string; count: number }>;
-  interact?: Array<{ kind: string; desc?: string }>;
+  /** 交互点；action ∈ explore|talk|rest|shop|eat|drink（缺口②+④） */
+  interact?: Array<{ kind: string; desc?: string; action?: string }>;
+  /** ★ 诡异副本的规则（缺口①）：forbid ∈ noise/loot/touch/back */
+  rules?: Array<{ id?: string; text?: string; forbid: string }>;
   title?: string;
   desc?: string;
   note?: string;
@@ -88,13 +91,29 @@ export interface ComposedDungeon {
   exit: { x: number; y: number };
 }
 
+/** ★ 可选的「原型切图图集」：agent_img 模式下用它当地面（插画即图集，每格 = 插画对应位置） */
+export interface DungeonAtlas {
+  /** 图集 dataUrl（浏览器可直接当 tileset.image 用） */
+  dataUrl: string;
+  /** 图集网格列数（= 房间宽） */
+  cols: number;
+  /** 图集网格行数（= 房间高） */
+  rows: number;
+}
+
 /**
  * 把设计单编译成一张封闭房间地图。
  * @param design 设计单（agent 出）
  * @param pal    材质 palette（terrain.<id>.json）
  * @param seed   随机种子（同 seed 出同图）
+ * @param opts.atlas 可选：原型切图图集（agent_img 模式）→ 地面直接用插画格
  */
-export function composeDungeonRoom(design: DungeonDesign, pal: DungeonPalette, seed: number): ComposedDungeon {
+export function composeDungeonRoom(
+  design: DungeonDesign,
+  pal: DungeonPalette,
+  seed: number,
+  opts?: { atlas?: DungeonAtlas | null },
+): ComposedDungeon {
   const room = design?.room || { size: "small", layout: "open", theme: "cellar" };
   const dim = SIZE_DIMS[String(room.size)] || SIZE_DIMS.small;
   const W = dim.w;
@@ -121,10 +140,19 @@ export function composeDungeonRoom(design: DungeonDesign, pal: DungeonPalette, s
   const isWall = (c: number, r: number) => c < 0 || r < 0 || c >= W || r >= H || blocked[r * W + c] === 1;
 
   // ① 地板
-  for (let r = 0; r < H; r++) {
-    for (let c = 0; c < W; c++) {
-      const h = hash(c, r, seed, 11);
-      put(ground, c, r, h % 7 === 0 ? gidFloorAlt : gidFloor);
+  //   ★ agent_img 模式：地面直接用「原型插画切出来的图集」格（gid = 1 + row*cols + col，
+  //     与 protoSlice.ts 的口径一致）→ 房间长什么样就是原型图长什么样。
+  const atlas = opts?.atlas || null;
+  if (atlas && atlas.cols >= W && atlas.rows >= H) {
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) put(ground, c, r, 1 + r * atlas.cols + c);
+    }
+  } else {
+    for (let r = 0; r < H; r++) {
+      for (let c = 0; c < W; c++) {
+        const h = hash(c, r, seed, 11);
+        put(ground, c, r, h % 7 === 0 ? gidFloorAlt : gidFloor);
+      }
     }
   }
 
@@ -240,6 +268,30 @@ export function composeDungeonRoom(design: DungeonDesign, pal: DungeonPalette, s
     });
   });
 
+  // ⑥b 交互点（物件 / 事件）→ 对象层的 NPC 标记
+  //   ★ 不注入实体、不出现在画面上 —— 前端按「dungeon_interact」单独检测，
+  //     靠近出「🔍 探查」按钮（画成 NPC 会很怪：插画图集里没有角色贴图）。
+  const interactPoints = (Array.isArray(design?.interact) ? design.interact : []).slice(0, 3);
+  interactPoints.forEach((it: any, i: number) => {
+    const spot = (() => {
+      const h = hash(i, 11, seed, 91);
+      const cc = wallThick + 2 + (h % Math.max(1, W - wallThick * 2 - 4));
+      const rr = wallThick + 2 + ((h >> 13) % Math.max(1, H - wallThick * 2 - 4));
+      return { cc, rr };
+    })();
+    if (isWall(spot.cc, spot.rr)) return;
+    obj(spot.cc, spot.rr, {
+      name: String(it?.kind || "痕迹"),
+      properties: [
+        { name: "entity_type", type: "string", value: "NPC" },
+        { name: "dungeon_interact", type: "bool", value: true },
+        { name: "dungeon_interact_desc", type: "string", value: String(it?.desc || "") },
+        { name: "dungeon_interact_action", type: "string", value: String((it as any)?.action || "explore") },
+        { name: "full_name", type: "string", value: String(it?.kind || "痕迹") },
+      ],
+    });
+  });
+
   // ⑦ 内容清单：敌人 / 交互 NPC（交给宿主落成实体）
   const spawns: any[] = [];
   /**
@@ -318,7 +370,9 @@ export function composeDungeonRoom(design: DungeonDesign, pal: DungeonPalette, s
     nextlayerid: 4,
     nextobjectid: oid + 1,
     name: String(design?.title || "副本"),
-    tilesets: [{ firstgid: 1, source: "../compiled_dawnlike.json" }],
+    tilesets: atlas
+      ? [{ firstgid: 1, image: atlas.dataUrl, imagewidth: atlas.cols * 32, imageheight: atlas.rows * 32, columns: atlas.cols }]
+      : [{ firstgid: 1, source: "../compiled_dawnlike.json" }],
     layers: [
       { type: "tilelayer", name: "Ground", width: W, height: H, data: ground },
       { type: "tilelayer", name: "Props", width: W, height: H, data: props },

@@ -2060,7 +2060,7 @@ function damage(s: FieldSurvivalState, target: Entity, amount: number, attacker?
       const expGain = bounty?.exp != null ? Math.round(num(bounty.exp, 10)) : 8 + target.level * 4;
       const moneyGain = bounty?.money != null ? Math.round(num(bounty.money, 8)) : 5 + target.level * 3;
       gainPlayerExp(s, expGain);      // ★ 等级系统：经验累加 + 升级判定（满血满蓝重算）
-      s.money += moneyGain;
+      grantGold(s, moneyGain);        // ★ 金币账本统一（2026-12-15）：进参数卡金币（落库），不再只进不落库的 s.money
       if (Math.random() < 0.5) {
         const drop = ["野兽皮", "锋利的爪", "兽骨"][Math.floor(Math.random() * 3)];
         s.drops.push(drop);
@@ -3272,7 +3272,7 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       const moneyGain = loot?.money != null ? Math.round(num(loot.money, 12)) : 15 + Math.floor(rnd(0, 20));
       const drop = loot?.item || ["生锈的钥匙", "干粮", "荧光石"][Math.floor(Math.random() * 3)];
       gainPlayerExp(s, expGain);      // ★ 等级系统：开箱经验同样走升级判定
-      s.money += moneyGain;
+      grantGold(s, moneyGain);        // ★ 金币账本统一（2026-12-15）
       s.drops.push(drop);
       // ★ 野怪击杀奖励：开箱物资真的进背包（原本只进 s.drops 日志，暗核点不到「使用」）
       addBagItemToCard(s, drop, 1);
@@ -5279,7 +5279,7 @@ async function chainTurninNode(context: PluginGameContext | undefined, s: FieldS
   const exp = Math.round(num(qdef.reward?.exp, 0));
   const money = Math.round(num(qdef.reward?.money, 0));
   if (exp > 0) gainPlayerExp(s, exp);
-  if (money > 0) s.money += money;
+  if (money > 0) grantGold(s, money);   // ★ 金币账本统一（2026-12-15）：任务奖励进参数卡金币
   const got: string[] = [];
   for (const it of qdef.reward?.items || []) {
     if (!str(it.name)) continue;
@@ -5914,6 +5914,69 @@ function patchCard(s: FieldSurvivalState, patch: Record<string, any>): void {
   s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
   if (Array.isArray(patch.items)) { s.items = buildItems(card, QUICKBAR_PAGE_SIZE, s.itemMeta); clampQuickbarPages(s); }
   if (Array.isArray(patch.skills)) { s.skills = buildSkills(card, QUICKBAR_PAGE_SIZE, s.skillMeta); clampQuickbarPages(s); }
+}
+
+/* ============================================================
+   ★ 金币账本统一（2026-12-15 修「任务奖励金币，但角色卡金币没增加」）
+   ------------------------------------------------------------
+   野外生存插件同样有**两本独立的账**：
+     · 账本 A `s.money`（插件 state 顶层）：击杀赏金 / 开箱 / 任务奖励**往这里加**；
+       NPC 交易也从这里扣。
+       ★ 它**不落库**（persistSys 只落 playerCard.{items,money,skills}）→ 任务奖励刷新/重启就丢。
+     · 账本 B `s.playerCard.money`（参数卡金币，**落库、宿主权威**）：商城 / 暗核 / NPC 面板
+       / 收购从这里扣；只有卖技能 / 暗核吸收才往这里加。
+   → 任务赚的钱进了 A、花钱却扣 B → **角色卡金币只出不进**，赚的钱还花不出去、刷新就没。
+
+   修法（与车队插件同款，但**唯一账本选 B**）：
+     · fs 的参数卡本来就是落库的权威（restoreSys 恢复的就是它、syncCardFromContext 也以它为准）
+       → 唯一账本 = `s.playerCard.money`；
+     · `s.money` 降级为**镜像**（HUD 与交易面板仍读它，但不再独立增减）。
+   ============================================================ */
+
+/** 当前金币（唯一账本：参数卡 playerCard.money，落库 + 宿主权威） */
+function goldOf(s: FieldSurvivalState): number {
+  return Math.round(num((s as any)?.playerCard?.money, 0));
+}
+
+/** 同步镜像（s.money ← 参数卡金币）。改钱后必须调它，保证 HUD 与交易面板显示一致。 */
+function syncGoldMirror(s: FieldSurvivalState): number {
+  s.money = goldOf(s);
+  return s.money;
+}
+
+/** 加钱（进唯一账本 = 参数卡金币），返回当前总额 */
+function grantGold(s: FieldSurvivalState, amount: number): number {
+  const add = Math.max(0, Math.round(num(amount, 0)));
+  if (!add) return syncGoldMirror(s);
+  patchCard(s, { money: goldOf(s) + add });
+  return syncGoldMirror(s);
+}
+
+/** 扣钱（从唯一账本 = 参数卡金币扣）；不够返回 null（不扣） */
+function spendGold(s: FieldSurvivalState, amount: number): number | null {
+  const cost = Math.max(0, Math.round(num(amount, 0)));
+  const cur = goldOf(s);
+  if (cur < cost) return null;
+  patchCard(s, { money: cur - cost });
+  syncGoldMirror(s);
+  return cur - cost;
+}
+
+/**
+ * ★ 老存档/同局内金币账本归一（每局开始时跑一次）。
+ *   取两本**较大值**写进参数卡 —— 方向对玩家有利（任务赚的钱变成能花的钱），
+ *   不会「钱变少」；fs 的 s.money 不落库，所以这主要救的是**当前这局**已赚未落库的那部分。
+ */
+function normalizeGoldLedger(s: FieldSurvivalState): { raised: boolean; delta: number } {
+  const card = goldOf(s);
+  const legacy = Math.round(num(s.money, 0));
+  let delta = 0;
+  if (legacy > card) {
+    delta = legacy - card;
+    patchCard(s, { money: legacy });
+  }
+  syncGoldMirror(s);
+  return { raised: delta > 0, delta };
 }
 
 /** 宿主注入的参数卡若被外部改动，以宿主为准（保证与动态参数卡同步）
@@ -7320,6 +7383,10 @@ async function handle_action_inner(
       //   否则 ally 会先按 start_map 默认落点生成，库里的驻留位置被覆盖（上一局白玩）。
       await restoreSys(context, s);
       (s as any)._sysRestored = true;
+      // ★ 金币账本归一（2026-12-15）：s.money（不落库的那本）与参数卡 money（落库权威）
+      //   在同一局内会分叉（任务奖励只进 s.money）→ 归一取两本较大值写进参数卡，
+      //   玩家已赚的钱变成能花的钱、且这次会被落库。
+      (s as any)._goldRaised = normalizeGoldLedger(s);
       if (!(s as any).parked || typeof (s as any).parked !== "object") (s as any).parked = {};
       // ★ 任务板：库里没恢复出任务定义时，读 CLI 上传的 quest_defs（故事包自带任务表）
       await ensureQuestDefs(context, s);
@@ -7476,7 +7543,10 @@ async function handle_action_inner(
       // ★ v5：恢复系统面板持久化数据（纳戒 / 队伍 / 角色卡 / 背包顺序 / 商城）
       // ★ 已在实体生成前恢复过一次（要拿角色位置）；这里不再重复，
       //   否则库里的旧 parked 会覆盖刚按 ai_story_roles 归位好的驻留数据。
-      if (!(s as any)._sysRestored) await restoreSys(context, s);
+      if (!(s as any)._sysRestored) {
+        await restoreSys(context, s);
+        (s as any)._goldRaised = normalizeGoldLedger(s);   // ★ 金币账本归一（2026-12-15）
+      }
       // ★ 修复：restoreSys 恢复 skillMeta 后必须重跑 buildSkills（否则 syncCardFromContext
       //   可能因 card 未变而 return，skills 仍是空 effects_type）
       s.skills = buildSkills(s.playerCard || {}, QUICKBAR_PAGE_SIZE, s.skillMeta);
@@ -7533,6 +7603,11 @@ async function handle_action_inner(
       s.events = [
         narration || `进入「${theme}」：操作你的角色，击杀敌人、开启宝箱、拾取血瓶。`,
       ];
+      // ★ 金币账本归一的提示补在这里（上面 s.events 会被整体重置 → 提示必须放在重置之后）
+      const _gr = (s as any)._goldRaised;
+      if (_gr && _gr.raised) {
+        pushEvent(s, `金币账本已对齐：+${_gr.delta} 金（旧任务/开箱奖励结算，现已可花）`);
+      }
       return okResp(`进入「${theme}」`);
     }
 
@@ -7961,7 +8036,7 @@ async function handle_action_inner(
       const exp = Math.round(num(def.reward?.exp, 0));
       const money = Math.round(num(def.reward?.money, 0));
       if (exp > 0) gainPlayerExp(s, exp);
-      if (money > 0) s.money += money;
+      if (money > 0) grantGold(s, money);   // ★ 金币账本统一（2026-12-15）：任务奖励进参数卡金币
       const got: string[] = [];
       for (const it of def.reward?.items || []) {
         if (!str(it.name)) continue;
@@ -8920,7 +8995,7 @@ async function handle_action_inner(
           npcMoney: w.money,
           npcBag: w.bag,
           goods: tradeGoodsFor(s, npcId),
-          playerMoney: Math.round(num(s.money, 0)),
+          playerMoney: goldOf(s),     // ★ 金币账本统一（2026-12-15）：与参数卡金币同源
           playerBag: (s.items || []).map((x) => ({ name: String(x?.name || ""), count: Number(x?.count) || 0 })),
         },
       }));
@@ -8934,8 +9009,7 @@ async function handle_action_inner(
       const good = tradeGoodsFor(s, npcId).find((g) => sameName(g.name, name));
       if (!good) return okResp(`对方没有「${name}」出售`);
       const price = good.price;
-      if (num(s.money, 0) < price) return okResp(`你的钱不够（需要 ${price}，你有 ${Math.round(num(s.money, 0))}）`);
-      s.money = Math.round(num(s.money, 0)) - price;
+      if (spendGold(s, price) === null) return okResp(`你的钱不够（需要 ${price}，你有 ${goldOf(s)}）`);   // ★ 金币账本统一（2026-12-15）
       const w = tradeWallet(s, npcId);
       w.money += price;
       addBagItemToCard(s, name, 1);
@@ -8957,7 +9031,7 @@ async function handle_action_inner(
       if (!takePlayerItem(s, name)) return okResp(`你的背包里没有「${name}」`);
       w.money -= price;
       walletAddItem(w, name, base);
-      s.money = Math.round(num(s.money, 0)) + price;
+      grantGold(s, price);          // ★ 金币账本统一（2026-12-15）
       void persistSys(context, s).catch(() => {});   // ★ 批次3：落库移出临界区
       return okResp(`卖出「${name}」，得到 ${price} 金钱`);
     }

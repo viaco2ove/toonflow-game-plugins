@@ -117,6 +117,8 @@ const props = defineProps<{
   plotMembers?: Array<{ id: string; name: string }>;
   /** ★ 弹幕记录（2026-12-10：剧情页签回看——顶部气泡 9s 即逝） */
   barrageLog?: any[];
+  /** ★ 外部指定页签（副本里「看看货架」→ 商城；空 = 不干预） */
+  tab?: string;
   /** ★ NPC 面板（2026-12-12）：当前路段 key（入侵种归属路段用） */
   npcSegKey?: string;
   /** ★ NPC 面板：扣金币回调（App 注入；emit 不返回监听器结果，扣费必须走 prop） */
@@ -143,6 +145,8 @@ const props = defineProps<{
   dungeonList?: any[];
   dungeonSpaces?: any[];
   dungeonPresets?: any[];
+  /** ★ 已发现的地点（缺口③）：世界场所没发现的不显示 */
+  dungeonPlaces?: string[];
   dungeonLoading?: boolean;
   dungeonSlotMax?: number;
   dungeonArchiveMax?: number;
@@ -177,6 +181,11 @@ const tabs: { id: TabId; label: string; icon: string }[] = [
 ];
 
 const activeTab = ref<TabId>("sms");
+/** ★ 外部切页签（副本里「看看货架」→ 商城） */
+watch(() => props.tab, (v) => {
+  const t = String(v || "") as TabId;
+  if (t && tabs.some((x) => x.id === t)) activeTab.value = t;
+});
 
 /** ★ 设置页内部分区（AI 托管 / 音效 / 路段生成） */
 const configSection = ref<"ai" | "sound" | "convoy">("ai");
@@ -384,6 +393,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :list="dungeonList || []"
         :spaces="dungeonSpaces || []"
         :presets="dungeonPresets || []"
+        :places="dungeonPlaces || []"
         :loading="dungeonLoading || false"
         :slot-max="dungeonSlotMax ?? 10"
         :archive-max="dungeonArchiveMax ?? 100"
@@ -393,7 +403,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :dungeon-title="dungeonTitle || ''"
         @load-list="() => emit('dungeon-load-list')"
         @enter="(id: string) => emit('dungeon-enter', id)"
-        @generate="() => emit('dungeon-generate')"
+        @open-gen="() => emit('dungeon-open-gen')"
         @exit="() => emit('dungeon-exit')"
         @lock="(k: string, v: boolean) => emit('dungeon-lock', k, v)"
         @delete="(k: string) => emit('dungeon-delete', k)"

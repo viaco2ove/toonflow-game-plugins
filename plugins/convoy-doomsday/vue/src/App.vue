@@ -42,6 +42,9 @@ import { dungeonStore } from "./convoy/dungeonRuntime";
 // ★ 副本进入 / 退出流程（2026-12-14）：感应圈 → 副本门 → 宿主记回程锚点 → 切图
 import { enterPresetDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons, generateDungeon,
   enterSpaceCabin, removeVehicleSpaces } from "./convoy/dungeonFlow";
+// ★ 副本生成弹窗（可拖动/可全屏）：选类型→子类型→生成方式→副本信息
+import DungeonGenModal from "./panels/DungeonGenModal.vue";
+import { DEFAULT_GEN_FORM, interactDelta, type DungeonGenForm } from "./convoy/dungeonTypes";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
 import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
@@ -505,6 +508,8 @@ const debugMode = ref(
 
 /* ----------------- 系统按钮（与 DebugPanel 拖拽一致） ----------------- */
 const showSystemPanel = ref(false);
+/** ★ 外部指定系统面板页签（副本里「在商店看看货架」→ 切到商城） */
+const sysPanelTab = ref("");
 /** ★ 系统面板自身全屏（2026-11-04 修正语义）：⛶ = 面板 80% 浮窗 ↔ 铺满游戏视口，
  *  纯面板内部布局切换，**不调宿主 setFullscreen**（那是 iframe 整体全屏，两回事）。 */
 const sysFullscreen = ref(false);
@@ -1238,12 +1243,48 @@ async function onSysVehEnterSpace(id: string, cabin: string): Promise<void> {
   else showToast(r.msg, 1500);
 }
 
-/** 新鲜菜：AI 现场生成一个副本（agent 出设计单 → 程序编译成图 → 落档 → 进入） */
-async function onSysDungeonGenerate(): Promise<void> {
-  showToast("正在生成副本（AI 设计中，稍等）…", 2500);
-  const r = await generateDungeon({});
-  if (!r.ok) showToast(`⚠ ${r.msg}`);
-  void onSysDungeonLoadList();
+/* ── 副本生成弹窗（2026-12-14） ── */
+const dungeonGenOpen = ref(false);
+const dungeonGenBusy = ref(false);
+const dungeonGenBusyText = ref("");
+/** 打开弹窗 */
+function onSysDungeonOpenGen(): void {
+  dungeonGenOpen.value = true;
+}
+
+/**
+ * 按弹窗表单生成副本（分派生成方式）。
+ *   agent     → 副本设计 agent 出设计单 → 程序编译成房间
+ *   agent_img → 先生成 16:9 原型插画 → 切图成图集 → 拼成副本地图
+ *   preset    → 直接用地图集预制副本（零生成）
+ *   sample/fallback/auto → 兜底拼装（零 LLM）
+ */
+async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
+  if (dungeonGenBusy.value) return;
+  dungeonGenBusy.value = true;
+  const label = `副本「${form.title}」`;
+  try {
+    dungeonGenBusyText.value = "正在生成副本…";
+    const r = await generateDungeon({
+      kind: form.kind,
+      subtype: form.subtype,
+      genMode: form.genMode,
+      title: form.title,
+      desc: form.desc,
+      weather: form.weather,
+      time: form.time,
+      risk: form.risk,
+      dangerLv: form.dangerLv,
+      onProgress: (t: string) => { dungeonGenBusyText.value = t; },
+    });
+    if (!r.ok) showToast(`⚠ ${r.msg}`);
+    else showToast(`已生成并进入${label}`, 2200);
+    dungeonGenOpen.value = false;
+    void onSysDungeonLoadList();
+  } finally {
+    dungeonGenBusy.value = false;
+    dungeonGenBusyText.value = "";
+  }
 }
 
 /** 离开副本（回原路段原坐标） */
@@ -1257,10 +1298,14 @@ async function onSysDungeonExit(): Promise<void> {
 const dungeonHud = computed(() => {
   const dc: any = (state.value as any)?.dungeonContext || null;
   if (!dc) return null;
+  // ★ 诡异副本的规则（缺口①）：宿主在进副本时把 spec.rules 灌进 state.dungeonRules
+  //   —— 玩家得先看见规矩，才谈得上「守住规矩」
+  const rl = (state.value as any)?.dungeonRules;
   return {
     title: String(dc.title || dc.key || "副本"),
     isSpace: String(dc.kind) === "space",
     desc: String((dc.spec as any)?.desc || ""),
+    rules: Array.isArray(rl) ? rl.map((r: any) => String(r?.text || "")).filter(Boolean) : [],
   };
 });
 /** 邀请候选：已结识角色（npcCards，排除已经在场上的） */
@@ -5925,8 +5970,12 @@ watch(currentLevelName, (lv) => {
   }, 400);
 });
 /** ★ 副本进入中标志复位（2026-12-14）：切图后允许在下一段再次触发副本门 */
-watch(currentLevelName, () => {
+watch(currentLevelName, (lv) => {
   dungeonEnterPending = false;
+  // ★ 地点发现（缺口③）：走到某一段 → 自动发现那段的地点
+  void discoverPlacesForSegment(String(lv || "")).then((found) => {
+    for (const t of found) showToast(`🗺 发现了「${t}」`, 2600);
+  });
 });
 /** ★ 2026-12-09 用户要求：驾驶/乘坐中进段，载具跟着带过去（不能没了）。
  *  实体表随切图重建（宿主切段清 entities），veh_ 不在新段实体表 → 检测到缺失就
@@ -6384,6 +6433,9 @@ function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | 
   //   合法 NPC（DWARF_BILI 矮人比利 / BARTENDER 酒馆老板），故移除。
   let filtered = 0;
   for (const npc of cfg.npcs) {
+    // ★ 副本交互点（2026-12-14 M1f）：**不注入实体** —— 插画图集里没有角色贴图，
+    //   画成 NPC 会很怪。改成单独的「探查点」检测（见 nearDungeonPoint）。
+    if ((npc as any).dungeonInteract) continue;
     const npcEntityId = `mapnpc_${npc.id}`;
     if (s.entities.some((e) => e.id === npcEntityId)) continue;
     if (me && Math.hypot(npc.x - me.x, npc.y - me.y) > NEAR_RADIUS) continue;
@@ -11593,6 +11645,54 @@ function updateNearSpacePoint(): void {
   }
   if ((best?.id || "") !== (nearSpacePoint.value?.id || "")) nearSpacePoint.value = best;
 }
+/* ---------------- ★ 副本交互点探查（2026-12-14 M1f） ---------------- */
+/** 最近的副本探查点（地图 NPC 里的 dungeonInteract 标记；不进实体、只做热点） */
+const nearDungeonPoint = ref<{ name: string; desc: string; action: string; x: number; y: number } | null>(null);
+const DUNGEON_POINT_RADIUS_M = 2.5;
+function updateNearDungeonPoint(): void {
+  const s = state.value;
+  const inDungeon = !!(s as any)?.dungeonContext;
+  if (!s || !inDungeon) { if (nearDungeonPoint.value) nearDungeonPoint.value = null; return; }
+  const me = s.entities.find((e) => e.side === "player");
+  if (!me) { if (nearDungeonPoint.value) nearDungeonPoint.value = null; return; }
+  let best: typeof nearDungeonPoint.value = null;
+  let bestDist = DUNGEON_POINT_RADIUS_M;
+  for (const npc of ((mapCfg.value?.npcs || []) as any[])) {
+    if (!(npc as any)?.dungeonInteract) continue;
+    const d = Math.hypot(Number(npc.x) - me.x, Number(npc.y) - me.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = {
+        name: String(npc.fullName || npc.name || "痕迹"),
+        desc: String((npc as any).dungeonInteractDesc || ""),
+        action: String((npc as any).dungeonInteractAction || "explore"),
+        x: Number(npc.x) || 0,
+        y: Number(npc.y) || 0,
+      };
+    }
+  }
+  if ((best?.name || "") !== (nearDungeonPoint.value?.name || "")) nearDungeonPoint.value = best;
+}
+
+/** 探查一次 → 宿主返回描述 + 首次给线索物品 */
+async function onDungeonExplore(): Promise<void> {
+  const pt = nearDungeonPoint.value;
+  if (!pt) return;
+  const resp = await sendSysCmdAwait(
+    "sys_dungeon_interact",
+    { name: pt.name, desc: pt.desc, action: pt.action },
+    60000,
+  );
+  // ★ 商店动作（缺口④）：宿主回 SHOP_OPEN:<名字> → 切系统面板到「商城」页签
+  if (resp && resp.startsWith("SHOP_OPEN:")) {
+    sysPanelTab.value = "shop";
+    showSystemPanel.value = true;
+    showToast(`在「${resp.slice("SHOP_OPEN:".length)}」看了看货架`, 2000);
+    return;
+  }
+  showToast(resp || "这里没什么特别的。", 2600);
+}
+
 /** 互动一次 → 好感度 +3（按实体名找回对应角色卡 id 记账） */
 async function onSpaceInteract(): Promise<void> {
   const pt = nearSpacePoint.value;
@@ -11600,9 +11700,13 @@ async function onSpaceInteract(): Promise<void> {
   dungeonInviteBusy.value = true;
   try {
     const card = (state.value?.npcCards || []).find((c: any) => String(c.name) === pt.name);
+    // ★ 地点互动加成（2026-12-14 M1e）：同一个互动按钮，在不同地点涨幅不同
+    //   （咖啡店/餐馆/别墅/个人异空间这类私密安静的地方更容易升温）
+    const dc: any = (state.value as any)?.dungeonContext || {};
+    const delta = interactDelta(String(dc.subtype || ""));
     const resp = await sendSysCmdAwait("sys_affinity_change", {
       roleId: String(card?.id || pt.name),
-      delta: 3,
+      delta,
       reason: pt.desc || "空间互动",
     }, 8000);
     if (resp) showToast(resp, 2500);
@@ -12132,6 +12236,7 @@ function runNearScans(): void {
   updateNearBed();
   updateNearChat();
   updateNearSpacePoint();
+  updateNearDungeonPoint();
   updateNearBoard();
   updateNearPickup();
   updateNearVehicle();
@@ -14086,6 +14191,8 @@ watch(() => state.value?.phase, (p) => {
           <!-- ★ 副本 HUD（2026-12-14 M3b）：在副本里时显示副本名 + 离开 + 空间副本邀请 -->
           <template v-if="dungeonHud">
             <span class="hud__dungeon" :title="dungeonHud.desc">🚪 {{ dungeonHud.title }}{{ dungeonHud.isSpace ? "（空间）" : "" }}</span>
+            <!-- ★ 诡异副本的规矩（缺口①）：守不住就会被请出去 -->
+            <span v-if="dungeonHud.rules.length" class="hud__rules" title="违反了就会被强制送回原路段">⚠ {{ dungeonHud.rules.join("｜") }}</span>
             <button class="btn btn--exit" title="离开副本：回到进入前的路段位置" @click="onSysDungeonExit()">🚪 离开副本</button>
             <select
               v-if="dungeonHud.isSpace && dungeonInviteCandidates.length"
@@ -14114,6 +14221,8 @@ watch(() => state.value?.phase, (p) => {
         <button v-if="nearBed" class="btn btn--sleep" title="在床上睡一觉：恢复满血满蓝" @click="onSleep">🛏 睡眠</button>
         <!-- ★ game.md 对话功能：靠近角色触发出聊按钮 -->
         <button v-if="nearChat" class="btn btn--chat" title="与角色对话" @click="onChatStart">💬 聊天</button>
+        <!-- ★ 副本交互点探查（2026-12-14 M1f）：靠近出「探查」→ 描述 + 首次给线索 -->
+        <button v-if="nearDungeonPoint" class="btn btn--chat" :title="nearDungeonPoint.desc" @click="onDungeonExplore">🔍 探查（{{ nearDungeonPoint.name }}）</button>
         <!-- ★ 空间副本互动点（2026-12-14 M4）：靠近出「互动」→ 好感度 +3 -->
         <button v-if="nearSpacePoint" class="btn btn--chat" :title="nearSpacePoint.desc" @click="onSpaceInteract">✨ 互动（{{ nearSpacePoint.name }}）</button>
         <!-- ★ 任务板：靠近任务板触发出任务按钮 -->
@@ -14582,7 +14691,17 @@ watch(() => state.value?.phase, (p) => {
       :style="sysFullscreen ? {} : { left: sysPanelPos.x + 'px', top: sysPanelPos.y + 'px' }"
       @pointerdown.stop
     >
+      <!-- ★ 副本生成弹窗（可拖动 / 可全屏） -->
+      <DungeonGenModal
+        v-if="dungeonGenOpen"
+        :form="DEFAULT_GEN_FORM"
+        :busy="dungeonGenBusy"
+        :busy-text="dungeonGenBusyText"
+        @close="dungeonGenOpen = false"
+        @generate="onSysDungeonGenerate"
+      />
       <SystemPanel
+        :tab="sysPanelTab"
         :player="sysPlayerRole"
         :npcs="sysNpcCards"
         :bag-items="sysBagItems"
@@ -14712,7 +14831,7 @@ watch(() => state.value?.phase, (p) => {
         :dungeon-title="sysDungeonTitle"
         @dungeon-load-list="onSysDungeonLoadList"
         @dungeon-enter="onSysDungeonEnter"
-        @dungeon-generate="onSysDungeonGenerate"
+        @dungeon-open-gen="onSysDungeonOpenGen"
         @dungeon-exit="onSysDungeonExit"
         @dungeon-lock="onSysDungeonLock"
         @dungeon-delete="onSysDungeonDelete"
@@ -15571,6 +15690,15 @@ body {
   text-overflow: ellipsis;
   white-space: nowrap;
   border-color: #4a9e5a !important;
+}
+.hud__rules {
+  color: #ffb3b3 !important;
+  font-weight: 600;
+  border-color: #c0392b !important;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hud__invite {
   font-size: 11px;

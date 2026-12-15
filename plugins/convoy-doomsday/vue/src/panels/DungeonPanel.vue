@@ -17,6 +17,8 @@ const props = defineProps<{
   spaces?: any[];
   /** 地图集预制副本清单 */
   presets?: any[];
+  /** ★ 已发现的地点（缺口③）：世界场所（place:true）没发现的不显示 */
+  places?: string[];
   /** 列表加载中 */
   loading?: boolean;
   /** 名额位上限（1~30，默认 10） */
@@ -36,8 +38,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "load-list"): void;
   (e: "enter", presetId: string): void;
-  /** ★ 新鲜菜：AI 现场生成一个副本（M2） */
-  (e: "generate"): void;
+  /** ★ 新鲜菜：打开「生成新副本」弹窗（选类型/子类型/生成方式/信息） */
+  (e: "open-gen"): void;
   (e: "exit"): void;
   (e: "lock", key: string, locked: boolean): void;
   (e: "delete", key: string): void;
@@ -66,7 +68,19 @@ const spaceList = computed<any[]>(() => (props.list || []).filter((e) => e?.kind
 /** 还没生成档的预制副本（生成过的在储存位里，不重复列） */
 const pendingPresets = computed<any[]>(() => {
   const used = new Set((props.list || []).map((e) => String(e?.presetId || "")));
-  return (props.presets || []).filter((p) => !used.has(String(p?.id || "")));
+  const found = new Set((props.places || []).map((x) => String(x)));
+  return (props.presets || []).filter((p) => {
+    if (used.has(String(p?.id || ""))) return false;
+    // ★ 地点类（place:true）必须**已发现**才出现（缺口③）
+    if (p?.place === true && !found.has(String(p?.id || ""))) return false;
+    return true;
+  });
+});
+/** 未发现的地点数（面板提示「还有 N 个地方没找到」） */
+const unknownPlaceCount = computed(() => {
+  const used = new Set((props.list || []).map((e) => String(e?.presetId || "")));
+  const found = new Set((props.places || []).map((x) => String(x)));
+  return (props.presets || []).filter((p) => p?.place === true && !used.has(String(p?.id || "")) && !found.has(String(p?.id || ""))).length;
 });
 
 const slotEdit = ref(String(props.slotMax ?? 10));
@@ -167,10 +181,10 @@ function timeText(ts: number): string {
     <div class="dgp__card">
       <div class="dgp__row">
         <span class="dgp__k" style="margin-bottom: 0">预制副本（地图集）</span>
-        <button class="dgp__btn dgp__btn--main" style="margin-left: auto" @click="emit('generate')">生成新副本（AI）</button>
+        <button class="dgp__btn dgp__btn--main" style="margin-left: auto" @click="emit('open-gen')">生成新副本</button>
       </div>
       <div class="dgp__hint">来自地图集 <code>maps/dungeon/index.json</code>。点「进入」时才生成并存档（第一次进入才落库）。</div>
-      <div v-if="!pendingPresets.length" class="dgp__hint">没有待进入的预制副本</div>
+      <div v-if="!pendingPresets.length" class="dgp__hint">没有待进入的预制副本<template v-if="unknownPlaceCount">（还有 {{ unknownPlaceCount }} 个地方没找到）</template></div>
       <div v-for="p in pendingPresets" :key="p.id" class="dgp__row-item">
         <span class="dgp__slot">预制</span>
         <span class="dgp__name">{{ p.title || p.id }}</span>

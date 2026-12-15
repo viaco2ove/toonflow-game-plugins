@@ -550,6 +550,8 @@ export const CONVOY_AGENT_PROMPT_CODES = {
   convoyDungeon: "plugin-convoy-doomsday-dungeon",
   /** ★ 空间副本邀请应答 agent（§5.3，角色有拒绝权） */
   convoySpaceInvite: "plugin-convoy-doomsday-space-invite",
+  /** ★ 副本对话 agent（缺口②：副本里说一句话） */
+  convoyDungeonTalk: "plugin-convoy-doomsday-dungeon-talk",
 } as const;
 
 export function convoyAgentPromptCode(agentName: string): string {
@@ -564,6 +566,9 @@ export function convoyAgentPromptCode(agentName: string): string {
   }
   if (String(agentName || "").trim() === "convoy-doomsday-space-invite") {
     return CONVOY_AGENT_PROMPT_CODES.convoySpaceInvite;
+  }
+  if (String(agentName || "").trim() === "convoy-doomsday-dungeon-talk") {
+    return CONVOY_AGENT_PROMPT_CODES.convoyDungeonTalk;
   }
   return "";
 }
@@ -670,6 +675,20 @@ export const PROMPT_CONVOY_SPACE_INVITE = `你在一个2.5D生存游戏里扮演
 {"agree": true, "reply": "用你的口吻说一句话（30字以内）"}
 
 agree=false 表示婉拒（玩家会收到你的婉拒话）。不要输出解释、不要 markdown。`;
+
+/** 副本对话 agent（2026-12-14，缺口②）：在副本里对着一个物件说一句话 */
+export const PROMPT_CONVOY_DUNGEON_TALK = `你在一个2.5D生存游戏里，为玩家代写**此刻的一句旁白或对白**。
+玩家正站在一个副本里的某件东西/某个痕迹前，你要用一句话写出这一刻的感受。
+
+## 要求
+- 只输出**一句话**（40 字以内），不要解释、不要 markdown、不要引号。
+- 视角是**正在看的那个人**（可以是心声，也可以是对旁边人说话）。
+- 语气贴合场景：末世废土、冷峻、克制；不要煽情，不要打比方说教。
+- 结合给到的「地点 / 眼前的东西 / 细节」来写，不要泛泛而谈。
+
+## 示例
+- 地点：车队营地｜眼前的东西：石块火塘｜细节：火塘还有余温
+  → 火塘里的灰还是温的，说明有人刚刚起身，走了没多远。`;
 
 export const PROMPT_CONVOY_ROADSECTION_INFO = `你是「末日车队路段信息生成 agent」（convoy-doomsday-roadsection-info）。
 
