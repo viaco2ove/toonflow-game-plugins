@@ -44,3 +44,10 @@
 //   两个引用**——后者是 Vue 深层响应式代理（entities 数组 === 为 true，但 state 对象本身 !==）。
 //   往 __FS_DEBUG__.state.entities 上赋值**不生效**（写进了原始对象，页面读的是代理的旧值）；
 //   要改真实数据必须用 setupState.state.entities。读（只观察）用哪个都行。
+
+// ★ 作用域提示（2026-12-13）：本模板注入的句柄都在**插件页面自己的 realm**里。
+//   安装态下宿主页面与插件 iframe 跨源 → 宿主侧 `iframe.contentWindow.__FS_DEBUG__` 抛
+//   SecurityError，读不到这些句柄。可行通路见 SKILL.md Step 8：
+//     · 点 iframe 内按钮/读 iframe 内文字 → 宿主 VOM 已包含跨源 iframe 的 DOM；
+//     · 读 iframe 内 JS 状态 → 独立 tab 打开 iframe 自己的 src（顶层即插件 realm）。
+//   同源 dev-host 形态下 contentWindow 直读即可。

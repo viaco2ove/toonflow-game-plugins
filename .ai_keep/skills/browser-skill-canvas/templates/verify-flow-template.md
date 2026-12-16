@@ -46,6 +46,13 @@ bsk evaluate --session {{SID}} --tab-id {{TID}} --unverified "(()=>{try{
 凡是要断言「X 出现了 / 没丢」，必须 `sleep 3~5` 后**重读一次**，两次一致才算数；
 读数期间不要同时发新的 action（会延长过渡窗口）。
 
+⚠ **phase 必须是 playing 且角色存活**（2026-12-13 踩坑）：`phase==='select'` 是选人页空表；
+**`phase==='over'`（角色阵亡）时宿主不再推进实体表、主画布被 `v-if` 卸载 → 采样恒定不变**，
+实测因此把「修复无效」误判了一次（其实是角色被野怪打死了）。
+⚠ `phase==='over'` **也可能是通关结算**而不是死亡 → 判别靠 `hp<=0` / `alive===false`，别只看 phase。
+取样前先回读 `phase` + 玩家 `alive`，阵亡就先复活再测 → 完整死亡体检与复活流程见 **§9.1**。
+⚠ hidden 下 `__stepTick` 连续推进会把角色打死（野怪在同拍里跑）→ 分段推进 + 每段读 hp，见 **§9.1**。
+
 ## 3. 真实行走（hidden 下）
 
 ```bash
@@ -111,3 +118,150 @@ bsk close --session {{SID}}      # 结束借用的窗口（除非要继续保留
 
 ⚠ console 参数名是 `--max-text-chars`（不是 `--max-chars`）；日志每帧刷屏时用
 `--limit` 放大 + `grep -a` 过滤特征串，否则目标行会被噪音淹没。
+⚠ **跨源 iframe 的日志抓不到**（OOPIF）→ 关键日志让页面写进 `window.__xxxProbe` 再 evaluate 取。
+
+---
+
+## 8. 跨源安装态（宿主页面 ≠ 插件页面）
+
+宿主（如 5175）与插件 iframe（如 60002 的 `/plugin/getAsset?...`）**不同源** →
+`iframe.contentWindow.__x` 抛 SecurityError。三条替代通路：
+
+### 8.1 点 iframe 里的按钮 / 读 iframe 里的文字
+宿主 VOM **包含跨源 iframe 的 DOM** → 直接用宿主页面的元素号：
+
+```bash
+bsk sync --session {{SID}} --tab-id {{TID}}        # VOM 里会出现 iframe 内的按钮/文本
+bsk click @e{{N}} --session {{SID}} --tab-id {{TID}}
+```
+⚠ 被 toast 遮挡时报 `not currently actionable` → 先 sync 看目标还在不在，别重复点；
+遮挡弹框的检测与关闭见 **§9.2**。
+
+### 8.2 读 iframe 里的 JS 状态 → 独立 tab 打开 iframe 自己的 src
+```bash
+# 从宿主页读 iframe src（URL 自带 token/story/sessionId）
+bsk evaluate --session {{SID}} --tab-id {{TID}} --unverified \
+  "document.querySelector('iframe[src*=getAsset]')?.src" --json
+# 另开一个 tab 直达该 URL（顶层 realm 即插件 realm，可读 __FS_DEBUG__ 等）
+bsk open "<iframe src 原样>"
+```
+边界：无宿主 parent → bridge/tick 断，**只做静态/资源层验证**（fetch 资源、读渲染态）。
+
+### 8.3 读宿主权威 state（外层）
+```bash
+bsk evaluate --session {{SID}} --tab-id {{TID}} --unverified \
+  "(()=>{const s=window.__devHostState&&window.__devHostState(); const e=(s&&s.entities)||[];
+   return JSON.stringify({phase:s&&s.phase, n:e.length, target:e.filter(x=>x.side==='vehicle').length});})()" --json
+```
+
+### 8.4 双读取证（判「谁没删干净」）
+同一实体在两个世界各有一份，**必须双读**：
+
+```bash
+# 前端侧（同源 dev 形态；跨源则按 8.2 独立 tab 读）
+bsk evaluate ... "(()=>{const w=document.querySelectorAll('iframe')[0].contentWindow;
+  const st=w.__FS_DEBUG__.state; const e=(st.entities||[]).filter(x=>String(x.id).startsWith('veh_'));
+  return JSON.stringify({phase:st.phase, front_veh:e.length});})()" --json
+# 宿主侧
+bsk evaluate ... "(()=>{const s=window.__devHostState&&window.__devHostState();
+  const e=(s&&s.entities)||[]; return JSON.stringify({host_veh:e.filter(x=>String(x.id).startsWith('veh_')).length});})()" --json
+```
+
+判读：
+| 前端 | 宿主 | 结论 |
+| --- | --- | --- |
+| 有 | 有 | 正常 |
+| **有** | **无** | 宿主删成功、**前端把它回补回来了** → 查前端保护集/账本语义（见 SKILL.md Notes「实体权威分三类」） |
+| 无 | 有 | 前端没渲染出来 → 查合并/渲染/坐标 |
+
+### 8.5 动作发出探针（证明前端真的发了）
+```bash
+bsk evaluate ... "(()=>{const w=document.querySelectorAll('iframe')[0].contentWindow;
+  const o=w.parent.postMessage.bind(w.parent); const seen=[];
+  w.parent.postMessage=(m,...a)=>{try{if(m&&m.type==='tf_plugin_tick')seen.push(String(m.action||'?'));}catch{}
+    return o(m,...a);};
+  window.__seen=seen; return 'hooked';})()" --json
+# …点按钮… 然后取值
+bsk evaluate ... "(()=>{const w=document.querySelectorAll('iframe')[0].contentWindow; return JSON.stringify(w.__seen||[]);})()" --json
+```
+（**channel/action 字段名按实际协议改**；跨源时 iframe realm 进不去 → 改用 8.2 独立 tab。）
+
+---
+
+## 9. 前置体检（死亡态 / 遮挡弹框）
+
+断言前必跑这两道体检：**① 角色是不是已经死了；② 是不是有弹框盖住了界面**。
+完整判读表与恢复流程见 SKILL.md Step 9.1 / 9.2。
+
+### 9.1 死亡体检（先确认活着，再取样）
+
+```bash
+bsk evaluate --session {{SID}} --tab-id {{TID}} --unverified "(()=>{try{
+  const w=document.querySelectorAll('iframe')[0].contentWindow;
+  const s=w.__FS_DEBUG__.state;
+  const me=(s.entities||[]).find(e=>e.side==='{{玩家side}}');
+  const txt=(w.document.body.innerText||'');
+  const words=['阵亡','死亡','已死','你死了','击杀','失败','复活','重试','重新开始'];
+  return JSON.stringify({
+    phase:s.phase,                                   // select / playing / over
+    alive: me ? me.alive!==false : null,             // 玩家是否存活
+    hp: me ? (me.hp!=null?me.hp:(me.health!=null?me.health:null)) : null,
+    canvas: !!w.document.querySelector('canvas.stage'),   // over 时主画布被卸载
+    deathUi: words.filter(k=>txt.includes(k))
+  });
+}catch(e){return 'ERR:'+e.message;}})()" --json | grep '"value"'
+```
+
+判读：
+- `phase='playing'` + `alive=true` → 正常，可取样；
+- `phase='over'` + `hp<=0`/`alive=false` → **阵亡态**（读数冻结，先恢复）；
+- `phase='over'` + `hp>0` → **通关/结算态**，不是死亡，别按死亡处理；
+- `phase='playing'` 但 `alive=false` → 刚死还没切态，**等 1~2 拍重读**再判。
+
+⚠ 死亡态下宿主不再推进实体表 + 主画布 `v-if` 卸载 → 采样恒定不变，
+**此时任何「实体还在/不在」的结论都无效**（曾因此把「修复无效」误判过一次）。
+⚠ hidden 下 `__stepTick` 连续推进会把角色打死（野怪同拍在跑）→ 分段推进 + 每段读 hp。
+
+**恢复优先级**（改完都要 `sleep 3~5` 再读，并重跑体检）：
+① 点真实「复活/重试/重新开始」按钮 → ② 宿主恢复 action（`handle_action('{{复活action}}', {}, s, ctx)`）
+→ ③ 写 `setupState.state` 把玩家 hp 回满 + `__stepTick(2)` 让游戏自己结算（保上下文）
+→ ④ `__switchLevel('{{安全关卡}}')` 重开（保正确性，丢已走路径）。
+
+### 9.2 遮挡弹框体检（点不动 / 关不掉）
+
+```bash
+# ① 扫 iframe DOM 里覆盖视口 ≥25% 的可见元素（弹框 / 遮罩 / toast）
+bsk evaluate ... "(()=>{const w=document.querySelectorAll('iframe')[0].contentWindow, d=w.document;
+  const vw=w.innerWidth, vh=w.innerHeight, out=[];
+  for(const el of d.querySelectorAll('body *')){ const cs=w.getComputedStyle(el);
+    if(cs.display==='none'||cs.visibility==='hidden'||+cs.opacity===0||cs.pointerEvents==='none')continue;
+    const r=el.getBoundingClientRect(); if(r.width<40||r.height<40)continue;
+    const iw=Math.min(r.right,vw)-Math.max(r.left,0), ih=Math.min(r.bottom,vh)-Math.max(r.top,0);
+    if(iw<=0||ih<=0)continue; const ratio=iw*ih/(vw*vh); if(ratio<0.25)continue;
+    out.push({tag:el.tagName.toLowerCase(), cls:String(el.className||'').slice(0,60), ratio:Math.round(ratio*100), z:cs.zIndex,
+      text:(el.innerText||'').trim().slice(0,100),
+      closers:[...el.querySelectorAll('button,[class*=close],[class*=x],[aria-label*=close]')].length});
+  } return JSON.stringify(out.sort((a,b)=>b.ratio-a.ratio).slice(0,6));})()" --json
+# ② 客观判据：目标点是不是被挡（elementFromPoint 返回最上层命中元素）
+bsk evaluate ... "(()=>{const w=document.querySelectorAll('iframe')[0].contentWindow, d=w.document;
+  const el=d.querySelector('{{目标选择器}}'); if(!el)return 'no target';
+  const r=el.getBoundingClientRect(); const hit=d.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
+  return JSON.stringify({blocked:!(hit===el||el.contains(hit)),
+    hit:hit?hit.tagName+'.'+String(hit.className).slice(0,50):null});})()" --json
+```
+
+判读：
+- ① 扫到 `ratio` 大的元素且有 `text` → **确有弹框**；`text` 空 → 多半是**遮罩层**，看兄弟节点；
+- ① 扫不到但点击报 `not currently actionable` → 遮挡在**宿主页 / 浏览器层**（翻译气泡、扩展、dev-host toast）
+  → 把脚本里的 iframe 取法去掉，直接在宿主页跑同一段；
+- ② `blocked:true` → 确证被遮挡。
+
+**关闭方式（按可靠性）**：① `bsk click @eN`（真实事件序列，最可靠，宿主 VOM 含跨源 iframe 内元素）
+→ ② 组件事件 `root.__vueParentComponent.emit('close')` → ③ 写 `setupState.state.{{openFlag}}=false`
+→ ④ iframe realm 内 `btn.click()`。
+
+⚠ **hidden 标签页里 JS 合成 `el.click()` 常常不触发 Vue 组件逻辑**（实测弹框关闭按钮的合成 click 无效，
+`emit('close')` 有效）→「点了没反应」**≠**「代码有 bug」，别据此断言关不掉；先换 ①②③ 再下结论。
+
+⚠ 关闭后 `sleep 3~5` **复验**：元素是否消失 + 是否被自动弹回。
+**弹回 = 宿主每帧全量回写 state → 前端 `watch(() => state.x)` 每次命中 → 判定条件改成 key / 内容签名**。

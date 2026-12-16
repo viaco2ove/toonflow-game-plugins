@@ -1,6 +1,6 @@
 ---
 name: browser-skill-canvas
-description: 用 browser-skill（bsk CLI）驱动浏览器里的 canvas 游戏/应用做实机验证：注入调试句柄、hidden 标签页冻结应对、模拟按键真实行走、手动渲染一帧、像素级取证、canvas 导出 PNG 截图。当需要在 hidden 标签页验证 canvas 画面、对游戏内 UI/指示器截图留证、驱动角色真实行走测试、或 canvas 截图全黑需要取证时使用。
+description: 用 browser-skill（bsk CLI）驱动浏览器里的 canvas 游戏/应用做实机验证：注入调试句柄、hidden 标签页冻结应对、模拟按键真实行走、手动渲染一帧、像素级取证、canvas 导出 PNG 截图、角色阵亡检测与复活、遮挡弹框检测与关闭。当需要在 hidden 标签页验证 canvas 画面、对游戏内 UI/指示器截图留证、驱动角色真实行走测试、canvas 截图全黑需要取证，或测试中角色死亡、弹窗关不掉、按钮点不动需要排查时使用。
 ---
 
 # browser-skill-canvas
@@ -8,6 +8,12 @@ description: 用 browser-skill（bsk CLI）驱动浏览器里的 canvas 游戏/�
 ## Purpose
 
 `bsk` 的 Agent Window 是**后台标签页**（`document.hidden=true`），canvas 游戏的 rAF 渲染循环和 timer 全部冻结——直接 `screenshot` 得到的是全黑图，`evaluate` 改坐标也看不到画面变化。本技能提供一套「调试句柄注入 + 手动渲染/步进 + 像素取证 + dataURL 导出」的完整工作流，让 hidden 标签页也能做**可自证的实机验证**。
+
+两种页面形态都要覆盖：
+- **同源 dev 形态**：dev-host 外层桩 + 内嵌 iframe 同源 → `contentWindow` 可直接读；
+- **跨源安装态**（真实宿主 5175 + 后端 60002 的 iframe）：**跨源** → `contentWindow.__x` 抛 SecurityError、iframe 的 console 抓不到 → 走 **Step 8 跨源 iframe** 的三条替代通路。
+
+贯穿全篇的一条原则：**先分层再下结论**——「前端 state」与「宿主 state」是两个世界，读数必须双读（**Step 7.1 双读取证**），只读一边就会把「宿主已删、前端残留」误判成「宿主没删」。
 
 ## Input
 
@@ -37,6 +43,15 @@ bsk evaluate --session <SID> --tab-id <TID --unverified "<js>" --json   # canvas
 - evaluate 返回空先查 `--json` 的 error 字段：多为 context 过期 → 重新 sync。
 - daemon 空闲 600s 自杀（`daemon exceeded idle threshold`）→ `bsk daemon start --foreground` 后台起 + **需要用户侧页面刷新扩展才会重连**。
 - 长流程把多步合并进**一条 bash 命令**（sync→点击→sleep→读状态），避免会话空闲超时。
+- ★ **session 也会空闲自杀**（5min，报 `session not registered or already stopped`）：重开 `bsk open` 即可，**旧 tab_id 全部失效**，后续命令一律带新的 `--session/--tab-id`。
+- ★ **untargeted 动作（open/press/click 无目标）要 `--observation`**：值取 `bsk sync --json` 的**顶层 `observation_id`**（不是 `ctx=c4` 那个 context id）。拿法：
+  ```bash
+  bsk sync --json | python -c "import sys,json;raw=sys.stdin.read();print(json.loads(raw[raw.find('{'):])['observation_id'])"
+  ```
+  `bsk evaluate --unverified` 不需要 observation（推荐默认用它）。
+- ★ **点击报 `the selected target is not currently actionable`** = 目标被遮挡/不可点（常见：toast 盖住按钮、面板被重渲染）→ **不要重复点**，先 `bsk sync` 看目标是否还在，再点；反复重放会触发「禁止盲目重放」策略。遮挡物的定位与关闭见 **Step 9.2**。
+- ★ `bsk open` 会**导航走当前 tab**（复用同一 session 的活动页）——用它去开第二个地址前，先想清楚要不要把正在用的页面换掉。
+- ★ dev-host 端口被占时 vite **自动顺延**（3000 → 3001）：以启动日志里的 `Local:` 行为准，别默认 3000。
 
 ### Step 2 — 注入调试句柄（页面源码，一次性）
 
@@ -123,25 +138,223 @@ return (s.entities || []).filter(e => e.side === '{{目标side}}').length;
 本法在本轮直接定位「载具召唤后前端看不到」：宿主链返回 `veh=1`（宿主正常）而前端 `frameVeh=0`
 → 一秒锁定是前端合并把宿主推回的 veh_ 丢了。
 
-## Output
+### 7.1 双读取证（前端 state vs 宿主 state）
 
-1. `.cache/<project>/` 下的 PNG 截图（canvas 导出）——**导出后必须用 Read 工具看图自查**，
-   确认画面内容与断言一致再交付；不要只报路径就收工
-2. 像素统计 / 探针数据的 JSON 读数
-3. 验证结论（含判据证据：probe / 像素数 / 日志行）
-4. **无法在 hidden 下自证的项要显式说明边界**（如宿主 tick 驱动的跟随逻辑），不要含糊带过
+已安装/已运行的应用里，**同一个实体在两个世界各有一份**：
+
+| 世界 | 读法（同源 dev） | 读法（跨源安装态） |
+| --- | --- | --- |
+| 前端（渲染与合并层） | `w.__FS_DEBUG__.state` / `setupState.state` | 独立 tab 打开 iframe src 后读（见 Step 8） |
+| 宿主（后端权威） | 页面内 `import('/@fs/.../entry.js')` 跑 action 链 | 外层 `window.__devHostState()`（桩自曝） |
+
+**双读是判「谁没删干净」的唯一硬证据**。实战样例（载具收回无效）：
+
+```
+点「收回」→ 前端确实发出 convoy_vehicle_desummon
+1200ms 后：宿主 entities=0（删成功 ✅）  但  前端 veh_=1（残留 ❌）
+→ 结论：不是宿主没处理，是**前端把它回补回来了**（保护集/账本语义问题）
+```
+只读一边会得出相反结论：只读宿主 → 「宿主删了，bug 在前端」；只读前端 → 「车还在，宿主没删」。
+
+### 7.2 动作发出探针（证明「前端真的发了」）
+
+怀疑「动作没发出去」时，hook 住 iframe→宿主的通道，直接看发了什么：
+
+```js
+// 在 iframe realm 内执行；抓 iframe→宿主的 postMessage
+const orig = w.parent.postMessage.bind(w.parent);
+const seen = [];
+w.parent.postMessage = (msg, ...a) => {
+  try { if (msg && msg.type === 'tf_plugin_tick') seen.push(String(msg.action || '?')); } catch {}
+  return orig(msg, ...a);
+};
+// …点按钮… await sleep(1500); w.parent.postMessage = orig;
+return seen;   // 例如 ["convoy_vehicle_desummon"]
+```
+（**channel 名按实际协议改**：dev-host 桩用 `tf_plugin_tick`；真实宿主可能是别的 action 字段。）
+
+### Step 8 — 跨源 iframe / 安装态（宿主页面 ≠ 插件页面）
+
+安装态下，宿主页面（如 5175）与插件 iframe（如 60002 的 `/plugin/getAsset?...`）**不同源**：
+
+```
+iframe.contentWindow.__FS_DEBUG__  → SecurityError: Blocked a frame with origin A from accessing a cross-origin frame B
+```
+
+三条替代通路（按用途选）：
+
+| 目的 | 做法 | 边界 |
+| --- | --- | --- |
+| **点 iframe 里的按钮 / 读 iframe 里的文字** | 宿主页面的 VOM **包含跨源 iframe 的 DOM** → 直接 `bsk sync` 看元素、`bsk click @eN` 点它 | 只到 DOM 层；读不到 iframe 里的 JS 变量 |
+| **读 iframe 里的 JS 状态 / 调 iframe 里的调试句柄** | **独立 tab 打开 iframe 自己的 src**（URL 自带 token/story/sessionId）→ 顶层 realm 就是插件 realm | 无宿主 parent → bridge/tick 断，**只能做静态/资源层验证**（fetch 资源、读渲染态） |
+| **读宿主权威 state** | 外层 `window.__devHostState()`（dev-host 桩自曝；真实宿主换成对应接口） | 只有宿主侧一份 |
+
+配套事实：
+- **`bsk console` 抓不到跨源 iframe 的 console**（OOPIF 独立 target）：iframe 里的日志全丢，network 级条目（如 400）例外 → 想看 iframe 日志就改用「独立 tab + 页面内自采集」或让代码把关键日志写进 `window.__xxxProbe`。
+- 宿主 VOM 里能读到 iframe 内文本（如「路段1 · 剩124m」），因此**面板读数可直接从 VOM 取**，不必进 iframe。
+- 跨源时 `iframe.contentDocument` 同样被拦；**不要**反复重试同一条跨源读法，直接换通路。
+
+### Step 9 — 判定「修复到底生效没有」的取样纪律
+
+1. **先确认 phase**：`phase==='playing'` 且角色存活才可取样。
+   - `phase==='select'`：选人页空表，读数无效；
+   - **`phase==='over'`（角色阵亡）：宿主不再推进实体表、主画布被 `v-if` 卸载 → 采样值恒定不变**。
+     实测教训：角色被野怪打死后的「实体数 8 秒恒为 1」曾让我误判「回补还在，修复无效」——那是在读**死亡态的空表**。
+     判据：`__FS_DEBUG__.state.phase` + 玩家实体 `alive !== false`；完整体检与复活流程见 **Step 9.1**。
+     ⚠ `phase==='over'` 也可能是**通关结算**而不是死亡 → 靠 `hp<=0` / `alive===false` 区分。
+2. **再确认版本**：页面是否加载了新代码（探针存在 / 行为分叉点，见 Step 6）。
+3. **取样要跨拍**：同一断言采 3~5 拍（≥3s 间隔），看是「稳定不变」还是「在变」——稳定不变才可下结论。
+4. **区分「没执行」与「没生效」**：动作发出探针（7.2）证明前端发了；宿主/前端双读（7.1）证明两端各是什么状态。
+
+取样前先过两道体检：**角色是不是已经死了**（9.1）、**是不是有弹框盖住了界面**（9.2）。
+
+### 9.1 角色死亡检测与复活（第一道体检）
+
+hidden 下用 `__stepTick` 连续推进时，野怪 AI 跑在同一套 tick 里——**推进足够多的 tick 后角色会被打死**。而死亡态下宿主不再推进实体表、主画布被 `v-if` 卸载，**读数是冻结的**，此时任何「实体还在/不在」的结论都是假象。
+
+**① 检测（结构化读数，别只看一个字段）**
+
+```js
+(() => {
+  const w = document.querySelector('iframe').contentWindow;
+  const s = w.__FS_DEBUG__.state;
+  const me = (s.entities || []).find(e => e.side === 'player');   // side 按实际取值
+  const txt = (w.document.body.innerText || '');
+  const words = ['阵亡', '死亡', '已死', '你死了', '击杀', '失败', '复活', '重试', '重新开始'];
+  return {
+    phase: s.phase,                                     // select / playing / over
+    alive: me ? me.alive !== false : null,              // 玩家是否存活
+    hp: me ? (me.hp != null ? me.hp : me.health) : null,// 血量字段按实际（hp/health）
+    canvasMounted: !!w.document.querySelector('canvas.stage'),   // over 时主画布被卸载
+    deathUi: words.filter(k => txt.includes(k)),        // 死亡/结算 UI 文案
+  };
+})()
+```
+
+**判读表**
+
+| phase | alive | hp | canvas | 结论 | 动作 |
+| --- | --- | --- | --- | --- | --- |
+| `select` | — | — | 有/无 | 还在选人页 | 读数无效，先点「开始游戏」 |
+| `playing` | true | >0 | 有 | 正常 | 可取样 |
+| `playing` | false | ≤0 | 有 | **刚死、尚未切态**（过渡帧） | 等 1~2 拍重读再判 |
+| `over` | false | ≤0 | 无 | **阵亡态**：读数冻结 | 按下面恢复 |
+| `over` | true | >0 | 无 | **通关/结算态，不是死亡** | 别按死亡处理，看结算面板或换关卡 |
+
+★ `phase==='over'` **不等于**死亡：通关结算同样是 `over`。判别靠 `hp<=0` / `alive===false`，不要只看 phase。
+
+**② 死亡后怎么恢复（按优先级）**
+
+| # | 手段 | 做法 | 代价 |
+| --- | --- | --- | --- |
+| 1 | **真实复活/重试按钮**（首选，走真逻辑） | 扫 DOM 找「复活/重试/重新开始」并点击（按钮点击手法见 9.2） | 无 |
+| 2 | **宿主恢复 action** | 页面内 `import('/@fs/{{entry.js 绝对路径}}')` 后 `handle_action('{{复活action名}}', {}, s, ctx)`（如 `sys_rest`），第三参传当前 state | 无 |
+| 3 | **回满血继续当前测试**（保上下文） | 写 `setupState.state` 里玩家的 `hp`（**必须**用 `setupState.state`，`__FS_DEBUG__.state` 赋值不生效）→ `__stepTick(2)` 推进让游戏自己结算 | 绕过复活流程，hp/事件标志可能不一致 |
+| 4 | **换安全关卡重开**（保正确性，丢上下文） | `__switchLevel('{{安全关卡}}')` → 重新点「开始游戏」 | 已走过的路径要重走 |
+
+恢复后**必须** `sleep 3~5` 再读数（宿主重建的过渡帧会缩水实体表），并**重跑 ①** 确认 `phase==='playing'`。
+
+**③ 预防（在测试侧）**
+- 推进 tick **分段**（`__stepTick(10)` 一段），每段读一次 hp，别一口气 `__stepTick(200)`；
+- 需要长时间推进时先确认野怪不会近身（必要时清场/挪远），再推进；
+- 断言脚本第一步永远是 ① 的死亡体检，而不是直接读目标实体。
+
+### 9.2 遮挡弹框检测与关闭（第二道体检）
+
+「点不动」「弹窗关不掉」有两类根因：**① 真的有弹框盖住了界面**；**② 弹框关了但代码又把它弹回来**。先测「有没有」，再测「关不掉的原因」。
+
+**① 检测：扫 iframe DOM 找覆盖视口的可见元素**
+
+```js
+(() => {
+  const w = document.querySelector('iframe').contentWindow;
+  const d = w.document;
+  const vw = w.innerWidth, vh = w.innerHeight;
+  const out = [];
+  for (const el of d.querySelectorAll('body *')) {
+    const cs = w.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity === 0) continue;
+    if (cs.pointerEvents === 'none') continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 40 || r.height < 40) continue;
+    const iw = Math.min(r.right, vw) - Math.max(r.left, 0);
+    const ih = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+    if (iw <= 0 || ih <= 0) continue;
+    const ratio = iw * ih / (vw * vh);
+    if (ratio < 0.25) continue;              // 覆盖视口 25% 以上才算「挡住」
+    out.push({
+      tag: el.tagName.toLowerCase(),
+      cls: String(el.className || '').slice(0, 80),
+      ratio: Math.round(ratio * 100),
+      z: cs.zIndex,
+      text: (el.innerText || '').trim().slice(0, 120),
+      closers: [...el.querySelectorAll('button,[class*=close],[class*=x],[aria-label*=close]')].length,
+    });
+  }
+  return out.sort((a, b) => b.ratio - a.ratio).slice(0, 8);
+})()
+```
+
+判读：
+- `ratio` 大且 `text` 有内容 → **确有弹框**（游戏内 modal / 剧情弹窗 / 结算面板）；
+- `ratio` 大但 `text` 空 → 多半是**遮罩层**（mask/overlay），靠它的兄弟节点定位真正的弹框；
+- 扫不到但点击报 `not currently actionable` → 遮挡在**宿主页面或浏览器层**（翻译气泡 / 扩展 / dev-host toast）→ 把脚本里的 iframe 取法去掉，直接在宿主页跑同一段。
+
+**客观判据：目标点被谁挡住**
+
+```js
+(() => {
+  const w = document.querySelector('iframe').contentWindow;
+  const d = w.document;
+  const el = d.querySelector('{{目标选择器}}');      // 如 button.start / .btn--story
+  if (!el) return 'no target';
+  const r = el.getBoundingClientRect();
+  const hit = d.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  return {
+    blocked: !(hit === el || el.contains(hit)),
+    hit: hit ? hit.tagName + '.' + String(hit.className).slice(0, 60) : null,
+  };
+})()
+```
+`blocked:true` → 确证被遮挡（`elementFromPoint` 返回最上层命中元素）。
+
+**② 关闭方式（按可靠性排序）**
+
+| # | 方式 | 做法 | 适用 |
+| --- | --- | --- | --- |
+| 1 | **bsk 真实点击** | `bsk sync` 拿元素号 → `bsk click @eN`（真实事件序列，最可靠） | 宿主 VOM 能看到的元素（含跨源 iframe 内的） |
+| 2 | **组件事件** | `root.__vueParentComponent.emit('close')`（事件名按组件实际，如 `close` / `update:open`） | Vue 弹框，合成 click 不生效时 |
+| 3 | **改状态关闭** | `setupState.state.{{openFlag}} = false`（**必须**用 `setupState.state`） | 已知开关字段时 |
+| 4 | **点弹框内的关闭按钮** | iframe realm 内 `btn.click()` | ⚠ 见下方「合成 click 坑」 |
+
+⚠ **hidden 标签页里 JS 合成 `.click()` 常常不触发组件逻辑**：实测弹框关闭按钮的 `el.click()` 无效、改 `emit('close')` 才生效。所以「合成 click 没反应」**≠**「代码有 bug」——**别据此断言关不掉**，先换 ①②③ 再下结论。
+
+**③ 「关不掉」的真正根因（代码层，按命中率排序）**
+
+| 现象 | 根因 | 修法 |
+| --- | --- | --- |
+| 点了关闭，**下一帧又弹回来** | 宿主**每帧全量回写 state** → 前端 `watch(() => state.xxx)` 每次都拿到新对象 → 条件恒真 | watch 改成**按 key / 内容签名**判定（如 `watch(() => state.ctx?.key)`），别按对象引用 |
+| 关掉后**同一份内容**再也开不了 | 判定用的 key 没变 → 被当重复触发忽略 | 关闭时记住签名；或加「重开」入口（HUD 按钮） |
+| 弹窗在但**按钮点不到** | 上层还有 toast / 遮罩 / z-index 更高层 | 看 ① 的 `z` 字段，关掉上层那个 |
+| 弹窗能关但**宿主侧同步关不掉** | 关闭只改了本地 state，宿主 state 未同步 | 宿主侧也要清对应字段；跨源时两侧各改各的 |
+
+★ **全量回写 → watch 反复触发**是本类问题的头号根因（2026-12-16 实战：剧情弹窗点关闭后立刻弹回，实为宿主每帧回写 state 导致 watch 每次都命中；改为按 `key` 判定后正常）。
+
+## Output
 
 ## Reference Templates
 
 - [templates/debug-handles-template.ts](templates/debug-handles-template.ts)：页面调试句柄注入代码
 - [templates/export-canvas-template.py](templates/export-canvas-template.py)：canvas → PNG 导出脚本
-- [templates/verify-flow-template.md](templates/verify-flow-template.md)：实机验证一条龙命令序列
+- [templates/verify-flow-template.md](templates/verify-flow-template.md)：实机验证一条龙命令序列（含**跨源安装态**与**双读取证**两节）
 
 ## Examples
 
-- [examples.md](examples.md)：两个完整案例——
+- [examples.md](examples.md)：四个完整案例——
   ① 末日车队「往后走两段路头，截两张返回门感应圈」（hidden 下真实行走 + canvas 导出截图）
   ② 「驾驶载具穿 3 个路口，载具不丢」（多权威链缺口的定位与修法 + 验证边界）
+  ③ 「跨源安装态：载具收回无效」（跨源 iframe 取证三通路 + **前端/宿主双读**定位回补 + 阵亡态假象）
+  ④ 「副本实机验证：弹窗关不掉 + 立绘被洗掉」（遮挡弹框排查 + state 往返洗字段 + 全量回写致 watch 反复触发）
 
 ## Notes
 
@@ -153,10 +366,19 @@ return (s.entities || []).filter(e => e.side === '{{目标side}}').length;
 - **别用「注入实体」代替真实路径验证**：页面 state 会被宿主整份替换（`state.value = incoming`），手动注入的实体下一拍就没；注入还可能污染会话把游戏搞崩（实测把玩家实体冲没、回到选人页）。要走真实入口（召唤/上车/对话），注入只用于探路。
 - **验证前先确认「在正确的会话阶段」**：reload 后回到选人页，`phase!=='playing'` 时所有玩法读数都是无效的（曾经对着 select 阶段的空实体表排查了半天）。
 - console 参数名是 `--max-text-chars`；日志被每帧 postMessage 刷屏时，用 `--limit` 放大 + `grep -a` 特征串定位。
-- **实体权威分三类，改合并逻辑前先归类**（归错类 = 实体凭空消失）：
+- ★ **阵亡态（`phase==='over'`）的读数是冻结的**（宿主不再推进实体表 + 主画布 `v-if` 卸载）——任何「实体还在/不在」的结论都要先确认 phase 与玩家 alive（见 Step 9）；死亡检测与复活流程见 **Step 9.1**。
+- ★ **「点不动 / 关不掉」先分清是「被遮挡」还是「被弹回」**：前者查覆盖视口的元素 + `elementFromPoint`（Step 9.2 ①），后者查宿主是否每帧全量回写 state 导致 watch 反复触发（Step 9.2 ③）。合成 `el.click()` 没反应 **≠** 代码 bug。
+- ★ **后台 tab 截图全黑 ≠ 渲染坏**：`bsk tab select <tab_id>` 把标签页置前台后再 `bsk screenshot` 即正常（后台时合成器不给帧）。
+- ★ **`bsk console` 抓不到跨源 iframe 的日志**（OOPIF）——关键日志请让页面写进 `window.__xxxProbe` 数组，再用 evaluate 取（见 Step 8）。
+- ★ **`bsk open` 会导航走当前 tab**（复用同一 session）——用它开第二个地址前先确认不会顶掉正在用的页面。
+- ★ **实体权威分三类，改合并逻辑前先归类**（归错类 = 实体凭空消失）：
   ① 客户端权威（前端 push，宿主表里没有）→ 进保护集回补：`mapnpc_` / `localmob_` / `zone_`；
   ② 宿主权威（宿主新建/结算）→ **绝不能**进"客户端覆盖"集合，否则宿主那份被剔除而客户端没得补 → 消失：`veh_`（宿主 summon 创建）；
   ③ 混合（客户端改 side/脚本态、宿主算 hp/位置）→ 剔除宿主副本后按字段分治回补：练习假人 / `npc_` 队友。
   本轮把 `veh_` 误归 ① 导致「召唤成功但前端 0 辆车」，改正后正常。
+  ⚠ **归类会随架构演进作废**：保护集/账本的语义是「宿主没有 = 从客户端补回」，
+  所以**宿主删除实体后，前端仍会把它补回来**（自持续回环，实体永远删不掉）。
+  实体从「前端权威」改成「宿主权威」后，必须同步把「宿主已删除」当成合法状态（移出保护集 + 注销账本），
+  否则用户点「收回」永远收不掉。判定方法见 Step 7.1 双读。
 - **bsk context 会过期**：连续 evaluate 后突然 `permission_denied: requires a valid control context` → 重新 `bsk cooperate sync` 一次即可继续，不是会话断了。
 - **「开始游戏」点击可能静默失效**（reload 后）：返回 `clicked` 不代表进了游戏，必须回读 `phase==='playing' && entities.length>0` 再继续，否则后面所有玩法读数都是选人阶段的空表。

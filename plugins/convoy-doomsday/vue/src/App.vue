@@ -5794,6 +5794,34 @@ async function loadDungeonWeirdSprite(rel: string): Promise<string> {
  *   —— 直接塞进去会被拉成胖墩。这里宽度沿用实体基准宽，高度按原图比例，
  *   底部对齐脚底 → 竖版立绘保持原貌，且比普通小兵高一截（诡异感）。
  */
+/**
+ * ★ 诡异副本立绘兜底（2026-12-16）：宿主每拍 state 往返会把副本实体的 customSprite
+ *   洗掉（makeEntity 只认固定字段），表现是场上全是兜底像素小人。
+ *   权威源 state.dungeonWeird（宿主每拍都带）里有 boss/mobs/npcs 的 sprite，
+ *   这里按实体 id 反查，前端现算一个 customSprite，渲染链路不依赖宿主字段是否存活。
+ */
+function dungeonWeirdSpriteOf(e: any): { image: string; source: string } | null {
+  const id = String(e?.id || "");
+  if (!id.startsWith("dungeon_") || !id.includes("_w_")) return null;
+  const w = (state.value as any)?.dungeonWeird;
+  if (!w || typeof w !== "object") return null;
+  let sprite = "";
+  if (e.dungeonBoss === true) {
+    sprite = String(w.boss?.sprite || "");
+  } else {
+    const m = id.match(/_w_m_([^_]+)_/);
+    const n = id.match(/_w_n_([^_]+)$/);
+    if (m) {
+      const mob = (Array.isArray(w.mobs) ? w.mobs : []).find((x: any) => String(x?.id) === m[1]);
+      sprite = String(mob?.sprite || "");
+    } else if (n) {
+      const npc = (Array.isArray(w.npcs) ? w.npcs : []).find((x: any) => String(x?.id) === n[1]);
+      sprite = String(npc?.sprite || "");
+    }
+  }
+  return sprite ? { image: sprite, source: "dungeon_weird" } : null;
+}
+
 function drawDungeonWeirdSprite(
   ctx: CanvasRenderingContext2D,
   image: string,
@@ -8653,6 +8681,10 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
     } else {
       drawAvatarCustomSprite(ctx, customSprite.image, dx, dy, dw, dh, !facingLeft, _animTick);
     }
+  } else if (dungeonWeirdSpriteOf(e)) {
+    // ★ 兜底：宿主往返洗掉 customSprite 时，从 state.dungeonWeird 现算立绘
+    const fb = dungeonWeirdSpriteOf(e)!;
+    drawDungeonWeirdSprite(ctx, fb.image, px, py, dw, !facingLeft, _animTick);
   } else if (SHEET_TILESET.ready) {
     drawTile(ctx, tileId, dx, dy, dw, dh, !facingLeft);
   } else {
@@ -8916,7 +8948,7 @@ function drawMonster(ctx: CanvasRenderingContext2D, e: Entity, sx?: number, sy?:
   const exScale = entScale;
   // ★ 诡异副本立绘（2026-12-15）：boss / 小怪的 AI 竖版立绘优先于图集小兵，
   //   按原图比例绘制（dw 已含 bossScale → boss 更大）。
-  const dwSprite = (e as any).customSprite;
+  const dwSprite = (e as any).customSprite || dungeonWeirdSpriteOf(e);
   if (dwSprite && dwSprite.image) {
     if (flashAM < 1) { ctx.save(); ctx.globalAlpha *= flashAM; }
     const dLeft = e.facing >= 135 && e.facing < 315;

@@ -64,6 +64,7 @@ python -I -X utf8 "$SCRIPT" --pack "<包目录>"
 | 「可接→寻路」刚自动接取的任务目标全不生成 | 顶部 ensure 在 accept 之前跑、只遍历已 active 任务；segTargetMark/实体查找全空 → 落兜底拒绝 | **时序缺口**：ensure(questView.active) 与 sys_quest_accept 之间有一个 tick 空窗 | ①ensureQuestTargetsInSegment 加 `extraQuests` 参数（强制按 active 处理）②questGoToDest accept 后对这一条立即补刷 ③onQuestAccept 的 600ms 延迟 ensure 只救「点接取」路径，救不了「点寻路」路径 |
 | kill×N 杀一只后不刷下一只 | 要反复点寻路/进出段才补给 | ensure 只挂在接取/寻路/进段三个时机 | runNearScans 每拍幂等补刷（目标在场不重复生成，零副作用） |
 | AI 把跨图坐标泄进 desc 文本 | 委托显示「走进 Mulberry Forest (58, -24, 7m 内)」，玩家照着走是死路（车队锁段） | AI prompt 只禁了 objectives 的 map/x/y 字段，desc 文本没约束 | 脚本已加 desc 泄坐标静态检查（W 级）；修数据/改 prompt 双管 |
+| 主线链节点「进行中」点寻路报「这个任务没有可寻路的目的地」 | MC1_1「车队残骸」explore 无坐标，任务板进行中点【寻路】被拒（2026-12-10 用户截图） | `onChainGo()` 原来只把 questId 交给 `questGoToDest()`，依赖 `questView.active` 已注入链节点；`refreshQuestViewAfterChain()` 是 250ms 异步，用户立刻点寻路时 active 仍空 → `segTargetMark`/`questDestinations` 全空 → 落兜底拒绝 | `questGoToDest(id, extraQuest?)`：`onChainGo` 从 `chainView` 找节点当 extraQuest 透传，强制 `ensureQuestTargetsInSegment` 并直接走路标；extraQuest 也并入寻路候选，talk/kill/gather 同步受益 |
 
 ### V10 缺陷模式（2026-12-12 第二轮用户截图）
 
@@ -72,6 +73,13 @@ python -I -X utf8 "$SCRIPT" --pack "<包目录>"
 | 面板残留跳图文案 | 系统-任务/任务板显示「到达 Mulberry Town（需点「到达」）」，玩家照着找永远到不了（车队锁段） | 两处叠加：①面板 objText 直出 `o.map`（旧委托带 map）②**quest_defs 里残留旧链节点委托**——链定义已更新为新版「醒在废土上」，但 quest_defs 里的 MCQ101 仍是旧版「扫帚与石阶」(map=Mulberry Town + 坐标 + confirm)；injectChainQuest「已注入就跳过」+ quest_defs「既有优先」合并 → 旧定义永久不被覆盖 | 面板 objText 段内化（「到达 目标点」）；injectChainQuest 同 id 且内容不同则**用链定义覆盖**（链定义是链节点任务唯一权威源）；新增 syncChainQuestsToBoard（链定义载入后校正委托板并写回 quest_defs） |
 | 走到路标旁没有「到达」按钮、任务无法完成 | 玩家站在段内路标上，系统面板该任务仍 active | **questDestinations 段内条目写的是 `r: 3`，而 updateQuestArriveBtn 判定用 `dist <= d.radius`** → radius 为 undefined → 恒 false → 按钮永不出现 | 段内条目补 `radius: 3`（字段名与其余分支统一） |
 | 段内点「到达」永远失败 | 点按钮/自动到达都提示「还没到 Mulberry Town」 | entry.ts `questArriveOk` 在车队段仍按 `o.map` 校验图 key；`syncQuestArriveAuto` 也按图跳过 | entry.ts 新增 `isConvoySegLevel(lv)`：段内 arrive/explore 一律按段内路标判定，忽略 map/x/y；前端 `checkSegmentQuestArrive` 段内放宽（带坐标的目标也按路标完成）；`questGoToDest` 段内**优先**走路标（不再走跨图分支） |
+
+### V11 缺陷模式（2026-12-12 第三轮用户截图：放弃 + 寻路复现）
+
+| 缺陷 | 现象 | 根因模式 | 修复记录 |
+|---|---|---|---|
+| 主线节点点【放弃】界面毫无变化 | MC1_1「车队残骸」active 节点点【放弃】后仍 active，玩家无法中断 | `onChainAbandon()` 只做 fire-and-forget `runSysCmd()`，不看回执；`sys_chain_abandon` 按 `(chainId, nodeId)` 精确匹配 `chainState.nodes[nid]`，旧会话里链定义/节点 id 漂移时会静默回「没有这条主线 / 只有进行中/已暂停的任务能放弃」，前端不提示 | 前端 `onChainAbandon()` 改 `sendSysCmdAwait()` 并把回执直接 toast/notice；QuestPanel 额外透传 `questId` 与节点对象；entry.ts 按 `questId`、链内 active 节点回退定位，节点状态与 `s.quests[qid].status` 不一致时自愈为 active 再失败 |
+| 主线节点【寻路】仍报「这个任务没有可寻路的目的地」（上轮修复后用户端复现） | 同一 MC1_1 点【寻路】仍被拒 | dev-host 里 `extraQuest` 透传已实测可用（toast「自动寻路中：车队残骸」）；用户端为旧运行包，且旧会话里 `chainView` 找不到节点时仍无兜底 | `onChainGo()` 接收 QuestPanel 透传的 `(chainId,nodeId,node)`，三级回退 `chainView → chainBoard → questBoard/from`；`questGoToDest()` 对链节点强制按 active 补刷并直接走路标；改完必须完整 `plugins -i` 上传运行包，dev-host 只验证源码 |
 
 **★ 关键教训：静态验数据 ≠ 会话里生效的数据就是新数据。** 会话/模板里的 `quest_defs`（链来源委托）是**独立于磁盘 main-quests.json 的一份历史数据**，链定义更新不会自动刷新它——静态检查磁盘文件永远查不出这类残留。技能因此补一条实机项：改任务数据后**刷新页面**再验收（面板标题/目标是否新口径）。
 
@@ -83,6 +91,8 @@ python -I -X utf8 "$SCRIPT" --pack "<包目录>"
 4. **旧数据兼容**：若会话里存的是带 map/坐标的历史委托，段内寻路必须仍走路标（不跳图）、到达必须能确认。
 5. 接取→目标生成→完成→回板交付全链（参照 V3 九步闭环口径）。
 6. **改完任务数据后刷新页面**再验收（会话里的 quest_defs 是历史副本，磁盘改了不代表会话生效）。
+7. **主线链节点「进行中」立刻点【寻路】**（不等待 250ms questView 刷新）→ 断言不报「没有可寻路的目的地」，MCQ101「车队残骸」等无坐标 explore 节点直接走路标（2026-12-10 用户截图缺陷）。
+8. **主线链节点「进行中」点【放弃】**（2026-12-12 第三轮）→ 断言 1 秒内节点变 failed / 链变 failed（或有 onFail 分支开启），toast 显示「主线失败…（放弃）」；不得出现「点了没反应」。同时再点一次【寻路】确认仍能走路标（两项在同一次会话里回归）。
 
 
 ## 过期数据清理规则（2026-12-12 重写时定）
