@@ -1,5 +1,5 @@
 /**
- * 每次 dev-host 启动都从 entry.ts 重新编译 entry.js
+ * 每次 dev-host启动和打包tbg 都从 entry.ts 重新编译 entry.js
  * 末日车队插件 — 入口文件（2.5D 动作生存）
  *
  * 后端通过 PluginExecutor 动态 import 本模块，调用
@@ -9372,8 +9372,6 @@ function spawnDungeonWeirdEntities(s: FieldSurvivalState, dungeonKey: string, we
     if (str(boss.desc)) (e as any).desc = str(boss.desc);
     // ★ 实体形象图（AI 生成立绘）：前端 customSprite 优先于图集小兵
     if (str(boss.sprite)) (e as any).customSprite = { image: str(boss.sprite), source: "dungeon_weird" };
-    (s as any).__diagBossSprite = str(boss.sprite);
-    (s as any).__diagBossHasCS = !!(e as any).customSprite;
     (e as any).isLocal = true;
     s.entities.push(e);
     n += 1;
@@ -9438,6 +9436,47 @@ function spawnDungeonWeirdEntities(s: FieldSurvivalState, dungeonKey: string, we
     n += 1;
   }
   return n;
+}
+
+/**
+ * ★ 诡异副本立绘保活（2026-12-16）：把 s.dungeonWeird 里的 sprite 重新贴回副本实体。
+ *   根因：副本实体 spawn 时写入了 customSprite，但每拍 state 经 host↔iframe 往返 /
+ *   applyLocalEnemies 重建链后，customSprite 会被剥掉（makeEntity 只认固定字段），
+ *   表现是「场上全是兜底像素小人」。sprite 的权威源是 s.dungeonWeird（每拍都在），
+ *   这里按实体 id 反查 boss/mob/npc，幂等补回，永不丢失。
+ *   只在缺字段时补，不覆盖玩家手动换的形象。
+ */
+function reattachDungeonWeirdSprites(s: FieldSurvivalState): void {
+  const w = (s as any).dungeonWeird;
+  if (!w || typeof w !== "object") return;
+  const entities = Array.isArray(s.entities) ? (s.entities as any[]) : [];
+  if (!entities.length) return;
+  const prefix = `${DUNGEON_ENTITY_PREFIX}`;
+  const bossSprite = str(w.boss && w.boss.sprite).slice(0, 200);
+  const mobSprites = new Map<string, string>();
+  for (const m of (Array.isArray(w.mobs) ? w.mobs : []) as any[]) {
+    const sp = str(m && m.sprite).slice(0, 200);
+    if (sp && m && str(m.id)) mobSprites.set(str(m.id), sp);
+  }
+  const npcSprites = new Map<string, string>();
+  for (const n of (Array.isArray(w.npcs) ? w.npcs : []) as any[]) {
+    const sp = str(n && n.sprite).slice(0, 200);
+    if (sp && n && str(n.id)) npcSprites.set(str(n.id), sp);
+  }
+  for (const e of entities) {
+    const id = str(e.id);
+    if (!id.startsWith(prefix) || !id.includes("_w_")) continue;  // 只处理诡异副本实体
+    if (e.customSprite && str(e.customSprite.image)) continue;      // 已有形象 → 不覆盖
+    let sprite = "";
+    if (e.dungeonBoss === true) sprite = bossSprite;
+    else {
+      const m = id.match(/_w_m_([^_]+)_/);
+      const n = id.match(/_w_n_([^_]+)$/);
+      if (m) sprite = mobSprites.get(m[1]) || "";
+      else if (n) sprite = npcSprites.get(n[1]) || "";
+    }
+    if (sprite) e.customSprite = { image: sprite, source: "dungeon_weird" };
+  }
 }
 
 /** 组队角色随击杀获得经验并升级 */
@@ -10556,6 +10595,8 @@ async function handle_action_inner(
       s.tick += 1;
       // ★ fix⑤（缺口①）：前端上报 localEnemies（{epoch,bounds,list}）时，先据此重建当前关卡敌怪表
       const localBuilt = applyLocalEnemies(s, (params as any)?.localEnemies);
+      // ★ 诡异副本立绘保活（2026-12-16）：state 往返剥掉的 customSprite 按 dungeonWeird 补回
+      reattachDungeonWeirdSprites(s);
       // ★ 2026-12-12：把「意图早于实体接入」时排队的 mob_intent 补挂到刚收编的实体上。
       flushQueuedMobIntents(s);
       void localBuilt;
@@ -13366,6 +13407,7 @@ async function handle_action_inner(
       (s as any).dungeonWeird = _weird;
       // ★ 诡异副本的实体（boss / 野怪 / NPC）统一由 spec.weird 落地（预制与 AI 两条路同一套）
       if (_weird) spawnDungeonWeirdEntities(s, key, _weird, spec);
+      reattachDungeonWeirdSprites(s);
       // ★ 规则来源优先级：weird.rules（诡异专属，带载体/线索）→ spec.rules → 题材兜底 → 通用兜底
       let _rules: any[] = [];
       if (_weird && Array.isArray(_weird.rules) && _weird.rules.length) _rules = _weird.rules as any[];
