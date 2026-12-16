@@ -409,6 +409,8 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @lock="(k: string, v: boolean) => emit('dungeon-lock', k, v)"
         @delete="(k: string) => emit('dungeon-delete', k)"
         @edit="(e: any) => emit('dungeon-edit', e)"
+        @enter-key="(k: string) => emit('dungeon-enter-key', k)"
+        @regen="(e: any) => emit('dungeon-regen', e)"
         @set-slot-max="(n: number) => emit('dungeon-slot-max', n)"
         @set-archive-max="(n: number) => emit('dungeon-archive-max', n)"
         @set-gen-mode="(m: string) => emit('dungeon-gen-mode', m)"

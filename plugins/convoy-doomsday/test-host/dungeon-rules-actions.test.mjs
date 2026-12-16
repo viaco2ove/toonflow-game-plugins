@@ -118,7 +118,8 @@ section("① 诡异规则与失败态");
   // 乱动（探查）
   const st3 = await newState();
   st3.dungeonRules = [{ id: "r3", text: "别乱动", forbid: "touch" }];
-  const r3 = await call("sys_dungeon_interact", { name: "应急灯", desc: "会闪" }, st3);
+  // ★ 用不在 spec.interact 清单里的名字（清单动作优先于请求动作——「应急灯」会被 talk 接管，跳过 touch 判定）
+  const r3 = await call("sys_dungeon_interact", { name: "旧书堆", desc: "纸页发脆" }, st3);
   ok(/副本失败/.test(r3.msg), "探查触发规则 → 失败：" + r3.msg);
 
   // 没规则时 → 不失败
@@ -215,7 +216,7 @@ section("④ 预制副本清单");
   const withActs = list.filter((d) => Array.isArray(d.interacts) && d.interacts.length);
   ok(withActs.length >= 10, `多数副本配了交互点（${withActs.length} 个）`);
   // ★ 动作白名单已扩展（待补④⑥）：+ story（剧情触发器）/ repair（修车）/ store（存物）
-  const badAct = withActs.flatMap((d) => d.interacts).filter((it) => !["explore", "talk", "rest", "shop", "eat", "drink", "story", "repair", "store", "toggle"].includes(String(it.action || "explore")));
+  const badAct = withActs.flatMap((d) => d.interacts).filter((it) => !["explore", "talk", "rest", "shop", "eat", "drink", "story", "repair", "store", "toggle", "truth", "choice"].includes(String(it.action || "explore")));
   ok(badAct.length === 0, "交互动作都在支持范围（10 种）");
   const places = list.filter((d) => d.place === true);
   ok(places.length >= 6, `世界场所标了 place（${places.length} 个）`);

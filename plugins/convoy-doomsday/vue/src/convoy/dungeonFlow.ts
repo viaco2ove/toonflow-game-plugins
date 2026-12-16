@@ -376,10 +376,25 @@ export async function resolvePresetDungeon(presetId: string): Promise<DungeonSav
 }
 
 /**
+ * ★ 防嵌套预检（2026-12-16 用户反馈）：已在副本里时，宿主会拒绝第二次进入，
+ *   但那条拒绝走 state 回推，玩家看不见——只留一句「正在进入」没有然后。
+ *   这里在发 action 之前就拦下，并明确告诉玩家「先离开副本」。
+ */
+function dungeonEnterGuard(): { ok: boolean; msg: string } | null {
+  const st: any = (window as any).__FS_DEBUG__?.state;
+  const cur = st?.dungeonContext;
+  if (!cur) return null;
+  const title = String(cur.title || "当前副本");
+  return { ok: false, msg: `你正在副本「${title}」里——先点 HUD 的「🚪 离开副本」回到原路段，再进入其它副本` };
+}
+
+/**
  * 进入一个预制副本：解析 → 注册关卡 → 发 action（宿主记回程锚点并下发传送指令）。
  * 前端不直接切图：等宿主把 teleportTarget 推回来，App.vue 的 watch 会 switchLevel。
  */
 export async function enterPresetDungeon(presetId: string): Promise<{ ok: boolean; msg: string }> {
+  const guard = dungeonEnterGuard();
+  if (guard) return guard;
   const id = String(presetId || "");
   if (!id) return { ok: false, msg: "无法进入：没有指定要进入的副本" };
   const { save, fail } = await resolvePresetDungeonEx(id);
@@ -584,6 +599,8 @@ export async function generateDungeon(opts?: {
   props?: string;
   /** ★ 有什么事件 / 痕迹 */
   events?: string;
+  /** ★ 副本提示词（2026-12-16 可空）：AI 以它为核心；落档 spec.prompt（修改弹窗可见可改） */
+  prompt?: string;
   weather?: string;
   time?: string;
   risk?: string;
@@ -598,7 +615,9 @@ export async function generateDungeon(opts?: {
   weirdNpcCount?: number;
   weirdSurviveSec?: number;
   onProgress?: (t: string) => void;
-}): Promise<{ ok: boolean; msg: string; key?: string }> {
+  /** ★ 外部预生成的 key（储存位「生成中」占位条目已先落；不传则内部生成） */
+  key?: string;
+}): Promise<{ ok: boolean; msg: string; key?: string; degraded?: string }> {
   const seed = Math.floor(Math.random() * 1e6);
   const kind = String(opts?.kind || "story");
   const subtype = String(opts?.subtype || "quest");
@@ -606,6 +625,7 @@ export async function generateDungeon(opts?: {
   const desc = String(opts?.desc || "");
   const propText = String(opts?.props || "");
   const eventText = String(opts?.events || "");
+  const promptText = String(opts?.prompt || "");
   const weather = String(opts?.weather || "阴");
   const time = String(opts?.time || "黄昏");
   const risk = String(opts?.risk || "safe");
@@ -613,6 +633,8 @@ export async function generateDungeon(opts?: {
   const progress = (t: string) => { try { opts?.onProgress?.(t); } catch { /* ignore */ } };
   const mode = resolveGenMode(opts?.genMode, seed);
   progress(`生成方式：${mode}`);
+  // ★ 2026-12-16：生成只落档不自动进入（进不进由玩家在储存位点「进入」）
+  const enterHint = "已落档，可在储存位点「进入」";
 
   // ① preset：地图集预制副本（零生成）
   if (mode === "preset") {
@@ -622,28 +644,21 @@ export async function generateDungeon(opts?: {
     if (!preset) return { ok: false, msg: "地图集里还没有预制副本（maps/dungeon/index.json）" };
     const save = await resolvePresetDungeon(preset.id);
     if (!save) return { ok: false, msg: "预制副本读取失败" };
-    sendTick("sys_dungeon_enter", {
-      key: save.key, levelName: save.key, kind: save.kind || kind, title: save.title,
-      spec: save.spec, spawns: save.spawns || [], entrance: (save.spec as any)?.entrance || { x: 0, y: 0 },
-    });
-    return { ok: true, msg: `已进入预制副本「${save.title}」`, key: save.key };
+    return { ok: true, msg: `预制副本「${save.title}」${enterHint}`, key: save.key };
   }
 
   // ② sample：插件自带样例副本图
   if (mode === "sample") {
     const save = await resolvePresetDungeon("basementCellar");
     if (!save) return { ok: false, msg: "样例副本图读不到" };
-    sendTick("sys_dungeon_enter", {
-      key: save.key, levelName: save.key, kind: kind, title: title || save.title,
-      spec: { ...(save.spec || {}), title: title || save.title, weather, time },
-      spawns: save.spawns || [], entrance: (save.spec as any)?.entrance || { x: 0, y: 0 },
-    });
-    return { ok: true, msg: `已进入样例副本「${title || save.title}」`, key: save.key };
+    return { ok: true, msg: `样例副本「${save.title}」${enterHint}`, key: save.key };
   }
 
   // ③ agent / agent_img / fallback：先拿设计单（内容），agent_img 另加原型图（外观）
-  const key = `${DUNGEON_LEVEL_PREFIX}Gen_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const key = String(opts?.key || `${DUNGEON_LEVEL_PREFIX}Gen_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
   const wantProto = mode === "agent_img";
+  /** ★ 失败原因透出（2026-12-16）：欠费/报错要说清，别静默兜底 */
+  const fails: string[] = [];
 
   const designP = (async (): Promise<DungeonDesign | null> => {
     if (mode === "fallback") return fallbackDesign(title, kind, subtype, dangerLv, desc);
@@ -653,6 +668,8 @@ export async function generateDungeon(opts?: {
       sendTick("sys_dungeon_generate", {
         opId, key, title, kind, subtype, desc, weather, time, risk, dangerLv, seed,
         props: propText, events: eventText,
+        // ★ 副本提示词（2026-12-16）：有则 agent 以它为核心设计
+        prompt: promptText,
         // ★ 诡异副本：把「来源/心结/规模」带进提示词（agent 照此写 setting）
         weirdOrigin: opts?.weirdOrigin || "",
         weirdHeart: opts?.weirdHeart || "",
@@ -665,11 +682,17 @@ export async function generateDungeon(opts?: {
       });
       const res = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 120000);
       if (res.ok && res.response) {
-        const parsed = JSON.parse(res.response);
-        if (parsed && parsed.room) return parsed as DungeonDesign;
+        try {
+          const parsed = JSON.parse(res.response);
+          if (parsed && parsed.room) return parsed as DungeonDesign;
+          fails.push(`设计单格式不对（缺 room）`);
+        } catch { fails.push("设计单不是合法 JSON"); }
+      } else {
+        fails.push(`AI 设计单失败（${res.error || res.status || "未知原因"}）`);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.warn("[convoy] 副本设计 agent 失败，走兜底拼装：", e);
+      fails.push(`AI 设计单异常（${String(e?.message || e).slice(0, 40)}）`);
     }
     return fallbackDesign(title, kind, subtype, dangerLv, desc);
   })();
@@ -684,23 +707,37 @@ export async function generateDungeon(opts?: {
         theme: findSubtype(kind, subtype)?.theme || subtype,
         desc, weather, time, risk, dangerLv,
         props: propText, events: eventText,
+        prompt: promptText,
       });
       const res = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 240000);
-      if (!res.ok || !res.response) return null;
+      if (!res.ok || !res.response) {
+        fails.push(`原型插画失败（${res.error || res.status || "未知原因"}）`);
+        return null;
+      }
       const parsed = JSON.parse(res.response);
       const ref = String(parsed?.ref || "");
-      if (!ref) return null;
+      if (!ref) {
+        fails.push("原型插画回执缺图引用");
+        return null;
+      }
       progress("切图中…");
       const img = await toonflowJsApi.pluginData.get(ref);
       const dataUrl = typeof img === "string" ? img : "";
-      if (!dataUrl) return null;
+      if (!dataUrl) {
+        fails.push("原型插画图取不到（外置引用失效）");
+        return null;
+      }
       // 房间尺寸决定切片网格（cols=房间宽, rows=房间高）
       const dim = ROOM_DIM[subtype] || { w: 24, h: 16 };
       const sliced = await sliceProtoImage(dataUrl, dim.w, dim.h);
-      if (!sliced) return null;
+      if (!sliced) {
+        fails.push("原型插画切图失败");
+        return null;
+      }
       return { dataUrl: sliced.atlasDataUrl, cols: sliced.cols, rows: sliced.rows };
-    } catch (e) {
+    } catch (e: any) {
       console.warn("[convoy] 原型图链路失败，回落普通拼装：", e);
+      fails.push(`原型插画异常（${String(e?.message || e).slice(0, 40)}）`);
       return null;
     }
   })();
@@ -744,31 +781,38 @@ export async function generateDungeon(opts?: {
   progress("拼装副本地图…");
   const room = composeDungeonRoom(design, pal, seed, { atlas });
 
-  // ⑤ 落档 + 注册 + 进入
+  // ⑤ 落档 + 注册（★ 2026-12-16：不再自动进入；名字/描述用户填的优先——
+  //    兜底模板的名字（如「被遗弃捕兽坑」）不得覆盖玩家起的名）
+  const finalTitle = title || design.title || key;
+  const finalDesc = desc || design.desc || "";
   const save: DungeonSave = {
     ver: 2,
     key,
     kind: kind === "space" ? "space" : "story",
     subtype: subtype,
     source: atlas ? "agent" : (mode === "fallback" ? "fallback" : "agent"),
-    title: design.title || title,
+    title: finalTitle,
     savedAt: Date.now(),
     tiled: room.tiled,
     spec: {
-      title: design.title || title,
+      title: finalTitle,
       kind,
       subtype,
-      desc: design.desc || desc,
+      desc: finalDesc,
       note: design.note || "",
       // ★ 物件 / 事件：用户填的优先，agent 出的补位
       props: propText || (design as any)?.props || "",
       events: eventText || (design as any)?.events || "",
+      // ★ 副本提示词（2026-12-16）：落档 → 修改弹窗可见可改；留空时用设计单 note 补一份
+      prompt: promptText || (design as any)?.note || "",
       // ★ 诡异副本的规则（缺口①）：进副本时宿主会灌进 state.dungeonRules，触发即失败
       rules: Array.isArray((design as any)?.rules) ? (design as any).rules : [],
       // ★ 诡异副本的内容块（设定/真相/boss/怪/NPC/禁区/结局矩阵/剧情）
       weird: (design as any)?.weird || undefined,
       // ★ 强度档（宿主靠它算 boss/怪的数值 —— LLM 不给数值）
       dangerLv,
+      // ★ 危险度档（2026-12-16 补：修改弹窗要回显「安全/高危」）
+      risk,
       weather,
       time,
       theme,
@@ -789,14 +833,81 @@ export async function generateDungeon(opts?: {
   };
   const res2 = await dungeonStore.saveDungeon(save);
   if (!res2.ok) {
-    return { ok: false, msg: `无法进入：${dungeonSaveFailMsg(String((res2 as any).reason || ""))}` };
+    return { ok: false, msg: `落档失败：${dungeonSaveFailMsg(String((res2 as any).reason || ""))}`, key };
   }
   registerStoryMapFile(key, room.tiled);
+  const degraded = fails.length ? fails.join("；") : undefined;
+  return {
+    ok: true,
+    msg: degraded
+      ? `已生成「${save.title}」（${degraded}；已用兜底外观/内容）——${enterHint}`
+      : `已生成「${save.title}」——${enterHint}`,
+    key,
+    degraded,
+  };
+}
+
+/**
+ * ★ 进入一个**已落档**的副本（生成型没有 presetId，面板「进入」走这里）。
+ * 与 enterPresetDungeon 同链：读档 → 注册关卡 → 发 action（带实时位姿）。
+ */
+export async function enterSavedDungeon(key: string): Promise<{ ok: boolean; msg: string }> {
+  const guard = dungeonEnterGuard();
+  if (guard) return guard;
+  const k = String(key || "");
+  if (!k) return { ok: false, msg: "无法进入：没有指定要进入的副本" };
+  const loaded = await dungeonStore.loadDungeon(k);
+  if (loaded.status !== "ok") {
+    const why = loaded.status === "missing" ? "这个副本还没有生成完成（或档案已被删除）"
+      : loaded.status === "invalid" ? "存档损坏（结构不完整）——删除后重新生成即可"
+        : loaded.status === "timeout" ? "读取存档超时——稍后再试"
+          : `读取存档失败（${loaded.status}）`;
+    return { ok: false, msg: `无法进入：${why}` };
+  }
+  const save = loaded.save;
+  const st0: any = (window as any).__FS_DEBUG__?.state;
+  const me0 = st0?.entities?.find((e: any) => e.side === "player");
   sendTick("sys_dungeon_enter", {
-    key, levelName: key, kind: save.kind, title: save.title,
-    spec: save.spec, spawns: save.spawns, entrance: room.entrance,
+    key: save.key,
+    levelName: save.key,
+    kind: save.kind || "story",
+    title: save.title || save.key,
+    spec: save.spec || {},
+    spawns: save.spawns || [],
+    entrance: (save.spec as any)?.entrance || { x: 0, y: 0 },
+    fromX: Number(me0?.x),
+    fromY: Number(me0?.y),
   });
-  return { ok: true, msg: `已生成并进入「${save.title}」`, key };
+  return { ok: true, msg: `正在进入「${save.title || k}」` };
+}
+
+/**
+ * ★ AI 骰子（2026-12-16 用户要求）：骰子内容走 agent 生成（不再固定本地素材池）。
+ * 失败带原因返回（ok=false + msg），调用方 toast 提示后走本地骰兜底。
+ */
+export async function rollDungeonFormAI(form: any): Promise<{ ok: boolean; msg: string; form?: any }> {
+  try {
+    const opId = newOpId("dgd");
+    sendTick("sys_dungeon_dice", {
+      opId,
+      kind: String(form?.kind || "story"),
+      subtype: String(form?.subtype || "quest"),
+      dangerLv: Math.max(1, Math.min(3, Math.round(Number(form?.dangerLv) || 1))),
+      // ★ 玩家已填的提示词（2026-12-16）：有则 AI 整份表单围绕它出
+      prompt: String(form?.prompt || ""),
+    });
+    const res = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 60000);
+    if (!res.ok || !res.response) {
+      return { ok: false, msg: `AI 骰子失败（${res.error || res.status || "未知原因"}）` };
+    }
+    const parsed = JSON.parse(res.response);
+    if (!parsed || typeof parsed !== "object" || !parsed.title) {
+      return { ok: false, msg: "AI 骰子返回的表单不完整" };
+    }
+    return { ok: true, msg: "AI 骰子完成", form: parsed };
+  } catch (e: any) {
+    return { ok: false, msg: `AI 骰子异常（${String(e?.message || e).slice(0, 40)}）` };
+  }
 }
 
 /** 各子类型的房间尺寸（切片网格 = 房间尺寸） */
@@ -1022,6 +1133,8 @@ function cabinUnavailableReason(cabinKind: string, veh: any): string {
 
 /** 进入某辆车的某个舱室（解析 + 注册关卡 + 发 action；等宿主 teleportTarget 切图） */
 export async function enterSpaceCabin(vehicleId: string, cabinKind: string): Promise<{ ok: boolean; msg: string }> {
+  const guard = dungeonEnterGuard();
+  if (guard) return guard;
   const veh: any = getVehicleCard(vehicleId);
   if (!veh) return { ok: false, msg: `无法进入：找不到载具（${vehicleId || "无 id"}）——可能已卖出或报废` };
   const def = CABIN_DEFS.find((d) => d.kind === cabinKind);

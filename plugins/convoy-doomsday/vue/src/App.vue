@@ -40,8 +40,9 @@ import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, reques
 //   （系统-副本面板与进/出副本在 M1 接；此处先让数据层真正跑起来，不做死代码）
 import { dungeonStore } from "./convoy/dungeonRuntime";
 // ★ 副本进入 / 退出流程（2026-12-14）：感应圈 → 副本门 → 宿主记回程锚点 → 切图
-import { enterPresetDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons, generateDungeon,
+import { enterPresetDungeon, enterSavedDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons, generateDungeon, rollDungeonFormAI,
   enterSpaceCabin, removeVehicleSpaces } from "./convoy/dungeonFlow";
+import { DUNGEON_LEVEL_PREFIX } from "./convoy/dungeonFlow";
 // ★ 副本生成弹窗（可拖动/可全屏）：选类型→子类型→生成方式→副本信息
 import DungeonGenModal from "./panels/DungeonGenModal.vue";
 // ★ 剧情副本弹窗（可拖动/可全屏，台词/历史双模式）
@@ -1283,6 +1284,7 @@ async function onSysDungeonEdit(entry: any): Promise<void> {
     desc: String(spec.desc || ""),
     props: String(spec.props || ""),
     events: String(spec.events || ""),
+    prompt: String(spec.prompt || ""),
     weather: String(spec.weather || "阴"),
     time: String(spec.time || "黄昏"),
     risk: (String(spec.risk) === "danger" ? "danger" : "safe") as any,
@@ -1305,6 +1307,7 @@ async function onSysDungeonSaveEdit(form: DungeonGenForm): Promise<void> {
     desc: form.desc,
     props: form.props,
     events: form.events,
+    prompt: form.prompt,
     weather: form.weather,
     time: form.time,
     risk: form.risk,
@@ -1337,14 +1340,32 @@ async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
   if (dungeonGenBusy.value) return;
   dungeonGenBusy.value = true;
   const label = `副本「${form.title}」`;
+  // ★ 2026-12-16：先落「生成中」占位（储存位实时可见）→ 生成 → 转正/标失败。
+  //   生成完成后**不自动进入**（玩家在储存位点「进入」）。
+  const genKey = `${DUNGEON_LEVEL_PREFIX}Gen_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const genParams = { ...form };
   try {
+    if (form.genMode !== "preset" && form.genMode !== "sample") {
+      await dungeonStore.startGenEntry({
+        key: genKey,
+        title: String(form.title || "（未命名副本）"),
+        kind: form.kind === "space" ? "space" : "story",
+        subtype: String(form.subtype || "quest"),
+        genParams,
+      });
+      void onSysDungeonLoadList();
+    }
     dungeonGenBusyText.value = "正在生成副本…";
     const r = await generateDungeon({
+      key: genKey,
       kind: form.kind,
       subtype: form.subtype,
       genMode: form.genMode,
       title: form.title,
       desc: form.desc,
+      props: form.props,
+      events: form.events,
+      prompt: form.prompt,
       weather: form.weather,
       time: form.time,
       risk: form.risk,
@@ -1360,14 +1381,47 @@ async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
       weirdSurviveSec: form.weirdSurviveSec,
       onProgress: (t: string) => { dungeonGenBusyText.value = t; },
     });
-    if (!r.ok) showToast(`⚠ ${r.msg}`);
-    else showToast(`已生成并进入${label}`, 2200);
+    if (!r.ok) {
+      await dungeonStore.markGenState(genKey, "failed", r.msg.replace(/^无法进入：/, ""));
+      showToast(`⚠ ${r.msg}`);
+    } else {
+      await dungeonStore.markGenState(genKey, "ok");
+      showToast(r.degraded ? `⚠ ${r.msg}` : r.msg, r.degraded ? 5000 : 2200);
+    }
     dungeonGenOpen.value = false;
+    void onSysDungeonLoadList();
+  } catch (e: any) {
+    await dungeonStore.markGenState(genKey, "failed", String(e?.message || e).slice(0, 60));
+    showToast(`⚠ 生成异常：${String(e?.message || e).slice(0, 60)}`);
     void onSysDungeonLoadList();
   } finally {
     dungeonGenBusy.value = false;
     dungeonGenBusyText.value = "";
   }
+}
+
+/** ★ 重新生成（2026-12-16）：失败占位条目按 genParams 重跑；先删旧占位再走生成 */
+async function onSysDungeonRegen(entry: any): Promise<void> {
+  const p = entry?.genParams;
+  if (!p) { showToast("⚠ 没有生成参数（旧失败条目），请删除后重新生成"); return; }
+  const key = String(entry.key || "");
+  if (key) await dungeonStore.deleteDungeon(key);
+  await onSysDungeonGenerate(p as DungeonGenForm);
+}
+
+/** ★ 进入已落档副本（生成型没有 presetId） */
+async function onSysDungeonEnterKey(key: string): Promise<void> {
+  const r = await enterSavedDungeon(key);
+  if (!r.ok) showToast(`⚠ ${r.msg}`);
+  else showToast(r.msg, 1500);
+  void onSysDungeonLoadList();
+}
+
+/** ★ AI 骰子（2026-12-16）：agent 填表；失败 toast 原因并返回 null → 弹窗走本地骰 */
+async function onSysDungeonDice(form: DungeonGenForm): Promise<Partial<DungeonGenForm> | null> {
+  const r = await rollDungeonFormAI(form);
+  if (!r.ok || !r.form) { showToast(`⚠ ${r.msg}（已用本地骰兜底）`, 3500); return null; }
+  return r.form as Partial<DungeonGenForm>;
 }
 
 /** 离开副本（回原路段原坐标） */
@@ -15174,6 +15228,7 @@ watch(() => state.value?.phase, (p) => {
         v-if="dungeonGenOpen"
         :form="dungeonEditing ? dungeonGenFormPrefill : DEFAULT_GEN_FORM"
         :edit-mode="!!dungeonEditing"
+        :dice-fn="onSysDungeonDice"
         :busy="dungeonGenBusy"
         :busy-text="dungeonGenBusyText"
         @close="dungeonGenOpen = false; dungeonEditing = null"
@@ -15321,6 +15376,8 @@ watch(() => state.value?.phase, (p) => {
         @dungeon-exit="onSysDungeonExit"
         @dungeon-lock="onSysDungeonLock"
         @dungeon-edit="onSysDungeonEdit"
+        @dungeon-enter-key="onSysDungeonEnterKey"
+        @dungeon-regen="onSysDungeonRegen"
         @dungeon-delete="onSysDungeonDelete"
         @dungeon-slot-max="onSysDungeonSlotMax"
         @dungeon-archive-max="onSysDungeonArchiveMax"

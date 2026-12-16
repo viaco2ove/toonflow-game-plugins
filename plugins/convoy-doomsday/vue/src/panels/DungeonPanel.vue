@@ -38,6 +38,10 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "load-list"): void;
   (e: "enter", presetId: string): void;
+  /** ★ 进入已落档副本（生成型没有 presetId，2026-12-16） */
+  (e: "enter-key", key: string): void;
+  /** ★ 重新生成（失败占位条目：按 genParams 重跑） */
+  (e: "regen", entry: any): void;
   /** ★ 进入载具舱室（空间副本：vehicleId + 舱室 kind） */
   (e: "enter-space", vehicleId: string, cabin: string): void;
   /** ★ 修改副本信息（复用生成弹窗；只改 title/desc/props/events/weather/time，不改地图） */
@@ -180,11 +184,18 @@ function timeText(ts: number): string {
           <span class="dgp__name">{{ e.title || e.key }}</span>
           <span class="dgp__tag">{{ subtypeText(e.subtype) }}｜{{ sourceText(e.source) }}</span>
           <span class="dgp__tag dgp__tag--dim">进过 {{ e.visitedCount ?? 0 }} 次｜{{ timeText(e.lastVisitAt) }}</span>
+          <!-- ★ 生成状态（2026-12-16）：生成中 ⏳ / 失败 ✗ 带原因 + 重新生成 -->
+          <span v-if="e.genState === 'generating'" class="dgp__tag dgp__tag--gen">⏳ 生成中…</span>
+          <span v-else-if="e.genState === 'failed'" class="dgp__tag dgp__tag--fail">✗ 生成失败{{ e.genError ? `（${e.genError}）` : "" }}</span>
           <span class="dgp__ops">
-            <button v-if="e.presetId" class="dgp__btn" @click="emit('enter', e.presetId)">进入</button>
-            <button class="dgp__btn" @click="emit('edit', e)">修改</button>
-            <button class="dgp__btn" @click="emit('lock', e.key, !e.locked)">{{ e.locked ? "解锁" : "锁定" }}</button>
-            <button class="dgp__btn dgp__btn--danger" @click="emit('delete', e.key)">删除</button>
+            <template v-if="e.genState !== 'generating' && e.genState !== 'failed'">
+              <button v-if="e.presetId" class="dgp__btn" @click="emit('enter', e.presetId)">进入</button>
+              <button v-else class="dgp__btn" @click="emit('enter-key', e.key)">进入</button>
+              <button class="dgp__btn" @click="emit('edit', e)">修改</button>
+            </template>
+            <button v-if="e.genState === 'failed'" class="dgp__btn dgp__btn--main" @click="emit('regen', e)">重新生成</button>
+            <button v-if="e.genState !== 'generating'" class="dgp__btn" @click="emit('lock', e.key, !e.locked)">{{ e.locked ? "解锁" : "锁定" }}</button>
+            <button class="dgp__btn dgp__btn--danger" @click="emit('delete', e.key)">{{ e.genState ? "取消" : "删除" }}</button>
           </span>
         </div>
       </template>
@@ -288,6 +299,8 @@ function timeText(ts: number): string {
 .dgp__name { font-size: 12px; color: #dfe8f0; min-width: 110px; }
 .dgp__tag { font-size: 11px; color: #9fb4c8; }
 .dgp__tag--dim { color: #6f7d8b; }
+.dgp__tag--gen { color: #ffd76a; }
+.dgp__tag--fail { color: #ff9a8a; }
 .dgp__ops { margin-left: auto; display: flex; gap: 4px; }
 .dgp__btn { font-size: 11px; padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.06); color: #dfe8f0; cursor: pointer; }
 .dgp__btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }

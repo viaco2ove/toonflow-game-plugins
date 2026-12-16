@@ -150,6 +150,10 @@ export interface DungeonGenForm {
   props: string;
   /** ★ 里面发生过什么事 / 有什么事件（可空；骰子会随机填） */
   events: string;
+
+  /** ★ 副本提示词（2026-12-16 可空）：AI 生成时以它为核心；留空由 AI 自拟；
+   *   生成后落档 spec.prompt —— 修改弹窗里看得见、能改 */
+  prompt: string;
   weather: string;       // 阴 / 雨 / 雾 …
   time: string;          // 黄昏 / 夜 …
   risk: "safe" | "danger";
@@ -194,6 +198,7 @@ export const DEFAULT_GEN_FORM: DungeonGenForm = {
   desc: "",
   props: "",
   events: "",
+  prompt: "",
   weather: "阴",
   time: "黄昏",
   risk: "safe",
@@ -402,6 +407,15 @@ export function rollDungeonForm(form: DungeonGenForm, seed?: number): DungeonGen
     out.weirdSurviveSec = 45 + Math.floor(rnd() * 4) * 15;   // 45~90
     // 副本名跟诡异源走（比「诡夜回廊」有信息量）
     out.title = o.title;
+  }
+  // ★ 副本提示词优先（2026-12-16 用户反馈「骰子与提示词没关系」）：
+  //   本地骰没有 LLM，做不了语义生成，但至少把玩家填的提示词**贴**进结果——
+  //   名字直接采用提示词、诡异来源=提示词、背景以提示词开头（真语义相关走 AI 骰子）。
+  const hint = String(form.prompt || "").trim();
+  if (hint) {
+    out.title = hint.slice(0, 16);
+    out.desc = `${hint}。${out.desc}`;
+    if (form.subtype === "weird") out.weirdOrigin = hint.slice(0, 40);
   }
   return out;
 }

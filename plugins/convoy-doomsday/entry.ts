@@ -38,6 +38,7 @@ import {
   PROMPT_CONVOY_SEG_IMG,
   PROMPT_CONVOY_TERRAIN,
   PROMPT_CONVOY_DUNGEON,
+  PROMPT_CONVOY_DUNGEON_DICE,
   PROMPT_CONVOY_DUNGEON_TALK,
   PROMPT_CONVOY_SPACE_INVITE,
   PROMPT_CONVOY_ROADSECTION_INFO,
@@ -1145,7 +1146,7 @@ async function generateDungeonDesignAI(
   loot: string[],
 ): Promise<any | null> {
   const run = context?.tsApi?.agent?.run;
-  if (!run) return null;
+  if (!run) throw new Error("宿主没有 agent 通道");
   const userPrompt = [
     `【副本简报 brief】
 ${JSON.stringify(brief)}`,
@@ -1164,19 +1165,24 @@ ${loot.join("、") || "（无）"}`,
       DUNGEON_AGENT_TIMEOUT_MS,
       `副本设计超时（>${Math.round(DUNGEON_AGENT_TIMEOUT_MS / 1000)}s）`,
     );
-    if (!r || r.ok === false) return null;
+    if (!r || r.ok === false) {
+      throw new Error(`agent 调用失败（${String((r as any)?.error || "未知原因").slice(0, 60)}）`);
+    }
     const out: any = r?.output ?? {};
     let raw = "";
     if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
     else if (typeof out === "string") raw = out;
     raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
       .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
-    if (!raw) return null;
+    if (!raw) throw new Error("AI 返回了空内容");
     let doc: any;
-    try { doc = JSON.parse(raw); } catch { return null; }
-    return validateDungeonDesign(doc, arch, loot, str(brief?.type));
-  } catch {
-    return null;
+    try { doc = JSON.parse(raw); } catch { throw new Error("AI 返回的不是合法 JSON"); }
+    const design = validateDungeonDesign(doc, arch, loot, str(brief?.type));
+    if (!design) throw new Error("设计单校验不过（缺 room 或字段越界）");
+    return design;
+  } catch (e: any) {
+    if (e instanceof Error && e.message && !String(e.message).startsWith("agent 调用失败")) throw e;
+    throw e;
   }
 }
 
@@ -10099,6 +10105,8 @@ const ASYNC_ACTION_NAMES = new Set<string>([
     "sys_space_invite",
     // ★ 副本「agent图」模式：先生成原型插画再切图（生图耗时长 → 两段式）
     "sys_dungeon_generate_proto",
+    // ★ AI 骰子（2026-12-16）：骰子内容走 agent 生成（LLM 几秒 → 两段式）
+    "sys_dungeon_dice",
 ]);
 
 /** 取权威 state（与 handle_action_inner 同一套版本校验，避免两处逻辑漂移） */
@@ -13586,6 +13594,66 @@ async function handle_action_inner(
       return okResp(`已进入「${str(params?.title) || str(spec.title) || key}」`);
     }
 
+    case "sys_dungeon_dice": {
+      // ★ AI 骰子（2026-12-16 用户要求）：表单内容由 agent 生成（不再固定本地素材池）。
+      //   失败 throw 带原因 → 前端 toast「AI 骰子失败（欠费/报错）」后走本地骰兜底。
+      const kind = str(params?.kind) || "story";
+      const subtype = str(params?.subtype) || "quest";
+      const dangerLv = Math.max(1, Math.min(3, Math.round(num(params?.dangerLv, 1))));
+      const run = context?.tsApi?.agent?.run;
+      if (!run) throw new Error("宿主没有 agent 通道");
+      const hint = str(params?.prompt).slice(0, 200);
+      const userPrompt = [
+        `【副本类型】${kind === "space" ? "空间副本" : "剧情副本"}｜子类型：${subtype}`,
+        `【强度】${dangerLv}（1 安全 / 2 普通 / 3 高危）`,
+        // ★ 玩家已填的提示词（2026-12-16）：有则整份表单围绕它（名字/背景/物件/事件/诡异来源一致）
+        hint ? `【玩家提示词】${hint}\n——这是玩家定的核心创意：title / desc / props / events / weirdOrigin 都要与它一致，不要另起炉灶。` : "",
+        `请直接输出一份副本表单 JSON（不要多余解释）。`,
+      ].filter(Boolean).join("\n\n");
+      const r = await withTimeout(
+        run(DUNGEON_AGENT, {
+          systemPrompt: PROMPT_CONVOY_DUNGEON_DICE, userPrompt, channel: "text",
+          timeoutMs: 30000, reasoningEffort: "none",
+        } as any),
+        30000,
+        "AI 骰子超时（>30s）",
+      );
+      if (!r || r.ok === false) {
+        throw new Error(`agent 调用失败（${String((r as any)?.error || "未知原因").slice(0, 60)}）`);
+      }
+      const out: any = r?.output ?? {};
+      let raw = "";
+      if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
+      else if (typeof out === "string") raw = out;
+      raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+        .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
+      if (!raw) throw new Error("AI 返回了空内容");
+      let form: any;
+      try { form = JSON.parse(raw); } catch { throw new Error("AI 骰子返回的不是合法 JSON"); }
+      if (!form || !str(form.title)) throw new Error("AI 骰子表单缺 title");
+      // 归一化（防 AI 越界）
+      form.title = str(form.title).slice(0, 16);
+      form.desc = str(form.desc).slice(0, 120);
+      form.props = str(form.props).slice(0, 160);
+      form.events = str(form.events).slice(0, 160);
+      form.prompt = str(form.prompt).slice(0, 200);   // ★ AI 骰子也出提示词（没有就 AI 填充）
+      form.weather = str(form.weather) || "阴";
+      form.time = str(form.time) || "黄昏";
+      form.risk = str(form.risk) === "danger" ? "danger" : "safe";
+      form.dangerLv = Math.max(1, Math.min(3, Math.round(num(form.dangerLv, dangerLv))));
+      if (subtype === "weird") {
+        form.weirdOrigin = str(form.weirdOrigin).slice(0, 80);
+        form.weirdHeart = str(form.weirdHeart).slice(0, 60);
+        form.weirdTruthCount = Math.max(1, Math.min(4, Math.round(num(form.weirdTruthCount, 3))));
+        form.weirdRuleCount = Math.max(3, Math.min(6, Math.round(num(form.weirdRuleCount, 4))));
+        form.weirdHasBoss = form.weirdHasBoss === true;
+        form.weirdMobCount = Math.max(0, Math.min(5, Math.round(num(form.weirdMobCount, 2))));
+        form.weirdNpcCount = Math.max(0, Math.min(3, Math.round(num(form.weirdNpcCount, 1))));
+        form.weirdSurviveSec = Math.max(30, Math.min(300, Math.round(num(form.weirdSurviveSec, 60))));
+      }
+      return { code: 0, message: "ok", state: s, response: JSON.stringify(form) };
+    }
+
     case "sys_dungeon_generate": {
       // ★ 副本设计 agent（2026-12-14 副本设计.详细.md §2.2）：
       //   agent 只出**设计单**（房间规格 / 敌人 / 宝箱 / 目标 / 奖励），
@@ -13603,6 +13671,8 @@ async function handle_action_inner(
         // ★ 玩家指定的「里面有什么物件 / 有什么事件」——直接写进提示词，agent 照此布置
         props: str(params?.props).slice(0, 160),
         events: str(params?.events).slice(0, 160),
+        // ★ 副本提示词（2026-12-16）：有则 agent 以它为核心设计
+        prompt: str(params?.prompt).slice(0, 200),
         weather: str(params?.weather) || "阴",
         time: str(params?.time) || "黄昏",
         risk: str(params?.risk) || "safe",
@@ -13627,9 +13697,13 @@ async function handle_action_inner(
           return { code: 0, message: "ok", state: s, response: JSON.stringify(saved.design) };
         }
       } catch { /* 读失败 → 重新生成 */ }
-      const design = await generateDungeonDesignAI(context, brief, arch, loot);
-      if (!design) {
-        return { code: 0, message: "ok", state: s, response: "" };   // 空响应 → 前端走兜底拼装
+      // ★ 2026-12-16：失败 throw 带原因 → 两段式包装器写 pendingOps.failed+error
+      //   → 前端 toast 原因后再走兜底拼装（不再静默吞「欠费/报错」）。
+      let design: any = null;
+      try {
+        design = await generateDungeonDesignAI(context, brief, arch, loot);
+      } catch (e: any) {
+        throw new Error(`AI 设计单失败（${String(e?.message || e).slice(0, 80)}）`);
       }
       try {
         await context?.tsApi?.pluginData?.set?.(`convoy_dungeon_design:${key}`, { design, at: Date.now() });
@@ -13652,6 +13726,8 @@ async function handle_action_inner(
         desc: str(params?.desc).slice(0, 200),
         props: str(params?.props).slice(0, 160),
         events: str(params?.events).slice(0, 160),
+        // ★ 副本提示词（2026-12-16）：生图构图以它为核心
+        prompt: str(params?.prompt).slice(0, 200),
         weather: str(params?.weather) || "阴",
         time: str(params?.time) || "黄昏",
         risk: str(params?.risk) || "safe",
@@ -13664,6 +13740,8 @@ async function handle_action_inner(
         `场景：${brief.theme || brief.subtype}。${brief.desc}`,
         brief.props ? `里面要有这些物件：${brief.props}。` : "",
         brief.events ? `场景里要有这些事件/痕迹：${brief.events}。` : "",
+        // ★ 副本提示词（2026-12-16）：核心创意优先级最高
+        (brief as any).prompt ? `【核心提示词】${(brief as any).prompt}` : "",
         `天气${brief.weather}，时段${brief.time}，危险度${brief.risk === "danger" ? "高" : "低"}，强度${brief.dangerLv}。`,
         // ★ 诡异副本的构图约束（2026-12-15，诡异副本.增强.v2.详细.md §4.5）
         ...(brief.subtype === "weird" ? [
@@ -13680,7 +13758,8 @@ async function handle_action_inner(
       ].join("\n");
       const img = await generateProtoImageAI(context, prompt);
       if (!img.ok || !img.image) {
-        return { code: 0, message: "ok", state: s, response: "" };   // 空响应 → 前端回落兜底
+        // ★ 2026-12-16：失败 throw 带原因（生图欠费/报错要说清，前端 toast 后回落兜底）
+        throw new Error(`原型插画生成失败（${String((img as any)?.error || "未知原因").slice(0, 60)}）`);
       }
       const refKey = `convoy_dungeon_proto_img:${key}`;
       try {

@@ -26,6 +26,8 @@ const props = defineProps<{
   busyText?: string;
   /** ★ 编辑模式（true = 修改已有副本的信息，按钮文案与标题随之变化） */
   editMode?: boolean;
+  /** ★ AI 骰子（2026-12-16）：调用 agent 填表；返回 null = AI 失败（调用方已 toast，走本地骰） */
+  diceFn?: () => Promise<Partial<DungeonGenForm> | null>;
 }>();
 
 const emit = defineEmits<{
@@ -103,9 +105,28 @@ function pickWeirdOrigin(id: string): void {
   }
 }
 
-/** ★ 骰子：一键随机填满表单（名字 / 背景 / 物件 / 事件 / 天气时段 / 危险度 / 强度） */
-function onRoll(): void {
+/** ★ 骰子：AI 填表优先（2026-12-16）；失败（欠费/报错）已由调用方 toast 原因 → 本地素材池兜底 */
+const diceBusy = ref(false);
+async function onRoll(): Promise<void> {
+  if (diceBusy.value) return;
+  if (typeof props.diceFn === "function") {
+    diceBusy.value = true;
+    try {
+      const rolled = await props.diceFn();
+      if (rolled && Object.keys(rolled).length) {
+        form.value = { ...form.value, ...rolled };
+        return;
+      }
+    } finally {
+      diceBusy.value = false;
+    }
+  }
   form.value = rollDungeonForm(form.value);
+  // ★ 本地骰兜底：提示词留空时用已填内容拼一份（AI 骰子成功时 prompt 由 AI 出）
+  if (!form.value.prompt) {
+    const bits = [form.value.desc, form.value.props && `场景中有：${form.value.props}`, form.value.events && `痕迹：${form.value.events}`].filter(Boolean);
+    form.value.prompt = bits.join("；").slice(0, 200);
+  }
 }
 
 function submit(): void {
@@ -175,6 +196,16 @@ function submit(): void {
           <label class="dgm__field dgm__field--wide">
             <span>有什么事件 / 痕迹</span>
             <input v-model="form.events" type="text" placeholder="如：地上留着新鲜的车辙印，有人刚来过（骰子会自动填）" maxlength="80" />
+          </label>
+          <label class="dgm__field dgm__field--wide">
+            <span>副本提示词(影响骰子)<span class="dgm__opt">（可选）</span></span>
+            <textarea
+              v-model="form.prompt"
+              class="dgm__ta"
+              rows="2"
+              maxlength="200"
+              placeholder="核心创意/氛围/要求。留空=AI 自拟；填了=AI 以它为核心生成其它字段。生成后可在「修改」里查看和改。"
+            ></textarea>
           </label>
           <label class="dgm__field dgm__field--sm">
             <span>天气</span>
@@ -270,7 +301,7 @@ function submit(): void {
 
     <div class="dgm__foot">
       <span class="dgm__busy" v-if="busy">{{ busyText || "生成中…" }}</span>
-      <button class="dgm__btn dgm__btn--dice" :title="isWeird ? '诡异骰：一键随机来源 / 心结 / 真相数 / 规则数 / 有无 boss / 怪数 / NPC 数' : '随机填充副本名 / 背景 / 物件 / 事件 / 天气时段'" :disabled="busy" @click="onRoll">🎲 {{ isWeird ? "诡异骰" : "随机填充" }}</button>
+      <button class="dgm__btn dgm__btn--dice" :title="isWeird ? '诡异骰：一键随机来源 / 心结 / 真相数 / 规则数 / 有无 boss / 怪数 / NPC 数' : '随机填充副本名 / 背景 / 物件 / 事件 / 天气时段'" :disabled="busy || diceBusy" @click="onRoll">🎲 {{ diceBusy ? "AI 骰子中…" : isWeird ? "诡异骰" : "随机填充" }}</button>
       <button class="dgm__btn" @click="emit('close')">取消</button>
       <button class="dgm__btn dgm__btn--main" :disabled="busy" @click="submit">{{ editMode ? "保存修改" : "开始生成" }}</button>
     </div>
@@ -381,6 +412,9 @@ function submit(): void {
   padding: 6px 8px;
 }
 .dgm__sum2 { color: #9fb4c8; }
+.dgm__ta { width: 100%; resize: vertical; font-size: 12px; padding: 6px 8px; background: rgba(0, 0, 0, 0.35); color: #dfe8f0; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; }
+.dgm__opt { color: #7d8b99; font-weight: 400; font-size: 11px; }
+.dgm__row--col { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
 .dgm__btn--dice { border-color: rgba(159, 196, 255, 0.45); color: #cfe3ff; }
 .dgm__btn--dice:hover:not(:disabled) { background: rgba(90, 155, 255, 0.28); }
 .dgm__foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid rgba(255, 255, 255, 0.1); }

@@ -80,6 +80,12 @@ export interface DungeonIndexEntry {
   lastVisitAt: number;      // ★ 最近一次进入时间（淘汰判据，不能用 savedAt）
   visitedCount: number;     // 进入次数
   locked: boolean;          // 玩家手动锁定 → 永不淘汰
+  /** ★ 生成状态（2026-12-16）：AI 生成走「先占位 → 生成中 → 完成/失败」，面板实时显示 */
+  genState?: "generating" | "failed";
+  /** 生成失败的原因（面板直接显示） */
+  genError?: string;
+  /** 生成参数快照（失败后「重新生成」要用） */
+  genParams?: Record<string, any>;
 }
 
 /** 副本存档（两层：地图本体 + spec + 内容清单，见文档 §4.1） */
@@ -169,6 +175,10 @@ function normalizeEntry(raw: any): DungeonIndexEntry {
     lastVisitAt: num(raw?.lastVisitAt, num(raw?.savedAt, now)),
     visitedCount: num(raw?.visitedCount, 0),
     locked: !!raw?.locked,
+    // ★ 生成状态（2026-12-16）：白名单重建不能剥掉 —— 面板「生成中/失败」全靠它
+    genState: raw?.genState === "generating" || raw?.genState === "failed" ? raw.genState : undefined,
+    genError: raw?.genError ? String(raw.genError).slice(0, 80) : undefined,
+    genParams: (raw?.genParams && typeof raw.genParams === "object") ? raw.genParams : undefined,
   };
 }
 
@@ -488,6 +498,64 @@ export class DungeonStore {
    * 索引自愈：存档在、索引缺条目 → 补一条（末尾增加）。
    * （路段在读档命中时调 ensureIndexEntry，副本同款）
    */
+  /**
+   * ★ AI 生成的占位条目（2026-12-16）：点「开始生成」就先在储存位落一条「生成中」，
+   *   面板实时可见；完成转正（saveDungeon 同 key 更新）、失败标 failed + 原因。
+   *   占位条目没有存档 payload，loadDungeon 会 miss —— 面板行按 genState 渲染。
+   */
+  async startGenEntry(info: {
+    key: string; title: string; kind: DungeonKind; subtype: string;
+    genParams?: Record<string, any>;
+  }): Promise<DungeonIndexEntry> {
+    return this.withIndexLock(async () => {
+      const list = await this.loadIndex();
+      const now = Date.now();
+      const existing = list.find((e) => e.key === info.key);
+      if (existing) {
+        existing.genState = "generating";
+        existing.genError = "";
+        existing.genParams = info.genParams;
+        existing.title = info.title;
+        await this.storage.set(DUNGEON_INDEX_KEY, list);
+        return existing;
+      }
+      const entry: DungeonIndexEntry = {
+        key: info.key,
+        dungeonDataNo: await this.nextDataNo(),
+        kind: info.kind === "space" ? "space" : "story",
+        subtype: info.subtype,
+        source: "agent",
+        title: info.title,
+        savedAt: now,
+        lastVisitAt: now,
+        visitedCount: 0,
+        locked: false,
+        genState: "generating",
+        genParams: info.genParams,
+      };
+      list.push(entry);
+      await this.storage.set(DUNGEON_INDEX_KEY, list);
+      return entry;
+    });
+  }
+
+  /** 标记生成结果：failed（带原因）或清掉 genState（转正） */
+  async markGenState(key: string, genState: "generating" | "failed" | "ok", genError = ""): Promise<void> {
+    await this.withIndexLock(async () => {
+      const list = await this.loadIndex();
+      const e = list.find((x) => x.key === key);
+      if (!e) return;
+      if (genState === "ok") {
+        delete e.genState;
+        delete e.genError;
+      } else {
+        e.genState = genState;
+        e.genError = genError.slice(0, 80);
+      }
+      await this.storage.set(DUNGEON_INDEX_KEY, list);
+    });
+  }
+
   async ensureIndexEntry(save: DungeonSave): Promise<void> {
     await this.withIndexLock(async () => {
       const list = await this.loadIndex();
@@ -632,7 +700,8 @@ export class DungeonStore {
    * 判据：lastVisitAt 最小者（最久未访问）
    */
   private pickEvictable(list: DungeonIndexEntry[], forArchive: boolean): DungeonIndexEntry | null {
-    const unlocked = list.filter((e) => !e.locked);
+    // ★ 生成中的条目绝不淘汰（2026-12-16）：它还没有存档，淘汰了就永远停在「生成中」
+    const unlocked = list.filter((e) => !e.locked && e.genState !== "generating");
     const pool = forArchive
       ? (() => {
         const story = unlocked.filter((e) => e.kind !== "space");

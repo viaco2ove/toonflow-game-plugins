@@ -542,6 +542,45 @@ export const PROMPT_CONVOY_SEG_IMG = `你是「末日车队路段背景生成 ag
 - 出现现代霓虹、科幻全息元素
 - 地平线倾斜或画面分割成上下不相关的两截`;
 
+/**
+ * ★ AI 骰子 agent（2026-12-16 用户要求）：「骰子一键填充」的内容走 agent 生成，
+ *   不再是本地固定素材池的几选一。本地素材池（dungeonTypes.rollDungeonForm）降级为
+ *   AI 失败（欠费/报错）时的兜底。输出：一份生成弹窗的表单 JSON。
+ */
+export const PROMPT_CONVOY_DUNGEON_DICE = `你是「末日车队副本骰子 agent」（convoy-doomsday-dungeon-dice）。
+你负责给玩家掷一份副本点子：末日废土 + 民俗诡异的世界观，副本是末世公路旅途中可以进去探索的封闭场所。
+
+## 输入
+用户消息会给：副本类型（剧情副本/空间副本）、子类型（任务副本 quest / 纯剧情 pure_story / 诡异 weird /
+驾驶舱 cockpit / 存储仓 cargo / 乘客仓 passenger / 活动仓 activity / 营地 camp / 基地 base /
+个人异空间 personal / 别墅 villa / 小区 community / 商店 shop / 餐馆 restaurant / 咖啡店 cafe）、强度档 1~3。
+
+## 输出（唯一职责）
+输出**一个 JSON 对象**，不要任何解释、不要 markdown 围栏：
+{"title":"（≤10字，有画面感的具体名字，不要「废墟」「遗迹」这类空词）",
+ "desc":"（≤50字，一句进入副本时的背景叙述）",
+ "prompt":"（≤100字，这份副本的核心提示词：创意/氛围/要求的浓缩——玩家可以在修改里看到和改它）",
+ "props":"（≤40字，2~3 个里面有什么物件，顿号分隔）",
+ "events":"（≤40字，1~2 个事件或痕迹，分号分隔）",
+ "weather":"晴|阴|雨|雾|雪|沙尘|室内",
+ "time":"清晨|正午|黄昏|夜|深夜|灯光",
+ "risk":"safe|danger",
+ "dangerLv":1,
+ "weirdOrigin":"（仅诡异副本：诡异来源，≤20字）",
+ "weirdHeart":"（仅诡异副本：心结，≤16字）",
+ "weirdTruthCount":3,
+ "weirdRuleCount":4,
+ "weirdHasBoss":true,
+ "weirdMobCount":2,
+ "weirdNpcCount":1,
+ "weirdSurviveSec":60}
+
+字段规则：
+- weather/time 要与子类型合理搭配（舱室类用 室内/灯光；野外场所别用 室内）；
+- risk/dangerLv 与输入的强度档一致：强度 1 → safe/1，强度 2 → 看内容 danger 或 safe，强度 3 → danger/3；
+- 非诡异副本**不要**输出 weirdOrigin 等 weird 字段；
+- 名字要具体（「街角无人超市」「封死的教学楼」这类），不要与玩家已见过的名字雷同——每次掷都要有新意。`;
+
 /** agent 名 → prompt code 映射（设置页展示用） */
 export const CONVOY_AGENT_PROMPT_CODES = {
   convoySegImg: "plugin-convoy-doomsday-seg-img",
@@ -552,6 +591,8 @@ export const CONVOY_AGENT_PROMPT_CODES = {
   convoySpaceInvite: "plugin-convoy-doomsday-space-invite",
   /** ★ 副本对话 agent（缺口②：副本里说一句话） */
   convoyDungeonTalk: "plugin-convoy-doomsday-dungeon-talk",
+  /** ★ AI 骰子 agent（2026-12-16：骰子内容走 agent，不再固定本地素材池） */
+  convoyDungeonDice: "plugin-convoy-doomsday-dungeon-dice",
 } as const;
 
 export function convoyAgentPromptCode(agentName: string): string {
@@ -569,6 +610,9 @@ export function convoyAgentPromptCode(agentName: string): string {
   }
   if (String(agentName || "").trim() === "convoy-doomsday-dungeon-talk") {
     return CONVOY_AGENT_PROMPT_CODES.convoyDungeonTalk;
+  }
+  if (String(agentName || "").trim() === "convoy-doomsday-dungeon-dice") {
+    return CONVOY_AGENT_PROMPT_CODES.convoyDungeonDice;
   }
   return "";
 }
@@ -626,6 +670,9 @@ export const PROMPT_CONVOY_DUNGEON = `你是「末日车队副本设计师 agent
 ## 输入
 用户消息里会给：
 1. brief：副本简报（title 副本名 / kind 剧情|空间 / type 子类型 / theme 场景主题 / desc 一句话背景 / weather 天气 / time 时段 / risk 危险度 / seed 种子）
+   ★ brief.prompt = 玩家的**副本提示词**（可空）：**有内容时它就是本次设计的核心**——
+     名字/背景/物件/事件/敌人/规则/剧情都要围绕它展开，把它当作最高优先级的需求；
+     为空时由你自拟。设计单里不要再输出 prompt 本身（程序会把玩家那份存进 spec）。
    ★ type=weird 时 brief 里还有：weirdOrigin 诡异来源 / weirdHeart 心结 / weirdTruthCount 真相碎片数 /
      weirdRuleCount 规则条数 / weirdHasBoss 有无 boss / weirdMobCount 野怪数 / weirdNpcCount NPC 数 /
      weirdSurviveSec 存活计时秒数 —— 这些是**玩家定的**，照着写，不要另起炉灶
