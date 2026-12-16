@@ -7664,30 +7664,92 @@ const TICK_DT = 0.1;              // 与 loop() 的 TICK_MS=100 对应
 const tickHalted = ref(false);
 /** ★ 出生点安全化只跑一次（首次进入 playing），后续切图走 switchLevel 自己的 settleSpawn */
 let spawnSafetyDone = false;
-/** ★ 进剧情副本自动弹剧情窗 + 入场剧情（2026-12-15 待补④） */
-watch(() => (state.value as any)?.dungeonContext, (dc: any) => {
-  if (dc && String(dc.kind) === "story") {
+/** ★ 进剧情副本自动弹剧情窗 + 入场剧情（2026-12-15 待补④）
+ *
+ *  ★★ 2026-12-15 修「剧情弹窗关不掉」：
+ *    宿主是**每帧全量回写 plugin_state**（见 entry.ts 顶部注释）→ 前端每帧都会拿到
+ *    一个**全新的 state 对象**，其中 dungeonContext 也是**新对象引用**。
+ *    原先 watch 的是整个 dungeonContext 对象 → 每帧都触发 →
+ *      ① 玩家点 × 关掉，下一帧立刻被强制弹回来（关不掉）；
+ *      ② 剧情记录每帧被清空重填（历史模式里的对话会凭空消失）。
+ *    修法：**只认「副本 key 变了」**（= 真正进/出副本这一次）才重置记录并弹窗；
+ *      同一副本内的重复推送一律不动弹窗状态。
+ */
+let dungeonStoryKey = "";
+watch(() => String((state.value as any)?.dungeonContext?.key || ""), (key: string) => {
+  if (!key) {
+    // ★ 离开副本：关窗 + 清记录（key 变空只发生一次，不会反复清）
+    dungeonStoryKey = "";
+    dungeonStoryOpen.value = false;
     dungeonStoryLog.value = [];
+    dungeonChoice.value = null;
+    return;
+  }
+  if (key === dungeonStoryKey) return;   // 同一副本的重复推送 → 什么都不做
+  dungeonStoryKey = key;
+  const dc: any = (state.value as any)?.dungeonContext;
+  dungeonStoryLog.value = [];
+  dungeonChoice.value = null;
+  if (String(dc?.kind) === "story") {
     // ★ 诡异副本：入场剧情取 spec.weird.story.intro（不是 spec.desc 的一句话）
     const intro = dc.spec?.weird?.story?.intro;
     const entry = String(intro?.text || "").trim()
       || String(dc.spec?.desc || "").trim();
     dungeonStoryLog.value.push({ who: String(intro?.who || "入场"), text: entry || "你走进了这个地方。" });
     dungeonStoryOpen.value = true;
-  } else {
-    dungeonStoryOpen.value = false;
-    dungeonStoryLog.value = [];
   }
 });
+/** ★ 关闭剧情弹窗：记录保留（可再从 HUD 的 📖 按钮翻出来重看 / 补答心结点） */
+function closeDungeonStory(): void {
+  dungeonStoryOpen.value = false;
+}
+/** ★ 重新打开剧情弹窗（HUD 的 📖 按钮） */
+function reopenDungeonStory(): void {
+  dungeonStoryOpen.value = true;
+}
+/** ★ HUD 的「📖 剧情」入口：弹窗被关掉后还能翻出来重看；
+ *    心结点（三个选项）还没答时更要紧 —— 答错档位直接掉到「转身就走」。 */
+const dungeonStoryReopenable = computed(() => {
+  if (dungeonStoryOpen.value) return false;
+  if (!dungeonHud.value) return false;
+  return dungeonStoryLog.value.length > 0 || !!dungeonChoice.value;
+});
+/** 心结点还没答（按钮要显眼、要有提示音般的醒目） */
+const dungeonStoryPending = computed(() => !!dungeonChoice.value?.options?.length);
 /* ---------------- ★ 诡异副本：结算面板 + 心结点选项（2026-12-15） ---------------- */
 /** 结算数据（宿主 state.dungeonResult） */
 const dungeonResult = ref<any>(null);
 const dungeonResultOpen = ref(false);
+/**
+ * ★★ 2026-12-15 修「结算面板关不掉」：
+ *   宿主每帧全量回写 plugin_state → state.dungeonResult 每次推送都是**新对象**
+ *   → 原先 watch 整个对象 → 每帧触发 → 点「确定」关掉后，下一帧立刻又弹回来。
+ *   修法：只认「**结算内容变了**」才自动弹；玩家关掉后这份签名就记着，同一份结算不再弹。
+ *   （签名里带宿主给的 at 时间戳 → 两次内容相同的结算也能区分开）
+ */
+let dungeonResultSig = "";
+function dungeonResultSignature(r: any): string {
+  if (!r) return "";
+  const st = r?.stats || {};
+  return [
+    r.at || 0,
+    r.rank || "", r.label || "", r.text || "", r.gap || "",
+    st.truths ?? 0, st.bossKilled ? 1 : 0,
+  ].join("|");
+}
 watch(() => (state.value as any)?.dungeonResult, (r: any) => {
-  if (!r) { dungeonResult.value = null; dungeonResultOpen.value = false; return; }
+  const sig = dungeonResultSignature(r);
+  if (!r) { dungeonResult.value = null; dungeonResultOpen.value = false; dungeonResultSig = ""; return; }
   dungeonResult.value = r;
+  if (sig === dungeonResultSig) return;   // 同一份结算的重复推送 → 不重复弹
+  dungeonResultSig = sig;
   dungeonResultOpen.value = true;
+  dungeonStoryOpen.value = false;          // 结算优先，压住剧情弹窗
 });
+/** ★ 关闭结算面板（签名保留 → 同一份结算不再自动弹） */
+function closeDungeonResult(): void {
+  dungeonResultOpen.value = false;
+}
 /** 心结点的三个选项（宿主回 CHOICE:<json>） */
 const dungeonChoice = ref<{ who?: string; text?: string; options: Array<{ id: string; text: string }> } | null>(null);
 /** 选了哪个选项 */
@@ -14543,6 +14605,14 @@ watch(() => state.value?.phase, (p) => {
               <i v-if="dungeonHud.weird.phase > 1" class="hud__phase">第{{ dungeonHud.weird.phase }}阶段</i>
             </span>
             <button class="btn btn--exit" title="离开副本：回到进入前的路段位置" @click="onSysDungeonExit()">🚪 离开副本</button>
+            <!-- ★ 2026-12-15：剧情弹窗可以关掉了，但要能再翻回来（心结点还没答时必须能回去） -->
+            <button
+              v-if="dungeonStoryReopenable"
+              class="btn btn--story"
+              :class="{ 'btn--story-pending': dungeonStoryPending }"
+              :title="dungeonStoryPending ? '有人在等你回答 —— 打开剧情' : '翻看剧情记录'"
+              @click="reopenDungeonStory()"
+            >{{ dungeonStoryPending ? "❗ 有话要答" : "📖 剧情" }}</button>
             <select
               v-if="dungeonHud.isSpace && dungeonInviteCandidates.length"
               class="hud__invite"
@@ -15267,7 +15337,7 @@ watch(() => state.value?.phase, (p) => {
       :log="dungeonStoryLog"
       :choice="dungeonChoice"
       @choose="onDungeonChoose"
-      @close="dungeonStoryOpen = false"
+      @close="closeDungeonStory()"
     />
     <!-- ★ 诡异副本结算面板（评级 / 文案 / 奖励 / 差一步）——独立浮层，同上 -->
     <DungeonResultModal
@@ -15275,7 +15345,7 @@ watch(() => state.value?.phase, (p) => {
       :result="dungeonResult"
       :title="dungeonResult?.title"
       :truths-total="dungeonResult?.stats?.truthsTotal"
-      @close="dungeonResultOpen = false"
+      @close="closeDungeonResult()"
     />
 
     <!-- 实体形象弹窗 -->
@@ -16169,6 +16239,36 @@ body {
 .btn--exit:active {
   transform: translateY(2px);
   box-shadow: 0 0 0 #6a1f1f;
+}
+
+/* ★ HUD 的「📖 剧情」按钮（2026-12-15）：剧情弹窗关掉后的回入口 */
+.btn--story {
+  border: 2px solid #ffd479;
+  border-radius: 0;
+  padding: 2px 6px;
+  cursor: pointer;
+  background: rgba(60, 42, 16, 0.9);
+  color: #ffe9b0;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  box-shadow: 0 2px 0 #6a4f18;
+}
+/* 心结点还没答：跳动的红光（不答 → 结局直接掉档） */
+.btn--story-pending {
+  border-color: #ff6b6b;
+  background: rgba(90, 20, 20, 0.92);
+  color: #ffd7d7;
+  box-shadow: 0 2px 0 #6a1f1f;
+  animation: storyPulse 1.2s ease-in-out infinite;
+}
+@keyframes storyPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.btn--story:active {
+  transform: translateY(2px);
+  box-shadow: none;
 }
 
 /* ★ HUD 级提示条（睡眠恢复 / 关键结果）：居中偏上，暖金高亮，点击关闭 */

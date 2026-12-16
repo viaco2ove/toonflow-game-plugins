@@ -746,6 +746,16 @@ window.__devHostModify = (patch) => {
   }
   return "applied " + applied + " to player";
 };
+// ★ 外部可调用的 state 注入器（bsk evaluate 用）：
+//   把任意字段写进**宿主活状态**（entryState）→ 之后每一拍都会随 state 推给前端。
+//   用途：验证「宿主每帧全量回写」类前端 bug（如副本结算/剧情弹窗被反复弹回）。
+//   用法示例：window.__devHostInject({ dungeonResult: { rank: "S", ... } })
+window.__devHostInject = (patch) => {
+  if (!entryState) return "no entry state";
+  Object.assign(entryState, patch || {});
+  post(entryState, "");
+  return "injected " + Object.keys(patch || {}).join(",");
+};
 // ★ 外部可调用的 state 探针：返回玩家/敌怪摘要（bsk evaluate 用）
 window.__devHostState = () => {
   if (!lastState) return { error: "no state" };
@@ -1008,7 +1018,7 @@ let entryMod = null;
 let entryCtx = null;
 let entryState = null;
 let entryBroken = false;
-window.__devHostPluginState = () => (entryState ? { phase: entryState.phase, tick: entryState.tick, card: entryState.playerCard, bag: (entryState.playerCard || {}).items, ring: entryState.ring, entities: (entryState.entities || []).map(e => ({ id: e.id, name: e.name, side: e.side, hasCS: !!e.customSprite, customSprite: e.customSprite || null })), spriteBinds: entryState.spriteBinds || {}, spriteGallery: entryState.spriteGallery || [], convoy: entryState.convoy || null, fleet: entryState.fleet || null, convoyDb: entryState.__convoyDb || null } : null);
+window.__devHostPluginState = () => (entryState ? { phase: entryState.phase, tick: entryState.tick, card: entryState.playerCard, bag: (entryState.playerCard || {}).items, ring: entryState.ring, entities: (entryState.entities || []).map(e => ({ id: e.id, name: e.name, side: e.side, hasCS: !!e.customSprite, customSprite: e.customSprite || null })), spriteBinds: entryState.spriteBinds || {}, spriteGallery: entryState.spriteGallery || [], convoy: entryState.convoy || null, fleet: entryState.fleet || null, convoyDb: entryState.__convoyDb || null, dungeonWeirdBoss: entryState.dungeonWeird && entryState.dungeonWeird.boss ? { sprite: entryState.dungeonWeird.boss.sprite, name: entryState.dungeonWeird.boss.name } : null, dungeonCtxKey: entryState.dungeonContext && entryState.dungeonContext.key, diagBossSprite: entryState.__diagBossSprite, diagBossHasCS: entryState.__diagBossHasCS } : null);
 
 // 插件会话数据（模拟 t_plugin_session_data）：内存 Map + localStorage 双写，刷新不丢
 const __PD_PREFIX = "devhost_pd_v1_";

@@ -1,4 +1,5 @@
 /**
+ * 每次 dev-host 启动都从 entry.ts 重新编译 entry.js
  * 末日车队插件 — 入口文件（2.5D 动作生存）
  *
  * 后端通过 PluginExecutor 动态 import 本模块，调用
@@ -1854,6 +1855,9 @@ function failDungeon(s: FieldSurvivalState, reason: string): void {
   // ★ 失败也要有结算（rank=D「被规矩请出去了」——前端弹结算面板）
   const _ft = (s as any).dungeonTruths;
   (s as any).dungeonResult = {
+    // ★ 2026-12-15：唯一时间戳 —— 前端靠它区分「同一份结算的重复推送」和「新的结算」，
+    //   否则每帧全量回写 state 时结算面板会弹了又弹（关不掉）。
+    at: Date.now(),
     rank: "D",
     label: "被规矩请出去",
     text: `你违反了「${reason}」，被送了回来。`,
@@ -9368,6 +9372,8 @@ function spawnDungeonWeirdEntities(s: FieldSurvivalState, dungeonKey: string, we
     if (str(boss.desc)) (e as any).desc = str(boss.desc);
     // ★ 实体形象图（AI 生成立绘）：前端 customSprite 优先于图集小兵
     if (str(boss.sprite)) (e as any).customSprite = { image: str(boss.sprite), source: "dungeon_weird" };
+    (s as any).__diagBossSprite = str(boss.sprite);
+    (s as any).__diagBossHasCS = !!(e as any).customSprite;
     (e as any).isLocal = true;
     s.entities.push(e);
     n += 1;
@@ -13985,6 +13991,8 @@ async function handle_action_inner(
           gap = miss.length ? `${str(better.rank)} 差一步：${miss.join("、")}` : "";
         }
         (s as any).dungeonResult = {
+          // ★ 2026-12-15：唯一时间戳（前端用它判定「这是新的结算」，避免弹了又弹）
+          at: Date.now(),
           rank,
           label: str(endingHit?.label) || "转身就走",
           text: str(endingHit?.text),

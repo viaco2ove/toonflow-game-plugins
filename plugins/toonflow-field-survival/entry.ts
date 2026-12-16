@@ -1,4 +1,5 @@
 /**
+ * 每次 dev-host启动和打包tbg 都从 entry.ts 重新编译 entry.js
  * 野外生存插件 — 入口文件（2.5D 动作生存）
  *
  * 后端通过 PluginExecutor 动态 import 本模块，调用
