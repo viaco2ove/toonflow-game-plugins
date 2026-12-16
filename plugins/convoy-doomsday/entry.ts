@@ -1854,6 +1854,7 @@ function failDungeon(s: FieldSurvivalState, reason: string): void {
   (s as any)._dungeonBackDist = 0;
   // ★ 失败也要有结算（rank=D「被规矩请出去了」——前端弹结算面板）
   const _ft = (s as any).dungeonTruths;
+  const _enteredAt = num((s as any)._dungeonEnteredAt, 0);
   (s as any).dungeonResult = {
     // ★ 2026-12-15：唯一时间戳 —— 前端靠它区分「同一份结算的重复推送」和「新的结算」，
     //   否则每帧全量回写 state 时结算面板会弹了又弹（关不掉）。
@@ -1864,9 +1865,14 @@ function failDungeon(s: FieldSurvivalState, reason: string): void {
     reward: [],
     stats: {
       truths: Array.isArray(_ft) ? _ft.filter((t: any) => t?.got).length : 0,
+      // ★ 真相碎片总数（结算面板的分母）——缺了面板会回退成「收集数/收集数」
+      //   显示成假的「2/2」（2026-12-16 实测：真相 2/3 却显示 2/2）。
+      truthsTotal: Array.isArray(_ft) ? _ft.length : 0,
       choice: str((s as any).dungeonChoice),
       bossKilled: (s as any).dungeonBossKilled === true,
-      survivedSec: 0,
+      // ★ 存活秒数：原来硬编码 0 → 面板显示「存活 0 秒」，
+      //   与实际在副本里待的时长完全不符（2026-12-16 实测待了 161 秒却显示 0）。
+      survivedSec: _enteredAt > 0 ? Math.max(0, Math.round((Date.now() - _enteredAt) / 1000)) : 0,
       interacts: Math.round(num((s as any).dungeonInteracts, 0)),
     },
     gap: "",
@@ -4717,6 +4723,10 @@ function ensureTown(s: FieldSurvivalState): void {
 }
 
 function step(s: FieldSurvivalState, input: any, poseHint?: any) {
+  // ★ 诊断探针（2026-12-16）：逐帧规则（限时/回头/禁区）全靠 step() 判定。
+  //   线上复现过「进副本 400+ 秒，240 秒的『别待太久』始终不触发」→ 加探针区分
+  //   「step() 根本没跑到」与「跑到了但条件没命中」。_stepRan 只增不减，_stepErr 只在抛错时写。
+  (s as any)._stepRan = Math.round(num((s as any)._stepRan, 0)) + 1;
   // 速度统一为"米/秒"，位移按 MOVE_SPEED_M × TICK_DT_S 积分
   const speed = MOVE_SPEED_M;
   const player = s.entities.find((e) => e.side === "player");
@@ -4782,6 +4792,16 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
 
   // ★ 待补③：限时规则 —— 超时即失败
   const _tRule = dungeonRules(s).find((r) => r.forbid === "timer");
+  // ★ 诊断探针（2026-12-16）：限时规则的命中条件快照（见 step() 顶部注释）
+  (s as any)._timerProbe = {
+    rules: dungeonRules(s).length,
+    has: !!_tRule,
+    limit: num(_tRule?.limit, 0),
+    enteredAt: num((s as any)._dungeonEnteredAt, 0),
+    elapsed: num((s as any)._dungeonEnteredAt, 0) > 0
+      ? Math.round((Date.now() - num((s as any)._dungeonEnteredAt, 0)) / 1000)
+      : -1,
+  };
   if (_tRule && num(_tRule.limit, 0) > 0) {
     const enteredAt = num((s as any)._dungeonEnteredAt, 0);
     if (enteredAt > 0 && (Date.now() - enteredAt) / 1000 > num(_tRule.limit, 0)) {
@@ -5390,6 +5410,16 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       const p = clampToBound(s, nx, ny);
       if (enemyNav) moveEnemyCollide(e, p.x - e.x, p.y - e.y);
       else { e.x = p.x; e.y = p.y; }
+    } else if (e.side === "player") {
+      /* ★ 2026-12-16 修「被怪击退出地图 / 复活卡图外」：玩家此前落在这个 else 分支，
+       *   只夹世界 ±1490；damage() 施加的击退速度在宿主积分里叠加，能把玩家一路
+       *   推出当前关卡边界（实测路段图 x=-50.5，而行走范围仅 ±16），
+       *   复活分支保留坐标 → 复活后仍卡在图外。
+       *   玩家位姿仍以客户端上报为权威（正常走路根本不走这里）；本分支只在
+       *   宿主侧积分/击退时把人夹回**当前关卡 bounds**，与 ally/敌怪同口径。 */
+      const p = clampToBound(s, nx, ny);
+      e.x = p.x;
+      e.y = p.y;
     } else {
       e.x = clampX(nx);
       e.y = clampY(ny);
@@ -10637,7 +10667,13 @@ async function handle_action_inner(
           (s as any).driverMoveTo = { x: num(dm.x, 0), y: num(dm.y, 0) };
         }
       }
-      step(s, params?.input || params, params?.player);   // ★ fix③：把客户端上报的权威位姿透传给 step
+      // ★ 诊断探针（2026-12-16）：step() 抛错会让后续逐帧规则（限时/回头/禁区）全部失效，
+      //   但异常会被宿主动作层吞掉 → 这里把栈写进 state，前端一眼能看出断在哪。
+      try {
+        step(s, params?.input || params, params?.player);
+      } catch (e) {
+        (s as any)._stepErr = String((e as any)?.stack || e);
+      }
       // ★ 角色驻留地图：检测到玩家换图后，非组队角色留在原图（停车），组队角色跟来
       if (s.levelName && s.levelName !== (s as any)._levelAt) {
         handleLevelChange(s, true);
@@ -14307,6 +14343,18 @@ async function handle_action_inner(
       player.hp = player.maxHp;
       player.vx = 0;
       player.vy = 0;
+      // ★ 2026-12-16：死亡前被击退到本图外的坐标（实测 x=-50.5）不能原样复活，
+      //   否则角色卡在地图外走不回来。原地复活只在坐标合法时成立；越界则夹回本图边距 1m。
+      {
+        // 只认前端上报的真实 bounds（mapBound() 在无上报时会退回世界 ±1490，不能用来判越界）
+        const mb = (s as any).mapBounds;
+        const lx = num(mb?.lx, 0), ly = num(mb?.ly, 0);
+        if (lx > 0 && ly > 0 && (Math.abs(player.x) > lx || Math.abs(player.y) > ly)) {
+          player.x = clamp(player.x, -lx + 1, lx - 1);
+          player.y = clamp(player.y, -ly + 1, ly - 1);
+          pushEvent(s, "复活时将你从地图外拉回了可行动区域");
+        }
+      }
       // 复活保护：给场上存活敌人一段攻击冷却（2 秒），避免复活瞬间被贴脸秒杀
       s.entities.forEach((e) => {
         if (e.side === "enemy" && e.alive) e.cooldown = Math.max(e.cooldown || 0, 20);

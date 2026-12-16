@@ -12740,42 +12740,51 @@ function loop(ts: number) {
     //   状态只在玩家出招时变化，通信量 = 玩家操作次数（见网络通信机制 v2 §4）。
     if (ts - lastSendAt >= currentSendMs(ts) && !isTurnBased()) {
       lastSendAt = ts;
-      // ★ 修复③：本地敌怪集合发生结构性变化时（切图 / 补怪 / 兜底补怪），
-      //   把整份清单随本帧 tick 上报宿主，由宿主重建敌怪表并统一跑 AI/结算。
-      const localEnemies = localEnemiesPayload();
-      if (localEnemies) localMobsSentEpoch = localEnemies.epoch;
-      sendTick("tick", {
-        input: {
-          dx: input.value.dx,
-          dy: input.value.dy,
-          // ★ 致命修复（点击寻路后"世界冻结"）：input 是 ref，`input.value.moveTo`
-          //   返回的是 Vue 响应式 Proxy，而 Proxy **不能**被 postMessage 的结构化克隆
-          //   （DataCloneError: #<Object> could not be cloned）→ bridge 里 try/catch 吞掉
-          //   → 这一 tick 根本没送到宿主 → 宿主 AI/特效衰减全停：
-          //   野怪不动、技能特效不消失、飘字不散，直到玩家走完（moveTo 变 null）才恢复。
-          //   方向键/摇杆移动没有这个问题，因为 syncKeys()/stickMove() 会把 moveTo 置 null。
-          //   这里显式取原始数值构造纯对象（不是 Proxy），保证可克隆。
-          moveTo: input.value.moveTo
-            ? { x: input.value.moveTo.x, y: input.value.moveTo.y }
-            : null,
-        },
-        // ★ 上报本地权威位姿：宿主侧只镜像、不再积分玩家输入（消除坐标双写）
-        player: lastLocalPose ? { ...lastLocalPose } : undefined,
-        // ★ 上报本地敌怪清单（仅在世代号变化的一次发送，避免每帧大数组）
-        localEnemies: localEnemies || undefined,
-        // ★ 上报可行走网格（仅切图那一次）→ 宿主用它做**敌人碰撞**，
-        //   与前端同一套 collision.resolveMove，避免三处各写一份解析漂移。
-        walkGrid: walkGridPayload() || undefined,
-        // ★ 上报当前关卡名：宿主（dev-host）据此决定 dungeon theme / 城镇是否刷怪。
-        //   此前 dev-host 读不到 iframe 里的 window.__currentLevelName（跨 frame），
-        //   永远 fallback 到 RUINS → 城镇安全区也刷怪围杀玩家。
-        levelName: currentLevelName.value,
-        // ★ 载具（2026-12-07）：乘坐态点击空地的指挥点（宿主 step 导航驾驶员 NPC 领路）
-        driverMoveTo: driverMoveToPending || undefined,
-      });
-      driverMoveToPending = null;
+      reportTickToHost();
     }
   }
+}
+
+/**
+ * ★★ 上报一帧 tick 给宿主（2026-12-16 抽出）。
+ *   抽出原因：页面隐藏时 rAF 被冻结 → 渲染循环里的上报**整段不执行** →
+ *   宿主侧 step() 停摆 → 敌人 AI / 禁区 / 限时（「别待太久」）/ 回头判定全部失效
+ *   （实测：副本里待 400+ 秒，240 秒限时规则始终不触发；控制台 tick 计数卡死不动）。
+ *   现在隐藏哨兵（hiddenTickTimer）也调用本函数 → 隐藏时宿主逻辑照常推进。
+ */
+function reportTickToHost(): void {
+  const localEnemies = localEnemiesPayload();
+  if (localEnemies) localMobsSentEpoch = localEnemies.epoch;
+  sendTick("tick", {
+    input: {
+      dx: input.value.dx,
+      dy: input.value.dy,
+      // ★ 致命修复（点击寻路后"世界冻结"）：input 是 ref，`input.value.moveTo`
+      //   返回的是 Vue 响应式 Proxy，而 Proxy **不能**被 postMessage 的结构化克隆
+      //   （DataCloneError: #<Object> could not be cloned）→ bridge 里 try/catch 吞掉
+      //   → 这一 tick 根本没送到宿主 → 宿主 AI/特效衰减全停：
+      //   野怪不动、技能特效不消失、飘字不散，直到玩家走完（moveTo 变 null）才恢复。
+      //   方向键/摇杆移动没有这个问题，因为 syncKeys()/stickMove() 会把 moveTo 置 null。
+      //   这里显式取原始数值构造纯对象（不是 Proxy），保证可克隆。
+      moveTo: input.value.moveTo
+        ? { x: input.value.moveTo.x, y: input.value.moveTo.y }
+        : null,
+    },
+    // ★ 上报本地权威位姿：宿主侧只镜像、不再积分玩家输入（消除坐标双写）
+    player: lastLocalPose ? { ...lastLocalPose } : undefined,
+    // ★ 上报本地敌怪清单（仅在世代号变化的一次发送，避免每帧大数组）
+    localEnemies: localEnemies || undefined,
+    // ★ 上报可行走网格（仅切图那一次）→ 宿主用它做**敌人碰撞**，
+    //   与前端同一套 collision.resolveMove，避免三处各写一份解析漂移。
+    walkGrid: walkGridPayload() || undefined,
+    // ★ 上报当前关卡名：宿主（dev-host）据此决定 dungeon theme / 城镇是否刷怪。
+    //   此前 dev-host 读不到 iframe 里的 window.__currentLevelName（跨 frame），
+    //   永远 fallback 到 RUINS → 城镇安全区也刷怪围杀玩家。
+    levelName: currentLevelName.value,
+    // ★ 载具（2026-12-07）：乘坐态点击空地的指挥点（宿主 step 导航驾驶员 NPC 领路）
+    driverMoveTo: driverMoveToPending || undefined,
+  });
+  driverMoveToPending = null;
 }
 
 /* ---------------- 技能 / 物品 ---------------- */
@@ -13375,11 +13384,16 @@ onMounted(async () => {
     } catch (e) { console.warn("[convoy] __stepTick 异常:", e); }
   };
   // ★ 挂机兜底哨兵：hidden 时 rAF 停摆 → 1Hz 补偿 10 个 localTick（等速推进/切段）
+  //   ★★ 2026-12-16：hidden 时**还要给宿主上报 tick** —— 渲染循环整体被浏览器冻结，
+  //   只推进本地 tick 的话，宿主侧 step() 停摆 → 敌人 AI / 禁区 / 限时（「别待太久」）
+  //   / 回头判定全部失效（实测副本 400+ 秒限时规则都不触发）。隐藏时宿主逻辑照常跑。
   hiddenTickTimer = window.setInterval(() => {
     const stH = state.value;
     if (!stH || stH.phase !== "playing" || tickHalted.value) return;
     if (typeof document !== "undefined" && document.hidden) {
       for (let i = 0; i < 10; i++) localTick();
+      // 隐藏时也发 tick（1Hz 足够，宿主只镜像位姿 + 跑规则/AI）
+      if (!isTurnBased()) reportTickToHost();
     }
   }, 1000);
   onUnmounted(() => { if (hiddenTickTimer != null) { window.clearInterval(hiddenTickTimer); hiddenTickTimer = null; } });
