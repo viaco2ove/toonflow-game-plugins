@@ -409,13 +409,19 @@ export function rollDungeonForm(form: DungeonGenForm, seed?: number): DungeonGen
     out.title = o.title;
   }
   // ★ 副本提示词优先（2026-12-16 用户反馈「骰子与提示词没关系」）：
-  //   本地骰没有 LLM，做不了语义生成，但至少把玩家填的提示词**贴**进结果——
-  //   名字直接采用提示词、诡异来源=提示词、背景以提示词开头（真语义相关走 AI 骰子）。
+  //   本地骰没有 LLM，做不了语义生成，但至少把玩家填的提示词**贴**进结果。
+  //   ★ 只取「短名」（第一个分隔符前，如「柳树村，boss是千年柳树精」→「柳树村」）——
+  //     整句照抄会把副本名变成一长串（用户实测：副本名=「柳树村，boss是千年柳树精」）。
   const hint = String(form.prompt || "").trim();
   if (hint) {
-    out.title = hint.slice(0, 16);
-    out.desc = `${hint}。${out.desc}`;
-    if (form.subtype === "weird") out.weirdOrigin = hint.slice(0, 40);
+    const shortName = hint.split(/[，,、。；;:：\s]/)[0].slice(0, 12) || hint.slice(0, 12);
+    out.title = shortName;
+    out.desc = `${shortName}。${out.desc}`;
+    if (form.subtype === "weird") {
+      out.weirdOrigin = `${shortName}——${hint.slice(0, 60)}`;
+      // ★ 心结也跟着提示词（否则「诡异来源=提示词、心结=固定文案」语义错位）
+      out.weirdHeart = `${shortName}留下的未了结`.slice(0, 30);
+    }
   }
   return out;
 }

@@ -773,6 +773,8 @@ export function originDefFor(origin: string): WeirdOriginDef | null {
    ============================================================ */
 
 export interface WeirdValidateOpts {
+  /** ★ 副本名（2026-12-17）：入场剧情按它同题拼装（不用固定模板场所） */
+  title?: string;
   /** 玩家/骰子给的诡异来源 */
   origin?: string;
   /** 玩家/骰子给的心结 */
@@ -1006,10 +1008,18 @@ export function validateWeirdDesign(design: any, opts?: WeirdValidateOpts): Weir
   if (endings.length < 2) endings = standardEndings(surviveSec);
 
   // ⑧ 剧情
+  // ★ 入场剧情兜底改成**同题拼装**（2026-12-17）：原先缺 story 时用固定模板
+  //   （喜鹊楼：红纸/轿子/红烛）→ 玩家做「柳树村」却看到「喜鹊楼」的入场剧情。
+  //   现在按 setting.origin + heart + 副本名拼一句同题的入场。
+  const topicWho = String((o as any).title || origin || "入场").slice(0, 20);
+  const topicIntro = {
+    who: topicWho,
+    text: `${String(origin || "").slice(0, 40)}。${String(heart || "").slice(0, 30)}。空气里有什么在看着你。`.slice(0, 200),
+  };
   const story: WeirdStory = {
     intro: (storyIn?.intro && typeof storyIn.intro === "object" && String(storyIn.intro.text || "").trim())
       ? { who: String(storyIn.intro.who || "入场").slice(0, 20), text: String(storyIn.intro.text).slice(0, 200) }
-      : (tpl.story.intro ? { ...tpl.story.intro } : undefined),
+      : topicIntro,
     beats: (Array.isArray(storyIn?.beats) ? storyIn.beats : [])
       .filter((b: any) => b && String(b.text || "").trim())
       .slice(0, 8)
@@ -1020,7 +1030,10 @@ export function validateWeirdDesign(design: any, opts?: WeirdValidateOpts): Weir
     choice: choice || undefined,
   };
   if (!story.beats || story.beats.length < 2) {
-    story.beats = (tpl.story.beats || []).slice(0, 4).map((b) => ({ ...b }));
+    story.beats = [
+      { seq: 0, who: topicWho, text: `${String(origin || "").slice(0, 30)}。痕迹还是新的。`.slice(0, 200) },
+      { seq: 1, who: "？？？", text: `${String(heart || "它要的东西").slice(0, 24)}……你听见了。`.slice(0, 200) },
+    ];
   }
 
   const weird: WeirdSpec = {

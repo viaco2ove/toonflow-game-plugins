@@ -291,6 +291,7 @@ export async function resolvePresetDungeonEx(presetId: string): Promise<{ save: 
     //   奖励永远不发。读档时按 presetId 对齐一次（只动这四个系统字段，用户的
     //   title/desc/props/events/weather/time 不碰）。
     alignPresetSpec(loaded.save, preset);
+    await restoreDungeonAtlas(loaded.save.tiled);   // ★ 外置图集还原（2026-12-17）
     // ★ 地图对齐（2026-12-15）：预制图是静态资源，清单升级（补吊灯/守卫等对象层）后
     //   旧档的 tiled 固化着旧图 → 重进还是旧图。读档时以地图集源图为准对齐一次
     //   （运行时生效；「修改副本」不改地图的原则不受影响——那是用户编辑语义）。
@@ -386,6 +387,72 @@ function dungeonEnterGuard(): { ok: boolean; msg: string } | null {
   if (!cur) return null;
   const title = String(cur.title || "当前副本");
   return { ok: false, msg: `你正在副本「${title}」里——先点 HUD 的「🚪 离开副本」回到原路段，再进入其它副本` };
+}
+
+/**
+ * ★ 原型图集压缩（2026-12-17）：宿主给的是 1K PNG base64（几 MB）——
+ *   塞进 pluginData 会撑爆 dev-host 桩的 localStorage（读回 10s「宿主未响应」），
+ *   落进存档又让每份副本档变成几 MB。先缩到房间宽度再 JPEG 编码，体积降 5~10 倍。
+ */
+async function compressAtlasImage(dataUrl: string, targetW: number): Promise<string> {
+  try {
+    const img = new Image();
+    // ★ 不用 img.decode()（2026-12-17）：后台标签页里 decode() 可能永不 resolve
+    //   → 生成链卡死。改 onload + 10s 超时兜底（超时用原图继续）。
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      img.onload = finish;
+      img.onerror = finish;
+      setTimeout(finish, 10000);
+      img.src = dataUrl;
+    });
+    if (!img.naturalWidth) return dataUrl;   // 加载失败/超时 → 原图继续
+    const srcW = img.naturalWidth || targetW;
+    const srcH = img.naturalHeight || targetW;
+    const w = Math.max(64, Math.min(targetW, srcW));
+    const h = Math.max(64, Math.round(srcH * (w / srcW)));
+    const cv = document.createElement("canvas");
+    cv.width = w;
+    cv.height = h;
+    const g = cv.getContext("2d");
+    if (!g) return dataUrl;
+    g.drawImage(img, 0, 0, w, h);
+    const out = cv.toDataURL("image/jpeg", 0.72);
+    return out.length < dataUrl.length ? out : dataUrl;   // 压完更大就用原图
+  } catch {
+    return dataUrl;
+  }
+}
+
+/**
+ * ★ 图集外置（2026-12-17）：落档前把 tilesets[0].image 的 dataURL 存到 pluginData，
+ *   存档里只留引用「convoy_dungeon_atlas:<key>」——否则每份副本档几 MB（100 份爆库）。
+ */
+const DUNGEON_ATLAS_PREFIX = "convoy_dungeon_atlas:";
+
+async function externalizeDungeonAtlas(tiled: any, key: string): Promise<any> {
+  try {
+    const ts = (tiled as any)?.tilesets?.[0];
+    const img = String(ts?.image || "");
+    if (!img.startsWith("data:")) return tiled;
+    const ref = `${DUNGEON_ATLAS_PREFIX}${key}`;
+    await toonflowJsApi.pluginData.set(ref, img);
+    ts.image = ref;
+  } catch { /* 外置失败 → 保留 dataURL（体积大但仍能玩） */ }
+  return tiled;
+}
+
+/** 注册关卡前把外置图集还原成 dataURL（否则地图加载时找不到图集） */
+async function restoreDungeonAtlas(tiled: any): Promise<any> {
+  try {
+    const ts = (tiled as any)?.tilesets?.[0];
+    const img = String(ts?.image || "");
+    if (!img.startsWith(DUNGEON_ATLAS_PREFIX)) return tiled;
+    const data = await toonflowJsApi.pluginData.get(img, undefined, 60000);
+    if (typeof data === "string" && data.startsWith("data:")) ts.image = data;
+  } catch { /* 读不到就保留引用（地图仍能加载，只是没贴图） */ }
+  return tiled;
 }
 
 /**
@@ -492,6 +559,20 @@ function parseDungeonAnchors(tiled: any): { entrance: { x: number; y: number }; 
 
 /** 读地形参考（terrain.<id>.json → palette）：素材 gid 的唯一来源 */
 async function readDungeonTerrain(file: string): Promise<any | null> {
+  // ★ 超时兜底（2026-12-17）：地形参考只是「配色素材」，读不到用默认即可，
+  //   但 fetch 挂住会把整个副本生成卡死（实测进度停在「补齐诡异设定…」——
+  //   因为「拼装副本地图…」这条进度在读地形之后才发）。
+  try {
+    return await Promise.race([
+      readDungeonTerrainInner(file),
+      new Promise<null>((r) => setTimeout(() => r(null), 8000)),
+    ]);
+  } catch {
+    return null;
+  }
+}
+
+async function readDungeonTerrainInner(file: string): Promise<any | null> {
   for (const path of [`maps/terrain/${file}`, `maps/${file}`]) {
     const entry = getStoryMapEntry(path);
     if (entry != null && typeof entry === "object") return entry;
@@ -721,7 +802,8 @@ export async function generateDungeon(opts?: {
         return null;
       }
       progress("切图中…");
-      const img = await toonflowJsApi.pluginData.get(ref);
+      // ★ 大图读取放宽到 120s（2026-12-17）：1K 原型图过一次通道要十几秒
+      const img = await toonflowJsApi.pluginData.get(ref, undefined, 120000);
       const dataUrl = typeof img === "string" ? img : "";
       if (!dataUrl) {
         fails.push("原型插画图取不到（外置引用失效）");
@@ -729,7 +811,10 @@ export async function generateDungeon(opts?: {
       }
       // 房间尺寸决定切片网格（cols=房间宽, rows=房间高）
       const dim = ROOM_DIM[subtype] || { w: 24, h: 16 };
-      const sliced = await sliceProtoImage(dataUrl, dim.w, dim.h);
+      // ★ 压缩（2026-12-17）：1K PNG 几 MB → 缩到房间宽度 + JPEG，几 MB → 几百 KB
+      progress("压缩原型插画…");
+      const small = await compressAtlasImage(dataUrl, Math.max(512, dim.w * 32));
+      const sliced = await sliceProtoImage(small, dim.w, dim.h);
       if (!sliced) {
         fails.push("原型插画切图失败");
         return null;
@@ -751,6 +836,7 @@ export async function generateDungeon(opts?: {
   if (isWeird) {
     progress("补齐诡异设定…");
     const v = validateWeirdDesign(design, {
+      title: String((design as any)?.title || title || ""),   // ★ 入场剧情同题（2026-12-17）
       origin: opts?.weirdOrigin || "",
       heart: opts?.weirdHeart || "",
       truthCount: opts?.weirdTruthCount ?? 3,
@@ -776,9 +862,9 @@ export async function generateDungeon(opts?: {
   // ④ 编译成图
   const theme = design.room?.theme || "cellar";
   const terrainId = themeToTerrainId(theme);
+  progress("拼装副本地图…");
   const ref2 = await readDungeonTerrain(`terrain.${terrainId}.json`);
   const pal: DungeonPalette = (ref2 && typeof ref2.palette === "object") ? ref2.palette : {};
-  progress("拼装副本地图…");
   const room = composeDungeonRoom(design, pal, seed, { atlas });
 
   // ⑤ 落档 + 注册（★ 2026-12-16：不再自动进入；名字/描述用户填的优先——
@@ -813,6 +899,9 @@ export async function generateDungeon(opts?: {
       dangerLv,
       // ★ 危险度档（2026-12-16 补：修改弹窗要回显「安全/高危」）
       risk,
+      // ★ 生成方式（2026-12-17 补：修改弹窗要回显当初用的哪种生成方式，
+      //   之前写死 preset → 用户看到的与自己选的不一致）
+      genMode: mode,
       weather,
       time,
       theme,
@@ -831,10 +920,13 @@ export async function generateDungeon(opts?: {
     },
     spawns: room.spawns,
   };
+  // ★ 图集外置（2026-12-17）：存档只留引用，体积从几 MB 降到几十 KB
+  await externalizeDungeonAtlas(room.tiled, key);
   const res2 = await dungeonStore.saveDungeon(save);
   if (!res2.ok) {
     return { ok: false, msg: `落档失败：${dungeonSaveFailMsg(String((res2 as any).reason || ""))}`, key };
   }
+  await restoreDungeonAtlas(room.tiled);
   registerStoryMapFile(key, room.tiled);
   const degraded = fails.length ? fails.join("；") : undefined;
   return {
@@ -865,6 +957,14 @@ export async function enterSavedDungeon(key: string): Promise<{ ok: boolean; msg
     return { ok: false, msg: `无法进入：${why}` };
   }
   const save = loaded.save;
+  // ★ 2026-12-17 修「地图文件缺失」：把地图注册进地图包！
+  //   生成型副本的地图只存在于存档里（不随故事地图包分发）→ 不注册的话，
+  //   宿主切图后 loadLevelByName 找不到 → 「关卡 xxx 加载失败（地图文件缺失）」。
+  //   （预制副本在 resolvePresetDungeon 里已经注册过，这里是同一条链的另一半。）
+  if (save.tiled) {
+    await restoreDungeonAtlas(save.tiled);   // ★ 外置图集还原（2026-12-17）
+    registerStoryMapFile(save.key, save.tiled);
+  }
   const st0: any = (window as any).__FS_DEBUG__?.state;
   const me0 = st0?.entities?.find((e: any) => e.side === "player");
   sendTick("sys_dungeon_enter", {
@@ -896,9 +996,11 @@ export async function rollDungeonFormAI(form: any): Promise<{ ok: boolean; msg: 
       // ★ 玩家已填的提示词（2026-12-16）：有则 AI 整份表单围绕它出
       prompt: String(form?.prompt || ""),
     });
-    const res = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 60000);
+    // ★ 超时 90s（2026-12-17）：AI 首 token 慢时别误判失败（60s 偶发超时）
+    const res = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 90000);
     if (!res.ok || !res.response) {
-      return { ok: false, msg: `AI 骰子失败（${res.error || res.status || "未知原因"}）` };
+      const why = res.status === "timeout" ? "AI 骰子超时（>90s）" : String(res.error || res.status || "未知原因");
+      return { ok: false, msg: `AI 骰子失败（${why}）` };
     }
     const parsed = JSON.parse(res.response);
     if (!parsed || typeof parsed !== "object" || !parsed.title) {

@@ -1723,6 +1723,44 @@ function buildEntryCtx() {
               await new Promise((r) => setTimeout(r, 240)); // 拟真网络 + 推理耗时
               return runMockShopAgent(args);
             }
+            // ★ 2026-12-16：插件的**文本 agent**（副本设计 convoy-doomsday-dungeon /
+            //   AI 骰子 convoy-doomsday-dungeon-dice / 副本对话 …）此前落到末尾 throw
+            //   「桩无插件 agent 通道」→ 本地永远没有 AI（用户实测：AI 骰子必失败）。
+            //   这些 agent 都带 systemPrompt+userPrompt → 与 plugin-llm 同路转发真 LLM
+            //   （后端按 input 里的 systemPrompt/userPrompt 调模型）。
+            if (args && typeof args.systemPrompt === "string" && args.systemPrompt) {
+              try {
+                const headers = { "Content-Type": "application/json" };
+                if (typeof window !== "undefined" && window.__AUTH_TOKEN__) {
+                  headers["Authorization"] = "Bearer " + window.__AUTH_TOKEN__;
+                }
+                const r = await fetch("/toon-api/plugin/agentRun", {
+                  method: "POST",
+                  headers,
+                  body: JSON.stringify({
+                    agentName: "plugin-llm",
+                    input: args || {},
+                    aiConfigKey: String((args && args.aiConfigKey) || "storyMiniGameModel"),
+                  }),
+                });
+                const j = await r.json();
+                if (j && j.code === 200 && j.data) {
+                  if (j.data.ok) {
+                    log("✓ 插件文本 agent(真LLM) " + n + " → " + String(j.data.output && j.data.output.text || "").slice(0, 60) + "…");
+                  } else {
+                    log("✗ 插件文本 agent 失败 " + n + "：" + String(j.data.error || "未知原因"));
+                  }
+                  return j.data;
+                }
+                const msg = String((j && (j.msg || j.message)) || "后端 agentRun 返回异常");
+                log("! 插件文本 agent 调用失败 " + n + "：" + msg);
+                return { ok: false, error: msg };
+              } catch (err) {
+                const msg = String((err && err.message) || err);
+                log("! 插件文本 agent 请求异常 " + n + "：" + msg);
+                return { ok: false, error: msg };
+              }
+            }
             log("⚠ entry.agent.run(" + n + ") 在 dev-host 桩不可用 → 使用内置兜底");
             throw new Error("dev-host 桩无插件 agent 通道");
           },

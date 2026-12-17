@@ -67,8 +67,10 @@ export const toonflowJsApi = {
      * @param scope sessionId 维度；"all" = 跨会话共享（用户偏好类数据用这个）。
      *   缺省 = 由宿主按当前故事会话决定（真实宿主注入 entry.js 的 ctx.sessionId）。
      */
-    get(dataKey: string, scope?: string): Promise<any> {
-      return request("get", dataKey, undefined, 10000, scope).then((r) => r.value);
+    get(dataKey: string, scope?: string, timeoutMs?: number): Promise<any> {
+      // ★ 超时可传（2026-12-17）：大图（原型插画 1K PNG）过一次通道要十几秒，
+      //   默认 10s 会误判「宿主未响应」→ 插件生成链卡死。
+      return request("get", dataKey, undefined, timeoutMs || 10000, scope).then((r) => r.value);
     },
     /**
      * ★ 读模板（sessionId="all" 跨会话共享）

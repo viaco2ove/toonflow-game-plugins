@@ -84,6 +84,8 @@ export interface DungeonIndexEntry {
   genState?: "generating" | "failed";
   /** 生成失败的原因（面板直接显示） */
   genError?: string;
+  /** ★ 生成进度文案（2026-12-17）：正在出设计单 / 正在生原型插画 / 正在切图… */
+  genProgress?: string;
   /** 生成参数快照（失败后「重新生成」要用） */
   genParams?: Record<string, any>;
 }
@@ -178,6 +180,7 @@ function normalizeEntry(raw: any): DungeonIndexEntry {
     // ★ 生成状态（2026-12-16）：白名单重建不能剥掉 —— 面板「生成中/失败」全靠它
     genState: raw?.genState === "generating" || raw?.genState === "failed" ? raw.genState : undefined,
     genError: raw?.genError ? String(raw.genError).slice(0, 80) : undefined,
+    genProgress: raw?.genProgress ? String(raw.genProgress).slice(0, 40) : undefined,
     genParams: (raw?.genParams && typeof raw.genParams === "object") ? raw.genParams : undefined,
   };
 }
@@ -539,8 +542,8 @@ export class DungeonStore {
     });
   }
 
-  /** 标记生成结果：failed（带原因）或清掉 genState（转正） */
-  async markGenState(key: string, genState: "generating" | "failed" | "ok", genError = ""): Promise<void> {
+  /** 标记生成结果：failed（带原因）/ ok（转正）/ 更新进度文案 */
+  async markGenState(key: string, genState: "generating" | "failed" | "ok", genError = "", genProgress = ""): Promise<void> {
     await this.withIndexLock(async () => {
       const list = await this.loadIndex();
       const e = list.find((x) => x.key === key);
@@ -548,9 +551,12 @@ export class DungeonStore {
       if (genState === "ok") {
         delete e.genState;
         delete e.genError;
+        delete e.genProgress;
       } else {
         e.genState = genState;
         e.genError = genError.slice(0, 80);
+        if (genProgress) e.genProgress = genProgress.slice(0, 40);
+        else if (genState === "failed") delete e.genProgress;
       }
       await this.storage.set(DUNGEON_INDEX_KEY, list);
     });

@@ -38,6 +38,7 @@ import {
   PROMPT_CONVOY_SEG_IMG,
   PROMPT_CONVOY_TERRAIN,
   PROMPT_CONVOY_DUNGEON,
+  PROMPT_CONVOY_DUNGEON_LITE,
   PROMPT_CONVOY_DUNGEON_DICE,
   PROMPT_CONVOY_DUNGEON_TALK,
   PROMPT_CONVOY_SPACE_INVITE,
@@ -885,6 +886,30 @@ async function generateSegmentTerrainAI(
 const DUNGEON_AGENT = "convoy-doomsday-dungeon";
 const DUNGEON_AGENT_TIMEOUT_MS = 120000;
 
+/**
+ * ★ 从模型输出里稳健地抠出 JSON（2026-12-17 用户实测「AI 返回的不是合法 JSON」→ 走兜底
+ *   模板 → 地图一堆乱七八糟的东西）：
+ *   ① 去掉 <think> 段与 ``` 围栏；② 若首尾有废话，截取**第一个 { 到最后一个 }**；
+ *   ③ 多个候选依次尝试；④ 全失败返回 null（调用方带原始片段报错 + 重试）。
+ */
+function extractJson(raw: string): { doc: any | null; head: string } {
+  const head = String(raw || "").slice(0, 120).replace(/\s+/g, " ");
+  const t = String(raw || "")
+    .replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
+    .replace(/^\s*```[a-zA-Z]*\s*/, "")
+    .replace(/\s*```\s*$/, "")
+    .trim();
+  if (!t) return { doc: null, head };
+  const cands: string[] = [t];
+  const a = t.indexOf("{");
+  const b = t.lastIndexOf("}");
+  if (a >= 0 && b > a) cands.push(t.slice(a, b + 1));
+  for (const c of cands) {
+    try { return { doc: JSON.parse(c), head }; } catch { /* 试下一个候选 */ }
+  }
+  return { doc: null, head };
+}
+
 /** 设计单枚举白名单（agent 输出必须落在这些词里，否则整单作废） */
 const DUNGEON_ROOM_SIZES = ["small", "medium", "large"];
 const DUNGEON_ROOM_LAYOUTS = ["chambers", "open", "corridor"];
@@ -1144,6 +1169,7 @@ async function generateDungeonDesignAI(
   brief: Record<string, unknown>,
   arch: string[],
   loot: string[],
+  retryHint = "",
 ): Promise<any | null> {
   const run = context?.tsApi?.agent?.run;
   if (!run) throw new Error("宿主没有 agent 通道");
@@ -1154,12 +1180,14 @@ ${JSON.stringify(brief)}`,
 ${arch.join("、") || "（无，放不了怪）"}`,
     `【可用战利品 loot】
 ${loot.join("、") || "（无）"}`,
+    retryHint ? `【重要】${retryHint}` : "",
     `请直接输出设计单 JSON。`,
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
   try {
     const r = await withTimeout(
       run(DUNGEON_AGENT, {
-        systemPrompt: PROMPT_CONVOY_DUNGEON, userPrompt, channel: "text",
+        // ★ 精简版输出契约（2026-12-17）：长契约会让模型输出超限变空 → 走兜底模板
+        systemPrompt: PROMPT_CONVOY_DUNGEON_LITE, userPrompt, channel: "text",
         timeoutMs: DUNGEON_AGENT_TIMEOUT_MS, reasoningEffort: "none",
       } as any),
       DUNGEON_AGENT_TIMEOUT_MS,
@@ -1172,12 +1200,11 @@ ${loot.join("、") || "（无）"}`,
     let raw = "";
     if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
     else if (typeof out === "string") raw = out;
-    raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
-      .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
-    if (!raw) throw new Error("AI 返回了空内容");
-    let doc: any;
-    try { doc = JSON.parse(raw); } catch { throw new Error("AI 返回的不是合法 JSON"); }
-    const design = validateDungeonDesign(doc, arch, loot, str(brief?.type));
+    const parsed = extractJson(raw);
+    if (!parsed.doc) {
+      throw new Error(`AI 返回的不是合法 JSON（开头：${parsed.head}）`);
+    }
+    const design = validateDungeonDesign(parsed.doc, arch, loot, str(brief?.type));
     if (!design) throw new Error("设计单校验不过（缺 room 或字段越界）");
     return design;
   } catch (e: any) {
@@ -13610,26 +13637,32 @@ async function handle_action_inner(
         hint ? `【玩家提示词】${hint}\n——这是玩家定的核心创意：title / desc / props / events / weirdOrigin 都要与它一致，不要另起炉灶。` : "",
         `请直接输出一份副本表单 JSON（不要多余解释）。`,
       ].filter(Boolean).join("\n\n");
-      const r = await withTimeout(
-        run(DUNGEON_AGENT, {
-          systemPrompt: PROMPT_CONVOY_DUNGEON_DICE, userPrompt, channel: "text",
-          timeoutMs: 30000, reasoningEffort: "none",
-        } as any),
-        30000,
-        "AI 骰子超时（>30s）",
-      );
+      let r: any = null;
+      let lastErr = "";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        r = await withTimeout(
+          run(DUNGEON_AGENT, {
+            systemPrompt: PROMPT_CONVOY_DUNGEON_DICE,
+            userPrompt: attempt > 0 ? `${userPrompt}\n\n【重要】上一次输出不是合法 JSON，请只输出一个 JSON 对象，不要任何解释或围栏。` : userPrompt,
+            channel: "text",
+            timeoutMs: 30000, reasoningEffort: "none",
+          } as any),
+          30000,
+          "AI 骰子超时（>30s）",
+        );
+        if (r && r.ok !== false) break;
+        lastErr = String((r as any)?.error || "未知原因").slice(0, 80);
+      }
       if (!r || r.ok === false) {
-        throw new Error(`agent 调用失败（${String((r as any)?.error || "未知原因").slice(0, 60)}）`);
+        throw new Error(`agent 调用失败（${lastErr}）`);
       }
       const out: any = r?.output ?? {};
       let raw = "";
       if (out && typeof out === "object") raw = typeof out.text === "string" ? out.text : JSON.stringify(out);
       else if (typeof out === "string") raw = out;
-      raw = raw.replace(/^(?:\s*<think>[\s\S]*?<\/think>\s*)+/i, "")
-        .replace(/^\s*```[a-zA-Z]*\s*/, "").replace(/\s*```\s*$/, "").trim();
-      if (!raw) throw new Error("AI 返回了空内容");
-      let form: any;
-      try { form = JSON.parse(raw); } catch { throw new Error("AI 骰子返回的不是合法 JSON"); }
+      const parsed = extractJson(raw);
+      if (!parsed.doc) throw new Error(`AI 骰子返回的不是合法 JSON（开头：${parsed.head}）`);
+      const form: any = parsed.doc;
       if (!form || !str(form.title)) throw new Error("AI 骰子表单缺 title");
       // 归一化（防 AI 越界）
       form.title = str(form.title).slice(0, 16);
@@ -13700,11 +13733,19 @@ async function handle_action_inner(
       // ★ 2026-12-16：失败 throw 带原因 → 两段式包装器写 pendingOps.failed+error
       //   → 前端 toast 原因后再走兜底拼装（不再静默吞「欠费/报错」）。
       let design: any = null;
-      try {
-        design = await generateDungeonDesignAI(context, brief, arch, loot);
-      } catch (e: any) {
-        throw new Error(`AI 设计单失败（${String(e?.message || e).slice(0, 80)}）`);
+      let lastErr = "";
+      // ★ 重试一次（2026-12-17）：模型偶发输出非 JSON（带废话/截断）→ 反馈一次再来
+      const retryHint = "上一次输出不是合法 JSON（或被截断）。请**只输出一个 JSON 对象**，不要任何解释、不要 markdown 围栏、所有字段写完整。";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          design = await generateDungeonDesignAI(context, brief, arch, loot, attempt > 0 ? retryHint : "");
+          break;
+        } catch (e: any) {
+          lastErr = String(e?.message || e).slice(0, 120);
+          console.warn(`[convoy] 副本设计单第 ${attempt + 1} 次失败：`, lastErr);
+        }
       }
+      if (!design) throw new Error(`AI 设计单失败（${lastErr}）`);
       try {
         await context?.tsApi?.pluginData?.set?.(`convoy_dungeon_design:${key}`, { design, at: Date.now() });
       } catch { /* 落盘失败不影响本次生成 */ }

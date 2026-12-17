@@ -42,7 +42,7 @@ import { dungeonStore } from "./convoy/dungeonRuntime";
 // ★ 副本进入 / 退出流程（2026-12-14）：感应圈 → 副本门 → 宿主记回程锚点 → 切图
 import { enterPresetDungeon, enterSavedDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons, generateDungeon, rollDungeonFormAI,
   enterSpaceCabin, removeVehicleSpaces } from "./convoy/dungeonFlow";
-import { DUNGEON_LEVEL_PREFIX } from "./convoy/dungeonFlow";
+import { DUNGEON_LEVEL_PREFIX, dungeonLevelName } from "./convoy/dungeonFlow";
 // ★ 副本生成弹窗（可拖动/可全屏）：选类型→子类型→生成方式→副本信息
 import DungeonGenModal from "./panels/DungeonGenModal.vue";
 // ★ 剧情副本弹窗（可拖动/可全屏，台词/历史双模式）
@@ -1225,6 +1225,19 @@ async function onSysDungeonLoadList(): Promise<void> {
     sysDungeonList.value = await dungeonStore.listAll();
     sysDungeonSpaces.value = await dungeonStore.listSpaces();
     sysDungeonPlaces.value = (((state.value as any)?.dungeonPlaces as string[]) || []);
+    // ★ 僵尸「生成中」清理（2026-12-17）：dev-host / 页面重启后没人再把条目转正 →
+    //   超过 8 分钟仍「生成中」的判为中断 → 标失败并给出【重新生成】（否则永久转圈）。
+    const now = Date.now();
+    let dirty = false;
+    for (const e of sysDungeonList.value as any[]) {
+      if (e?.genState !== "generating") continue;
+      const started = Number(e.savedAt) || now;
+      if (now - started > 8 * 60 * 1000) {
+        await dungeonStore.markGenState(String(e.key), "failed", "生成中断（服务重启或超时）——可点【重新生成】");
+        dirty = true;
+      }
+    }
+    if (dirty) sysDungeonList.value = await dungeonStore.listAll();
     sysDungeonPresets.value = await listPresetDungeons();
     sysDungeonSlotMax.value = await dungeonStore.getSlotMax();
     sysDungeonArchiveMax.value = await dungeonStore.getArchiveMax();
@@ -1242,8 +1255,13 @@ async function onSysDungeonEnter(presetId: string): Promise<void> {
   // ★ 空间副本条目缺入口（既非预制场所、舱室映射也没了——多半是原载具已卖出）→ 说清原因
   if (!presetId) { showToast("⚠ 无法进入：这个空间副本没有可用入口——既不是预制场所，也没有对应的载具舱室映射（可能原载具已卖出，可删除该条目）"); return; }
   const r = await enterPresetDungeon(presetId);
-  if (!r.ok) showToast(`⚠ ${r.msg}`);
-  else showToast(r.msg, 1500);
+  if (!r.ok) {
+    showToast(`⚠ ${r.msg}`);
+  } else {
+    // ★ 进入成功 → 清掉过时的失败标记（预制副本也要清）
+    try { await dungeonStore.markGenState(dungeonLevelName(presetId), "ok"); } catch { /* 忽略 */ }
+    showToast(r.msg, 1500);
+  }
   void onSysDungeonLoadList();
 }
 
@@ -1279,7 +1297,9 @@ async function onSysDungeonEdit(entry: any): Promise<void> {
   dungeonGenFormPrefill.value = {
     kind: String(loaded.save.kind || "story"),
     subtype: String(loaded.save.subtype || ""),
-    genMode: "preset",           // 编辑不改地图 → 生成方式不参与
+    // ★ 生成方式：回显当初用的那一种（2026-12-17）——之前写死 preset，
+    //   用户看到的与自己选的不一致。存档没有就退回 preset。
+    genMode: (String(spec.genMode || "preset") as any),
     title: String(loaded.save.title || ""),
     desc: String(spec.desc || ""),
     props: String(spec.props || ""),
@@ -1289,6 +1309,20 @@ async function onSysDungeonEdit(entry: any): Promise<void> {
     time: String(spec.time || "黄昏"),
     risk: (String(spec.risk) === "danger" ? "danger" : "safe") as any,
     dangerLv: Math.max(1, Math.min(3, Math.round(Number(spec.dangerLv) || 1))),
+    // ★ 诡异设定回显（2026-12-17）：从 spec.weird 映射回表单，
+    //   之前完全不填 → 显示成默认值（城郊「喜鹊楼」/ 有人亲口回答她一次）
+    weirdOrigin: String((spec.weird?.setting?.origin) || ""),
+    weirdHeart: String((spec.weird?.setting?.heart) || ""),
+    weirdTruthCount: Math.max(1, Math.min(4, Math.round(
+      Number(spec.weird?.truths?.length) || Number(spec.weird?.truthCount) || 3))),
+    weirdRuleCount: Math.max(3, Math.min(6, Math.round(
+      Number(spec.weird?.rules?.length) || Number(spec.weird?.ruleCount) || 4))),
+    weirdHasBoss: !!spec.weird?.boss,
+    weirdMobCount: Math.max(0, Math.min(5, Math.round(
+      Number(spec.weird?.mobs?.length) || Number(spec.weird?.mobCount) || 2))),
+    weirdNpcCount: Math.max(0, Math.min(3, Math.round(
+      Number(spec.weird?.npcs?.length) || Number(spec.weird?.npcCount) || 1))),
+    weirdSurviveSec: Math.max(30, Math.min(300, Math.round(Number(spec.weird?.surviveSec) || 60))),
   };
   dungeonGenOpen.value = true;
 }
@@ -1313,6 +1347,28 @@ async function onSysDungeonSaveEdit(form: DungeonGenForm): Promise<void> {
     risk: form.risk,
     dangerLv: form.dangerLv,
   };
+  // ★ 诡异设定写回 spec.weird（2026-12-17）：改了来源/心结/数量要真的生效
+  if (String(save.subtype || "") === "weird") {
+    const w0: any = (save.spec as any)?.weird || {};
+    const rules = Array.isArray(w0.rules) ? w0.rules : [];
+    const truths = Array.isArray(w0.truths) ? w0.truths : [];
+    const mobs = Array.isArray(w0.mobs) ? w0.mobs : [];
+    const npcs = Array.isArray(w0.npcs) ? w0.npcs : [];
+    (save.spec as any).weird = {
+      ...w0,
+      setting: {
+        ...(w0.setting || {}),
+        origin: String(form.weirdOrigin || w0.setting?.origin || ""),
+        heart: String(form.weirdHeart || w0.setting?.heart || ""),
+      },
+      truths: truths.slice(0, Math.max(1, Math.round(form.weirdTruthCount || 3))),
+      rules: rules.slice(0, Math.max(3, Math.round(form.weirdRuleCount || 4))),
+      mobs: mobs.slice(0, Math.max(0, Math.round(form.weirdMobCount ?? mobs.length))),
+      npcs: npcs.slice(0, Math.max(0, Math.round(form.weirdNpcCount ?? npcs.length))),
+      boss: form.weirdHasBoss ? (w0.boss || {}) : null,
+      surviveSec: Math.max(30, Math.min(300, Math.round(form.weirdSurviveSec || w0.surviveSec || 60))),
+    };
+  }
   const r = await dungeonStore.saveDungeon(save);   // 就位更新（key/编号/位置都不变）
   if (!r.ok) { showToast(`⚠ 保存失败（${r.reason}）`); return; }
   // HUD 若正开着这个副本，同步新标题
@@ -1340,6 +1396,14 @@ async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
   if (dungeonGenBusy.value) return;
   dungeonGenBusy.value = true;
   const label = `副本「${form.title}」`;
+  // ★ 生成看门狗（2026-12-17 用户反馈「生成中卡半天」）：AI 原型图链路要生图+切片，
+  //   慢的时候可能几分钟；超过 6 分钟没结论 → 标失败并给出【重新生成】，不再无限转圈。
+  const genWatchdog = window.setTimeout(() => {
+    void dungeonStore.markGenState(genKey, "failed", "生成超时（>6 分钟）——可点【重新生成】")
+      .then(() => onSysDungeonLoadList())
+      .catch(() => {});
+    showToast(`⚠ 副本「${form.title}」生成超时（>6 分钟），可点【重新生成】`, 5000);
+  }, 6 * 60 * 1000);
   // ★ 2026-12-16：先落「生成中」占位（储存位实时可见）→ 生成 → 转正/标失败。
   //   生成完成后**不自动进入**（玩家在储存位点「进入」）。
   const genKey = `${DUNGEON_LEVEL_PREFIX}Gen_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -1379,8 +1443,13 @@ async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
       weirdMobCount: form.weirdMobCount,
       weirdNpcCount: form.weirdNpcCount,
       weirdSurviveSec: form.weirdSurviveSec,
-      onProgress: (t: string) => { dungeonGenBusyText.value = t; },
+      onProgress: (t: string) => {
+        dungeonGenBusyText.value = t;
+        // ★ 进度回写到占位条目 → 面板能显示「生成中…（正在生原型插画）」
+        void dungeonStore.markGenState(genKey, "generating", "", t).catch(() => {});
+      },
     });
+    window.clearTimeout(genWatchdog);
     if (!r.ok) {
       await dungeonStore.markGenState(genKey, "failed", r.msg.replace(/^无法进入：/, ""));
       showToast(`⚠ ${r.msg}`);
@@ -1391,6 +1460,7 @@ async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
     dungeonGenOpen.value = false;
     void onSysDungeonLoadList();
   } catch (e: any) {
+    window.clearTimeout(genWatchdog);
     await dungeonStore.markGenState(genKey, "failed", String(e?.message || e).slice(0, 60));
     showToast(`⚠ 生成异常：${String(e?.message || e).slice(0, 60)}`);
     void onSysDungeonLoadList();
@@ -1402,6 +1472,10 @@ async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
 
 /** ★ 重新生成（2026-12-16）：失败占位条目按 genParams 重跑；先删旧占位再走生成 */
 async function onSysDungeonRegen(entry: any): Promise<void> {
+  if (entry?.genState === "generating") {
+    showToast("⚠ 这个副本正在生成中——先点【取消】再重新生成（避免两个生成并发）");
+    return;
+  }
   const p = entry?.genParams;
   if (!p) { showToast("⚠ 没有生成参数（旧失败条目），请删除后重新生成"); return; }
   const key = String(entry.key || "");
@@ -1412,14 +1486,20 @@ async function onSysDungeonRegen(entry: any): Promise<void> {
 /** ★ 进入已落档副本（生成型没有 presetId） */
 async function onSysDungeonEnterKey(key: string): Promise<void> {
   const r = await enterSavedDungeon(key);
-  if (!r.ok) showToast(`⚠ ${r.msg}`);
-  else showToast(r.msg, 1500);
+  if (!r.ok) {
+    showToast(`⚠ ${r.msg}`);
+  } else {
+    // ★ 进入成功 → 清掉过时的「失败」标记（之前进入失败标过，修好后能进就该恢复）
+    await dungeonStore.markGenState(key, "ok").catch(() => {});
+    showToast(r.msg, 1500);
+  }
   void onSysDungeonLoadList();
 }
 
 /** ★ AI 骰子（2026-12-16）：agent 填表；失败 toast 原因并返回 null → 弹窗走本地骰 */
-async function onSysDungeonDice(form: DungeonGenForm): Promise<Partial<DungeonGenForm> | null> {
-  const r = await rollDungeonFormAI(form);
+async function onSysDungeonDice(form?: DungeonGenForm): Promise<Partial<DungeonGenForm> | null> {
+  // ★ 弹窗会把自己的表单传进来（2026-12-17）——之前没传 → prompt 空 → AI 与提示词无关
+  const r = await rollDungeonFormAI(form || (dungeonGenFormPrefill.value as DungeonGenForm));
   if (!r.ok || !r.form) { showToast(`⚠ ${r.msg}（已用本地骰兜底）`, 3500); return null; }
   return r.form as Partial<DungeonGenForm>;
 }
@@ -6844,7 +6924,16 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
       // ★ 不能静默失败：跨图寻路 / 地图面板传送都靠这里落地。失败时玩家只会看到
       //   「点了没反应」，必须明确提示，并清掉等着在这张图继续走的任务目标。
       if (pendingQuestWalk && sameLevel(pendingQuestWalk.map, levelName)) pendingQuestWalk = null;
-      showToast(`⚠ 关卡「${levelName}」加载失败（地图文件缺失）`);
+      // ★ 副本关卡加载失败（2026-12-17）：把条目标记为「生成失败」→ 面板显示 ✗ +【重新生成】
+      if (/^convoy(Dungeon|Space)/.test(String(levelName || ""))) {
+        try {
+          await dungeonStore.markGenState(String(levelName), "failed", "地图加载失败（地图文件缺失）");
+          void onSysDungeonLoadList();
+        } catch { /* 标记失败不影响提示 */ }
+        showToast(`⚠ 关卡「${levelName}」加载失败（地图文件缺失）——已标记为生成失败，可点【重新生成】`, 4000);
+      } else {
+        showToast(`⚠ 关卡「${levelName}」加载失败（地图文件缺失）`);
+      }
       return false;
     }
     mapCfg.value = next;

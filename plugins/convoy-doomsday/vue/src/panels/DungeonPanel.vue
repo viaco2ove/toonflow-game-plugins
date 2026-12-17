@@ -185,15 +185,25 @@ function timeText(ts: number): string {
           <span class="dgp__tag">{{ subtypeText(e.subtype) }}｜{{ sourceText(e.source) }}</span>
           <span class="dgp__tag dgp__tag--dim">进过 {{ e.visitedCount ?? 0 }} 次｜{{ timeText(e.lastVisitAt) }}</span>
           <!-- ★ 生成状态（2026-12-16）：生成中 ⏳ / 失败 ✗ 带原因 + 重新生成 -->
-          <span v-if="e.genState === 'generating'" class="dgp__tag dgp__tag--gen">⏳ 生成中…</span>
-          <span v-else-if="e.genState === 'failed'" class="dgp__tag dgp__tag--fail">✗ 生成失败{{ e.genError ? `（${e.genError}）` : "" }}</span>
+          <span v-if="e.genState === 'generating'" class="dgp__tag dgp__tag--gen">
+            ⏳ 生成中…{{ e.genProgress ? `（${e.genProgress}）` : "" }}
+          </span>
+          <span v-else-if="e.genState === 'failed'" class="dgp__tag dgp__tag--fail">✗ 失败{{ e.genError ? `（${e.genError}）` : "" }}</span>
           <span class="dgp__ops">
-            <template v-if="e.genState !== 'generating' && e.genState !== 'failed'">
+            <!-- ★ 只有「生成中」隐藏操作；「失败」条目仍可【进入】（进入失败≠不能进，
+                     修好后进入成功会自动清掉失败标记） -->
+            <template v-if="e.genState !== 'generating'">
               <button v-if="e.presetId" class="dgp__btn" @click="emit('enter', e.presetId)">进入</button>
               <button v-else class="dgp__btn" @click="emit('enter-key', e.key)">进入</button>
               <button class="dgp__btn" @click="emit('edit', e)">修改</button>
             </template>
-            <button v-if="e.genState === 'failed'" class="dgp__btn dgp__btn--main" @click="emit('regen', e)">重新生成</button>
+            <!-- ★ 重新生成：失败条目 + 生成型条目（有 genParams 可重跑）都给 -->
+            <button
+              v-if="e.genState === 'failed' || (!e.presetId && e.genParams)"
+              class="dgp__btn"
+              :class="{ 'dgp__btn--main': e.genState === 'failed' }"
+              @click="emit('regen', e)"
+            >重新生成</button>
             <button v-if="e.genState !== 'generating'" class="dgp__btn" @click="emit('lock', e.key, !e.locked)">{{ e.locked ? "解锁" : "锁定" }}</button>
             <button class="dgp__btn dgp__btn--danger" @click="emit('delete', e.key)">{{ e.genState ? "取消" : "删除" }}</button>
           </span>

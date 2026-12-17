@@ -13,13 +13,14 @@
 import { execSync } from "child_process";
 import { fileURLToPath } from "url";
 import { dirname, resolve } from "path";
-import { mkdtempSync, readFileSync as io } from "fs";
+import { mkdtempSync, readFileSync as io, writeFileSync } from "fs";
 import { tmpdir } from "os";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const outDir = mkdtempSync(resolve(tmpdir(), "dgngen-"));
 
-/* ── 打包 dungeonFlow.ts（window/location 桩 + postMessage 捕获） ── */
+/* ── 打包 dungeonFlow.ts + storyMap.ts 到**同一个 bundle** ──
+   （分开打包 → 两个模块实例 → 各自一份地图包注册表，测不到注册行为） */
 const sentTicks = [];
 // ★ pluginData 回声桩：tf_plugin_data → 立即回 tf_plugin_data_result（内存 map 承载数据）
 const pdStore = new Map();
@@ -70,17 +71,24 @@ globalThis.fetch = async (url) => {
 };
 
 const flowFile = resolve(outDir, "dungeonFlow.mjs");
+const entryFile = resolve(outDir, "combinedEntry.ts");
+writeFileSync(entryFile, [
+  `export * from ${JSON.stringify(resolve(__dirname, "..", "vue/src/storyMap.ts"))};`,
+  `export * from ${JSON.stringify(resolve(__dirname, "..", "vue/src/convoy/dungeonFlow.ts"))};`,
+].join("\n"), "utf-8");
 execSync(
-  `npx esbuild vue/src/convoy/dungeonFlow.ts --bundle --format=esm --outfile="${flowFile}" ` +
+  `npx esbuild "${entryFile}" --bundle --format=esm --outfile="${flowFile}" ` +
   `--loader:.png=dataurl --loader:.json=json`,
   { cwd: resolve(__dirname, ".."), stdio: "pipe" },
 );
 const flow = await import(`file://${flowFile.replace(/\\/g, "/")}`);
+const storyMap = { getStoryMapRaw: flow.getStoryMapRaw };
 
 const storeFile = resolve(outDir, "convoyDungeon.mjs");
 execSync(`npx esbuild vue/src/convoy/convoyDungeon.ts --bundle --format=esm --outfile="${storeFile}"`,
   { cwd: resolve(__dirname, ".."), stdio: "pipe" });
 const { createDungeonStore, DUNGEON_SAVE_PREFIX, DUNGEON_INDEX_KEY } = await import(`file://${storeFile.replace(/\\/g, "/")}`);
+
 
 let passed = 0;
 const failures = [];
@@ -174,9 +182,13 @@ section("③ markGenState 失败/转正");
   await store.markGenState(key, "failed", "原型插画生成失败（402 欠费）");
   let list = await store.listAll();
   ok(list[0].genState === "failed" && list[0].genError.includes("402"), "失败带原因（面板显示 ✗ 生成失败（…））");
+  // ★ 进度文案（2026-12-17）：生成中要能看到「正在生原型插画」这类阶段
+  await store.markGenState(key, "generating", "", "正在生原型插画");
+  list = await store.listAll();
+  ok(list[0].genProgress === "正在生原型插画", "生成进度写入索引（面板显示阶段）：" + String(list[0].genProgress));
   await store.markGenState(key, "ok");
   list = await store.listAll();
-  ok(!list[0].genState && !list[0].genError, "转正后 genState/genError 清掉");
+  ok(!list[0].genState && !list[0].genError && !list[0].genProgress, "转正后 genState/genError/genProgress 全清掉");
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -214,6 +226,10 @@ section("⑤ enterSavedDungeon 生成型进入链");
   ok(!!enterTick, "发了 sys_dungeon_enter");
   const body = JSON.stringify(enterTick || {});
   ok(body.includes("fromX"), "带实时位姿（fromX/fromY 回程锚点）");
+  // ★ 2026-12-17：进入必须把地图注册进地图包 —— 否则宿主切图后 loadLevelByName
+  //   找不到 → 「关卡 xxx 加载失败（地图文件缺失）」（用户实测）。
+  const reg = storyMap.getStoryMapRaw(key);
+  ok(!!reg, "进入时地图已注册进地图包（getStoryMapRaw 命中）");
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -257,8 +273,29 @@ section("⑤b 防嵌套预检（在副本里点进入 → 明确提示先离开�
 
 section("⑤c 本地骰贴提示词（AI 失败兜底也要与提示词相关）");
 {
-  const { rollDungeonForm } = await import(`file://${flowFile.replace(/\/g, "/")}`).then(() => flow).catch(() => flow);
-  // rollDungeonForm 从 dungeonTypes 打进 dungeonFlow bundle？没有 → 从 dungeonTypes 单独打
+  const typesFile = resolve(outDir, "dungeonTypes.mjs");
+  execSync(`npx esbuild vue/src/convoy/dungeonTypes.ts --bundle --format=esm --outfile="${typesFile}"`,
+    { cwd: resolve(__dirname, ".."), stdio: "pipe" });
+  const types = await import(`file://${typesFile.replace(/\\/g, "/")}`);
+  const rolled = types.rollDungeonForm({
+    kind: "story", subtype: "weird", genMode: "preset", dangerLv: 2,
+    title: "", desc: "", props: "", events: "", weather: "雾", time: "黄昏", risk: "safe",
+    prompt: "幽灵村：夜里所有灯笼自己亮起来",
+    weirdOrigin: "", weirdHeart: "", weirdTruthCount: 3, weirdRuleCount: 4,
+    weirdHasBoss: true, weirdMobCount: 2, weirdNpcCount: 1, weirdSurviveSec: 60,
+  }, 20260101);
+  ok(String(rolled.title) === "幽灵村", "名字取提示词短名（不照抄整句）：" + rolled.title);
+  ok(String(rolled.weirdOrigin).includes("幽灵村"), "诡异来源含提示词");
+  ok(String(rolled.desc).startsWith("幽灵村"), "背景以短名开头");
+  ok(!String(rolled.title).includes("，"), "副本名不含逗号断句（实测旧版把整句当名字）");
+  const noHint = types.rollDungeonForm({
+    kind: "story", subtype: "weird", genMode: "preset", dangerLv: 2,
+    title: "", desc: "", props: "", events: "", weather: "雾", time: "黄昏", risk: "safe",
+    prompt: "",
+    weirdOrigin: "", weirdHeart: "", weirdTruthCount: 3, weirdRuleCount: 4,
+    weirdHasBoss: true, weirdMobCount: 2, weirdNpcCount: 1, weirdSurviveSec: 60,
+  }, 20260101);
+  ok(!String(noHint.desc).startsWith("幽灵村"), "提示词为空 → 不注入（纯素材池）");
 }
 
 section("⑥ rollDungeonFormAI");
@@ -268,6 +305,12 @@ section("⑥ rollDungeonFormAI");
   const r = await flow.rollDungeonFormAI({ kind: "story", subtype: "weird", dangerLv: 2 });
   ok(r.ok === false, "无宿主回执 → 失败（前端会 toast 原因并走本地骰兜底）");
   ok(String(r.msg).includes("AI 骰子失败"), "失败文案带「AI 骰子失败（原因）」：" + String(r.msg).slice(0, 40));
+  // ★ 骰子请求必须带上玩家填的提示词（2026-12-17 实测：漏传 → AI 与提示词无关）
+  sentTicks.length = 0;
+  await flow.rollDungeonFormAI({ kind: "story", subtype: "weird", dangerLv: 2, prompt: "柳树村，boss是千年柳树精" });
+  const diceTick = sentTicks.find((m) => JSON.stringify(m).includes("sys_dungeon_dice"));
+  ok(!!diceTick, "发了 sys_dungeon_dice");
+  ok(diceTick && JSON.stringify(diceTick).includes("柳树村，boss是千年柳树精"), "请求里带了玩家提示词");
 }
 
 console.log(`\n${"═".repeat(54)}`);

@@ -581,6 +581,42 @@ export const PROMPT_CONVOY_DUNGEON_DICE = `你是「末日车队副本骰子 age
 - 非诡异副本**不要**输出 weirdOrigin 等 weird 字段；
 - 名字要具体（「街角无人超市」「封死的教学楼」这类），不要与玩家已见过的名字雷同——每次掷都要有新意。`;
 
+/**
+ * ★ 副本设计单·**精简版**（2026-12-17）：原 PROMPT_CONVOY_DUNGEON 的输出契约太长
+ *   （要求 agent 输出完整 weird 结局矩阵/阶段/story）→ 模型输出超上限 → 返回空或
+ *   非法 JSON → 静默走兜底模板 → 地图变成一堆固定素材拼贴。
+ *   校验层（validateDungeonDesign）对缺失字段本来就宽松（程序用模板补齐），
+ *   所以这里只要**短**：省下的输出预算全给内容质量。
+ */
+export const PROMPT_CONVOY_DUNGEON_LITE = `你是「末日车队副本设计师 agent」（convoy-doomsday-dungeon）。
+只输出一个 JSON 对象，不要解释、不要 markdown 围栏。所有字段写完整。
+
+## 输入
+用户消息里有：brief（副本简报：title/desc/props/events/prompt/weather/time/risk/type/weird设定）、arch（可用敌人原型 id，只能从中挑）、loot（可用战利品名称，只能从中挑）。
+★ brief.prompt 是玩家定的**核心创意**：有它就围绕它写（名字/背景/物件/事件/敌人/规则都要与它一致）。
+
+## 输出（JSON，字段尽量短）
+{"title":"≤12字的具体名字","desc":"≤40字背景",
+ "room":{"size":"small|medium|large","layout":"open|chambers|corridor","theme":"cellar|town|ruins|forest|temple|factory|station|cave"},
+ "features":[{"kind":"rubble|debris|trees|pillars|crates|barrels|wreck|stairs|bones|roots|lanterns|barricade","at":"center|random|corner|edge","size":"small|medium|large"}],
+ "enemies":[{"arch":"<arch 里的 id>","count":1-4}],
+ "chests":[{"tier":1-3}],
+ "rules":[{"text":"≤12字规矩","forbid":"noise|loot|touch|back"}],
+ "objectives":[{"type":"kill|loot|explore","count":1-3,"desc":"≤12字"}],
+ "rewards":[{"name":"<loot 里的名字>","count":1-3}],
+ "interact":[{"kind":"≤6字物件名","desc":"≤20字"}],
+ "weird":{"setting":{"origin":"≤25字诡异来源","heart":"≤15字心结","truth":["≤15字"]},
+          "truths":[{"name":"≤6字","desc":"≤15字"}],
+          "boss":{"name":"≤8字","desc":"≤20字"},
+          "mobs":[{"name":"≤8字","desc":"≤15字","count":1-4}],
+          "npcs":[{"name":"≤8字","desc":"≤15字"}]}}
+
+规则：
+- 诡异副本（type=weird）必须给 weird 块；其它类型可省略。
+- **不要输出 story / 结局矩阵 / 阶段**——程序会用 setting.origin/heart 按副本题面拼装
+  （输出越短越不容易超限，这是本设计单唯一的硬约束）。
+- 字段名只能用上面列出的。`;
+
 /** agent 名 → prompt code 映射（设置页展示用） */
 export const CONVOY_AGENT_PROMPT_CODES = {
   convoySegImg: "plugin-convoy-doomsday-seg-img",

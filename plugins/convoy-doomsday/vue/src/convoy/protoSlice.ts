@@ -21,17 +21,26 @@ export interface ProtoSliceResult {
 
 function loadImg(dataUrl: string): Promise<HTMLImageElement | ImageBitmap | null> {
   return new Promise((resolve) => {
+    // ★ 超时兜底（2026-12-17）：后台标签页里 createImageBitmap 可能长时间不 resolve
+    //   → 副本生成链卡死。20s 拿不到就当失败（调用方回落兜底外观）。
+    let settled = false;
+    const finish = (v: HTMLImageElement | ImageBitmap | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(v);
+    };
+    const timer = setTimeout(() => finish(null), 20000);
     if (typeof createImageBitmap === "function") {
       fetch(dataUrl)
         .then((r) => r.blob())
         .then((b) => createImageBitmap(b))
-        .then(resolve)
-        .catch(() => resolve(null));
+        .then((bm) => { clearTimeout(timer); finish(bm); })
+        .catch(() => { clearTimeout(timer); finish(null); });
       return;
     }
     const im = new Image();
-    im.onload = () => resolve(im);
-    im.onerror = () => resolve(null);
+    im.onload = () => { clearTimeout(timer); finish(im); };
+    im.onerror = () => { clearTimeout(timer); finish(null); };
     im.src = dataUrl;
   });
 }

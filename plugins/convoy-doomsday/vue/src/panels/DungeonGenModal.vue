@@ -26,8 +26,9 @@ const props = defineProps<{
   busyText?: string;
   /** ★ 编辑模式（true = 修改已有副本的信息，按钮文案与标题随之变化） */
   editMode?: boolean;
-  /** ★ AI 骰子（2026-12-16）：调用 agent 填表；返回 null = AI 失败（调用方已 toast，走本地骰） */
-  diceFn?: () => Promise<Partial<DungeonGenForm> | null>;
+  /** ★ AI 骰子（2026-12-16）：调用 agent 填表（★传入当前表单，让 AI 看到玩家填的提示词）；
+   *   返回 null = AI 失败（调用方已 toast，走本地骰） */
+  diceFn?: (form: DungeonGenForm) => Promise<Partial<DungeonGenForm> | null>;
 }>();
 
 const emit = defineEmits<{
@@ -96,6 +97,7 @@ const isWeird = computed(() => form.value.subtype === "weird");
 /** 来源与心结**成对**（避免"喜鹊楼等一个不会来的人"这种语义错位） */
 const originOptions = computed(() => WEIRD_ORIGINS.map((o) => ({ id: o.id, label: o.title, origin: o.origin, heart: o.heart })));
 function pickWeirdOrigin(id: string): void {
+  if (!id) return;
   const o = WEIRD_ORIGINS.find((x) => x.id === id);
   if (!o) return;
   form.value.weirdOrigin = o.origin;
@@ -112,9 +114,15 @@ async function onRoll(): Promise<void> {
   if (typeof props.diceFn === "function") {
     diceBusy.value = true;
     try {
-      const rolled = await props.diceFn();
+      // ★ 必须把当前表单传出去（2026-12-17）：否则 App.vue 收到 undefined →
+      //   发给宿主的 prompt 为空 → AI 骰子与用户提示词无关
+      const rolled = await props.diceFn(form.value);
       if (rolled && Object.keys(rolled).length) {
+        // ★ 用户已填的提示词是核心（2026-12-17）：AI 骰子只围绕它生成其它字段，
+        //   **不能把它自己出的 prompt 覆盖回去**（否则玩家输入被丢掉）。
+        const userPrompt = String(form.value.prompt || "").trim();
         form.value = { ...form.value, ...rolled };
+        if (userPrompt) form.value.prompt = userPrompt;
         return;
       }
     } finally {
@@ -242,14 +250,24 @@ function submit(): void {
         <span class="dgm__k">诡异设定</span>
         <span class="dgm__fields">
           <label class="dgm__field dgm__field--wide">
-            <span>诡异来源</span>
-            <select :value="originOptions.find(o => o.origin === form.weirdOrigin)?.id || ''" @change="pickWeirdOrigin(($event.target as HTMLSelectElement).value)">
-              <option v-for="o in originOptions" :key="o.id" :value="o.id">{{ o.label }}</option>
-            </select>
+            <span>诡异来源<span class="dgm__opt">（可自由填写）</span></span>
+            <input
+              v-model="form.weirdOrigin"
+              type="text"
+              maxlength="60"
+              placeholder="如：千年柳树精吸食村民魂气成精（AI 骰子/你的提示词会填这里）"
+            />
           </label>
           <label class="dgm__field dgm__field--wide">
             <span>心结（她要什么）</span>
             <input v-model="form.weirdHeart" type="text" maxlength="30" />
+          </label>
+          <label class="dgm__field dgm__field--wide">
+            <span>常用来源<span class="dgm__opt">（点一下填进上面）</span></span>
+            <select :value="''" @change="pickWeirdOrigin(($event.target as HTMLSelectElement).value)">
+              <option value="">— 选一个快捷填入 —</option>
+              <option v-for="o in originOptions" :key="o.id" :value="o.id">{{ o.label }}</option>
+            </select>
           </label>
           <label class="dgm__field dgm__field--sm">
             <span>真相碎片</span>
