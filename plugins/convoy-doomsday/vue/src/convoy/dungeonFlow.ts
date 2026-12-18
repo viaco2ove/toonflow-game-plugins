@@ -18,7 +18,7 @@ import { getStoryMapEntry, registerStoryMapFile, envInfo } from "../storyMap";
 import { resolveAssetPath } from "../assets";
 import { dungeonStore } from "./dungeonRuntime";
 import type { DungeonSave } from "./convoyDungeon";
-import { composeDungeonRoom, themeToTerrainId, type DungeonDesign, type DungeonPalette, type DungeonAtlas } from "./dungeonCompose";
+import { composeDungeonRoom, themeToTerrainId, roomDimsOfSize, finalRoomDims, type DungeonDesign, type DungeonPalette, type DungeonAtlas } from "./dungeonCompose";
 import { newOpId, awaitOpResult } from "../pendingOps";
 import { getVehicle as getVehicleCard } from "./vehicleStore";
 // ★ agent图模式：原型插画切图成图集（与路段 proto 同一套切片口径）
@@ -436,22 +436,33 @@ async function externalizeDungeonAtlas(tiled: any, key: string): Promise<any> {
     const ts = (tiled as any)?.tilesets?.[0];
     const img = String(ts?.image || "");
     if (!img.startsWith("data:")) return tiled;
-    const ref = `${DUNGEON_ATLAS_PREFIX}${key}`;
-    await toonflowJsApi.pluginData.set(ref, img);
-    ts.image = ref;
+    // ★ 用渲染层认识的 `plugindata:` 格式（2026-12-17）：ensureSampleTileset 只认这个
+    //   前缀，其它一律当相对路径 fetch → 失败 → 降级公共图集（满屏图标）。
+    const dataKey = `${DUNGEON_ATLAS_PREFIX}${key}`;
+    await toonflowJsApi.pluginData.set(dataKey, img);
+    ts.image = `plugindata:${dataKey}`;
   } catch { /* 外置失败 → 保留 dataURL（体积大但仍能玩） */ }
   return tiled;
 }
 
-/** 注册关卡前把外置图集还原成 dataURL（否则地图加载时找不到图集） */
+/**
+ * ★ 图集引用还原（2026-12-17）：注册关卡前把外置引用**还原成 dataURL**——
+ *   渲染层现在支持 data: 直读（零通道往返）。不还原的话大图读回要几十秒，
+ *   期间一直用公共图集（用户实测「原型图生成了却满屏图标」）。
+ *   读不到就保留 plugindata: 引用（渲染层会自己去 pluginData 取，仍可用）。
+ */
 async function restoreDungeonAtlas(tiled: any): Promise<any> {
   try {
     const ts = (tiled as any)?.tilesets?.[0];
     const img = String(ts?.image || "");
-    if (!img.startsWith(DUNGEON_ATLAS_PREFIX)) return tiled;
-    const data = await toonflowJsApi.pluginData.get(img, undefined, 60000);
-    if (typeof data === "string" && data.startsWith("data:")) ts.image = data;
-  } catch { /* 读不到就保留引用（地图仍能加载，只是没贴图） */ }
+    if (img.startsWith("data:")) return tiled;                    // 已是内存图集
+    if (img.startsWith(DUNGEON_ATLAS_PREFIX) || img.startsWith("plugindata:")) {
+      const dataKey = img.startsWith("plugindata:") ? img.slice("plugindata:".length) : img;
+      const data = await toonflowJsApi.pluginData.get(dataKey, undefined, 60000);
+      if (typeof data === "string" && data.startsWith("data:")) ts.image = data;
+      else if (img.startsWith(DUNGEON_ATLAS_PREFIX)) ts.image = `plugindata:${img}`;  // 旧格式迁移
+    }
+  } catch { /* 保留原引用 */ }
   return tiled;
 }
 
@@ -682,6 +693,8 @@ export async function generateDungeon(opts?: {
   events?: string;
   /** ★ 副本提示词（2026-12-16 可空）：AI 以它为核心；落档 spec.prompt（修改弹窗可见可改） */
   prompt?: string;
+  /** ★ 绑定的载具 id（2026-12-17）：空间副本可绑任意载具（含其他角色的车）；空 = 不绑定 */
+  boundVehicleId?: string;
   weather?: string;
   time?: string;
   risk?: string;
@@ -707,6 +720,7 @@ export async function generateDungeon(opts?: {
   const propText = String(opts?.props || "");
   const eventText = String(opts?.events || "");
   const promptText = String(opts?.prompt || "");
+  const boundVehicleId = String(opts?.boundVehicleId || "");
   const weather = String(opts?.weather || "阴");
   const time = String(opts?.time || "黄昏");
   const risk = String(opts?.risk || "safe");
@@ -778,7 +792,7 @@ export async function generateDungeon(opts?: {
     return fallbackDesign(title, kind, subtype, dangerLv, desc);
   })();
 
-  const protoP = (async (): Promise<DungeonAtlas | null> => {
+  const protoP = (async (dims: { w: number; h: number }): Promise<DungeonAtlas | null> => {
     if (!wantProto) return null;
     progress("AI 生成原型插画…");
     try {
@@ -809,9 +823,9 @@ export async function generateDungeon(opts?: {
         fails.push("原型插画图取不到（外置引用失效）");
         return null;
       }
-      // 房间尺寸决定切片网格（cols=房间宽, rows=房间高）
-      const dim = ROOM_DIM[subtype] || { w: 24, h: 16 };
-      // ★ 压缩（2026-12-17）：1K PNG 几 MB → 缩到房间宽度 + JPEG，几 MB → 几百 KB
+      // ★ 切片网格 = **房间实际尺寸**（2026-12-17 用户实测：原型图生成了但没用上，
+      //   因为这里按子类型预设尺寸切、房间按设计单 size 造 → 尺寸对不上 → 图被丢弃）
+      const dim = dims || { w: 24, h: 16 };
       progress("压缩原型插画…");
       const small = await compressAtlasImage(dataUrl, Math.max(512, dim.w * 32));
       const sliced = await sliceProtoImage(small, dim.w, dim.h);
@@ -825,9 +839,13 @@ export async function generateDungeon(opts?: {
       fails.push(`原型插画异常（${String(e?.message || e).slice(0, 40)}）`);
       return null;
     }
-  })();
+  });   // ★ 惰性：等设计单出来、带房间尺寸后再调用（2026-12-17）
 
-  const [design, atlas] = await Promise.all([designP, protoP]);
+  // ★ 串行（2026-12-17）：原型图的切片网格依赖**设计单的房间尺寸** → 必须先出设计单
+  //   （原来两条并发，切片只能用子类型预设尺寸 → 与房间对不上 → 原型图被丢弃）
+  const design = await designP;
+  // ★ 用**最终房间尺寸**切片（诡异副本固定 32×20）——与 composeDungeonRoom 同源
+  const atlas = await protoP(finalRoomDims(design));
 
   // ★★★ 诡异副本：校验 + 自动补齐（2026-12-15）
   //   agent 出的 weird 块可能缺设定/缺规则/缺结局 → validateWeirdDesign 补齐，
@@ -902,6 +920,15 @@ export async function generateDungeon(opts?: {
       // ★ 生成方式（2026-12-17 补：修改弹窗要回显当初用的哪种生成方式，
       //   之前写死 preset → 用户看到的与自己选的不一致）
       genMode: mode,
+      // ★ 原型图引用（2026-12-16）：宿主在 sys_dungeon_generate_proto 里已把原图
+      //   存到 pluginData「convoy_dungeon_proto_img:<key>」→ 这里只记引用，
+      //   修改面板据此显示原图并支持「重新生成并切图」。
+      protoRef: atlas ? `convoy_dungeon_proto_img:${key}` : "",
+      // ★ 绑定载具（2026-12-17）：空间副本归属哪辆车（可为空 → 不绑定也能进）
+      boundVehicleId,
+      // ★ 设计单快照（2026-12-16）：「重新生成地图 json」用它重跑房间编译
+      design: (design as any) || undefined,
+      seed,
       weather,
       time,
       theme,
@@ -979,6 +1006,135 @@ export async function enterSavedDungeon(key: string): Promise<{ ok: boolean; msg
     fromY: Number(me0?.y),
   });
   return { ok: true, msg: `正在进入「${save.title || k}」` };
+}
+
+/**
+ * ★ 重新生成并切图（2026-12-16）：AI 原型图模式下换一张原型插画 → 重新切片 → 重新拼图。
+ *   落档更新：tiled（地面换成新插画）+ protoRef（新原图引用）。
+ */
+export async function regenerateDungeonProto(key: string): Promise<{ ok: boolean; msg: string; image?: string }> {
+  const k = String(key || "");
+  if (!k) return { ok: false, msg: "没有指定副本" };
+  const loaded = await dungeonStore.loadDungeon(k);
+  if (loaded.status !== "ok") return { ok: false, msg: "副本档读取失败，无法重新生成" };
+  const save = loaded.save;
+  const spec: any = save.spec || {};
+  const design: any = spec.design;
+  if (!design || !design.room) {
+    return { ok: false, msg: "这个副本没有保存设计单（不是 AI 生成的），无法重新切图" };
+  }
+  const opId = newOpId("dgp");
+  const dgn = newOpId("dgn");
+  const title = String(save.title || k);
+  sendTick("sys_dungeon_generate_proto", {
+    opId, key: k, title, kind: save.kind || "story", subtype: String(save.subtype || "quest"),
+    theme: String(design.room?.theme || spec.theme || "cellar"),
+    desc: String(spec.desc || ""), weather: String(spec.weather || "阴"), time: String(spec.time || "黄昏"),
+    risk: String(spec.risk || "safe"), dangerLv: Math.max(1, Math.min(3, Math.round(Number(spec.dangerLv) || 1))),
+    props: String(spec.props || ""), events: String(spec.events || ""), prompt: String(spec.prompt || ""),
+  });
+  const res = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 240000);
+  if (!res.ok || !res.response) {
+    return { ok: false, msg: `原型插画重新生成失败（${res.error || res.status || "未知原因"}）` };
+  }
+  let ref = "";
+  try { ref = String(JSON.parse(res.response)?.ref || ""); } catch { /* ignore */ }
+  if (!ref) return { ok: false, msg: "原型插画重新生成失败（没有拿到图引用）" };
+  const raw = await toonflowJsApi.pluginData.get(ref, undefined, 120000);
+  const dataUrl = typeof raw === "string" ? raw : "";
+  if (!dataUrl) return { ok: false, msg: "原型插画读不回来（通道超时或为空）" };
+  const dim = roomDimsOfSize((spec as any)?.design?.room?.size);
+  const small = await compressAtlasImage(dataUrl, Math.max(512, dim.w * 32));
+  const sliced = await sliceProtoImage(small, dim.w, dim.h);
+  if (!sliced) return { ok: false, msg: "原型插画切图失败" };
+  // 重新拼图（沿用原设计单 + 原 seed）
+  const terrainId = themeToTerrainId(String(design.room?.theme || "cellar"));
+  const ref2 = await readDungeonTerrain(`terrain.${terrainId}.json`);
+  const pal: DungeonPalette = (ref2 && typeof ref2.palette === "object") ? ref2.palette : {};
+  const room = composeDungeonRoom(design, pal, Math.round(Number(spec.seed) || 1) || 1, {
+    atlas: { dataUrl: sliced.atlasDataUrl, cols: sliced.cols, rows: sliced.rows },
+  });
+  // 换图集引用 + 重新落档
+  save.tiled = room.tiled;
+  (save.spec as any).protoRef = ref;
+  await externalizeDungeonAtlas(room.tiled, k);
+  const res2 = await dungeonStore.saveDungeon(save);
+  if (!res2.ok) return { ok: false, msg: `落档失败：${dungeonSaveFailMsg(String((res2 as any).reason || ""))}` };
+  await restoreDungeonAtlas(room.tiled);
+  registerStoryMapFile(k, room.tiled);
+  return { ok: true, msg: "原型插画已重新生成并切图，地图已更新", image: ref };
+}
+
+/**
+ * ★ 重新生成地图 json（2026-12-16）：用存档里的设计单重跑房间编译
+ *   （房间布局/物件/出口重掷，外观仍用当前原型图集）。
+ */
+export async function regenerateDungeonMap(key: string): Promise<{ ok: boolean; msg: string }> {
+  const k = String(key || "");
+  if (!k) return { ok: false, msg: "没有指定副本" };
+  const loaded = await dungeonStore.loadDungeon(k);
+  if (loaded.status !== "ok") return { ok: false, msg: "副本档读取失败，无法重新生成" };
+  const save = loaded.save;
+  const spec: any = save.spec || {};
+  const design: any = spec.design;
+  if (!design || !design.room) {
+    return { ok: false, msg: "这个副本没有保存设计单（不是 AI 生成的），无法重新生成地图" };
+  }
+  // 现有图集（若外置）先还原出来，重拼时继续用
+  const tiled0: any = save.tiled;
+  const ts0 = tiled0?.tilesets?.[0];
+  const img0 = String(ts0?.image || "");
+  let atlas: DungeonAtlas | null = null;
+  if (img0.startsWith("data:")) {
+    const dim = roomDimsOfSize((spec as any)?.design?.room?.size);
+    atlas = { dataUrl: img0, cols: dim.w, rows: dim.h };
+  } else if (img0.startsWith("plugindata:") || img0.startsWith(DUNGEON_ATLAS_PREFIX)) {
+    const data = await readExternalAtlas(img0);
+    if (data.startsWith("data:")) {
+      const dim = roomDimsOfSize((spec as any)?.design?.room?.size);
+      atlas = { dataUrl: data, cols: dim.w, rows: dim.h };
+    }
+  }
+  const terrainId = themeToTerrainId(String(design.room?.theme || "cellar"));
+  const ref2 = await readDungeonTerrain(`terrain.${terrainId}.json`);
+  const pal: DungeonPalette = (ref2 && typeof ref2.palette === "object") ? ref2.palette : {};
+  // 换 seed → 布局/物件重掷
+  const seed = Math.floor(Math.random() * 1e6);
+  const room = composeDungeonRoom(design, pal, seed, { atlas });
+  save.tiled = room.tiled;
+  (save.spec as any).seed = seed;
+  await externalizeDungeonAtlas(room.tiled, k);
+  const res2 = await dungeonStore.saveDungeon(save);
+  if (!res2.ok) return { ok: false, msg: `落档失败：${dungeonSaveFailMsg(String((res2 as any).reason || ""))}` };
+  await restoreDungeonAtlas(room.tiled);
+  registerStoryMapFile(k, room.tiled);
+  return { ok: true, msg: "地图 json 已重新生成" };
+}
+
+/**
+ * ★ 写回副本实体形象（2026-12-17 纯函数）：把选定图片写进 spec.weird 的对应实体
+ *   （boss / mobs[] / npcs[]）→ 落档后下次进副本生效。返回是否命中该实体。
+ */
+export function applyDungeonEntitySprite(spec: any, kind: string, id: string, image: string): boolean {
+  if (!spec || !image) return false;
+  const w: any = spec.weird || (spec.weird = {});
+  const key = String(id || "");
+  if (kind === "boss") {
+    if (!w.boss) return false;
+    w.boss.sprite = image;
+    return true;
+  }
+  const list = kind === "mob" ? w.mobs : kind === "npc" ? w.npcs : null;
+  if (!Array.isArray(list)) return false;
+  const hit = list.find((x: any) => String(x?.id) === key);
+  if (!hit) return false;
+  hit.sprite = image;
+  return true;
+}
+
+/** ★ 清除副本实体形象（2026-12-17） */
+export function clearDungeonEntitySprite(spec: any, kind: string, id: string): boolean {
+  return applyDungeonEntitySprite(spec, kind, id, "");
 }
 
 /**

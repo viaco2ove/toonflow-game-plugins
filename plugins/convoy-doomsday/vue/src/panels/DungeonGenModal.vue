@@ -29,11 +29,28 @@ const props = defineProps<{
   /** ★ AI 骰子（2026-12-16）：调用 agent 填表（★传入当前表单，让 AI 看到玩家填的提示词）；
    *   返回 null = AI 失败（调用方已 toast，走本地骰） */
   diceFn?: (form: DungeonGenForm) => Promise<Partial<DungeonGenForm> | null>;
+  /** ★ 编辑模式：原型图 dataURL（AI 原型图模式） */
+  protoImage?: string;
+  /** ★ 编辑模式：重新生成并切图（返回错误文案或空串=成功） */
+  onRegenProto?: () => Promise<string>;
+  /** ★ 编辑模式：重新生成地图 json */
+  onRegenMap?: () => Promise<string>;
+  /** ★ 编辑模式：副本 NPC 清单（BOSS/怪/NPC + 形象） */
+  npcRows?: any[];
+  /** ★ 编辑模式：副本**实际内容**统计（2026-12-18：含非诡异副本的 AI 设计 NPC/物件） */
+  contentStats?: { boss?: number; mobs?: number; npcs?: number; props?: number; mobNames?: string[]; npcNames?: string[]; propNames?: string[] };
+  /** ★ 编辑模式：打开 NPC 弹窗 */
+  onOpenNpc?: () => void;
+  /** ★ 编辑模式：重生成进行中 */
+  regenBusy?: boolean;
+  /** ★ 可绑定的载具（2026-12-17）：车库全部载具（含其他角色的车） */
+  vehicleOptions?: Array<{ id: string; name: string; ownerName?: string }>;
 }>();
 
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "generate", form: DungeonGenForm): void;
+  (e: "open-npc"): void;
 }>();
 
 const form = ref<DungeonGenForm>({ ...DEFAULT_GEN_FORM, ...(props.form || {}) });
@@ -94,6 +111,11 @@ const titlePlaceholder = computed(() => defaultTitleFor(form.value.kind, form.va
 
 /* ---------- ★ 诡异设定区（2026-12-15，诡异副本专用） ---------- */
 const isWeird = computed(() => form.value.subtype === "weird");
+/** ★ 绑定载具名（摘要用） */
+const boundVehicleName = computed(() => {
+  const v = (props.vehicleOptions || []).find((x: any) => String(x?.id) === String(form.value.boundVehicleId || ""));
+  return v ? String(v.name || "") : "";
+});
 /** 来源与心结**成对**（避免"喜鹊楼等一个不会来的人"这种语义错位） */
 const originOptions = computed(() => WEIRD_ORIGINS.map((o) => ({ id: o.id, label: o.title, origin: o.origin, heart: o.heart })));
 function pickWeirdOrigin(id: string): void {
@@ -136,6 +158,49 @@ async function onRoll(): Promise<void> {
     form.value.prompt = bits.join("；").slice(0, 200);
   }
 }
+
+/** ★ 重新生成并切图（编辑模式） */
+async function runRegenProto(): Promise<void> {
+  if (typeof props.onRegenProto !== "function") return;
+  // ★ 出错不关弹窗（2026-12-17）：保留上下文，让 toast 的原因看得见
+  await props.onRegenProto();
+}
+
+/** ★ 重新生成地图 json（编辑模式） */
+async function runRegenMap(): Promise<void> {
+  if (typeof props.onRegenMap !== "function") return;
+  await props.onRegenMap();
+}
+
+/** 生成状态：BOSS 有无 / 是谁 */
+const bossText = computed(() => {
+  const rows = (props.npcRows || []) as any[];
+  const b = rows.find((r) => r?.kind === "boss");
+  return b && b.name ? b.name : "无";
+});
+const mobCount = computed(() => (props.npcRows || []).filter((r: any) => r?.kind === "mob").length);
+const npcCount = computed(() => (props.npcRows || []).filter((r: any) => r?.kind === "npc").length);
+
+/* ★ 2026-12-18：副本**实际内容**统计（来自 App.vue 的 dungeonContentStatsOf）
+   ——之前只统计诡异块（spec.weird）→ 空间/剧情副本永远「BOSS：无 野怪 0 · NPC 0」，
+   可副本里明明有 AI 设计的 NPC / 物件（用户实测：「写着无 boss 但是有」）。 */
+const statMobs = computed(() => Number(props.contentStats?.mobs ?? mobCount.value));
+const statNpcs = computed(() => Number(props.contentStats?.npcs ?? npcCount.value));
+const statProps = computed(() => Number(props.contentStats?.props ?? 0));
+/** 副本里实际会出现的东西（名字列表） */
+const contentNames = computed<string[]>(() => {
+  const st = props.contentStats;
+  const out: string[] = [];
+  const push = (label: string, names: any) => {
+    for (const n of Array.isArray(names) ? names : []) out.push(`${label}：${n}`);
+  };
+  if (st) {
+    push("野怪", st.mobNames);
+    push("NPC", st.npcNames);
+    push("物件", st.propNames);
+  }
+  return out;
+});
 
 function submit(): void {
   const t = String(form.value.title || "").trim() || titlePlaceholder.value;
@@ -227,6 +292,15 @@ function submit(): void {
               <option v-for="t in ['清晨', '正午', '黄昏', '夜', '深夜']" :key="t" :value="t">{{ t }}</option>
             </select>
           </label>
+          <label v-if="form.kind === 'space'" class="dgm__field dgm__field--wide">
+            <span>绑定载具<span class="dgm__opt">（可选，含其他角色的车）</span></span>
+            <select v-model="form.boundVehicleId">
+              <option value="">不绑定（可直接进入）</option>
+              <option v-for="v in vehicleOptions || []" :key="v.id" :value="v.id">
+                {{ v.name }}{{ v.ownerName ? `（${v.ownerName}）` : "" }}
+              </option>
+            </select>
+          </label>
           <label class="dgm__field dgm__field--sm">
             <span>危险度</span>
             <select v-model="form.risk">
@@ -243,6 +317,40 @@ function submit(): void {
             </select>
           </label>
         </span>
+      </div>
+
+      <!-- ★ 编辑模式专属：原型图 / 重生成 / 生成状态 / NPC（2026-12-16） -->
+      <div v-if="editMode" class="dgm__row dgm__row--col dgm__edit">
+        <span class="dgm__k">生成状态与重生成</span>
+        <div class="dgm__proto">
+          <img v-if="protoImage" class="dgm__proto-img" :src="protoImage" alt="原型插画" />
+          <div v-else class="dgm__proto-img dgm__proto-img--none">无图</div>
+          <div class="dgm__proto-info">
+            <div class="dgm__proto-t">原型插画（16:9）</div>
+            <div class="dgm__proto-hint">
+              {{ protoImage ? "重新生成会换一张原型插画 → 重新切图 → 整张地图外观更新" : "没读到原型插画（不是「AI 原型图」模式，或原图读取超时）" }}
+            </div>
+            <button class="dgm__btn" :disabled="regenBusy" @click="runRegenProto">
+              {{ regenBusy ? "生成中…" : "🎨 重新生成并切图" }}
+            </button>
+          </div>
+        </div>
+
+        <div class="dgm__stat">
+          <span class="dgm__stat-i">BOSS：{{ bossText }}</span>
+          <span class="dgm__stat-i">野怪 {{ statMobs }} · NPC {{ statNpcs }} · 物件 {{ statProps }}</span>
+        </div>
+
+        <!-- ★ 2026-12-18：副本里**实际有什么**（数字 + 名字）——之前只统计诡异块，
+             空间/剧情副本永远 0/0/0，与副本里看到的 NPC/物件对不上。 -->
+        <div v-if="contentNames.length" class="dgm__stat-list">
+          <div v-for="(n, i) in contentNames" :key="i" class="dgm__stat-li">{{ n }}</div>
+        </div>
+
+        <div class="dgm__ops">
+          <button class="dgm__btn" :disabled="regenBusy" @click="runRegenMap">🗺 重新生成地图 json</button>
+          <button class="dgm__btn" @click="emit('open-npc')">👥 副本内容（{{ (npcRows || []).length }}）</button>
+        </div>
       </div>
 
       <!-- ★ 诡异设定区（诡异副本专用，2026-12-15） -->
@@ -313,6 +421,9 @@ function submit(): void {
         <span>{{ curKind.label }} · {{ curKind.subtypes.find((s) => s.id === form.subtype)?.label || form.subtype }} · {{ curMode.label }} · {{ form.title || titlePlaceholder }} · {{ form.weather }}{{ form.time }} · {{ form.risk === 'danger' ? '高危' : '安全' }} · 强度{{ form.dangerLv }}</span>
         <span v-if="form.props" class="dgm__sum2">物件：{{ form.props }}</span>
         <span v-if="form.events" class="dgm__sum2">事件：{{ form.events }}</span>
+        <span v-if="form.kind === 'space'" class="dgm__sum2">
+          绑定载具：{{ boundVehicleName || "不绑定（可直接进入）" }}
+        </span>
         <span v-if="isWeird" class="dgm__sum2">诡异：{{ form.weirdHeart }} · 真相{{ form.weirdTruthCount }} · 规则{{ form.weirdRuleCount }} · 怪{{ form.weirdMobCount }} · NPC{{ form.weirdNpcCount }}{{ form.weirdHasBoss ? " · 有boss" : "" }}</span>
       </div>
     </div>
@@ -433,6 +544,16 @@ function submit(): void {
 .dgm__ta { width: 100%; resize: vertical; font-size: 12px; padding: 6px 8px; background: rgba(0, 0, 0, 0.35); color: #dfe8f0; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; }
 .dgm__opt { color: #7d8b99; font-weight: 400; font-size: 11px; }
 .dgm__row--col { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.dgm__edit { gap: 6px; }
+.dgm__proto { display: flex; gap: 10px; align-items: flex-start; }
+.dgm__proto-img { width: 180px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.14); background: #000; }
+.dgm__proto-img--none { height: 100px; display: flex; align-items: center; justify-content: center; color: #6f7d8b; font-size: 11px; }
+.dgm__proto-info { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.dgm__proto-t { color: #ffd76a; font-weight: 600; }
+.dgm__proto-hint { color: #8fa0b0; font-size: 11px; max-width: 260px; }
+.dgm__stat { display: flex; gap: 12px; flex-wrap: wrap; }
+.dgm__stat-i { color: #cfe3ff; font-size: 12px; }
+.dgm__ops { display: flex; gap: 6px; flex-wrap: wrap; }
 .dgm__btn--dice { border-color: rgba(159, 196, 255, 0.45); color: #cfe3ff; }
 .dgm__btn--dice:hover:not(:disabled) { background: rgba(90, 155, 255, 0.28); }
 .dgm__foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid rgba(255, 255, 255, 0.1); }

@@ -316,6 +316,10 @@ export function tickAllAIs(state: GameState, currentTick: number): void {
     // ★ 2026-12-13 敌对角色 AI 托管（敌方指挥官）：敌对实体被托管后，
     //   其行为由 LLM 决定（移动/攻击/采集），同样进入决策候选。
     else if (e.side === "enemy" && e.alive !== false && isAIEnabled(String(e.id))) candidates.push(e);
+    // ★ 2026-12-18：**被邀请进空间副本的客人 side = spectator**（不是 ally）→
+    //   之前根本不进候选 → 勾了「AI 托管」也不会动（用户实测：客人站着不动）。
+    //   托管中的旁观者同样要进决策循环。
+    else if (e.side === "spectator" && e.alive !== false && isAIEnabled(String(e.id))) candidates.push(e);
   }
   // 补上 npcCards 中已托管但未上场的（enableAI 时创建的临时实体）
   const allStates = getAllAIStates();

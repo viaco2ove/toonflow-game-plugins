@@ -923,7 +923,12 @@ const DUNGEON_OBJECTIVE_TYPES = ["kill", "loot", "explore"];
  * ★ 校验失败就整单作废（宁可回退兜底拼装，也不要半张设计单）。
  * 返回 null = 不合规。
  */
-function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType = ""): any {
+function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType = "", weirdType = ""): any {
+  // ★ 2026-12-17：weirdType 为空 → 空间副本 → 丢弃 weird 块（不生成模板诡异 BOSS/怪）
+  const _weirdType = String(weirdType || subType || "");
+  if (!_weirdType) {
+    if (doc && typeof doc === "object") delete (doc as any).weird;
+  }
   if (!doc || typeof doc !== "object") return null;
   const room = (doc.room && typeof doc.room === "object") ? doc.room : {};
   const size = DUNGEON_ROOM_SIZES.includes(String(room.size)) ? String(room.size) : "";
@@ -979,7 +984,7 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType
   //   ★ 数值（boss 血量/攻击）由程序在进副本时算（normalizeDungeonWeird）——LLM 不给数值。
   const _weirdRaw = (doc.weird && typeof doc.weird === "object") ? doc.weird : null;
   let _weirdOut: any = null;
-  if (subType === "weird" || _weirdRaw) {
+  if (_weirdType === "weird" || (!_weirdType && subType === "weird")) {
     const _st = (_weirdRaw?.setting && typeof _weirdRaw.setting === "object") ? _weirdRaw.setting : {};
     const _rulesW = (Array.isArray(_weirdRaw?.rules) ? _weirdRaw.rules : [])
       .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
@@ -1204,7 +1209,12 @@ ${loot.join("、") || "（无）"}`,
     if (!parsed.doc) {
       throw new Error(`AI 返回的不是合法 JSON（开头：${parsed.head}）`);
     }
-    const design = validateDungeonDesign(parsed.doc, arch, loot, str(brief?.type));
+    // ★ 2026-12-17：空间副本（kind=space）不该沿用诡异块 → 否则乘客仓里会冒出模板 BOSS「红娘」
+    const design = validateDungeonDesign(
+      parsed.doc, arch, loot,
+      str(brief?.type),
+      str(brief?.kind) === "space" ? "" : str(brief?.type),
+    );
     if (!design) throw new Error("设计单校验不过（缺 room 或字段越界）");
     return design;
   } catch (e: any) {
@@ -5113,7 +5123,13 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     //   （否则默认 AI 与 LLM 两套决策打架），改由托管动作驱动：
     //   移动 = _aiMoveTo；攻击 = _aiAttackTarget（AI 指定的敌人，通常是玩家）。
     //   它仍然**可被玩家/友方攻击**（enemies 名单不变，只是它自己不主动追）。
-    if (ex._aiManaged === true || (Array.isArray(s.aiManagedIds) && s.aiManagedIds.map(String).indexOf(String(e.id)) >= 0)) {
+    // ★ 2026-12-17：被邀请进空间副本的临时实体（spaceguest_*）的 id ≠ 角色 id →
+    //   托管名单按角色 id 匹配时也要认 originRoleId，否则邀请来的角色不会被 AI 驱动。
+    const _eid = String(e.id);
+    const _originId = String((e as any).originRoleId || "");
+    if (ex._aiManaged === true
+      || (Array.isArray(s.aiManagedIds) && s.aiManagedIds.map(String).indexOf(_eid) >= 0)
+      || (_originId && Array.isArray(s.aiManagedIds) && s.aiManagedIds.map(String).indexOf(_originId) >= 0)) {
       e.vx = 0; e.vy = 0;
       ex.aiState = "managed";
       const mMove = ex._aiMoveTo;
@@ -5336,6 +5352,40 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
     if (Math.hypot(wx - e.x, wy - e.y) > 1) moveTowards(e, wx, wy, speed * 0.35);
     else { e.vx = 0; e.vy = 0; }
   });
+
+  /* ★ 2026-12-17：非敌对实体（ally / spectator）也可被 AI 托管驱动。
+     托管驱动分支原本在 enemies.forEach 里 → **只驱动敌方**；
+     空间副本里被邀请的客人（side=spectator）因此永远不动
+     （用户实测：开 AI 托管后角色站着不跑）。这里补友方/旁观者分支：
+     命中托管名单（含 originRoleId 匹配）→ 走 _aiMoveTo 移动（不攻击），aiState=managed。 */
+  {
+    const _mids = Array.isArray(s.aiManagedIds) ? s.aiManagedIds.map(String) : [];
+    for (const e of s.entities) {
+      if (String(e.side) === "enemy") continue;      // 敌方走上面的分支
+      const ex2 = e as any;
+      if (ex2.alive === false) continue;
+      const _eid2 = String(e.id);
+      const _oid2 = String(ex2.originRoleId || "");
+      const hit2 = ex2._aiManaged === true
+        || _mids.indexOf(_eid2) >= 0
+        || (_oid2 && _mids.indexOf(_oid2) >= 0);
+      if (!hit2) continue;
+      ex2.aiState = "managed";
+      const mv2 = ex2._aiMoveTo;
+      if (mv2 && (s.tick - (ex2._aiMoveToTick || 0)) < 600) {
+        const dx2 = num(mv2.x, e.x) - e.x;
+        const dy2 = num(mv2.y, e.y) - e.y;
+        const len2 = Math.hypot(dx2, dy2);
+        if (len2 > 0.3) {
+          const sp2 = 2.6;
+          moveTowards(e, e.x + (dx2 / len2) * sp2, e.y + (dy2 / len2) * sp2, sp2);
+        }
+      } else {
+        e.vx = 0;
+        e.vy = 0;
+      }
+    }
+  }
 
   // ★ 2026-12-02：中立 NPC 遇敌逃跑（敌怪 4m 内 → 背向最近敌怪逃，速度同怪 0.8）
   //   村民不会站着被围殴；逃出探测半径自动停（vy/vx 归零，由积分阶段夹取边界）
@@ -12807,7 +12857,13 @@ async function handle_action_inner(
         queueMobIntent(s, rid, params);
         return okResp(`mob_intent: ${rid} 尚未接入，已排队`);
       }
-      const ent = s.entities.find((x: any) => x.id === rid);
+      let ent = s.entities.find((x: any) => x.id === rid);
+      // ★ 2026-12-18：被邀请进空间副本的客人实体 id = spaceguest_<roleId>_<ts>，
+      //   前端有时仍按**角色 id** 发指令 → 找不到实体 → 指令被丢弃 → 客人不动。
+      //   这里按 originRoleId 兜底命中场上那个客人。
+      if (!ent) {
+        ent = s.entities.find((x: any) => String((x as any).originRoleId || "") === String(rid)) || null;
+      }
       if (!ent) return okResp(`ai_command: 实体 ${rid} 不在场上`);
       // ★ V2.1 行为链「更新角色卡」（2026-11-15，用户需求）：把行为链经历沉淀进
       //   角色卡关键信息字段。写 s.cardUpdates（角色级覆盖表，随 sys_state 持久化）+
@@ -13332,6 +13388,9 @@ async function handle_action_inner(
       ent.mapName = s.levelName || "";
       ent.dungeonKey = String(dc.key);
       ent.isLocal = true;
+      // ★ 2026-12-17：记下来源角色 id —— 托管名单按**角色 id** 匹配，
+      //   临时实体 id 是 spaceguest_<roleId>_<ts> → 不记的话被邀请的角色永远不被 AI 托管。
+      (ent as any).originRoleId = String(c.id || roleId);
       s.entities.push(ent);
       // 好感度 +5（答应邀请本身就是一个互动）
       const aff = await changeAffinity(context, s, String(c.id || roleId), 5, "接受空间邀请");

@@ -42,7 +42,12 @@ import { dungeonStore } from "./convoy/dungeonRuntime";
 // ★ 副本进入 / 退出流程（2026-12-14）：感应圈 → 副本门 → 宿主记回程锚点 → 切图
 import { enterPresetDungeon, enterSavedDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons, generateDungeon, rollDungeonFormAI,
   enterSpaceCabin, removeVehicleSpaces } from "./convoy/dungeonFlow";
-import { DUNGEON_LEVEL_PREFIX, dungeonLevelName } from "./convoy/dungeonFlow";
+import {
+  DUNGEON_LEVEL_PREFIX, dungeonLevelName,
+  regenerateDungeonProto, regenerateDungeonMap,
+  applyDungeonEntitySprite,
+} from "./convoy/dungeonFlow";
+import DungeonNpcModal from "./panels/DungeonNpcModal.vue";
 // ★ 副本生成弹窗（可拖动/可全屏）：选类型→子类型→生成方式→副本信息
 import DungeonGenModal from "./panels/DungeonGenModal.vue";
 // ★ 剧情副本弹窗（可拖动/可全屏，台词/历史双模式）
@@ -298,6 +303,12 @@ function ensureSampleTileset(tiledRaw: any): void {
   };
   void (async () => {
     try {
+      // ★ 2026-12-17：内存 dataURL 直读（副本原型图集还原后的形态）——零通道往返，
+      //   立刻可用；否则大图走 pluginData 读回要几十秒，渲染层一直等不到 → 满屏公共图集。
+      if (rel.startsWith("data:")) {
+        img.src = rel;
+        return;
+      }
       // ★ V2（2026-12-08）原型切图图集：image = plugindata:<key>（大图外置 pluginData，不进地图 json）
       if (rel.startsWith("plugindata:")) {
         const du = String(await toonflowJsApi?.pluginData?.get?.(rel.slice("plugindata:".length)) || "");
@@ -1278,6 +1289,15 @@ const dungeonGenBusy = ref(false);
 const dungeonGenBusyText = ref("");
 /** ★ 正在修改的副本条目（null = 新建模式） */
 const dungeonEditing = ref<any>(null);
+/** ★ 编辑模式：原型图 dataURL / 重生成中 / NPC 弹窗（2026-12-16） */
+const dungeonProtoImage = ref("");
+const dungeonRegenBusy = ref(false);
+const dungeonNpcOpen = ref(false);
+const dungeonNpcRows = ref<any[]>([]);
+const dungeonNpcTitle = ref("");
+/** ★ 实体形象面板（副本实体专用，2026-12-17）：当前要换形象的副本实体 */
+const dungeonAppearanceTarget = ref<any>(null);   // { key, kind, id, name }
+const dungeonAppearanceOpen = ref(false);
 const dungeonGenFormPrefill = ref<any>({ ...DEFAULT_GEN_FORM });
 /** 打开弹窗（新建模式） */
 function onSysDungeonOpenGen(): void {
@@ -1293,7 +1313,27 @@ async function onSysDungeonEdit(entry: any): Promise<void> {
   const loaded = await dungeonStore.loadDungeon(key);
   if (loaded.status !== "ok") { showToast("⚠ 副本档读取失败"); return; }
   const spec = (loaded.save.spec || {}) as any;
-  dungeonEditing.value = { key, kind: String(loaded.save.kind || "story"), subtype: String(loaded.save.subtype || "") };
+  dungeonEditing.value = {
+    key,
+    kind: String(loaded.save.kind || "story"),
+    subtype: String(loaded.save.subtype || ""),
+    title: String(loaded.save.title || ""),
+    spec,
+  };
+  // ★ 原型图（AI 原型图模式）：读宿主存的原图引用 → 修改面板显示
+  dungeonProtoImage.value = "";
+  // 引用优先用存档里的；缺省按 key 兜底（首次生成时 protoRef 就是这个 key）
+  const protoRef = String(spec.protoRef || `convoy_dungeon_proto_img:${key}`);
+  try {
+    // ★ 大图要 120s（2026-12-16）：1K 原型图过一次通道要十几秒
+    const raw = await toonflowJsApi.pluginData.get(protoRef, undefined, 120000);
+    if (typeof raw === "string" && raw.startsWith("data:")) dungeonProtoImage.value = raw;
+    else showToast("⚠ 原型插画读不到（宿主未响应或已过期）", 3000);
+  } catch (e: any) {
+    showToast(`⚠ 原型插画读取失败：${String(e?.message || e).slice(0, 40)}`, 3200);
+  }
+  // ★ NPC 清单（BOSS/怪/NPC + 形象 + **非诡异副本的 AI 设计 NPC/物件**）
+  dungeonNpcRows.value = dungeonContentRowsOf(spec);
   dungeonGenFormPrefill.value = {
     kind: String(loaded.save.kind || "story"),
     subtype: String(loaded.save.subtype || ""),
@@ -1305,6 +1345,7 @@ async function onSysDungeonEdit(entry: any): Promise<void> {
     props: String(spec.props || ""),
     events: String(spec.events || ""),
     prompt: String(spec.prompt || ""),
+    boundVehicleId: String(spec.boundVehicleId || ""),
     weather: String(spec.weather || "阴"),
     time: String(spec.time || "黄昏"),
     risk: (String(spec.risk) === "danger" ? "danger" : "safe") as any,
@@ -1342,6 +1383,7 @@ async function onSysDungeonSaveEdit(form: DungeonGenForm): Promise<void> {
     props: form.props,
     events: form.events,
     prompt: form.prompt,
+    boundVehicleId: form.boundVehicleId,
     weather: form.weather,
     time: form.time,
     risk: form.risk,
@@ -1430,6 +1472,8 @@ async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
       props: form.props,
       events: form.events,
       prompt: form.prompt,
+      // ★ 绑定载具（2026-12-17）：空间副本可绑任意载具（含其他角色的车）
+      boundVehicleId: form.boundVehicleId,
       weather: form.weather,
       time: form.time,
       risk: form.risk,
@@ -1481,6 +1525,260 @@ async function onSysDungeonRegen(entry: any): Promise<void> {
   const key = String(entry.key || "");
   if (key) await dungeonStore.deleteDungeon(key);
   await onSysDungeonGenerate(p as DungeonGenForm);
+}
+
+/** ★ 副本内容统计（2026-12-18 用户实测：「写着无 boss 但是有」）：
+ *   之前**只统计 spec.weird（诡异块）** → 空间/剧情副本根本没有 weird →
+ *   面板永远显示「BOSS：无 野怪 0 · NPC 0」，可副本里明明有 AI 设计的
+ *   NPC（design.objectives 里的 explore 目标）、物件（spec.interact）、怪（design.enemies）。
+ *   这里按**副本实际会落地的东西**统计，数字与副本里看到的一致。
+ */
+export interface DungeonContentStats {
+  boss: number;
+  mobs: number;
+  npcs: number;
+  props: number;
+  npcNames: string[];
+  propNames: string[];
+  mobNames: string[];
+}
+function dungeonContentStatsOf(spec: any): DungeonContentStats {
+  const w = (spec?.weird || {}) as any;
+  const d = (spec?.design || {}) as any;
+  const mobNames: string[] = [];
+  for (const m of Array.isArray(w.mobs) ? w.mobs : []) mobNames.push(String(m?.name || "野怪"));
+  for (const g of Array.isArray(d.enemies) ? d.enemies : []) {
+    const n = Math.max(1, Math.min(4, Math.round(Number(g?.count) || 1)));
+    for (let i = 0; i < n; i++) mobNames.push(String(g?.name || g?.arch || "副本怪"));
+  }
+  const npcNames: string[] = [];
+  for (const n of Array.isArray(w.npcs) ? w.npcs : []) npcNames.push(String(n?.name || "NPC"));
+  // ★ explore 目标 → 地图上会落一个 NPC 标记（dungeonCompose ⑥a）
+  for (const o of (Array.isArray(d.objectives) ? d.objectives : []).filter((x: any) => String(x?.type) === "explore")) {
+    npcNames.push(String(o?.desc || "要去的地方"));
+  }
+  const propNames: string[] = [];
+  for (const it of Array.isArray(spec?.interact) ? spec.interact : []) propNames.push(String(it?.kind || "物件"));
+  return {
+    boss: w.boss && typeof w.boss === "object" ? 1 : 0,
+    mobs: mobNames.length,
+    npcs: npcNames.length,
+    props: propNames.length,
+    mobNames, npcNames, propNames,
+  };
+}
+/** ★ 当前编辑副本的内容统计（给修改面板显示） */
+const dungeonContentStats = computed<DungeonContentStats>(() => dungeonContentStatsOf(dungeonEditing.value?.spec));
+
+/** ★ 副本 NPC 清单（从 spec.weird 抽 BOSS/怪/NPC + 形象） */
+function dungeonNpcRowsOf(w: any): any[] {
+  if (!w || typeof w !== "object") return [];
+  const out: any[] = [];
+  if (w.boss && typeof w.boss === "object") {
+    out.push({
+      kind: "boss",
+      id: String(w.boss.id || "boss"),
+      name: String(w.boss.name || "BOSS"),
+      desc: String(w.boss.desc || ""),
+      sprite: String(w.boss.sprite || ""),
+      editable: true,
+    });
+  }
+  for (const m of Array.isArray(w.mobs) ? w.mobs : []) {
+    out.push({
+      kind: "mob",
+      id: String(m?.id || ""),
+      name: String(m?.name || ""),
+      desc: String(m?.desc || ""),
+      sprite: String(m?.sprite || ""),
+      editable: true,
+    });
+  }
+  for (const n of Array.isArray(w.npcs) ? w.npcs : []) {
+    out.push({
+      kind: "npc",
+      id: String(n?.id || ""),
+      name: String(n?.name || ""),
+      desc: String(n?.desc || ""),
+      sprite: String(n?.sprite || ""),
+      editable: true,
+    });
+  }
+  return out;
+}
+
+/** ★ 副本内容清单（2026-12-18）：**非诡异副本**里 AI 设计的东西也要列出来
+ *   —— explore 目标（地图上的 NPC 标记）与 interact（物件/事件/宝箱）。
+ *   这些没有 spec.weird 的 sprite 字段可写回 → editable=false（形象按钮不显示）。
+ */
+function dungeonContentRowsOf(spec: any): any[] {
+  const rows = dungeonNpcRowsOf(spec?.weird);
+  const d = (spec?.design || {}) as any;
+  let i = 0;
+  for (const o of (Array.isArray(d.objectives) ? d.objectives : []).filter((x: any) => String(x?.type) === "explore")) {
+    rows.push({
+      kind: "npc",
+      id: `explore_${i++}`,
+      name: String(o?.desc || "要去的地方"),
+      desc: String(o?.desc || ""),
+      sprite: "",
+      editable: false,
+    });
+  }
+  let j = 0;
+  for (const it of Array.isArray(spec?.interact) ? spec.interact : []) {
+    rows.push({
+      kind: "prop",
+      id: `prop_${j++}`,
+      name: String(it?.kind || "物件"),
+      desc: String(it?.desc || ""),
+      sprite: "",
+      editable: false,
+    });
+  }
+  return rows;
+}
+
+/** ★ 重新生成并切图（AI 原型图） */
+async function onSysDungeonRegenProto(): Promise<string> {
+  const key = String(dungeonEditing.value?.key || "");
+  if (!key) return "没有副本 key";
+  dungeonRegenBusy.value = true;
+  try {
+    const r = await regenerateDungeonProto(key);
+    if (!r.ok) { showToast(`⚠ ${r.msg}`, 4000); return r.msg; }
+    showToast("🎨 原型插画已重新生成并切图，地图已更新", 2600);
+    await onSysDungeonEdit(dungeonEditing.value);   // 重新读档刷新面板
+    return "";
+  } finally {
+    dungeonRegenBusy.value = false;
+  }
+}
+
+/** ★ 重新生成地图 json */
+async function onSysDungeonRegenMap(): Promise<string> {
+  const key = String(dungeonEditing.value?.key || "");
+  if (!key) return "没有副本 key";
+  dungeonRegenBusy.value = true;
+  try {
+    const r = await regenerateDungeonMap(key);
+    if (!r.ok) { showToast(`⚠ ${r.msg}`, 4000); return r.msg; }
+    showToast("🗺 地图 json 已重新生成", 2200);
+    return "";
+  } finally {
+    dungeonRegenBusy.value = false;
+  }
+}
+
+/** ★ 打开副本 NPC 弹窗 */
+function onSysDungeonOpenNpc(): void {
+  const spec = (dungeonEditing.value?.spec || {}) as any;
+  dungeonNpcRows.value = dungeonContentRowsOf(spec);
+  dungeonNpcTitle.value = String(dungeonEditing.value?.title || "");
+  dungeonNpcOpen.value = true;
+}
+
+/** ★ 打开副本实体的「实体形象面板」（预选 / 扩充 / AI 生成 / 我的生成） */
+function onSysDungeonOpenAppearance(row: any): void {
+  const ed = dungeonEditing.value;
+  if (!ed || !row) return;
+  dungeonAppearanceTarget.value = {
+    key: String(ed.key || ""),
+    kind: String(row.kind || "mob"),
+    id: String(row.id || ""),
+    name: String(row.name || row.id || "实体"),
+  };
+  dungeonAppearanceOpen.value = true;
+}
+
+/** ★ 实体形象面板选定图片 → 写回副本实体的 spec.weird.*.sprite → 落档 */
+async function onDungeonAppearancePick(image: string, meta?: any): Promise<void> {
+  const t = dungeonAppearanceTarget.value;
+  dungeonAppearanceOpen.value = false;
+  if (!t || !image) return;
+  const key = String(t.key || "");
+  const loaded = await dungeonStore.loadDungeon(key);
+  if (loaded.status !== "ok") { showToast("⚠ 副本档读取失败，形象未保存", 3000); return; }
+  const save = loaded.save;
+  const spec: any = save.spec || {};
+  const hit = applyDungeonEntitySprite(spec, String(t.kind || ""), String(t.id || ""), image);
+  if (!hit) { showToast("⚠ 没找到该副本实体，形象未保存", 3000); return; }
+  const w: any = spec.weird || {};
+  save.spec = spec;
+  await dungeonStore.saveDungeon(save);
+  // 刷新面板里的清单与缩略图
+  dungeonEditing.value = { ...dungeonEditing.value, spec };
+  dungeonNpcRows.value = dungeonContentRowsOf(spec);
+  showToast(`🎨 「${t.name}」形象已更新`, 2400);
+}
+
+/** ★ 副本实体形象面板的目标列表（只有当前这一个实体） */
+const dungeonAppearanceTargets = computed<any[]>(() => {
+  const t = dungeonAppearanceTarget.value;
+  if (!t) return [];
+  return [{ id: String(t.id || ""), name: String(t.name || "实体") }];
+});
+
+/** ★ 副本实体形象：AI 生成（宿主 sys_sprite_generate）→ 写回 spec.weird */
+async function onSysDungeonNpcSprite(row: any): Promise<string> {
+  const key = String(dungeonEditing.value?.key || "");
+  if (!key) return "";
+  const loaded = await dungeonStore.loadDungeon(key);
+  if (loaded.status !== "ok") { showToast("⚠ 副本档读取失败"); return ""; }
+  const save = loaded.save;
+  const spec: any = save.spec || {};
+  const w: any = spec.weird || {};
+  const who = row?.kind === "boss" ? "最终 BOSS" : row?.kind === "mob" ? "野怪" : "NPC";
+  const prompt = `${who}「${row?.name || ""}」${row?.desc || ""}，末世废土民俗诡异风格，角色立绘`;
+  const resp = await sendSysCmdAwait("sys_sprite_generate", { prompt }, 120000);
+  let image = "";
+  try {
+    const j = JSON.parse(String(resp || ""));
+    image = String(j?.image || j?.sprite || "");
+  } catch { /* 回执不是 JSON → 失败 */ }
+  if (!image) { showToast("⚠ 形象生成失败（模型未返回图片）", 3500); return ""; }
+  // 写回 spec.weird 对应实体
+  if (row?.kind === "boss" && w.boss) w.boss.sprite = image;
+  else if (row?.kind === "mob") {
+    const m = (w.mobs || []).find((x: any) => String(x?.id) === String(row?.id));
+    if (m) m.sprite = image;
+  } else if (row?.kind === "npc") {
+    const n = (w.npcs || []).find((x: any) => String(x?.id) === String(row?.id));
+    if (n) n.sprite = image;
+  }
+  spec.weird = w;
+  save.spec = spec;
+  await dungeonStore.saveDungeon(save);
+  // 刷新面板里的清单
+  dungeonEditing.value = { ...dungeonEditing.value, spec };
+  dungeonNpcRows.value = dungeonContentRowsOf(spec);
+  showToast(`🎨 「${row?.name || "实体"}」新形象已生成并保存`, 2400);
+  return image;
+}
+
+/** ★ 清除副本实体形象 */
+function onSysDungeonNpcClearSprite(row: any): void {
+  const spec = (dungeonEditing.value?.spec || {}) as any;
+  const w: any = spec.weird || {};
+  if (row?.kind === "boss" && w.boss) w.boss.sprite = "";
+  else if (row?.kind === "mob") {
+    const m = (w.mobs || []).find((x: any) => String(x?.id) === String(row?.id));
+    if (m) m.sprite = "";
+  } else if (row?.kind === "npc") {
+    const n = (w.npcs || []).find((x: any) => String(x?.id) === String(row?.id));
+    if (n) n.sprite = "";
+  }
+  spec.weird = w;
+  dungeonEditing.value = { ...dungeonEditing.value, spec };
+  dungeonNpcRows.value = dungeonContentRowsOf(spec);
+  void (async () => {
+    const key = String(dungeonEditing.value?.key || "");
+    const loaded = await dungeonStore.loadDungeon(key);
+    if (loaded.status !== "ok") return;
+    loaded.save.spec = spec;
+    await dungeonStore.saveDungeon(loaded.save);
+    showToast("已清除形象", 1600);
+  })();
 }
 
 /** ★ 进入已落档副本（生成型没有 presetId） */
@@ -1569,11 +1867,103 @@ const dungeonHud = computed(() => {
 const dungeonInviteCandidates = computed(() => {
   if (!dungeonHud.value?.isSpace) return [];
   const onMap = new Set((state.value?.entities || []).map((e: any) => String(e.id)));
+  // ★ 2026-12-18：被邀请进副本的客人实体 id = spaceguest_<roleId>_<ts>，
+  //   但它在逻辑上**就是这个角色** → 也要排除，否则同一个人能被重复邀请（生成两个实体）。
+  const onMapByRole = new Set((state.value?.entities || []).map((e: any) => String(e?.originRoleId || "")).filter(Boolean));
   return (state.value?.npcCards || [])
-    .filter((c: any) => c && c.id && !onMap.has(String(c.id)))
+    // ★ 玩家自己不能被邀请（id=player）
+    .filter((c: any) => c && c.id && String(c.id) !== "player" && !onMap.has(String(c.id)) && !onMapByRole.has(String(c.id)))
+    .map((c: any) => ({ id: String(c.id), name: String(c.name || c.id) }));
+});
+/** ★ 候选列表（不要求当前在副本里）——给「系统-副本」面板里的固定邀请按钮用 */
+const dungeonInviteCandidatesAll = computed(() => {
+  const onMap = new Set((state.value?.entities || []).map((e: any) => String(e.id)));
+  const onMapByRole = new Set((state.value?.entities || []).map((e: any) => String(e?.originRoleId || "")).filter(Boolean));
+  return (state.value?.npcCards || [])
+    // ★ 玩家自己不能被邀请（id=player）
+    .filter((c: any) => c && c.id && String(c.id) !== "player" && !onMap.has(String(c.id)) && !onMapByRole.has(String(c.id)))
     .map((c: any) => ({ id: String(c.id), name: String(c.name || c.id) }));
 });
 const dungeonInviteBusy = ref(false);
+/** ★ 可拖动的邀请浮层（2026-12-17）：原 HUD 内嵌 select 被小地图挡住 → 改成可拖动浮层 */
+const dungeonInviteOpen = ref(false);
+const dungeonInvitePos = ref({ x: 90, y: 210 });
+let dungeonInviteDrag = { on: false, moved: false, x: 0, y: 0, px: 0, py: 0 };
+/** ★ 2026-12-18：拖动改用 **window 级监听**，不再 setPointerCapture。
+ *   setPointerCapture 会把后续 pointer 事件（含 click 的目标判定）劫持到捕获元素 →
+ *   按钮点击被吞掉（用户实测「邀请按钮点击无效果」）。
+ *   另：拖动后浏览器仍会补一个 click → 用 moved 标志在 click 里消费掉，避免「拖完误开列表」。 */
+function onDungeonInviteDragStart(e: PointerEvent): void {
+  dungeonInviteDrag = { on: true, moved: false, x: e.clientX, y: e.clientY, px: dungeonInvitePos.value.x, py: dungeonInvitePos.value.y };
+  const move = (ev: PointerEvent) => onDungeonInviteDrag(ev);
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    onDungeonInviteDragEnd();
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+function onDungeonInviteDrag(e: PointerEvent): void {
+  if (!dungeonInviteDrag.on) return;
+  const dx = e.clientX - dungeonInviteDrag.x;
+  const dy = e.clientY - dungeonInviteDrag.y;
+  if (!dungeonInviteDrag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+  dungeonInviteDrag.moved = true;
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  dungeonInvitePos.value = {
+    x: Math.max(0, Math.min(W - 190, dungeonInviteDrag.px + dx)),
+    y: Math.max(0, Math.min(H - 160, dungeonInviteDrag.py + dy)),
+  };
+}
+function onDungeonInviteDragEnd(): void {
+  if (dungeonInviteDrag.moved) dungeonInviteOpen.value = false;   // 拖过就不当点击
+  dungeonInviteDrag.on = false;
+}
+/** ★ 邀请按钮点击：拖动过就忽略（别把「拖完」当「点击」） */
+function onDungeonInviteBtnClick(): void {
+  if (dungeonInviteDrag.moved) { dungeonInviteDrag.moved = false; return; }
+  dungeonInviteOpen.value = !dungeonInviteOpen.value;
+}
+/** ★ 系统-副本面板里正在展开邀请列表的副本 key（空 = 没展开） */
+const dungeonInvitePanelKey = ref("");
+/** ★ 邀请某个角色（浮层与设置面板共用） */
+function doDungeonInvite(npcId: string): void {
+  dungeonInviteOpen.value = false;
+  dungeonInvitePanelKey.value = "";
+  void onDungeonInvite(npcId);
+}
+
+/* ★ 系统-副本面板里的固定【邀请角色】按钮（2026-12-18 用户要求：
+   「系统-副本 里 我空间副本是没有一个固定的邀请按钮」）。
+   行为：点【👥 邀请角色】→ 展开候选列表；点某个角色 → 若当前不在该空间副本，
+   先进入该副本（宿主的邀请动作要求人在副本里），再发邀请。 */
+async function onSysInviteSpace(sp: any): Promise<void> {
+  const key = String(sp?.key || "");
+  if (!key) { showToast("⚠ 这个空间副本没有 key", 2500); return; }
+  const cur = (state.value as any)?.dungeonContext;
+  if (!cur || String(cur.key) !== key) {
+    // 不在目标副本里 → 先进入（生成型通用进入）
+    const r = await enterSavedDungeon(key);
+    if (!r.ok) { showToast(`⚠ ${r.msg}`); return; }
+    await dungeonStore.markGenState(key, "ok").catch(() => {});
+  }
+  dungeonInvitePanelKey.value = key;
+}
+async function onSysInviteSpaceRole(roleId: string): Promise<void> {
+  const key = String(dungeonInvitePanelKey.value || "");
+  const cur = (state.value as any)?.dungeonContext;
+  if (!cur || String(cur.key) !== key) {
+    const r = await enterSavedDungeon(key);
+    if (!r.ok) { showToast(`⚠ ${r.msg}`); return; }
+  }
+  dungeonInvitePanelKey.value = "";
+  await onDungeonInvite(roleId);
+}
+
 /** 邀请角色进空间副本（两段式：AI 应答，角色可拒绝；sendSysCmdAwait 自动适配受理型） */
 async function onDungeonInvite(roleId: string): Promise<void> {
   if (!roleId || dungeonInviteBusy.value) return;
@@ -1640,6 +2030,22 @@ const sysBpPool = computed(() => { void bpPoolRev.value; return bpPool.items; })
 const sysBpPoolStatus = computed(() => { void bpPoolRev.value; return bpPool.status; });
 const sysBpPoolError = computed(() => { void bpPoolRev.value; return bpPool.error; });
 const sysSquad = computed(() => { void vehicleRev.value; return { leader: garage.squad.leader, recruited: garage.squad.recruited }; });
+/** ★ 可绑定的载具（2026-12-17）：车库里的**全部**载具（含其他角色的车，ownerId≠user） */
+const dungeonVehicleOptions = computed(() => {
+  void vehicleRev.value;
+  const list = Array.isArray(garage.vehicles) ? garage.vehicles : [];
+  const roleName = (id: string): string => {
+    const rid = String(id || "");
+    if (!rid || rid === "user") return "";
+    const c = (sysNpcCards.value || []).find((n: any) => String(n?.id) === rid);
+    return String(c?.name || "队友");
+  };
+  return list.map((v: any) => ({
+    id: String(v?.id || ""),
+    name: String(v?.name || v?.id || "载具"),
+    ownerName: roleName(String(v?.ownerId || "")),
+  }));
+});
 const sysRide = computed(() => { void vehicleRev.value; return { vehicleId: rideState.vehicleId, mode: rideState.mode }; });
 const sysUserLevel = computed(() => Math.max(1, Math.round(Number(sysCard.value?.level ?? 1) || 1)));
 const sysUserItemsSimple = computed(() =>
@@ -4350,6 +4756,14 @@ function onSysAIToggle(id: string, on: boolean) {
   if (!id) return;
   // 找到对应的实体（先在 entities，再在 npcCards）
   let ent: any = state.value?.entities?.find((e: any) => e.id === id);
+  // ★ 2026-12-18（用户实测：邀请客人进空间副本后勾「AI 托管」，客人站着不动）：
+  //   被邀请的客人在场上的实体 id 是 spaceguest_<roleId>_<ts>，**不等于角色 id**。
+  //   这里必须**先**按 originRoleId 命中场上那个客人，
+  //   否则会退到下面的 npcCards 伪造一个 id=角色的假实体 → AI 托管建在假实体上，
+  //   发出去的 ai_command 用角色 id → 宿主「实体不在场上」→ 客人永远不动。
+  if (!ent) {
+    ent = ((state.value as any)?.entities || []).find((e: any) => String(e?.originRoleId || "") === String(id)) || null;
+  }
   if (!ent) {
     const npcCards = ((state.value as any)?.npcCards || []) as any[];
     const card = npcCards.find((c: any) => String(c?.id) === id);
@@ -4374,6 +4788,11 @@ function onSysAIToggle(id: string, on: boolean) {
     aiUserDisabledIds.delete(id);
     // ★ 2026-11-15：先用卡片数据构造临时实体（角色可能不在场 → 没有 entities 条目，
     //   之前直接 return 导致「勾了没反应」）。enableAI 需要 entity 对象来建 aiState。
+    if (!ent) {
+      // ★ 2026-12-17：被邀请进空间副本的临时实体（spaceguest_*）id ≠ 角色 id →
+      //   按 originRoleId 找场上的那个，否则 AI 托管建在假实体上 → 角色不会动。
+      ent = ((state.value as any)?.entities || []).find((e: any) => String(e?.originRoleId || "") === String(id)) || null;
+    }
     if (!ent) {
       const card = (((state.value as any)?.npcCards || []) as any[]).find((c: any) => String(c?.id) === id);
       if (card) {
@@ -8161,12 +8580,16 @@ function localTick(): void {
         if (!c?.id) continue;
         const id = String(c.id);
         const cardManaged = !!c.aiManaged;
-        const localOn = isAIEnabled(id);
+        // ★ 2026-12-18：被邀请进空间副本的客人实体 id = spaceguest_<roleId>_<ts> ≠ 角色 id，
+        //   AI 托管开在客人实体上 → 用角色 id 查 isAIEnabled 会误判「没开」→ 自愈又建一个
+        //   假实体（id=角色 id）→ 两份 AI 状态互相打架，客人还是不动。
+        const guestEnt = (s.entities || []).find((x: any) => String(x?.originRoleId || "") === id);
+        const localOn = isAIEnabled(id) || (guestEnt ? isAIEnabled(String(guestEnt.id)) : false);
         if (cardManaged && !localOn) {
           // ★ 2026-12-14：用户显式取消过的角色不参与反向自愈（否则「取消」永远失效）
           if (aiUserDisabledIds.has(id)) continue;
           // 反向自愈：entry 名单说托管中 → 前端补开（用卡片数据建临时实体）
-          const ent = (s.entities || []).find((x: any) => String(x.id) === id) || {
+          const ent = (s.entities || []).find((x: any) => String(x.id) === id) || guestEnt || {
             // ★ 2026-12-14：阵营取卡片真实值（硬编码 ally 会把敌对托管角色当友方）
             id: c.id, name: c.name, side: String(c.side || "ally"),
             x: c.x || 0, y: c.y || 0,
@@ -14802,16 +15225,6 @@ watch(() => state.value?.phase, (p) => {
               :title="dungeonStoryPending ? '有人在等你回答 —— 打开剧情' : '翻看剧情记录'"
               @click="reopenDungeonStory()"
             >{{ dungeonStoryPending ? "❗ 有话要答" : "📖 剧情" }}</button>
-            <select
-              v-if="dungeonHud.isSpace && dungeonInviteCandidates.length"
-              class="hud__invite"
-              :disabled="dungeonInviteBusy"
-              title="邀请角色进入空间副本（AI 应答，对方可以拒绝）"
-              @change="onDungeonInvite(($event.target as HTMLSelectElement).value); ($event.target as HTMLSelectElement).value = '';"
-            >
-              <option value="">{{ dungeonInviteBusy ? "等待回应…" : "邀请角色…" }}</option>
-              <option v-for="c in dungeonInviteCandidates" :key="c.id" :value="c.id">{{ c.name }}</option>
-            </select>
           </template>
         </div>
         <button class="btn btn--exit" @click="exitGame">退出</button>
@@ -15304,6 +15717,33 @@ watch(() => state.value?.phase, (p) => {
       </span>
     </div>
 
+    <!-- ★ 可拖动的邀请浮层（2026-12-18 用户实测：「邀请按钮点击无效果。并且非独立的可拖动按钮」）
+         根因：它之前被写在**齿轮按钮 .sys-btn 内部** →
+           ① 齿轮的 :hover 有 transform → 子元素的 position:fixed 变成相对齿轮定位 → 浮层永远钉在齿轮旁，拖不动；
+           ② 齿轮的 pointerdown 拖动逻辑 + setPointerCapture 抢走事件 → 按钮点击被吞（点了没反应）。
+         修法：浮层挪成齿轮的**兄弟节点**（独立 fixed 定位），拖动改成 window 监听（不 capture，click 不被吞）。 -->
+    <div
+      v-if="dungeonHud?.isSpace && dungeonInviteCandidates.length && !showSystemPanel && !dungeonGenOpen && !dungeonNpcOpen"
+      class="dungeonInvite"
+      :style="{ left: dungeonInvitePos.x + 'px', top: dungeonInvitePos.y + 'px' }"
+      @pointerdown="onDungeonInviteDragStart"
+    >
+      <button
+        class="dungeonInvite__btn"
+        :class="{ 'dungeonInvite__btn--on': dungeonInviteOpen }"
+        title="邀请角色进入空间副本（AI 应答，对方可以拒绝）——按住可拖动"
+        @click.stop="onDungeonInviteBtnClick"
+      >📩 {{ dungeonInviteBusy ? "等待回应…" : "邀请角色…" }}</button>
+      <div v-if="dungeonInviteOpen" class="dungeonInvite__list">
+        <button
+          v-for="c in dungeonInviteCandidates"
+          :key="c.id"
+          class="dungeonInvite__item"
+          @click.stop="doDungeonInvite(c.id)"
+        >邀请 {{ c.name }}</button>
+      </div>
+    </div>
+
     <!-- 系统面板 -->
     <div
       v-if="showSystemPanel"
@@ -15318,10 +15758,30 @@ watch(() => state.value?.phase, (p) => {
         :form="dungeonEditing ? dungeonGenFormPrefill : DEFAULT_GEN_FORM"
         :edit-mode="!!dungeonEditing"
         :dice-fn="onSysDungeonDice"
+        :proto-image="dungeonProtoImage"
+        :npc-rows="dungeonNpcRows"
+        :content-stats="dungeonContentStats"
+        :vehicle-options="dungeonVehicleOptions"
+        :regen-busy="dungeonRegenBusy"
+        :on-regen-proto="onSysDungeonRegenProto"
+        :on-regen-map="onSysDungeonRegenMap"
+        @open-npc="onSysDungeonOpenNpc"
         :busy="dungeonGenBusy"
         :busy-text="dungeonGenBusyText"
         @close="dungeonGenOpen = false; dungeonEditing = null"
         @generate="onSysDungeonGenerate"
+      />
+
+      <!-- ★ 副本 NPC 弹窗（2026-12-16）：BOSS/怪/NPC 清单 + 形象修改（含 AI 生成） -->
+      <DungeonNpcModal
+        v-if="dungeonNpcOpen"
+        :dungeon-title="dungeonNpcTitle"
+        :rows="dungeonNpcRows"
+        :busy="dungeonRegenBusy"
+        :on-gen-sprite="onSysDungeonNpcSprite"
+        :on-clear-sprite="onSysDungeonNpcClearSprite"
+        @open-appearance="onSysDungeonOpenAppearance"
+        @close="dungeonNpcOpen = false"
       />
       <!-- ★ 剧情副本弹窗（可拖动 / 可全屏，台词 / 历史双模式 / 心结点选择态）
            ★★ 已移到「系统面板」外层（见模板末尾）：副本入场剧情与诡异副本结算面板
@@ -15458,14 +15918,20 @@ watch(() => state.value?.phase, (p) => {
         :dungeon-count-mode="sysDungeonCountMode"
         :dungeon-in="sysDungeonIn"
         :dungeon-title="sysDungeonTitle"
+        :dungeon-is-space="!!dungeonHud?.isSpace"
+        :dungeon-invite-candidates="dungeonInviteCandidatesAll"
+        :dungeon-invite-panel-key="dungeonInvitePanelKey"
         @dungeon-load-list="onSysDungeonLoadList"
         @dungeon-enter="onSysDungeonEnter"
         @dungeon-enter-space="onSysVehEnterSpace"
         @dungeon-open-gen="onSysDungeonOpenGen"
+        @dungeon-invite="dungeonInviteOpen = true"
         @dungeon-exit="onSysDungeonExit"
         @dungeon-lock="onSysDungeonLock"
         @dungeon-edit="onSysDungeonEdit"
         @dungeon-enter-key="onSysDungeonEnterKey"
+        @dungeon-invite-space="onSysInviteSpace"
+        @dungeon-invite-space-role="onSysInviteSpaceRole"
         @dungeon-regen="onSysDungeonRegen"
         @dungeon-delete="onSysDungeonDelete"
         @dungeon-slot-max="onSysDungeonSlotMax"
@@ -15561,6 +16027,25 @@ watch(() => state.value?.phase, (p) => {
       @upload-bind="onAppearanceUploadBind"
     />
 
+    <!-- ★ 副本实体的「实体形象面板」（2026-12-17）：pickMode 模式 → 选图不绑角色，
+         由 App.vue 写回 spec.weird.*.sprite；图库用**实体侧**来源（npc_ai/npc_program）。 -->
+    <AppearanceModal
+      v-if="dungeonAppearanceOpen"
+      :open="dungeonAppearanceOpen"
+      :pick-mode="true"
+      :target-id="dungeonAppearanceTarget?.id || ''"
+      :targets="dungeonAppearanceTargets"
+      :gallery="npcSpriteGallery"
+      :binds="{}"
+      :gen="appearanceGen"
+      :busy-action="pendingSys.startsWith('sys_sprite_') ? pendingSys : ''"
+      @close="dungeonAppearanceOpen = false"
+      @pick-image="onDungeonAppearancePick"
+      @generate="onAppearanceGenerate"
+      @delete="onAppearanceDelete"
+      @flip="onAppearanceFlip"
+    />
+
     <!-- ★ V2 行为链面板（ai托管V2.md）：角色行为计划 + 历史的可视化编辑 -->
     <BehaviorChainPanel
       :open="showBehaviorChain"
@@ -15629,6 +16114,52 @@ body {
 }
 .sys-btn:active {  transform: scale(0.95);
 }
+/* ★ 可拖动的邀请浮层（2026-12-17）：固定定位 + 可拖动，避开小地图遮挡 */
+.dungeonInvite {
+  position: fixed;
+  z-index: 2600;
+  user-select: none;
+}
+.dungeonInvite__btn {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(159, 196, 255, 0.45);
+  background: rgba(20, 30, 48, 0.92);
+  color: #cfe3ff;
+  cursor: grab;
+  white-space: nowrap;
+}
+.dungeonInvite__btn:active { cursor: grabbing; }
+.dungeonInvite__btn--on { background: rgba(90, 155, 255, 0.32); }
+.dungeonInvite__list {
+  position: absolute;
+  left: 0;
+  top: 100%;
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 120px;
+  padding: 4px;
+  border-radius: 5px;
+  background: rgba(18, 20, 26, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.dungeonInvite__item {
+  font-size: 11px;
+  text-align: left;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #dfe8f0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dungeonInvite__item:hover { background: rgba(255, 255, 255, 0.14); }
+
 /* ★ 通信未读角标 —— 红色只留在这里（描边避免和 ⚙ 叠在一起看不清） */
 .sys-btn__badge {
   position: absolute;

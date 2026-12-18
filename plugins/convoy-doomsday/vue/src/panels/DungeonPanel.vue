@@ -33,6 +33,12 @@ const props = defineProps<{
   inDungeon?: boolean;
   /** 当前所在副本名 */
   dungeonTitle?: string;
+  /** ★ 当前所在副本是否是**空间副本**（2026-12-17：空间副本才可邀请角色进来） */
+  dungeonIsSpace?: boolean;
+  /** ★ 可邀请的角色候选（2026-12-18：系统-副本面板里的固定邀请按钮用） */
+  inviteCandidates?: Array<{ id: string; name: string }>;
+  /** ★ 正在展开邀请列表的副本 key（空 = 没展开） */
+  invitePanelKey?: string;
 }>();
 
 const emit = defineEmits<{
@@ -48,6 +54,12 @@ const emit = defineEmits<{
   (e: "edit", entry: any): void;
   /** ★ 新鲜菜：打开「生成新副本」弹窗（选类型/子类型/生成方式/信息） */
   (e: "open-gen"): void;
+  /** ★ 邀请角色进入当前空间副本（2026-12-17） */
+  (e: "invite"): void;
+  /** ★ 邀请角色进入**指定**空间副本（2026-12-18：系统-副本面板里的固定按钮） */
+  (e: "invite-space", sp: any): void;
+  /** ★ 邀请某个角色进指定空间副本 */
+  (e: "invite-space-role", roleId: string): void;
   (e: "exit"): void;
   (e: "lock", key: string, locked: boolean): void;
   (e: "delete", key: string): void;
@@ -90,7 +102,14 @@ function spaceEntryOf(sp: any):
 }
 function onEnterSpace(sp: any): void {
   const e = spaceEntryOf(sp);
-  if (!e) { emit("enter", String(sp?.presetId || "")); return; }
+  // ★ 2026-12-17：空间副本**不需要绑定载具也能进**——
+  //   AI 生成的空间副本（乘客仓等）本来就没有载具映射 → 之前只能报「没有可用入口」。
+  //   现在无映射时走「生成型通用进入」（读档→注册关卡→进图），有映射仍优先进那辆车的舱室。
+  if (!e) {
+    if (sp?.presetId) { emit("enter", String(sp.presetId)); return; }
+    if (sp?.key) { emit("enter-key", String(sp.key)); return; }
+    return;
+  }
   if (e.type === "cabin") emit("enter-space", e.vehicleId, e.cabin);
   else emit("enter", e.presetId);
 }
@@ -170,6 +189,13 @@ function timeText(ts: number): string {
         <span class="dgp__v">{{ dungeonTitle || "副本中" }}</span>
       </div>
       <button class="dgp__btn dgp__btn--main" @click="emit('exit')">离开副本（回到原路段原坐标）</button>
+      <!-- ★ 空间副本才可邀请角色进来（2026-12-17）：HUD 的邀请控件被小地图挡住 → 这里也放一个 -->
+      <button
+        v-if="dungeonIsSpace"
+        class="dgp__btn"
+        title="邀请角色进入这个空间副本（AI 应答，对方可以拒绝）"
+        @click="emit('invite')"
+      >👥 邀请角色进入副本</button>
     </div>
 
     <!-- ① 副本储存位 -->
@@ -225,9 +251,26 @@ function timeText(ts: number): string {
         <span class="dgp__tag">{{ subtypeText(sp.subtype) }}</span>
         <span class="dgp__ops">
           <button class="dgp__btn" @click="onEnterSpace(sp)">进入</button>
+          <!-- ★ 2026-12-18：空间副本的**固定**邀请按钮（用户实测：系统-副本面板里没有） -->
+          <button
+            class="dgp__btn dgp__btn--invite"
+            :class="{ 'dgp__btn--on': String(props.invitePanelKey || '') === String(sp.key) }"
+            title="邀请角色进入这个空间副本（AI 应答，对方可以拒绝）"
+            @click="emit('invite-space', sp)"
+          >👥 邀请角色</button>
           <button class="dgp__btn" @click="emit('edit', sp)">修改</button>
           <button class="dgp__btn dgp__btn--danger" @click="emit('delete', sp.key)">删除</button>
         </span>
+        <!-- 候选角色列表（就地展开，不依赖 HUD 浮层） -->
+        <div v-if="String(props.invitePanelKey || '') === String(sp.key)" class="dgp__invite-list">
+          <span v-if="!(props.inviteCandidates || []).length" class="dgp__hint">没有可邀请的角色了</span>
+          <button
+            v-for="c in (props.inviteCandidates || [])"
+            :key="c.id"
+            class="dgp__btn"
+            @click="emit('invite-space-role', c.id)"
+          >邀请 {{ c.name }}</button>
+        </div>
       </div>
     </div>
 
@@ -321,4 +364,15 @@ function timeText(ts: number): string {
 .dgp__num { width: 52px; font-size: 12px; padding: 2px 4px; background: rgba(0, 0, 0, 0.35); color: #dfe8f0; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; }
 .dgp__stepper { display: inline-flex; align-items: center; gap: 4px; }
 .dgp__modes { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+
+/* ★ 2026-12-18：空间副本的固定邀请按钮 + 就地展开的候选列表 */
+.dgp__btn--invite { border-color: rgba(159, 196, 255, 0.5); color: #cfe3ff; }
+.dgp__btn--on { background: rgba(90, 155, 255, 0.3); }
+.dgp__invite-list {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  padding: 6px 8px; margin: 4px 0 2px;
+  background: rgba(20, 24, 34, 0.72);
+  border: 1px solid rgba(159, 196, 255, 0.28);
+  border-radius: 6px;
+}
 </style>

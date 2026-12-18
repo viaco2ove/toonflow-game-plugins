@@ -33,6 +33,9 @@ const props = defineProps<{
    *  后端会把 tick 阻塞到动作完成后才回包，前端永远观察不到中间态——
    *  没有这个本地 busy 信号时，点击后按钮文字/状态行全程无变化，表现为「点了没反应」。 */
   busyAction: string;
+  /** ★ 「选定图片」模式（2026-12-17 副本实体形象用）：预选/图库点击不绑角色，
+   *   改为 pick-image 交调用方落库（副本实体不是 state 里的角色，绑不了） */
+  pickMode?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -48,6 +51,8 @@ const emit = defineEmits<{
   (e: "clear"): void;
   /** 上传图片并立即绑定（不走 AI） */
   (e: "upload-bind", target: string, dataUrl: string): void;
+  /** ★ 选定图片（pickMode 模式）：image 是 data:URL / 相对路径 / asset: 引用 */
+  (e: "pick-image", image: string, meta?: { source?: string; prompt?: string; createdAt?: number; spriteId?: string }): void;
 }>();
 
 const MAX_REFS = 3;
@@ -349,7 +354,7 @@ watch(
               :class="{ 'apm-cell--on': currentImage === p.path }"
               :title="p.label + '（点击使用）'"
               :disabled="actionBusy"
-              @click="emit('bind', targetId, p.path, { source: 'preset' })"
+              @click="props.pickMode ? emit('pick-image', p.path, { source: 'preset' }) : emit('bind', targetId, p.path, { source: 'preset' })"
             >
               <img :src="imgSrc(p.path)" alt="" />
             </button>
@@ -431,7 +436,7 @@ watch(
                   <button
                     class="apm-btn apm-btn--mini"
                     :disabled="actionBusy"
-                    @click="emit('bind', targetId, g.image, { source: g.source || 'ai', prompt: g.prompt, createdAt: g.createdAt, spriteId: g.id })"
+                    @click="props.pickMode ? emit('pick-image', g.image, { source: g.source || 'ai', prompt: g.prompt, createdAt: g.createdAt, spriteId: g.id }) : emit('bind', targetId, g.image, { source: g.source || 'ai', prompt: g.prompt, createdAt: g.createdAt, spriteId: g.id })"
                   >{{ busyAction === "sys_sprite_bind" ? "更换中…" : "选用" }}</button>
                   <button
                     class="apm-btn apm-btn--mini"

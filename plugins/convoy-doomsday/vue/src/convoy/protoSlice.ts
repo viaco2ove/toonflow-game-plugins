@@ -69,9 +69,11 @@ export async function sliceProtoImage(dataUrl: string, cols = PROTO_COLS, rows =
     ctx.drawImage(src as CanvasImageSource, 0, 0, w, h);
     let atlasDataUrl = "";
     if (canvas instanceof HTMLCanvasElement) {
-      atlasDataUrl = canvas.toDataURL("image/png");
+      // ★ 2026-12-17：图集用 JPEG（q0.82）——PNG 几百 KB 经 pluginData 传要几十秒
+      //   （dev-host 桩 localStorage 5MB 配额 → 走后端往返），JPEG 体积小一个量级。
+      atlasDataUrl = canvas.toDataURL("image/jpeg", 0.82);
     } else {
-      const blob = await (canvas as OffscreenCanvas).convertToBlob({ type: "image/png" });
+      const blob = await (canvas as OffscreenCanvas).convertToBlob({ type: "image/jpeg", quality: 0.82 });
       atlasDataUrl = await new Promise<string>((resolve) => {
         const fr = new FileReader();
         fr.onload = () => resolve(String(fr.result || ""));

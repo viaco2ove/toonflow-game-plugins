@@ -255,6 +255,43 @@ section("⑤a2 提示词落档（spec.prompt / risk / 生成参数透传）");
   ok(String(sp.title) === "测试猎场", "玩家起的名字不被兜底覆盖");
 }
 
+section("⑤c 生成链落档：spec 存 protoRef / design / genMode（重生成与回显的依赖）");
+{
+  resetPd();
+  sentTicks.length = 0;
+  const r = await flow.generateDungeon({
+    genMode: "fallback", kind: "story", subtype: "weird", dangerLv: 2,
+    title: "落档检查村", desc: "检查落档字段", prompt: "提示词在此",
+  });
+  ok(r.ok === true && !!r.key, "fallback 生成成功");
+  const st = makeStorage();
+  const store2 = createDungeonStore(st);
+  const loaded = await store2.loadDungeon(r.key);
+  ok(loaded.status === "ok", "档已落库");
+  const sp = (loaded.save || {}).spec || {};
+  ok(sp.genMode === "fallback", "spec.genMode 落档（修改面板回显生成方式）：" + sp.genMode);
+  ok(!!sp.design && !!sp.design.room, "spec.design 落档（重新生成地图 json 的依据）");
+  ok(typeof sp.seed === "number", "spec.seed 落档（重生成换 seed 重掷布局）");
+  ok("protoRef" in sp, "spec.protoRef 字段存在（AI 原型图模式才有值）");
+}
+
+section("⑤d 副本实体形象写回（applyDungeonEntitySprite 纯函数）");
+{
+  const spec = { weird: {
+    boss: { id: "b1", name: "千年柳妖", sprite: "" },
+    mobs: [{ id: "m1", name: "柳丝人", sprite: "" }],
+    npcs: [{ id: "n1", name: "守井老妪", sprite: "" }],
+  } };
+  ok(flow.applyDungeonEntitySprite(spec, "boss", "b1", "images/presets/x.png") === true, "写回 BOSS 形象");
+  ok(spec.weird.boss.sprite === "images/presets/x.png", "BOSS.sprite 已写");
+  ok(flow.applyDungeonEntitySprite(spec, "mob", "m1", "asset:sp_1") === true, "写回野怪形象");
+  ok(spec.weird.mobs[0].sprite === "asset:sp_1", "mobs[0].sprite 已写");
+  ok(flow.applyDungeonEntitySprite(spec, "npc", "n1", "asset:sp_2") === true, "写回 NPC 形象");
+  ok(spec.weird.npcs[0].sprite === "asset:sp_2", "npcs[0].sprite 已写");
+  ok(flow.applyDungeonEntitySprite(spec, "mob", "不存在", "x") === false, "不存在的实体 → 不命中（不误写）");
+  ok(flow.applyDungeonEntitySprite(spec, "boss", "b1", "") === false, "空图片 → 不写");
+}
+
 section("⑤b 防嵌套预检（在副本里点进入 → 明确提示先离开）");
 {
   globalThis.window.__FS_DEBUG__ = { state: { dungeonContext: { title: "狩猎委托" } } };

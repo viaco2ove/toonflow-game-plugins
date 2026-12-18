@@ -358,6 +358,19 @@ export const WEIRD_RULE_PARAMS: Record<string, { limit?: number; value?: string 
 
 export const WEIRD_THEME_RULES: Array<{ keys: string[]; rules: WeirdRuleSpec[] }> = [
   {
+    // ★ 2026-12-17：自然/树木系（用户实测「千年柳精」不匹配任何主题 → 落固定兜底
+    //   「别出声/别往回走/别待太久」，与副本题面无关）
+    keys: ["柳", "树", "根", "林", "草", "藤", "苔", "井", "水", "泉", "沼泽", "菌"],
+    rules: [
+      { id: "r_bough", text: "别折柳枝", forbid: "touch", carrier: "柳枝", tell: "断口渗出黑汁，像还在流血" },
+      { id: "r_root", text: "别踩树根", forbid: "touch", carrier: "树根", tell: "根须在墙缝里微微挪动" },
+      { id: "r_voice", text: "别出声，树根会跟着响", forbid: "noise", carrier: "树根", tell: "树干上贴着「静」的纸条" },
+      { id: "r_back", text: "别往回走", forbid: "back", carrier: "来路", tell: "来时的路上多了一排脚印" },
+      { id: "r_water", text: "别碰那口井", forbid: "area", carrier: "老井", tell: "井沿磨得发亮，绳子是新换的" },
+      { id: "r_chest", text: "最多只开一个箱子", forbid: "count", carrier: "木箱", tell: "箱子上贴着编号，只取一件" },
+    ],
+  },
+  {
     keys: ["喜", "婚", "嫁", "新娘", "喜铺"],
     rules: [
       { id: "r_voice", text: "别出声", forbid: "noise", carrier: "纸扎童", tell: "纸人嘴上贴着「噤声」纸条" },
@@ -750,7 +763,23 @@ export function themeRulesFor(origin: string): WeirdRuleSpec[] {
   for (const g of WEIRD_THEME_RULES) {
     if (g.keys.some((k) => o.includes(k))) return g.rules.map((r) => ({ ...r }));
   }
-  return WEIRD_FALLBACK_RULES.map((r) => ({ ...r }));
+  // ★ 兜底也**同题化**（2026-12-17）：固定文案（「别出声」）与副本无关 → 用户看着莫名其妙。
+  //   把诡异来源里的主体词带进规则文案（取前 6 字），让每份副本的规矩都像为它写的。
+  const subject = o.replace(/^(千年|百年|上古)?/, "").slice(0, 6) || "它";
+  return WEIRD_FALLBACK_RULES.map((r) => {
+    const next = { ...r };
+    if (next.forbid === "noise") {
+      next.text = `别出声，${subject}听得见`;
+      next.tell = `${subject}安静得反常——连风都绕着走`;
+    } else if (next.forbid === "back") {
+      next.text = `别往回走，${subject}记路`;
+      next.tell = `来时的痕迹比来时多了一道`;
+    } else if (next.forbid === "timer") {
+      next.text = `别待太久，${subject}等得起`;
+      next.tell = `墙上的刻痕在一点点加深`;
+    }
+    return next;
+  });
 }
 
 /** 由 origin 找对应的来源定义（用于心结配对） */

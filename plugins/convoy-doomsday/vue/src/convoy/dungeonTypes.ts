@@ -154,6 +154,8 @@ export interface DungeonGenForm {
   /** ★ 副本提示词（2026-12-16 可空）：AI 生成时以它为核心；留空由 AI 自拟；
    *   生成后落档 spec.prompt —— 修改弹窗里看得见、能改 */
   prompt: string;
+  /** ★ 绑定的载具 id（2026-12-17）：空间副本可绑到任意载具（含其他角色的车）；空 = 不绑定 */
+  boundVehicleId: string;
   weather: string;       // 阴 / 雨 / 雾 …
   time: string;          // 黄昏 / 夜 …
   risk: "safe" | "danger";
@@ -199,6 +201,7 @@ export const DEFAULT_GEN_FORM: DungeonGenForm = {
   props: "",
   events: "",
   prompt: "",
+  boundVehicleId: "",
   weather: "阴",
   time: "黄昏",
   risk: "safe",

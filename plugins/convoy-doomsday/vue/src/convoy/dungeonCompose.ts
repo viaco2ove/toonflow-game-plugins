@@ -52,6 +52,28 @@ const SIZE_DIMS: Record<string, { w: number; h: number }> = {
   large: { w: 44, h: 26 },
 };
 
+/**
+ * 房间尺寸（格）——**唯一真相**（2026-12-17）：切片网格必须与它完全一致，
+ *   否则 composeDungeonRoom 会因为「图集比房间小」而丢弃原型图（用户实测：原型图生成了
+ *   但进副本没用上，满屏公共图集图标）。
+ */
+export function roomDimsOfSize(size: string | undefined): { w: number; h: number } {
+  return SIZE_DIMS[String(size || "small")] || SIZE_DIMS.small;
+}
+
+/**
+ * ★ **最终房间尺寸**（唯一真相，2026-12-17）：切片网格必须与它完全一致，
+ *   否则 composeDungeonRoom 的 `atlas.cols === W` 不成立 → **原型图被直接丢弃**
+ *   （用户实测：原型图生成了、进副本却是满屏公共图集图标）。
+ *   注意：诡异副本**固定 medium（32×20）**，与设计单里的 size 无关 ——
+ *   之前切片按设计单 size、房间按固定 medium，两边对不上。
+ */
+export function finalRoomDims(design: any): { w: number; h: number } {
+  const isWeird = !!(design as any)?.weird;
+  const sizeKey = isWeird ? "medium" : String(design?.room?.size || "small");
+  return SIZE_DIMS[sizeKey] || SIZE_DIMS.small;
+}
+
 /** 主题 → 地形参考 id（决定材质；找不到就用 grassland） */
 const THEME_TERRAIN: Record<string, string> = {
   cellar: "basement", cave: "basement", crypt: "basement", basement: "basement",
@@ -121,7 +143,8 @@ export function composeDungeonRoom(
   // ★ 诡异副本固定 32×20（诡异副本.增强.v2.详细.md §3.2：房间 32×20，模板落点按此设计）
   const isWeird = !!(design as any)?.weird;
   const sizeKey = isWeird ? "medium" : String(room.size);
-  const dim = SIZE_DIMS[sizeKey] || SIZE_DIMS.small;
+  // ★ 尺寸唯一真相（finalRoomDims）——切片方（dungeonFlow）与这里必须同源
+  const dim = finalRoomDims(design);
   const W = dim.w;
   const H = dim.h;
   const layout = String(room.layout || "open");
@@ -149,7 +172,9 @@ export function composeDungeonRoom(
   //   ★ agent_img 模式：地面直接用「原型插画切出来的图集」格（gid = 1 + row*cols + col，
   //     与 protoSlice.ts 的口径一致）→ 房间长什么样就是原型图长什么样。
   const atlas = opts?.atlas || null;
-  if (atlas && atlas.cols >= W && atlas.rows >= H) {
+  // ★ 图集尺寸必须与房间**完全一致**才用（2026-12-17）：cols/rows 是切片网格，
+  //   与房间不一致时 gid 映射会错位；小于房间时更会直接丢图（走公共图集）。
+  if (atlas && atlas.cols === W && atlas.rows === H) {
     for (let r = 0; r < H; r++) {
       for (let c = 0; c < W; c++) put(ground, c, r, 1 + r * atlas.cols + c);
     }
@@ -207,7 +232,11 @@ export function composeDungeonRoom(
   }
 
   // ④ 场景特征
-  const features = (Array.isArray(design?.features) ? design.features : []).slice(0, 4);
+  //   ★ 原型图模式（atlas 有图）不画 features 装饰（2026-12-17）：原型插画本身就画好了
+  //     场景内容，再叠一层公共图集的物件图标只会更乱（用户实测「满屏乱七八糟的图标」）。
+  const features = atlas
+    ? []
+    : (Array.isArray(design?.features) ? design.features : []).slice(0, 4);
   const featureAt = (f: any): { c: number; r: number } => {
     const where = String(f?.at || "random");
     if (where === "center") return { c: Math.round(W / 2), r: Math.round(H / 2) };

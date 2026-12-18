@@ -1,0 +1,277 @@
+<script setup lang="ts">
+/**
+ * DungeonNpcModal.vue —— 副本 NPC / BOSS 弹窗（2026-12-16 用户需求）
+ * ================================================================
+ * 打开方式：系统面板 → 副本 → 某条目【副本 NPC】
+ * 内容：
+ *   ① 副本内的 BOSS / 野怪 / NPC 清单（名字、描述、形象缩略图）
+ *   ② 每个实体可【AI 生成形象】（调宿主 sys_sprite_generate，真 LLM 生图）
+ *      与【清除形象】
+ *   ③ 形象是「asset:<id>」引用 → 本组件用 ensureSpriteAssetData 取回并显示
+ *
+ * 弹窗可拖动、可全屏（与 DungeonGenModal 同一套交互）。
+ */
+import { computed, ref, watch } from "vue";
+import { ensureSpriteAssetData } from "../assets";
+
+export interface DungeonEntityRow {
+  /** boss | mob | npc | prop（prop = 非诡异副本里 AI 设计的物件/事件） */
+  kind: "boss" | "mob" | "npc" | "prop";
+  id: string;
+  name: string;
+  desc?: string;
+  sprite?: string;
+  /** ★ 2026-12-18：能不能改形象。非诡异副本的 AI 设计 NPC/物件没有
+   *   spec.weird 的 sprite 字段可写回 → editable=false → 不显示形象按钮。 */
+  editable?: boolean;
+}
+
+const props = defineProps<{
+  title?: string;
+  /** 副本名 */
+  dungeonTitle?: string;
+  rows?: DungeonEntityRow[];
+  /** 生成中（AI 生图） */
+  busy?: boolean;
+  /** AI 生图回调：返回新的 sprite 引用（asset:<id>）或空串表示失败 */
+  onGenSprite?: (row: DungeonEntityRow) => Promise<string>;
+  /** ★ 打开「实体形象面板」（预选 / 扩充 / AI 生成 / 我的生成） */
+  onOpenAppearance?: (row: DungeonEntityRow) => void;
+  /** 清除形象 */
+  onClearSprite?: (row: DungeonEntityRow) => void;
+}>();
+
+const emit = defineEmits<{ (e: "close"): void; (e: "open-appearance", row: DungeonEntityRow): void }>();
+
+const pos = ref({ x: 60, y: 40 });
+const fullscreen = ref(false);
+let dragging = false;
+let offX = 0;
+let offY = 0;
+
+function onHeadDown(e: PointerEvent): void {
+  if (fullscreen.value) return;
+  dragging = true;
+  offX = e.clientX - pos.value.x;
+  offY = e.clientY - pos.value.y;
+  (e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId);
+}
+function onHeadMove(e: PointerEvent): void {
+  if (!dragging || fullscreen.value) return;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  pos.value = {
+    x: Math.max(0, Math.min(w - 420, e.clientX - offX)),
+    y: Math.max(0, Math.min(h - 480, e.clientY - offY)),
+  };
+}
+function onHeadUp(): void {
+  dragging = false;
+}
+function toggleFull(): void {
+  fullscreen.value = !fullscreen.value;
+}
+
+/* ── 形象缩略图：asset 引用异步取回 ── */
+const spriteUrls = ref<Record<string, string>>({});
+watch(
+  () => props.rows,
+  async (rows) => {
+    const next: Record<string, string> = { ...spriteUrls.value };
+    for (const r of rows || []) {
+      const key = `${r.kind}:${r.id}`;
+      if (!r.sprite) { next[key] = ""; continue; }
+      if (next[key]) continue;
+      try {
+        const u = await ensureSpriteAssetData(String(r.sprite).replace(/^asset:/, ""));
+        if (u) next[key] = u;
+      } catch { /* 忽略 */ }
+    }
+    spriteUrls.value = next;
+  },
+  { immediate: true, deep: true },
+);
+
+const list = computed(() => props.rows || []);
+const boss = computed(() => list.value.find((r) => r.kind === "boss") || null);
+const mobs = computed(() => list.value.filter((r) => r.kind === "mob"));
+const npcs = computed(() => list.value.filter((r) => r.kind === "npc"));
+/** ★ 物件（非诡异副本里 AI 设计的物件/事件/宝箱） */
+const props_ = computed(() => list.value.filter((r) => r.kind === "prop"));
+/** 这行能不能改形象（默认能） */
+function canEdit(r: DungeonEntityRow): boolean {
+  return r.editable !== false;
+}
+
+async function genSprite(row: DungeonEntityRow): Promise<void> {
+  if (typeof props.onGenSprite !== "function") return;
+  const v = await props.onGenSprite(row);
+  if (v) spriteUrls.value = { ...spriteUrls.value, [`${row.kind}:${row.id}`]: v };
+}
+function clearSprite(row: DungeonEntityRow): void {
+  if (typeof props.onClearSprite === "function") props.onClearSprite(row);
+}
+</script>
+
+<template>
+  <div class="dnm" :class="{ 'dnm--full': fullscreen }" :style="fullscreen ? undefined : { transform: `translate(${pos.x}px, ${pos.y}px)` }">
+    <div class="dnm__head" @pointerdown="onHeadDown" @pointermove="onHeadMove" @pointerup="onHeadUp" @pointercancel="onHeadUp">
+      <span class="dnm__title">副本内容{{ dungeonTitle ? ` · ${dungeonTitle}` : "" }}</span>
+      <span class="dnm__drag" title="按住拖动">⠿</span>
+      <button class="dnm__x" :title="fullscreen ? '退出全屏' : '全屏显示'" @pointerdown.stop @click="toggleFull">{{ fullscreen ? "◱" : "⛶" }}</button>
+      <button class="dnm__x" title="关闭" @pointerdown.stop @click="emit('close')">×</button>
+    </div>
+
+    <div class="dnm__body">
+      <!-- BOSS -->
+      <div v-if="boss" class="dnm__sec">
+        <div class="dnm__sec-h">BOSS</div>
+        <div class="dnm__card">
+          <img class="dnm__pic" :src="spriteUrls['boss:' + boss.id] || ''" alt="" />
+          <div class="dnm__info">
+            <div class="dnm__name">☠ {{ boss.name || "（未命名）" }}</div>
+            <div class="dnm__desc">{{ boss.desc || "" }}</div>
+          </div>
+          <div class="dnm__ops">
+            <button class="dnm__btn" :disabled="busy" @click="emit('open-appearance', boss)">🎨 实体形象</button>
+            <button class="dnm__btn" :disabled="busy" @click="genSprite(boss)">✨ 直接 AI 生成</button>
+            <button v-if="boss.sprite" class="dnm__btn" @click="clearSprite(boss)">清除形象</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 野怪 -->
+      <div v-if="mobs.length" class="dnm__sec">
+        <div class="dnm__sec-h">野怪（{{ mobs.length }}）</div>
+        <div v-for="m in mobs" :key="'m' + m.id" class="dnm__card">
+          <img class="dnm__pic" :src="spriteUrls['mob:' + m.id] || ''" alt="" />
+          <div class="dnm__info">
+            <div class="dnm__name">{{ m.name || m.id }}</div>
+            <div class="dnm__desc">{{ m.desc || "" }}</div>
+          </div>
+          <div class="dnm__ops">
+            <button class="dnm__btn" :disabled="busy" @click="emit('open-appearance', m)">🎨 实体形象</button>
+            <button class="dnm__btn" :disabled="busy" @click="genSprite(m)">✨ 直接 AI 生成</button>
+            <button v-if="m.sprite" class="dnm__btn" @click="clearSprite(m)">清除形象</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 物件（2026-12-18：非诡异副本里 AI 设计的物件/事件/宝箱） -->
+      <div v-if="props_.length" class="dnm__sec">
+        <div class="dnm__sec-h">物件（{{ props_.length }}）</div>
+        <div v-for="p in props_" :key="'p' + p.id" class="dnm__card">
+          <div class="dnm__info">
+            <div class="dnm__name">📦 {{ p.name || p.id }}</div>
+            <div class="dnm__desc">{{ p.desc || "" }}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- NPC -->
+      <div class="dnm__sec">
+        <div class="dnm__sec-h">NPC（{{ npcs.length }}）</div>
+        <div v-if="!npcs.length" class="dnm__empty">这个副本没有 NPC</div>
+        <div v-for="n in npcs" :key="'n' + n.id" class="dnm__card">
+          <img class="dnm__pic" :src="spriteUrls['npc:' + n.id] || ''" alt="" />
+          <div class="dnm__info">
+            <div class="dnm__name">{{ n.name || n.id }}</div>
+            <div class="dnm__desc">{{ n.desc || "" }}</div>
+          </div>
+          <div class="dnm__ops">
+            <button v-if="canEdit(n)" class="dnm__btn" :disabled="busy" @click="emit('open-appearance', n)">🎨 实体形象</button>
+            <button v-if="canEdit(n)" class="dnm__btn" :disabled="busy" @click="genSprite(n)">✨ 直接 AI 生成</button>
+            <button v-if="n.sprite" class="dnm__btn" @click="clearSprite(n)">清除形象</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="dnm__foot">
+      <span class="dnm__busy" v-if="busy">正在生成形象…</span>
+      <button class="dnm__btn dnm__btn--main" @click="emit('close')">关闭</button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.dnm {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 3000;
+  width: 520px;
+  max-width: 92vw;
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  background: rgba(18, 20, 26, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+  color: #dfe8f0;
+  font-size: 12px;
+}
+.dnm--full { width: 96vw; height: 92vh; max-width: none; max-height: none; left: 2vw; top: 4vh; }
+.dnm__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: grab;
+  user-select: none;
+}
+.dnm__title { font-weight: 600; color: #ffd76a; }
+.dnm__drag { color: #6f7d8b; }
+.dnm__x {
+  margin-left: auto;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #dfe8f0;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  padding: 2px 7px;
+}
+.dnm__x + .dnm__x { margin-left: 4px; }
+.dnm__body { overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.dnm__sec-h { color: #ffd76a; font-weight: 600; margin-bottom: 6px; }
+.dnm__card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  margin-bottom: 6px;
+}
+.dnm__pic {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 4px;
+  image-rendering: pixelated;
+}
+.dnm__info { flex: 1; min-width: 0; }
+.dnm__name { font-size: 13px; color: #e6edf5; }
+.dnm__desc { color: #8fa0b0; font-size: 11px; margin-top: 2px; }
+.dnm__ops { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.dnm__btn {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dfe8f0;
+  cursor: pointer;
+}
+.dnm__btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+.dnm__btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.dnm__btn--main { background: rgba(126, 208, 126, 0.2); border-color: rgba(126, 208, 126, 0.45); color: #c8f0c8; }
+.dnm__empty { color: #7d8b99; }
+.dnm__foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.dnm__busy { color: #ffd76a; }
+</style>

@@ -154,6 +154,10 @@ const props = defineProps<{
   dungeonCountMode?: string;
   dungeonIn?: boolean;
   dungeonTitle?: string;
+  /** ★ 可邀请角色候选（2026-12-18：系统-副本面板里的固定邀请按钮） */
+  dungeonInviteCandidates?: Array<{ id: string; name: string }>;
+  /** ★ 正在展开邀请列表的副本 key */
+  dungeonInvitePanelKey?: string;
 }>();
 
 const emit = defineEmits<{ (e: string, ...args: any[]): void }>();
@@ -401,6 +405,8 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :count-mode="dungeonCountMode || 'auto'"
         :in-dungeon="dungeonIn || false"
         :dungeon-title="dungeonTitle || ''"
+        :invite-candidates="dungeonInviteCandidates || []"
+        :invite-panel-key="dungeonInvitePanelKey || ''"
         @load-list="() => emit('dungeon-load-list')"
         @enter="(id: string) => emit('dungeon-enter', id)"
         @enter-space="(vehicleId: string, cabin: string) => emit('dungeon-enter-space', vehicleId, cabin)"
@@ -410,6 +416,8 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @delete="(k: string) => emit('dungeon-delete', k)"
         @edit="(e: any) => emit('dungeon-edit', e)"
         @enter-key="(k: string) => emit('dungeon-enter-key', k)"
+        @invite-space="(sp: any) => emit('dungeon-invite-space', sp)"
+        @invite-space-role="(rid: string) => emit('dungeon-invite-space-role', rid)"
         @regen="(e: any) => emit('dungeon-regen', e)"
         @set-slot-max="(n: number) => emit('dungeon-slot-max', n)"
         @set-archive-max="(n: number) => emit('dungeon-archive-max', n)"
