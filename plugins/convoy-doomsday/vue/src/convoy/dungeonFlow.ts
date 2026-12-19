@@ -1089,16 +1089,20 @@ export async function regenerateDungeonMap(
   // 现有图集（若外置）先还原出来，重拼时继续用
   const tiled0: any = save.tiled;
   const ts0 = tiled0?.tilesets?.[0];
-  const img0 = String(ts0?.image || "");
+  let img0 = String(ts0?.image || "");
   let atlas: DungeonAtlas | null = null;
   if (img0.startsWith("data:")) {
     const dim = roomDimsOfSize((spec as any)?.design?.room?.size);
     atlas = { dataUrl: img0, cols: dim.w, rows: dim.h };
   } else if (img0.startsWith("plugindata:") || img0.startsWith(DUNGEON_ATLAS_PREFIX)) {
-    const data = await readExternalAtlas(img0);
-    if (data.startsWith("data:")) {
+    // ★ 2026-12-19：这里原来调 `readExternalAtlas(img0)` —— **该函数在本文件里根本不存在**
+    //   → 一进这条分支就 ReferenceError（「重新生成地图 json」/「保存摆放」直接炸，无任何提示）。
+    //   改用统一的外置图集还原（把 plugindata: 引用取回成 dataURL）。
+    await restoreDungeonAtlas(tiled0);
+    img0 = String(tiled0?.tilesets?.[0]?.image || "");
+    if (img0.startsWith("data:")) {
       const dim = roomDimsOfSize((spec as any)?.design?.room?.size);
-      atlas = { dataUrl: data, cols: dim.w, rows: dim.h };
+      atlas = { dataUrl: img0, cols: dim.w, rows: dim.h };
     }
   }
   const terrainId = themeToTerrainId(String(design.room?.theme || "cellar"));
@@ -1677,22 +1681,51 @@ export interface DungeonEditData {
   customWalls: number[][];
   points: Array<{ kind: string; x: number; y: number; type: string; desc: string }>;
   theme: string;
+  /** ★ 能不能真的保存摆放（预制副本的地图来自地图集，没有设计单 → 只能看不能摆） */
+  canPlace: boolean;
+  /** 不能摆的原因（给 UI 提示用） */
+  placeHint: string;
 }
 export async function loadDungeonEditData(key: string): Promise<{ ok: boolean; msg: string; data?: DungeonEditData }> {
   const k = String(key || "");
   if (!k) return { ok: false, msg: "没有指定副本" };
+  const _probe = (ph: string, extra?: any) => {
+    try { (window as any).__dpeProbe = { phase: ph, key: k, ...(extra || {}) }; } catch { /* ignore */ }
+  };
+  _probe("load-start");
   const loaded = await dungeonStore.loadDungeon(k);
-  if (loaded.status !== "ok") return { ok: false, msg: "副本档读取失败" };
+  if (loaded.status !== "ok") { _probe("load-fail", { status: loaded.status }); return { ok: false, msg: "副本档读取失败" }; }
   const save = loaded.save;
   const spec: any = save.spec || {};
   const design: any = spec.design;
-  if (!design || !design.room) return { ok: false, msg: "这个副本没有设计单，无法摆放" };
+  _probe("loaded", { hasDesign: !!design?.room, interact: (spec.interact || []).length, tiled: !!save.tiled });
+  // ★ 预制副本没有设计单（地图来自地图集）→ 仍可**查看**房间，但摆不了（存不进去）
+  const tiledW = Math.round(Number(save.tiled?.width) || 0);
+  const tiledH = Math.round(Number(save.tiled?.height) || 0);
+  if (!design || !design.room) {
+    if (!tiledW || !tiledH) return { ok: false, msg: "这个副本没有房间数据，无法打开编辑器" };
+    return {
+      ok: true,
+      msg: "",
+      data: {
+        width: tiledW, height: tiledH,
+        walls: [], customWalls: [],
+        points: (Array.isArray(spec.interact) ? spec.interact : []).filter((it: any) => it && !it.fromObjective)
+          .map((it: any) => ({ kind: String(it?.kind || "物件"), x: Number(it?.at?.x ?? 0), y: Number(it?.at?.y ?? 0), type: String(it?.type || ""), desc: String(it?.desc || "") })),
+        theme: "",
+        canPlace: false,
+        placeHint: "预制副本的地图来自地图集，不能在这里摆放（只支持 AI 生成的副本）",
+      },
+    };
+  }
   const dim = finalRoomDims(design);
   const W = dim.w;
   const H = dim.h;
   // 碰撞格：从已保存地图的 Props 层取（gid = 调色板里的墙 gid）
   const themeId = themeToTerrainId(String(design.room?.theme || "cellar"));
+  _probe("terrain-start", { themeId });
   const ref2 = await readDungeonTerrain(`terrain.${themeId}.json`);
+  _probe("terrain-done", { hasPal: !!ref2 });
   const pal: DungeonPalette = (ref2 && typeof ref2.palette === "object") ? ref2.palette : {};
   const gidWall = Math.round(Number(pal.wall ?? 7406)) || 7406;
   const walls: number[][] = [];
@@ -1705,18 +1738,30 @@ export async function loadDungeonEditData(key: string): Promise<{ ok: boolean; m
     }
   }
   const customWalls = (Array.isArray(spec.customWalls) ? spec.customWalls : []).map((c: any) => [Math.round(Number(c?.[0])), Math.round(Number(c?.[1]))]);
-  const points = (Array.isArray(spec.interact) ? spec.interact : [])
-    .filter((it: any) => it && !it.fromObjective)
-    .map((it: any) => ({
+  // ★ 物件的当前落点：编辑器拖过 → 用 at；没拖过 → 给一个**错开的默认位**
+  //   （否则所有物件都叠在 (0,0)，保存时又写回同一个点）
+  const _pts = (Array.isArray(spec.interact) ? spec.interact : []).filter((it: any) => it && !it.fromObjective);
+  const points = _pts.map((it: any, idx: number) => {
+    const hasAt = it?.at && typeof it.at === "object" && (Number(it.at.x) !== 0 || Number(it.at.y) !== 0);
+    const defX = (3 + (idx % 4) * 4) - W / 2;
+    const defY = Math.round(H / 2) - H / 2;
+    return {
       kind: String(it?.kind || "物件"),
-      x: Number(it?.at?.x ?? 0),
-      y: Number(it?.at?.y ?? 0),
+      x: hasAt ? Number(it.at.x) : defX,
+      y: hasAt ? Number(it.at.y) : defY,
+      moved: !!hasAt,
       type: String(it?.type || ""),
       desc: String(it?.desc || ""),
-    }));
+    };
+  });
   return {
     ok: true,
     msg: "",
-    data: { width: W, height: H, walls, customWalls, points, theme: String(design.room?.theme || "cellar") },
+    data: {
+      width: W, height: H, walls, customWalls, points,
+      theme: String(design.room?.theme || "cellar"),
+      canPlace: true,
+      placeHint: "",
+    },
   };
 }

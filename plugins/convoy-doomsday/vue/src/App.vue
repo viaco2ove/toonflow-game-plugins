@@ -48,7 +48,12 @@ import {
   DUNGEON_LEVEL_PREFIX, dungeonLevelName,
   regenerateDungeonProto, regenerateDungeonMap,
   applyDungeonEntitySprite,
+  // ★ 2026-12-19：副本内容编辑（交互类型 / 物件形象 / 摆放）
+  updateDungeonInteractType, updateDungeonInteractSprite,
+  saveDungeonPlacement, loadDungeonEditData,
+  type DungeonEditData,
 } from "./convoy/dungeonFlow";
+import DungeonPlaceEditor from "./panels/DungeonPlaceEditor.vue";
 import DungeonNpcModal from "./panels/DungeonNpcModal.vue";
 // ★ 副本生成弹窗（可拖动/可全屏）：选类型→子类型→生成方式→副本信息
 import DungeonGenModal from "./panels/DungeonGenModal.vue";
@@ -1716,18 +1721,43 @@ async function onSysDungeonPropSprite(row: any, image: string): Promise<void> {
 /* ★ 2026-12-19：副本编辑器（摆放物件 / 增删障碍） */
 const dungeonPlaceOpen = ref(false);
 const dungeonPlaceData = ref<DungeonEditData | null>(null);
+/** ★ 2026-12-19：摆放编辑器的状态（显示在「副本内容」弹窗里，点不动时能看出卡在哪） */
+const dungeonPlaceStatus = ref("");
 async function onSysDungeonOpenPlace(): Promise<void> {
   const key = String(dungeonEditing.value?.key || "");
-  if (!key) { showToast("⚠ 没有正在编辑的副本", 2500); return; }
-  const r = await loadDungeonEditData(key);
-  if (!r.ok || !r.data) { showToast(`⚠ ${r.msg}`, 3000); return; }
-  dungeonPlaceData.value = r.data;
-  dungeonPlaceOpen.value = true;
+  // ★ 2026-12-19：点「摆放物件」必须有**可见反馈**（用户反馈「点击没有效果」）
+  sysNotice.value = "正在打开副本编辑器…";
+  dungeonPlaceStatus.value = "正在打开副本编辑器…";
+  try { (window as any).__dpeProbe = { phase: "open-start", key }; } catch { /* ignore */ }
+  if (!key) { showToast("⚠ 没有正在编辑的副本", 2500); sysNotice.value = "没有正在编辑的副本"; return; }
+  try {
+    const r = await loadDungeonEditData(key);
+    if (!r.ok || !r.data) {
+      const why = r.msg || "副本数据读不到";
+      showToast(`⚠ ${why}`, 3200);
+      sysNotice.value = `摆放编辑器打不开：${why}`;
+      dungeonPlaceStatus.value = `打不开：${why}`;
+      return;
+    }
+    dungeonPlaceData.value = r.data;
+    dungeonPlaceOpen.value = true;
+    sysNotice.value = r.data.canPlace ? "副本编辑器已打开" : `（只读）${r.data.placeHint}`;
+    dungeonPlaceStatus.value = r.data.canPlace ? "编辑器已打开" : `只读：${r.data.placeHint}`;
+    try { (window as any).__dpeProbe = { phase: "opened", key, canPlace: r.data.canPlace }; } catch { /* ignore */ }
+    if (!r.data.canPlace) showToast(`ℹ ${r.data.placeHint}`, 3200);
+  } catch (e: any) {
+    const why = String(e?.message || e).slice(0, 80);
+    showToast(`⚠ 摆放编辑器异常：${why}`, 3200);
+    sysNotice.value = `摆放编辑器异常：${why}`;
+    dungeonPlaceStatus.value = `异常：${why}`;
+  }
 }
 async function onDungeonPlaceSave(edit: { interactAts: Record<string, { x: number; y: number }>; customWalls: number[][] }): Promise<void> {
   const key = String(dungeonEditing.value?.key || "");
   if (!key) return;
   const r = await saveDungeonPlacement(key, edit);
+  sysNotice.value = r.ok ? `摆放已保存：${r.msg}` : `摆放保存失败：${r.msg}`;
+  dungeonPlaceStatus.value = r.ok ? `已保存：${r.msg}` : `保存失败：${r.msg}`;
   showToast(r.ok ? `✅ ${r.msg}` : `⚠ ${r.msg}`, 2800);
   if (!r.ok) return;
   dungeonPlaceOpen.value = false;
@@ -15954,6 +15984,7 @@ watch(() => state.value?.phase, (p) => {
         :on-clear-sprite="onSysDungeonNpcClearSprite"
         :on-set-interact-type="onSysDungeonSetInteractType"
         :on-open-place="onSysDungeonOpenPlace"
+        :place-status="dungeonPlaceStatus"
         @open-appearance="onSysDungeonOpenAppearance"
         @set-type="onSysDungeonSetInteractType"
         @open-place="onSysDungeonOpenPlace"
@@ -15968,6 +15999,8 @@ watch(() => state.value?.phase, (p) => {
         :walls="dungeonPlaceData.walls"
         :custom-walls="dungeonPlaceData.customWalls"
         :points="dungeonPlaceData.points"
+        :can-place="dungeonPlaceData.canPlace"
+        :place-hint="dungeonPlaceData.placeHint"
         @save="onDungeonPlaceSave"
         @close="dungeonPlaceOpen = false"
       />

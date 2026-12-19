@@ -47,6 +47,8 @@ const props = defineProps<{
   onSetInteractType?: (row: DungeonEntityRow, type: string) => void;
   /** ★ 2026-12-19：打开副本编辑器（摆放物件 / 增删障碍） */
   onOpenPlace?: () => void;
+  /** ★ 2026-12-19：摆放编辑器的状态（持久显示，点不动时能看出卡在哪） */
+  placeStatus?: string;
 }>();
 
 const emit = defineEmits<{
@@ -222,6 +224,7 @@ function clearSprite(row: DungeonEntityRow): void {
       <span class="dnm__busy" v-if="busy">正在生成形象…</span>
       <!-- ★ 2026-12-19：摆放物件 → 副本编辑器（拖动物件 / 增删障碍） -->
       <button class="dnm__btn" @click="emit('open-place')">🖐 摆放物件</button>
+      <span v-if="placeStatus" class="dnm__place-status">{{ placeStatus }}</span>
       <button class="dnm__btn dnm__btn--main" @click="emit('close')">关闭</button>
     </div>
   </div>
@@ -312,4 +315,5 @@ function clearSprite(row: DungeonEntityRow): void {
 }
 .dnm__foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .dnm__busy { color: #ffd76a; }
+.dnm__place-status { color: #9fd0ff; font-size: 11px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

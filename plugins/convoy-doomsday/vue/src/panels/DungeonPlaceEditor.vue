@@ -37,6 +37,10 @@ const props = defineProps<{
   customWalls?: number[][];
   /** 可摆放的物件 */
   points?: DungeonPlacePoint[];
+  /** ★ 能不能真的保存摆放（预制副本的地图来自地图集 → 只读） */
+  canPlace?: boolean;
+  /** 只读原因（给 UI 提示） */
+  placeHint?: string;
 }>();
 
 const emit = defineEmits<{
@@ -195,7 +199,17 @@ function draw(): void {
   }
 }
 
-onMounted(draw);
+onMounted(() => {
+  draw();
+  // ★ 调试出口（实机取证用）：window.__dpeEditor → { ats, custom, mode }
+  try {
+    (window as any).__dpeEditor = {
+      get ats() { return ats.value; },
+      get custom() { return custom.value; },
+      get mode() { return mode.value; },
+    };
+  } catch { /* ignore */ }
+});
 watch([custom, ats, props.points, props.walls], () => draw(), { deep: true });
 
 /* ── 交互 ── */
@@ -278,6 +292,7 @@ function onCanvasUp(): void {
 }
 
 function doSave(): void {
+  if (props.canPlace === false) return;
   emit("save", {
     interactAts: JSON.parse(JSON.stringify(ats.value)),
     customWalls: custom.value.map((c) => [c[0], c[1]] as number[]),
@@ -286,6 +301,8 @@ function doSave(): void {
 </script>
 
 <template>
+  <!-- ★ Teleport 到 body：编辑器必须独立于系统面板的层叠上下文，否则会被盖住 -->
+  <Teleport to="body">
   <div class="dpe" :class="{ 'dpe--full': fullscreen }" :style="fullscreen ? undefined : { transform: `translate(${pos.x}px, ${pos.y}px)` }">
     <div class="dpe__head" @pointerdown="onHeadDown" @pointermove="onHeadMove" @pointerup="onHeadUp" @pointercancel="onHeadUp">
       <span class="dpe__title">副本编辑器{{ dungeonTitle ? ` · ${dungeonTitle}` : "" }}</span>
@@ -304,6 +321,7 @@ function doSave(): void {
       <span class="dpe__hint">
         {{ mode === 'place' ? '按住物件拖到新位置' : mode === 'addWall' ? '按住涂抹增加障碍' : '按住涂抹消除障碍' }}
         · 红=碰撞障碍 · 绿=拾取物 · 蓝=可读物
+        <b v-if="canPlace === false" class="dpe__warn">（只读：{{ placeHint || '这个副本不能摆放' }}）</b>
       </span>
     </div>
 
@@ -321,9 +339,10 @@ function doSave(): void {
     <div class="dpe__foot">
       <span class="dpe__stat">房间 {{ width }}×{{ height }} · 障碍 {{ custom.length }} 格 · 物件 {{ (points || []).length }} 个</span>
       <button class="dpe__btn" @click="emit('close')">取消</button>
-      <button class="dpe__btn dpe__btn--main" @click="doSave">💾 保存</button>
+      <button class="dpe__btn dpe__btn--main" :disabled="canPlace === false" @click="doSave">💾 保存</button>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -331,7 +350,9 @@ function doSave(): void {
   position: fixed;
   left: 0;
   top: 0;
-  z-index: 3200;
+  /* ★ 必须高于 .sys-panel(9997) / .sys-btn(9998) —— 否则编辑器会被系统面板整层盖住
+     → 用户点「摆放物件」看着"没反应"（其实开了但看不见） */
+  z-index: 10050;
   width: 640px;
   max-width: 94vw;
   max-height: 90vh;
@@ -374,4 +395,5 @@ function doSave(): void {
 .dpe__canvas { display: block; touch-action: none; cursor: crosshair; image-rendering: pixelated; }
 .dpe__foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .dpe__stat { color: #8fa0b0; margin-right: auto; }
+.dpe__warn { color: #ffb37a; font-weight: 600; }
 </style>
