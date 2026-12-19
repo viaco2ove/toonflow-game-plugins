@@ -601,10 +601,10 @@ export const PROMPT_CONVOY_DUNGEON_LITE = `你是「末日车队副本设计师 
  "features":[{"kind":"rubble|debris|trees|pillars|crates|barrels|wreck|stairs|bones|roots|lanterns|barricade","at":"center|random|corner|edge","size":"small|medium|large"}],
  "enemies":[{"arch":"<arch 里的 id>","count":1-4}],
  "chests":[{"tier":1-3}],
- "rules":[{"text":"≤12字规矩","forbid":"noise|loot|touch|back"}],
+ "rules":[{"text":"≤12字规矩","forbid":"noise|loot|touch|back","point":"≤6字（可选，这条规矩针对哪个物件/交互点）"}],
  "objectives":[{"type":"kill|loot|explore","count":1-3,"desc":"≤12字"}],
  "rewards":[{"name":"<loot 里的名字>","count":1-3}],
- "interact":[{"kind":"≤6字物件名","desc":"≤20字"}],
+ "interact":[{"kind":"≤6字物件名","type":"dialog|loot","desc":"≤20字","say":"≤40字（type=dialog 时玩家读到/听到的内容）","items":[{"name":"<loot 里的名字>","qty":1-2}]}],
  "weird":{"setting":{"origin":"≤25字诡异来源","heart":"≤15字心结","truth":["≤15字"]},
           "truths":[{"name":"≤6字","desc":"≤15字"}],
           "boss":{"name":"≤8字","desc":"≤20字"},
@@ -613,6 +613,8 @@ export const PROMPT_CONVOY_DUNGEON_LITE = `你是「末日车队副本设计师 
 
 规则：
 - 诡异副本（type=weird）必须给 weird 块；其它类型可省略。
+- ★ 2026-12-18 rules 的 point：规矩针对**某个具体物件**时必须给 point（如「别掀报纸看日期」→ point=报纸）；
+  针对全局的规矩不给 point。
 - **不要输出 story / 结局矩阵 / 阶段**——程序会用 setting.origin/heart 按副本题面拼装
   （输出越短越不容易超限，这是本设计单唯一的硬约束）。
 - 字段名只能用上面列出的。`;
@@ -756,9 +758,18 @@ export const PROMPT_CONVOY_DUNGEON = `你是「末日车队副本设计师 agent
   area 别进某处（必须带 area={x,y,w,h}，以副本入口为原点、往里为正）
   state 别开某物（必须带 point=物件名 与 value=on|off，如 {"forbid":"state","point":"吊灯","value":"on"}）
   每条都要写 text（≤10 字的忌讳短语，玩家会在 HUD 上看到它）
+  ★ 2026-12-18 forbid 语义别选错（选错会让玩家第一次交互就失败）：
+    · 「最多/只取 N 件」「最多开 N 个箱」→ forbid=count + limit=N（**不是** loot）
+    · 「别开箱/别翻东西（完全不许拿）」→ forbid=loot
+    · 「别掀报纸/别擦字（针对某个物件）」→ forbid=touch + point=物件名
+    · 「别乱动（什么都别碰）」→ forbid=touch（不给 point）
 - objectives：0~2 条；type ∈ {kill 清怪 / loot 取物 / explore 探索}；count 为 1~9 的整数；desc ≤20 字
 - rewards：0~3 条；name 只能取输入 loot 里的名称；count 为 1~5 的整数
 - interact：0~2 个交互点；kind ∈ {stash 储藏 / note 记录 / person 人物 / device 装置}；desc ≤24 字
+- ★ 2026-12-18 交互点**类型化**（type 必填）：
+  · type=dialog（说话/可读）→ 必给 say（玩家点一下读到的内容，如报纸的新闻、广告牌上的广告词、乘客的搭话）；
+  · type=loot（拾取）→ 必给 items（name 只能取 loot 里的名字，qty 1~2）——食物/饮料类物件用它；
+  · kind 是「乘客/人」→ dialog；「报纸/新闻/广告/海报/灯箱」→ dialog；「食物/饮料/水/瓶」→ loot。
 - title：≤10 字的副本名
 - desc：60~120 字，写清空间、威胁与可取的东西
 - note：≤30 字的设计意图

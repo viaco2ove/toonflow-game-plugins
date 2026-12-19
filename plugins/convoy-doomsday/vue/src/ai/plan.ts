@@ -10,6 +10,7 @@
  * 本文件只放**纯数据逻辑**（解析、校验、状态机），prompt 构建在 brain.ts
  * （需要复用感知/身份块等私有组件）。全部函数无 DOM/window 依赖，可 node 测。
  */
+import { isDungeonTargetId } from "./dungeonTargets";
 import { AIAction, AIActionType, AIState, PlanStep, HistoryEntry, PlanSource } from "./types";
 
 export const PLAN_MIN = 5;
@@ -174,12 +175,26 @@ const note = String(rawStep.note || rawStep.context || action.context || action.
 
 /** 程序化兜底计划（LLM 失败/超时时）：按感知拼 5 步连贯日程 */
 export function buildFallbackPlan(
-  perception: { nearby?: { enemies?: any[] }; resources?: Array<{ zoneName: string; position: { x: number; y: number } }> },
+  perception: { nearby?: { enemies?: any[]; npcs?: any[] }; resources?: Array<{ zoneName: string; position: { x: number; y: number } }> },
   playerPos?: { x: number; y: number },
 ): PlanStep[] {
   const steps: PlanStep[] = [];
   const enemies = perception?.nearby?.enemies || [];
   const resources = perception?.resources || [];
+  // ★ 2026-12-18：副本里的交互点（报纸/广告/食物/饮料…）→ 兜底日程里加一步「过去看看」
+  //   （用户需求：AI 托管的角色会自己与副本内的物品、npc 等对象交互）
+  const npcs = perception?.nearby?.npcs || [];
+  const pt = npcs.find((n: any) => isDungeonTargetId(n?.id));
+  if (pt) {
+    steps.push({
+      id: genId("step"), note: `查看 ${pt.name}`, status: "pending", createdAt: Date.now(),
+      action: {
+        type: "interact",
+        target: { id: pt.id, x: pt.position?.x, y: pt.position?.y, name: pt.name },
+        priority: 55, context: `去查看${pt.name}`,
+      },
+    });
+  }
   if (enemies.length) {
     const e = enemies[0];
     steps.push({

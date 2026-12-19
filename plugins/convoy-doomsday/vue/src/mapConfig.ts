@@ -136,6 +136,10 @@ export interface MapMob {
  */
 export interface MapNpc {
   id: number;
+  /** ★ 2026-12-18：副本交互点类型化（dialog 对话 / loot 拾取） */
+  dungeonInteractType?: string;
+  dungeonInteractSay?: string;
+  dungeonInteractItems?: string;
   /** Tiled 对象名（Mayor Leonard / NPC / Bar 等） */
   name: string;
   /** 显示用名字：Tiled.full_name 优先，其次中文翻译/对象名 */
@@ -609,6 +613,10 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
             // ★ 交互动作（缺口②+④）：explore/talk/rest/shop/eat/drink/loot
             dungeonInteractAction: props.dungeon_interact_action != null ? String(props.dungeon_interact_action)
               : (props.entity_type === "CHEST" ? "loot" : "explore"),
+            // ★ 2026-12-18：交互点**类型化**（dialog 对话 / loot 拾取）+ 可读内容 + 掉落物
+            dungeonInteractType: props.dungeon_interact_type != null ? String(props.dungeon_interact_type) : "",
+            dungeonInteractSay: props.dungeon_interact_say != null ? String(props.dungeon_interact_say) : "",
+            dungeonInteractItems: props.dungeon_interact_items != null ? String(props.dungeon_interact_items) : "",
             // ★ 剧情触发器（待补④）：story 动作 + 序号（按顺序推进）
             dungeonStorySeq: props.dungeon_story_seq != null ? Number(props.dungeon_story_seq) : 0,
             dungeonStoryScript: props.dungeon_story_script != null ? String(props.dungeon_story_script) : "",

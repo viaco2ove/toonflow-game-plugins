@@ -11,6 +11,7 @@
  * 只发命令。entry.js 才是 state 的唯一权威。
  */
 
+import { isDungeonTargetId } from "./dungeonTargets";
 import type { AIAction, AIState, Entity, GameState } from "../types";
 import { getOrCreateAIState } from "./brain";
 import { sendTick, sendChat } from "../bridge";
@@ -225,8 +226,11 @@ export function executeInteract(entity: Entity, action: AIAction, state: GameSta
   //   判定 mapnpc 前缀 → 强制降级为「走到目标坐标」：发 move（entry 驱动移动有效），
   //   走到 2m 内由 isActionComplete 判完成。
   const isMapNpc = !!tid && String(tid).startsWith("mapnpc");
+  // ★ 2026-12-18：副本交互点（报纸/广告/食物/饮料…）也不在服务端实体表 → 同样降级为 move，
+  //   走到 2m 内由 isActionComplete 判完成 → 再由前端真正触发这次交互。
+  const isDungeonPt = isDungeonTargetId(tid);
   const now = Date.now();
-  if (!tid || isMapNpc) {
+  if (!tid || isMapNpc || isDungeonPt) {
     if (!hasCoord) return { success: false, message: "交互目标无效（地图 NPC 无坐标）" };
     const key = `move:${action.target!.x.toFixed(1)},${action.target!.y.toFixed(1)}`;
     if (!shouldSkipResend(entity.id, key, now)) {
@@ -488,7 +492,8 @@ export function isActionComplete(entity: Entity, state: GameState, action: AIAct
   if (action.type === "interact") {
     // ★ mapnpc_* 前缀 = 地图 NPC（不在服务端实体表）→ 用 action.target 坐标判距离
     const isMapNpc = !!action.target?.id && String(action.target.id).startsWith("mapnpc");
-    if (action.target?.id && !isMapNpc) {
+    // ★ 副本交互点：不在实体表 → 按坐标判（与地图 NPC 同款）
+    if (action.target?.id && !isMapNpc && !isDungeonTargetId(action.target.id)) {
       const t = (state.entities || []).find((e) => e.id === action.target?.id);
       if (!t || t.alive === false) return true;
       // 走到 NPC 身边即可完成交互（宿主在同一 tick 结算对话）

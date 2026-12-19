@@ -634,7 +634,7 @@ export async function callBrainDetailed(
       }
       const player = (state.entities || []).find((e) => e.side === "player");
       const steps = buildFallbackPlan(
-        { nearby: { enemies: perception.nearby.enemies }, resources: (perception.resources || []).map((r) => ({ zoneName: r.zoneName, position: { x: r.position.x, y: r.position.y } })) },
+        { nearby: { enemies: perception.nearby.enemies, npcs: perception.nearby.npcs }, resources: (perception.resources || []).map((r) => ({ zoneName: r.zoneName, position: { x: r.position.x, y: r.position.y } })) },
         player ? { x: player.x, y: player.y } : undefined,
       );
       setPlan(aiState, steps, "ai", "程序化日程");
@@ -645,7 +645,7 @@ export async function callBrainDetailed(
       return { decision: null, gotLLM: false, plan: steps, failReason: raw ? "parse" : "gate" };
     } catch (e) {
       console.warn("[ai-brain] 计划生成异常:", e);
-      const steps = buildFallbackPlan({ nearby: { enemies: perception.nearby.enemies }, resources: [] });
+      const steps = buildFallbackPlan({ nearby: { enemies: perception.nearby.enemies, npcs: perception.nearby.npcs }, resources: [] });
       setPlan(aiState, steps, "ai", "程序化日程");
       aiState.planError = `AI 调用出错：${(e as any)?.message || e}（已生成程序化日程）`;
       return { decision: null, gotLLM: false, plan: steps, failReason: "gate" };

@@ -42,6 +42,8 @@ import { dungeonStore } from "./convoy/dungeonRuntime";
 // ★ 副本进入 / 退出流程（2026-12-14）：感应圈 → 副本门 → 宿主记回程锚点 → 切图
 import { enterPresetDungeon, enterSavedDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons, generateDungeon, rollDungeonFormAI,
   enterSpaceCabin, removeVehicleSpaces } from "./convoy/dungeonFlow";
+import { interactVerb, normalizeInteract } from "./convoy/dungeonInteract";
+import { setDungeonAiTargets, registerDungeonInteractHandler, DUNGEON_PT_PREFIX, type DungeonAiTarget } from "./ai/dungeonTargets";
 import {
   DUNGEON_LEVEL_PREFIX, dungeonLevelName,
   regenerateDungeonProto, regenerateDungeonMap,
@@ -5099,7 +5101,13 @@ function getEntityAvatar(e: Entity): HTMLImageElement | undefined {
 /** 取实体的头像路径（与 getEntityAvatar 同源，供动图解码使用） */
 function entityAvatarPath(e: Entity): string | undefined {
   if (e.avatarPath) return e.avatarPath;
-  const role = roles.value.find((r) => r.id === e.id);
+  let role = roles.value.find((r) => r.id === e.id);
+  // ★ 2026-12-18：被邀请进空间副本的客人实体 id = spaceguest_<roleId>_<ts>，
+  //   按 id 找不到角色 → 头顶就没有头像（用户需求：故事角色头上要有头像）。
+  //   用 originRoleId 回找原角色 → 头像自然就有了。
+  if (!role && (e as any).originRoleId) {
+    role = roles.value.find((r) => r.id === (e as any).originRoleId);
+  }
   return role?.avatarPath || undefined;
 }
 
@@ -12559,12 +12567,34 @@ function updateNearChat(): void {
 /** 最近的副本互动实体（spaceguest_ 前缀，agent 答应邀请后落地的那个），10Hz 随 tick 刷新 */
 const nearSpacePoint = ref<{ id: string; name: string; desc: string } | null>(null);
 const SPACE_POINT_RADIUS_M = 2.5;
+/** ★ 2026-12-18：已经打过招呼的客人（去重用，普通 Set 即可） */
+const dungeonGuestSeen = new Set<string>();
+/** ★ 客人**主动搭话**（2026-12-18 用户需求：邀请的故事角色进副本后会主动跟用户交互，如说句话）
+ *   宿主在邀请成功时把角色的应答记进 state.dungeonGuestLines[副本key]，
+ *   这里在**第一次见到他**时把那句话用气泡放出来（角色自己开口，不是玩家点的）。 */
+function dungeonGuestGreet(s: any): void {
+  const key = String((s as any)?.dungeonContext?.key || "");
+  const lines = ((s as any)?.dungeonGuestLines || {})[key];
+  if (!Array.isArray(lines)) return;
+  for (const e of (s.entities || [])) {
+    const eid = String(e?.id || "");
+    if (!eid.startsWith("spaceguest_")) continue;
+    if (dungeonGuestSeen.has(eid)) continue;
+    dungeonGuestSeen.add(eid);
+    const oid = String((e as any)?.originRoleId || "");
+    const hit = [...lines].reverse().find((l: any) => String(l?.roleId || "") === oid) || lines[lines.length - 1];
+    const txt = String(hit?.text || "").trim();
+    if (txt) showDungeonBubble(String(hit?.who || e?.name || "客人"), txt);
+  }
+}
 function updateNearSpacePoint(): void {
   const s = state.value;
   const inSpace = !!(s as any)?.dungeonContext && String((s as any).dungeonContext.kind) === "space";
   if (!s || !inSpace) { if (nearSpacePoint.value) nearSpacePoint.value = null; return; }
   const me = s.entities.find((e) => e.side === "player");
   if (!me) { if (nearSpacePoint.value) nearSpacePoint.value = null; return; }
+  // ★ 客人进副本 → 主动搭话
+  dungeonGuestGreet(s);
   let best: typeof nearSpacePoint.value = null;
   let bestDist = SPACE_POINT_RADIUS_M;
   for (const e of s.entities) {
@@ -12579,8 +12609,24 @@ function updateNearSpacePoint(): void {
   if ((best?.id || "") !== (nearSpacePoint.value?.id || "")) nearSpacePoint.value = best;
 }
 /* ---------------- ★ 副本交互点探查（2026-12-14 M1f） ---------------- */
+/** ★ 2026-12-18：AI 托管的角色走到副本交互点 → 真正触发一次交互（对话给内容 / 拾取给物品） */
+registerDungeonInteractHandler((t) => {
+  const _ni = normalizeInteract({ kind: t.name, type: t.type, desc: t.desc });
+  void (async () => {
+    const resp = await sendSysCmdAwait("sys_dungeon_interact", {
+      name: t.name, desc: t.desc, action: _ni.action, type: _ni.type, say: _ni.say,
+      items: JSON.stringify(_ni.items || []),
+    }, 60000);
+    if (!resp) return;
+    if (_ni.type === "dialog") {
+      showDungeonBubble(t.name, resp);
+    } else {
+      showToast(resp, 2400);
+    }
+  })();
+});
 /** 最近的副本探查点（地图 NPC 里的 dungeonInteract 标记；不进实体、只做热点） */
-const nearDungeonPoint = ref<{ name: string; desc: string; action: string; seq: number; x: number; y: number } | null>(null);
+const nearDungeonPoint = ref<{ name: string; desc: string; action: string; type: string; say: string; items: string; seq: number; x: number; y: number } | null>(null);
 /** ★ 剧情副本弹窗（待补④）：进剧情副本自动弹；入场剧情 + 触发剧情都进这里的记录 */
 const dungeonStoryOpen = ref(false);
 const dungeonStoryLog = ref<Array<{ who: string; text: string }>>([]);
@@ -12602,6 +12648,10 @@ function updateNearDungeonPoint(): void {
         name: String(npc.fullName || npc.name || "痕迹"),
         desc: String((npc as any).dungeonInteractDesc || ""),
         action: String((npc as any).dungeonInteractAction || "explore"),
+        // ★ 2026-12-18：交互点类型（dialog 对话 / loot 拾取）+ 可读内容 + 掉落物
+        type: String((npc as any).dungeonInteractType || ""),
+        say: String((npc as any).dungeonInteractSay || ""),
+        items: String((npc as any).dungeonInteractItems || ""),
         // ★ 剧情段序（宿主按 seq 顺序推进剧情点）
         seq: Number((npc as any).dungeonStorySeq) || 0,
         x: Number(npc.x) || 0,
@@ -12610,6 +12660,18 @@ function updateNearDungeonPoint(): void {
     }
   }
   if ((best?.name || "") !== (nearDungeonPoint.value?.name || "")) nearDungeonPoint.value = best;
+  // ★ 2026-12-18：把副本交互点**交给 AI** → 托管中的角色会自己走过去交互
+  const _pts: DungeonAiTarget[] = (((mapCfg.value?.npcs || []) as any[])
+    .filter((n: any) => n?.dungeonInteract)
+    .map((n: any) => ({
+      id: `${DUNGEON_PT_PREFIX}${String(n.fullName || n.name || "痕迹")}`,
+      name: String(n.fullName || n.name || "痕迹"),
+      x: Number(n.x) || 0,
+      y: Number(n.y) || 0,
+      type: String(n.dungeonInteractType || ""),
+      desc: String(n.dungeonInteractDesc || ""),
+    })));
+  setDungeonAiTargets(_pts);
 }
 
 /** ★ 物件当前状态（开灯/关灯按钮显示用；宿主权威 state.dungeonPointStates） */
@@ -12636,9 +12698,23 @@ async function onDungeonToggle(name: string): Promise<void> {
 async function onDungeonExplore(): Promise<void> {
   const pt = nearDungeonPoint.value;
   if (!pt) return;
+  // ★ 2026-12-18：交互点类型化 —— 把 type / say / items 一起发给宿主，
+  //   宿主按 type 分派（dialog 返回可读内容 / loot 给食物饮料类物品）。
+  const _ni = normalizeInteract({
+    kind: pt.name,
+    type: pt.type || "",
+    desc: pt.desc,
+    say: pt.say,
+    action: pt.action,
+    items: (() => { try { return JSON.parse(pt.items || "[]"); } catch { return []; } })(),
+  });
   const resp = await sendSysCmdAwait(
     "sys_dungeon_interact",
-    { name: pt.name, desc: pt.desc, action: pt.action, seq: pt.seq || 0 },
+    {
+      name: pt.name, desc: pt.desc, action: _ni.action, seq: pt.seq || 0,
+      type: _ni.type, say: _ni.say,
+      items: JSON.stringify(_ni.items || []),
+    },
     60000,
   );
   // ★ 诡异副本：心结点（宿主回 CHOICE:<json>）→ 剧情弹窗进入「选择」态
@@ -12677,8 +12753,18 @@ async function onDungeonExplore(): Promise<void> {
     showToast("打开纳戒整理物资", 2000);
     return;
   }
-  // ★ 剧情 / 台词 → 进剧情弹窗记录（待补④）；其它回执 → toast
+  // ★ 2026-12-18：**对话型** → 气泡直接说话（不弹窗挡视野）；**拾取型** → toast 报获得
   if (resp) {
+    if (_ni.type === "dialog") {
+      showDungeonBubble(pt.name, resp);
+      dungeonStoryLog.value.push({ who: pt.name, text: resp });
+      return;
+    }
+    if (_ni.type === "loot") {
+      showToast(resp, 2600);
+      dungeonStoryLog.value.push({ who: pt.name, text: resp });
+      return;
+    }
     dungeonStoryLog.value.push({ who: pt.name, text: resp });
     dungeonStoryOpen.value = true;
     return;
@@ -12697,8 +12783,27 @@ async function onSpaceInteract(): Promise<void> {
     //   （咖啡店/餐馆/别墅/个人异空间这类私密安静的地方更容易升温）
     const dc: any = (state.value as any)?.dungeonContext || {};
     const delta = interactDelta(String(dc.subtype || ""));
+    const roleId = String(card?.id || pt.name);
+    // ★ 2026-12-18：交谈 → 角色**回一句话**（气泡）+ 好感度 +（宿主一次做完）
+    const talk = await sendSysCmdAwait("sys_guest_talk", {
+      roleId,
+      delta,
+      reason: pt.desc || "空间互动",
+    }, 45000);
+    if (talk) {
+      try {
+        const j = JSON.parse(talk);
+        if (j?.line) showDungeonBubble(pt.name, String(j.line));
+        const a = j?.aff;
+        if (a) showToast(`好感度 ${a.value}·${a.tier}${a.tierChanged ? " ↑" : ""}`, 2600);
+      } catch {
+        showToast(talk, 2500);
+      }
+      return;
+    }
+    // ★ 兜底：聊天动作不可用 → 仍走纯好感度
     const resp = await sendSysCmdAwait("sys_affinity_change", {
-      roleId: String(card?.id || pt.name),
+      roleId,
       delta,
       reason: pt.desc || "空间互动",
     }, 8000);
@@ -15243,7 +15348,8 @@ watch(() => state.value?.phase, (p) => {
         <!-- ★ game.md 对话功能：靠近角色触发出聊按钮 -->
         <button v-if="nearChat" class="btn btn--chat" title="与角色对话" @click="onChatStart">💬 聊天</button>
         <!-- ★ 副本交互点探查（2026-12-14 M1f）：靠近出「探查」→ 描述 + 首次给线索 -->
-        <button v-if="nearDungeonPoint && nearDungeonPoint.action !== 'toggle'" class="btn btn--chat" :title="nearDungeonPoint.desc" @click="onDungeonExplore">🔍 探查（{{ nearDungeonPoint.name }}）</button>
+        <!-- ★ 2026-12-18：交互点类型化 → 按钮按类型显示（交谈/阅读/查看/拾取/探查） -->
+        <button v-if="nearDungeonPoint && nearDungeonPoint.action !== 'toggle'" class="btn btn--chat" :title="nearDungeonPoint.desc" @click="onDungeonExplore">{{ interactVerb(nearDungeonPoint) }}（{{ nearDungeonPoint.name }}）</button>
         <!-- ★ 物件状态开关（2026-12-15 v0.7.0）：toggle 探查点 → 「💡 开灯 / 关灯」（不需要实体形象） -->
         <button
           v-if="nearDungeonPoint && nearDungeonPoint.action === 'toggle'"
@@ -15252,7 +15358,7 @@ watch(() => state.value?.phase, (p) => {
           @click="onDungeonToggle(nearDungeonPoint.name)"
         >💡 {{ dungeonPointState(nearDungeonPoint.name) === "on" ? "关灯" : "开灯" }}（{{ nearDungeonPoint.name }}）</button>
         <!-- ★ 空间副本互动点（2026-12-14 M4）：靠近出「互动」→ 好感度 +3 -->
-        <button v-if="nearSpacePoint" class="btn btn--chat" :title="nearSpacePoint.desc" @click="onSpaceInteract">✨ 互动（{{ nearSpacePoint.name }}）</button>
+        <button v-if="nearSpacePoint" class="btn btn--chat" :title="nearSpacePoint.desc" @click="onSpaceInteract">💬 交谈（{{ nearSpacePoint.name }}）</button>
         <!-- ★ 任务板：靠近任务板触发出任务按钮 -->
         <button v-if="nearBoard" class="btn btn--quest" title="打开任务板：接取 / 交还 / 放弃委托" @click="onQuestOpen">📜 任务</button>
         <!-- ★ V2（2026-12-08 用户要求）：走近角色/中立 NPC 出「🚩 招募」按钮，点击直接入队

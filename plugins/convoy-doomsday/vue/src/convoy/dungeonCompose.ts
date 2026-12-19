@@ -15,6 +15,7 @@
  * compiled_dawnlike.json（与路段 L0 兜底拼装同一套）。
  */
 import { ARCH_NAME, ARCH_TYPE } from "./segmentMap";
+import { normalizeInteract } from "./dungeonInteract";
 
 /** 副本设计单（agent 输出，已被宿主校验过） */
 export interface DungeonDesign {
@@ -350,13 +351,18 @@ export function composeDungeonRoom(
       return { cc, rr };
     })();
     if (isWall(spot.cc, spot.rr)) return;
+    // ★ 2026-12-18：交互点**类型化**（dialog 对话 / loot 拾取）+ 可读内容 + 掉落物
+    const _it = normalizeInteract(it);
     obj(spot.cc, spot.rr, {
       name: String(it?.kind || "痕迹"),
       properties: [
         { name: "entity_type", type: "string", value: "NPC" },
         { name: "dungeon_interact", type: "bool", value: true },
         { name: "dungeon_interact_desc", type: "string", value: String(it?.desc || "") },
-        { name: "dungeon_interact_action", type: "string", value: String((it as any)?.action || "explore") },
+        { name: "dungeon_interact_action", type: "string", value: String(_it.action) },
+        { name: "dungeon_interact_type", type: "string", value: String(_it.type) },
+        { name: "dungeon_interact_say", type: "string", value: String(_it.say || "") },
+        { name: "dungeon_interact_items", type: "string", value: JSON.stringify(_it.items || []) },
         // ★ 剧情触发器（待补④）：story 动作带序号，按顺序推进
         { name: "dungeon_story_seq", type: "int", value: Math.round(num((it as any)?.seq, 0)) },
         { name: "dungeon_story_script", type: "string", value: String((it as any)?.script || "") },

@@ -28,6 +28,7 @@ import { toonflowJsApi } from "../toonflowJsApi";
 import { defaultTitleFor, findSubtype, type DungeonGenMode } from "./dungeonTypes";
 // ★ 诡异副本内核（2026-12-15）：校验 + 自动补齐 + 兜底模板
 import { validateWeirdDesign, weirdTemplates } from "./dungeonWeird";
+import { normalizeInteracts } from "./dungeonInteract";
 
 /** 预制副本清单文件名（与路段 terrain-sample/index.json 同款约定） */
 const DUNGEON_INDEX_FILE = "index.json";
@@ -864,7 +865,9 @@ export async function generateDungeon(opts?: {
       npcCount: opts?.weirdNpcCount ?? 1,
       surviveSec: opts?.weirdSurviveSec ?? 60,
       seed,
-      interact: Array.isArray(design.interact) ? design.interact : [],
+      // ★ 2026-12-18：交互点落档前**归一化**（补 type/say/items）——
+      //   宿主 sys_dungeon_interact 直接读 spec.interact（权威），老档没字段则按 kind 推断。
+      interact: normalizeInteracts(design.interact),
     });
     (design as any).weird = v.weird;
     // ★ 交互点：真相碎片与心结点的探查点（action=truth / choice）

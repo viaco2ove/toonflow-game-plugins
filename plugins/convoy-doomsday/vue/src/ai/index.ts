@@ -1,6 +1,6 @@
 /**
  * ai/index.ts — AI 托管系统主入口
- * ==================================
+ * ================================================================
  * 对外 API：
  * - enableAI(entityId, personality): 启用 AI
  * - disableAI(entityId): 关闭 AI
@@ -14,6 +14,7 @@
  * - spine.ts: 脊椎层
  */
 
+import { isDungeonTargetId, dungeonTargetById, fireDungeonInteract } from "./dungeonTargets";
 import type { AIGameEvent, AIState, AIAction, LLMDecision } from "./types";
 import type { Entity, GameState } from "../types";
 import { getOrCreateAIState, setAIEnabled, isAIEnabled, removeAIState, callBrain, callBrainDetailed, evaluateBrainTrigger, notifyAIEvent, getAllAIStates, getAIStateSnapshot, setLLMCaller, pushAIEvent } from "./brain";
@@ -385,6 +386,13 @@ export function tickAllAIs(state: GameState, currentTick: number): void {
     // 检查当前动作是否完成
     // ★ V2 行为链：完成时统一走 finishCurrentAction（写历史 + 落库防抖）
     if (aiState.currentAction && isActionComplete(entity, state, aiState.currentAction)) {
+      // ★ 2026-12-18：AI 走到副本交互点（报纸/广告/食物/饮料…）→ 真正触发一次交互
+      //   （对话给内容 / 拾取给物品）—— 用户需求：托管的角色会自己与副本里的对象互动。
+      const _aid = String(aiState.currentAction?.target?.id || "");
+      if (isDungeonTargetId(_aid)) {
+        const _t = dungeonTargetById(_aid);
+        if (_t) fireDungeonInteract(_t);
+      }
       finishCurrentAction(aiState, entity);
     }
     // ★ 超时兜底：完成判定永不成立时（目标不可达/已消失/导航绕远）强制作废推进

@@ -975,10 +975,22 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType
     .slice(0, 3)
     .filter((r: any) => r && str(r.name) && (loot.length ? loot.includes(str(r.name)) : true))
     .map((r: any) => ({ name: str(r.name).slice(0, 20), count: Math.max(1, Math.min(5, Math.round(num(r.count, 1)))) }));
+  // ★ 2026-12-18：交互点**类型化** —— type(dialog/loot) / say(可读内容) / items(掉落)
+  //   以前只留 kind/desc → AI 给的对话内容与掉落物全被丢掉，运行时只能按 kind 猜。
+  //   上限 2 → 5（乘客/报纸/广告/食物/饮料五类要能同时在场）。
   const interact = (Array.isArray(doc.interact) ? doc.interact : [])
-    .slice(0, 2)
+    .slice(0, 5)
     .filter((i: any) => i && str(i.kind))
-    .map((i: any) => ({ kind: str(i.kind).slice(0, 12), desc: str(i.desc).slice(0, 40) }));
+    .map((i: any) => ({
+      kind: str(i.kind).slice(0, 12),
+      desc: str(i.desc).slice(0, 40),
+      type: str(i.type).slice(0, 8) === "loot" ? "loot" : str(i.type).slice(0, 8) === "dialog" ? "dialog" : undefined,
+      say: str(i.say || i.text).slice(0, 200) || undefined,
+      items: (Array.isArray(i.items) ? i.items : [])
+        .slice(0, 3)
+        .map((x: any) => ({ name: str(x?.name).slice(0, 16), qty: Math.max(1, Math.round(num(x?.qty ?? x?.count, 1))) }))
+        .filter((x: any) => x.name),
+    }));
   /* ---------- ★ 诡异副本的 weird 块（2026-12-15） ---------- */
   //   设定层（来源/真相/心结）+ 规则五元组（载体/线索/惩罚/阶段）+ 结局矩阵 + 实体 + 剧情。
   //   ★ 数值（boss 血量/攻击）由程序在进副本时算（normalizeDungeonWeird）——LLM 不给数值。
@@ -990,27 +1002,29 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType
       .filter((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))
       .slice(0, 6)
       .map((r: any, i: number) => {
-        const rec = DUNGEON_WEIRD_RECIPE[String(r.forbid)];
-        const carrier = str(r.carrier) || str(r.point) || "";
-        const ar0 = (r.area && typeof r.area === "object") ? r.area : null;
+        const _sem = normalizeRuleForbid(r);   // ★ 2026-12-18 语义兜底（loot+数量 → count）
+        const _rw = { ...(r || {}), forbid: _sem.forbid, limit: _sem.limit || r?.limit };
+        const rec = DUNGEON_WEIRD_RECIPE[String(_rw.forbid)];
+        const carrier = str(_rw.carrier) || str(_rw.point) || "";
+        const ar0 = (_rw.area && typeof _rw.area === "object") ? _rw.area : null;
         return {
-          id: str(r.id) || `rule_${i}`,
-          text: (str(r.text) || (rec?.text || "别乱动这里的东西").replace("{C}", carrier || "那个东西")).slice(0, 40),
-          forbid: String(r.forbid),
-          limit: Math.max(1, Math.round(num(r.limit, rec?.limit ?? 0))) || undefined,
+          id: str(_rw.id) || `rule_${i}`,
+          text: (str(_rw.text) || (rec?.text || "别乱动这里的东西").replace("{C}", carrier || "那个东西")).slice(0, 40),
+          forbid: String(_rw.forbid),
+          limit: Math.max(1, Math.round(num(_rw.limit, rec?.limit ?? 0))) || undefined,
           area: ar0 ? {
             x: num(ar0.x, 0), y: num(ar0.y, 0),
             w: Math.max(1, Math.round(num(ar0.w, 6))),
             h: Math.max(1, Math.round(num(ar0.h, 6))),
           } : undefined,
-          point: str(r.point).slice(0, 24) || undefined,
-          value: str(r.value).slice(0, 12) || rec?.value || undefined,
+          point: str(_rw.point).slice(0, 24) || undefined,
+          value: str(_rw.value).slice(0, 12) || rec?.value || undefined,
           // ★ 五元组：载体 / 线索 / 惩罚 / 生效阶段
           carrier: carrier || "环境",
-          tell: str(r.tell).slice(0, 80) || rec?.tell || undefined,
-          punish: (["fail", "hp", "boss_wake"].includes(str(r.punish)) ? str(r.punish) : (rec?.punish || "fail")),
-          activeFrom: Math.max(0, Math.round(num(r.activeFrom, 0))) || undefined,
-          activeUntil: Math.max(0, Math.round(num(r.activeUntil, 0))) || undefined,
+          tell: str(_rw.tell).slice(0, 80) || rec?.tell || undefined,
+          punish: (["fail", "hp", "boss_wake"].includes(str(_rw.punish)) ? str(_rw.punish) : (rec?.punish || "fail")),
+          activeFrom: Math.max(0, Math.round(num(_rw.activeFrom, 0))) || undefined,
+          activeUntil: Math.max(0, Math.round(num(_rw.activeUntil, 0))) || undefined,
         };
       });
     _weirdOut = {
@@ -1114,11 +1128,12 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType
     .slice(0, 6)
     .map((r: any, i: number) => {
       const ar = (r.area && typeof r.area === "object") ? r.area : null;
+      const _sem = normalizeRuleForbid(r);   // ★ 2026-12-18 语义兜底（loot+数量 → count）
       return {
         id: str(r.id) || `rule_${i}`,
         text: str(r.text).slice(0, 40) || "别乱动这里的东西",
-        forbid: String(r.forbid),
-        limit: Math.max(1, Math.round(num(r.limit, 0))) || undefined,
+        forbid: _sem.forbid,
+        limit: (_sem.limit > 0 ? _sem.limit : Math.max(1, Math.round(num(r.limit, 0)))) || undefined,
         area: ar ? {
           x: num(ar.x, 0), y: num(ar.y, 0),
           w: Math.max(1, Math.round(num(ar.w, 4))),
@@ -1239,6 +1254,35 @@ function findDungeonInteractAction(dc: any, pointName: string): string {
   return str(hit?.action).slice(0, 16);
 }
 
+/** ★ 取副本交互点的**完整条目**（type / say / items 都在里面；2026-12-18） */
+function findDungeonInteractEntry(dc: any, pointName: string): any {
+  const list = (dc?.spec as any)?.interact;
+  if (!Array.isArray(list)) return null;
+  return list.find((it: any) => String(it?.kind || "") === String(pointName || "")) || null;
+}
+
+/** ★ 交互点类型推断（2026-12-18 用户需求）：
+ *   乘客/报纸/新闻/广告 → dialog（说话/可读）；食物/饮料 → loot（拾取）。
+ *   前端已把类型归一化落进 spec.interact；这里是老档兜底。 */
+function inferInteractType(kind: string): string {
+  const k = String(kind || "");
+  if (/食|粮|餐|饭|罐|面包|饼干/.test(k)) return "loot";
+  if (/饮|水|瓶|咖啡|茶|汤/.test(k)) return "loot";
+  if (/乘客|人|司机|乘务/.test(k)) return "dialog";
+  if (/报|新闻|刊|杂志|广告|海报|灯箱|招贴/.test(k)) return "dialog";
+  // ★ 默认仍是普通探查（给描述 + 首次给线索物品 + 受 touch 规则约束）
+  return "explore";
+}
+
+/** ★ 对话型交互的默认内容（前端也有一份，这里是老档/异常兜底） */
+function defaultInteractSay(kind: string): string {
+  const k = String(kind || "");
+  if (/报|新闻|刊|杂志/.test(k)) return "报纸已经发黄。头版写着停运通知，落款日期是三个月前；旁边的新闻灯忽明忽暗，还在滚最后一条。";
+  if (/广告|海报|灯箱|招贴/.test(k)) return "广告牌上只剩半句：「末班车·送你到该去的地方——」后面的字被人撕掉了。";
+  if (/乘客|人|司机|乘务/.test(k)) return "他抬起头看了你一眼，又低下去：「这趟车不开的。你要去哪儿？」";
+  return "";
+}
+
 /** 消耗背包里一个指定物品（成功 true / 没有 false）
  *  ★ 背包条目是「名称×N」字符串（项目口径）→ 必须用 parseItemRaw 解析，
  *    自己 split 会把「干粮×2」当成 1 个，吃一次整条没了。 */
@@ -1324,6 +1368,29 @@ async function dungeonTalkAI(
 
 /** 规则 forbid 白名单 */
 const DUNGEON_RULE_FORBIDS = ["noise", "loot", "touch", "back", "timer", "area", "count", "state"];
+
+/**
+ * ★ 规则语义兜底（2026-12-18 用户实测：拾取食物被判「零食只取一件」违规 → 副本直接失败）
+ *   AI 常把「最多只取 N 件」写成 forbid=loot（= 禁止拾取任何东西）→ 第一次拿东西就违规。
+ *   这里按文本语义纠正为 forbid=count + limit=N（数量上限，本就该这样判）。
+ */
+function normalizeRuleForbid(r: any): { forbid: string; limit: number } {
+  const forbid = String(r?.forbid || "");
+  const text = str(r?.text);
+  const limit = Math.max(0, Math.round(num(r?.limit, 0)));
+  if (forbid === "loot") {
+    // ★ AI 往往同时给了 limit（对），但 forbid 选错 —— 所以不看 limit 是否已有
+    // 「只取一件」「最多两件」「仅 1 个」这类**数量**语义
+    //   「只取一件」「最多取两件」「仅 1 个」——数字与关键词之间可能隔着字（「只**取**一件」）
+    const m = text.match(/(?:只|最多|仅|限|不超过)[^0-9一二两三四五六七八九十]{0,3}([0-9一二两三四五六七八九十])/);
+    if (m) {
+      const cn: Record<string, number> = { "一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10 };
+      const n = /[0-9]/.test(m[1]) ? Number(m[1]) : (cn[m[1]] || 0);
+      if (n > 0) return { forbid: "count", limit: n };
+    }
+  }
+  return { forbid, limit };
+}
 /** 副本对话 agent（缺口②）：说一句话 */
 const DUNGEON_TALK_AGENT = "convoy-doomsday-dungeon-talk";
 const DUNGEON_TALK_TIMEOUT_MS = 45000;
@@ -1797,13 +1864,28 @@ function dungeonBossPhaseInfo(s: FieldSurvivalState): { phase: number; immune: b
  * @returns true = **副本真的失败了**（调用方据此中止后续动作）；
  *          false = 没违规，或违规了但惩罚不是 fail（hp / boss_wake → 继续玩）
  */
-function checkDungeonRule(s: FieldSurvivalState, forbid: string, detail = "", opts?: { point?: string; value?: string; punish?: string; id?: string }): boolean {
+function checkDungeonRule(s: FieldSurvivalState, forbid: string, detail = "", opts?: { point?: string; value?: string; punish?: string; id?: string; readOnly?: boolean }): boolean {
   const hit = dungeonRules(s).find((r) => {
-    if (String(r.forbid) !== String(forbid)) return false;
+    // ★ 2026-12-18：规则语义兜底（loot+「只取 N 件」→ count）→ 运行时也纠正，
+    //   老档里选错 forbid 的规则不会再让玩家第一次交互就失败。
+    const _sem = normalizeRuleForbid(r);
+    if (_sem.forbid !== String(forbid)) return false;
     if (opts?.id != null && str(r.id) !== str(opts.id)) return false;
     if (forbid === "state") {
       if (opts?.point != null && str(r.point) !== str(opts.point)) return false;
       if (opts?.value != null && str(r.value) !== str(opts.value)) return false;
+    }
+    // ★ 2026-12-18：touch 规则的**物件指向**（AI 写「别掀报纸看日期」时带 point=报纸）
+    //   · 规则点名了物件 → 只对那个物件生效（点广告不该被判违规）
+    //   · 规则没点名 → 泛指「什么都别碰」
+    //   · readOnly（只读型交互：读报纸/看广告）→ 泛指的 touch 不算违规，
+    //     只有点名了该物件的规则才算（「别掀报纸」→ 点报纸仍违规）
+    if (forbid === "touch") {
+      if (opts?.readOnly) {
+        if (r.point == null || str(r.point) !== str(opts.point || "")) return false;
+      } else if (opts?.point != null && r.point != null && str(r.point) !== str(opts.point)) {
+        return false;
+      }
     }
     return true;
   });
@@ -5577,8 +5659,9 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
       // ★ 诡异规则「别开箱」：开箱即违规（缺口①）——先判再开，避免违规了还发东西
       if (checkDungeonRule(s, "loot", "你打开了箱子")) return;
       // ★ 待补③：限开 N 个箱子 —— 超过上限即违规
-      const _cRule = dungeonRules(s).find((r) => r.forbid === "count");
-      if (_cRule && num(_cRule.limit, 0) > 0 && num((s as any).dungeonProgress?.chests, 0) + 1 > num(_cRule.limit, 0)) {
+      const _cRule = dungeonRules(s).find((r) => normalizeRuleForbid(r).forbid === "count");
+      const _cLimit = _cRule ? normalizeRuleForbid(_cRule).limit || num(_cRule.limit, 0) : 0;
+      if (_cRule && _cLimit > 0 && num((s as any).dungeonProgress?.chests, 0) + 1 > _cLimit) {
         checkDungeonRule(s, "count", `你开了第 ${num((s as any).dungeonProgress?.chests, 0) + 1} 个箱子`);
         return;
       }
@@ -13395,7 +13478,41 @@ async function handle_action_inner(
       // 好感度 +5（答应邀请本身就是一个互动）
       const aff = await changeAffinity(context, s, String(c.id || roleId), 5, "接受空间邀请");
       pushEvent(s, `${c.name} 接受了邀请：${doc.reply}（好感度 ${aff.value}·${aff.tier}${aff.tierChanged ? " ↑" : ""}）`);
+      // ★ 2026-12-18：把客人的应答记进副本 → 前端进副本时让**角色自己开口**（主动搭话）
+      const _lines: Record<string, any[]> = ((s as any).dungeonGuestLines && typeof (s as any).dungeonGuestLines === "object")
+        ? (s as any).dungeonGuestLines
+        : ((s as any).dungeonGuestLines = {});
+      const _lk = String(dc.key || "");
+      const _arr = Array.isArray(_lines[_lk]) ? _lines[_lk] : (_lines[_lk] = []);
+      _arr.push({ who: String(c.name || roleId), roleId: String(c.id || roleId), text: String(doc.reply || "").slice(0, 120), at: Date.now() });
+      if (_arr.length > 8) _arr.splice(0, _arr.length - 8);
       return { code: 0, message: "ok", state: s, response: `${c.name}：「${doc.reply}」（好感度 ${aff.value}·${aff.tier}${aff.tierChanged ? "，关系提升！" : ""}）` };
+    }
+
+    case "sys_guest_talk": {
+      // ★ 2026-12-18：与被邀请进空间副本的故事角色**交谈** → 角色回一句话（LLM）+ 好感度 +
+      //   前端用气泡显示这句话。
+      const dc = (s as any).dungeonContext as any;
+      if (!dc || dc.kind !== "space") return okResp("只能在空间副本里和客人交谈");
+      const roleId = str(params?.roleId);
+      if (!roleId) return okResp("缺少 roleId");
+      const card = (s.npcCards || []).find((c: any) => String(c.id) === roleId || String(c.name) === roleId);
+      // ★ 场上那个客人实体（originRoleId 匹配）
+      const guest = (s.entities || []).find((e: any) => String(e?.originRoleId || "") === roleId)
+        || (s.entities || []).find((e: any) => String(e?.id || "") === roleId);
+      const who = String(card?.name || guest?.name || "对方");
+      const line = await dungeonTalkAI(context, {
+        place: String(dc.title || "这里"),
+        point: who,
+        desc: `你在和${who}搭话`,
+        player: String(playerEntity(s)?.name || "玩家"),
+        script: "",
+      });
+      // ★ 好感度 +（对话是增进关系的互动）
+      const _delta = Math.max(1, Math.round(num(params?.delta, 3)));
+      const aff = await changeAffinity(context, s, roleId, _delta, "和角色交谈");
+      pushEvent(s, `${who}：「${line}」（好感度 ${aff.value}·${aff.tier}${aff.tierChanged ? " ↑" : ""}）`);
+      return { code: 0, message: "ok", state: s, response: JSON.stringify({ line, aff }) };
     }
 
     case "sys_affinity_change": {
@@ -13907,11 +14024,23 @@ async function handle_action_inner(
       const act = str(params?.action || "explore");
       const dcCtx = (s as any).dungeonContext as any;
       const specAct = findDungeonInteractAction(dcCtx, name);
-      const action = specAct || act;
+      let action = specAct || act;
+      // ★ 2026-12-18：交互点**类型化** —— dialog（说话/可读）/ loot（拾取）
+      const _entry = findDungeonInteractEntry(dcCtx, name);
+      // ★ 2026-12-18：条目**已带明确 action**（story/truth/choice/toggle…）→ 不做类型推断
+      //   （否则「茶杯」这类剧情点会被关键词判成饮料→拾取，剧情就永远不推进）
+      const _actionGiven = !!action && action !== "explore";
+      const _ptype = str(params?.type) || str(_entry?.type)
+        || (_actionGiven ? "explore" : inferInteractType(name));
+      // loot 型走 loot 分支（宝箱式结算）；但明确 action 的条目不动
+      if (_ptype === "loot" && !_actionGiven) action = "loot";
       // ★ 诡异规则「别乱动」：只对**普通探查**判定。
       //   ★ 2026-12-15 修正：以前放在动作分支之前 → 任何交互（收集真相 / 剧情 / 开关 / 开箱）
       //     都会触发「别乱动」→ 玩家根本没法收集线索、也没法看剧情（诡异副本直接死锁）。
-      if (action === "explore" && checkDungeonRule(s, "touch", `你动了「${name}」`)) {
+      // ★ 2026-12-18：对话型（读/看）不算「碰」→ 只对**点名该物件**的 touch 规则生效；
+      //   其它交互（翻找/破坏）照旧按泛指 touch 判定。
+      if (action === "explore" && checkDungeonRule(s, "touch", `你动了「${name}」`,
+        _ptype === "dialog" ? { point: name, readOnly: true } : { point: name })) {
         return okResp("副本失败：违反了这里的规矩");
       }
       // ★ 交互计数（结局 B 档需要「触发交互点 ≥3」）
@@ -14025,8 +14154,9 @@ async function handle_action_inner(
           : ((s as any).dungeonOpened = {});
         if (openedMap[dcKey + "|" + name]) return okResp(`「${name}」已经被翻空了。`);
         if (checkDungeonRule(s, "loot", `你打开了「${name}」`)) return okResp("副本失败：违反了这里的规矩");
-        const _cRule = dungeonRules(s).find((r) => r.forbid === "count");
-        if (_cRule && num(_cRule.limit, 0) > 0 && num((s as any).dungeonProgress?.chests, 0) + 1 > num(_cRule.limit, 0)) {
+        const _cRule = dungeonRules(s).find((r) => normalizeRuleForbid(r).forbid === "count");
+        const _cLimit = _cRule ? normalizeRuleForbid(_cRule).limit || num(_cRule.limit, 0) : 0;
+        if (_cRule && _cLimit > 0 && num((s as any).dungeonProgress?.chests, 0) + 1 > _cLimit) {
           checkDungeonRule(s, "count", `你开了第 ${num((s as any).dungeonProgress?.chests, 0) + 1} 个箱子`);
           return okResp("副本失败：违反了这里的规矩");
         }
@@ -14035,14 +14165,55 @@ async function handle_action_inner(
           ? (s as any).dungeonProgress
           : ((s as any).dungeonProgress = { kills: 0, chests: 0 });
         _dp.chests = Math.round(num(_dp.chests, 0)) + 1;
-        const _drops = ["生锈的钥匙", "干粮", "荧光石", "废铁零件"];
-        const _drop = _drops[Math.floor(Math.random() * _drops.length)];
-        addBagItemToCard(s, _drop, 1);
+        // ★ 2026-12-18：拾取型按**交互点的物品清单**给（食物/饮料），
+        //   没清单才退回旧的随机四选一（宝箱行为一致）。
+        const _items: any[] = (() => {
+          try {
+            const raw = str(params?.items) || str(_entry?.items);
+            if (!raw) return [];
+            const arr = typeof raw === "string" ? JSON.parse(raw) : raw;
+            return Array.isArray(arr) ? arr : [];
+          } catch { return []; }
+        })();
+        let _drop = "";
+        let _dropQty = 1;
+        if (_items.length) {
+          const it0 = _items[0] || {};
+          _drop = str(it0?.name).slice(0, 16);
+          _dropQty = Math.max(1, Math.round(num(it0?.qty ?? it0?.count, 1)));
+          for (let i = 1; i < _items.length; i++) {
+            const itx = _items[i] || {};
+            const nmx = str(itx?.name).slice(0, 16);
+            if (nmx) addBagItemToCard(s, nmx, Math.max(1, Math.round(num(itx?.qty ?? itx?.count, 1))));
+          }
+        }
+        if (!_drop) {
+          // 兜底：按类型给食物/饮料类；都不是 → 旧的随机四选一（宝箱行为一致）
+          if (/饮|水|瓶|咖啡|茶|汤/.test(name)) { _drop = "矿泉水"; }
+          else if (/食|粮|餐|饭|罐|面包|饼干/.test(name)) { _drop = "干粮"; }
+          else {
+            const _drops = ["生锈的钥匙", "干粮", "荧光石", "废铁零件"];
+            _drop = _drops[Math.floor(Math.random() * _drops.length)];
+          }
+        }
+        addBagItemToCard(s, _drop, _dropQty);
         const _peLoot = playerEntity(s);
-        floater(s, `开箱：${name}`, _peLoot?.x ?? 0, (_peLoot?.y ?? 0) - 1.5);
-        pushEvent(s, `打开了「${name}」（获得 ${_drop}×1）`);
+        const _verb = _ptype === "loot" ? "拾取" : "开箱";
+        // ★ 2026-12-18：在场的故事角色看你拿走了东西 → 好感度 **减**（可正可负的互动）
+        if (_ptype === "loot") {
+          for (const _g of (s.entities || [])) {
+            const _oid = String((_g as any)?.originRoleId || "");
+            if (!_oid) continue;
+            if (String((_g as any)?.side) === "enemy") continue;
+            const _ga = await changeAffinity(context, s, _oid, -2, "你拿走了他面前的东西");
+            pushEvent(s, `${String(_g.name || "客人")} 看着你把「${name}」拿走（好感度 ${_ga.value}·${_ga.tier}）`);
+            break;
+          }
+        }
+        floater(s, `${_verb}：${name}`, _peLoot?.x ?? 0, (_peLoot?.y ?? 0) - 1.5);
+        pushEvent(s, `${_verb === "拾取" ? "拾取了" : "打开了"}「${name}」（获得 ${_drop}×${_dropQty}）`);
         void persistSys(context, s).catch(() => {});
-        return okResp(`你打开了「${name}」（获得 ${_drop}×1）`);
+        return okResp(`你${_verb === "拾取" ? "拾取" : "打开"}了「${name}」（获得 ${_drop}×${_dropQty}）`);
       }
       if (action === "repair") {
         // ★ 待补⑥：修车 —— 车库权威在**前端**（vehicleStore），宿主只发信号，
@@ -14100,6 +14271,24 @@ async function handle_action_inner(
         }
         pushEvent(s, `${name}：${line}`);
         return okResp(line);
+      }
+      // ★ 2026-12-18：**对话型**交互（乘客/报纸/广告…）→ 直接给可读内容，
+      //   不走「探查给线索物品」那套（对话不该白送东西）。
+      if (_ptype === "dialog" && (action === "explore" || action === "talk" || action === "story")) {
+        const _say = str(params?.say) || str(_entry?.say) || defaultInteractSay(name);
+        const _dk = str(dc.key);
+        const _dex: Record<string, boolean> = ((s as any).dungeonExplored && typeof (s as any).dungeonExplored === "object")
+          ? (s as any).dungeonExplored
+          : ((s as any).dungeonExplored = {});
+        const _dfirst = !_dex[_dk + "|" + name];
+        _dex[_dk + "|" + name] = true;
+        const _line = _say || str(params?.desc) || `「${name}」没什么特别的。`;
+        if (_dfirst) {
+          pushEvent(s, `${name}：${_line}`);
+          void persistSys(context, s).catch(() => {});
+          return okResp(_line);
+        }
+        return okResp(`「${name}」你已经看过了。${_line}`);
       }
       const key = str(dc.key);
       const explored: Record<string, boolean> = ((s as any).dungeonExplored && typeof (s as any).dungeonExplored === "object")

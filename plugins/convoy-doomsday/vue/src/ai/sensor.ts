@@ -8,6 +8,7 @@
  * - 世界信息（地图、时间）
  */
 
+import { getDungeonAiTargets } from "./dungeonTargets";
 import type {
   AIPerception,
   AIResourcePerception,
@@ -126,6 +127,19 @@ function senseNearby(entity: Entity, state: GameState): AIPerception["nearby"] {
         position: { x: e.x, y: e.y, name: e.name },
       });
     }
+  }
+
+  // ★ 2026-12-18：副本里的交互点（报纸/广告/食物/饮料/乘客…）不在实体表里 →
+  //   挂到 nearby.npcs，AI 才会「看见」它们并主动过去交互（用户需求）。
+  for (const t of getDungeonAiTargets()) {
+    const dist = Math.hypot(t.x - entity.x, t.y - entity.y);
+    if (dist > PERCEPTION_RADIUS * 1.5) continue;
+    npcs.push({
+      id: t.id,
+      name: t.name,
+      distance: Math.round(dist * 10) / 10,
+      position: { x: t.x, y: t.y, name: t.name },
+    } as any);
   }
 
   // 按距离排序
