@@ -24,6 +24,10 @@ export interface DungeonEntityRow {
   /** ★ 2026-12-18：能不能改形象。非诡异副本的 AI 设计 NPC/物件没有
    *   spec.weird 的 sprite 字段可写回 → editable=false → 不显示形象按钮。 */
   editable?: boolean;
+  /** ★ 2026-12-19：这一行的**交互类型**（dialog/loot/explore），可改 */
+  interactType?: string;
+  /** ★ 2026-12-19：这一行属于「物件」还是「NPC」（决定类型写回哪里） */
+  scope?: "prop" | "npc";
 }
 
 const props = defineProps<{
@@ -39,9 +43,18 @@ const props = defineProps<{
   onOpenAppearance?: (row: DungeonEntityRow) => void;
   /** 清除形象 */
   onClearSprite?: (row: DungeonEntityRow) => void;
+  /** ★ 2026-12-19：改某一行的**交互类型**（对话 / 拾取 / 探查） */
+  onSetInteractType?: (row: DungeonEntityRow, type: string) => void;
+  /** ★ 2026-12-19：打开副本编辑器（摆放物件 / 增删障碍） */
+  onOpenPlace?: () => void;
 }>();
 
-const emit = defineEmits<{ (e: "close"): void; (e: "open-appearance", row: DungeonEntityRow): void }>();
+const emit = defineEmits<{
+  (e: "close"): void;
+  (e: "open-appearance", row: DungeonEntityRow): void;
+  (e: "set-type", row: DungeonEntityRow, type: string): void;
+  (e: "open-place"): void;
+}>();
 
 const pos = ref({ x: 60, y: 40 });
 const fullscreen = ref(false);
@@ -161,9 +174,21 @@ function clearSprite(row: DungeonEntityRow): void {
       <div v-if="props_.length" class="dnm__sec">
         <div class="dnm__sec-h">物件（{{ props_.length }}）</div>
         <div v-for="p in props_" :key="'p' + p.id" class="dnm__card">
+          <img class="dnm__pic" :src="spriteUrls['prop:' + p.id] || ''" alt="" />
           <div class="dnm__info">
             <div class="dnm__name">📦 {{ p.name || p.id }}</div>
             <div class="dnm__desc">{{ p.desc || "" }}</div>
+            <!-- ★ 2026-12-19：物件的**交互类型**可改 -->
+            <select class="dnm__type" :value="p.interactType || 'explore'" @change="emit('set-type', p, ($event.target as HTMLSelectElement).value)">
+              <option value="dialog">💬 对话</option>
+              <option value="loot">🍎 拾取</option>
+              <option value="explore">🔍 探查</option>
+            </select>
+          </div>
+          <div class="dnm__ops">
+            <button class="dnm__btn" :disabled="busy" @click="emit('open-appearance', p)">🎨 实体形象</button>
+            <button class="dnm__btn" :disabled="busy" @click="genSprite(p)">✨ 直接 AI 生成</button>
+            <button v-if="p.sprite" class="dnm__btn" @click="clearSprite(p)">清除形象</button>
           </div>
         </div>
       </div>
@@ -177,6 +202,12 @@ function clearSprite(row: DungeonEntityRow): void {
           <div class="dnm__info">
             <div class="dnm__name">{{ n.name || n.id }}</div>
             <div class="dnm__desc">{{ n.desc || "" }}</div>
+            <!-- ★ 2026-12-19：NPC 的**交互类型**也可改 -->
+            <select v-if="n.interactType !== undefined" class="dnm__type" :value="n.interactType || 'explore'" @change="emit('set-type', n, ($event.target as HTMLSelectElement).value)">
+              <option value="dialog">💬 对话</option>
+              <option value="loot">🍎 拾取</option>
+              <option value="explore">🔍 探查</option>
+            </select>
           </div>
           <div class="dnm__ops">
             <button v-if="canEdit(n)" class="dnm__btn" :disabled="busy" @click="emit('open-appearance', n)">🎨 实体形象</button>
@@ -189,6 +220,8 @@ function clearSprite(row: DungeonEntityRow): void {
 
     <div class="dnm__foot">
       <span class="dnm__busy" v-if="busy">正在生成形象…</span>
+      <!-- ★ 2026-12-19：摆放物件 → 副本编辑器（拖动物件 / 增删障碍） -->
+      <button class="dnm__btn" @click="emit('open-place')">🖐 摆放物件</button>
       <button class="dnm__btn dnm__btn--main" @click="emit('close')">关闭</button>
     </div>
   </div>
@@ -272,6 +305,11 @@ function clearSprite(row: DungeonEntityRow): void {
 .dnm__btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .dnm__btn--main { background: rgba(126, 208, 126, 0.2); border-color: rgba(126, 208, 126, 0.45); color: #c8f0c8; }
 .dnm__empty { color: #7d8b99; }
+.dnm__type {
+  margin-top: 4px; font-size: 11px; padding: 2px 4px;
+  background: rgba(255, 255, 255, 0.07); color: #dfe8f0;
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px;
+}
 .dnm__foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .dnm__busy { color: #ffd76a; }
 </style>

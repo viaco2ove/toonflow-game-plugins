@@ -1618,24 +1618,32 @@ function dungeonContentRowsOf(spec: any): any[] {
   const d = (spec?.design || {}) as any;
   let i = 0;
   for (const o of (Array.isArray(d.objectives) ? d.objectives : []).filter((x: any) => String(x?.type) === "explore")) {
+    const _nm = String(o?.desc || "要去的地方");
+    const _it = (Array.isArray(spec?.interact) ? spec.interact : []).find((x: any) => String(x?.kind || "") === _nm);
     rows.push({
       kind: "npc",
       id: `explore_${i++}`,
-      name: String(o?.desc || "要去的地方"),
+      name: _nm,
       desc: String(o?.desc || ""),
-      sprite: "",
+      sprite: String(_it?.sprite || ""),
       editable: false,
+      // ★ 2026-12-19：NPC 的交互类型可改（写进设计单的 interactType）
+      interactType: String(o?.interactType || _it?.type || "explore"),
+      scope: "npc",
     });
   }
   let j = 0;
   for (const it of Array.isArray(spec?.interact) ? spec.interact : []) {
     rows.push({
       kind: "prop",
-      id: `prop_${j++}`,
+      id: String(it?.kind || `prop_${j++}`),   // ★ id 用 kind 名 → 形象/类型写回能定位到条目
       name: String(it?.kind || "物件"),
       desc: String(it?.desc || ""),
-      sprite: "",
-      editable: false,
+      sprite: String(it?.sprite || ""),
+      // ★ 2026-12-19：物件的形象与交互类型都可改
+      editable: true,
+      interactType: String(it?.type || "explore"),
+      scope: "prop",
     });
   }
   return rows;
@@ -1678,6 +1686,54 @@ function onSysDungeonOpenNpc(): void {
   dungeonNpcRows.value = dungeonContentRowsOf(spec);
   dungeonNpcTitle.value = String(dungeonEditing.value?.title || "");
   dungeonNpcOpen.value = true;
+}
+
+/** ★ 2026-12-19：改某一行的**交互类型**（物件 / NPC 都可改） */
+async function onSysDungeonSetInteractType(row: any, type: string): Promise<void> {
+  const key = String(dungeonEditing.value?.key || "");
+  if (!key || !row) return;
+  const scope = String(row?.scope || "prop") as "prop" | "npc";
+  const kind = String(row?.kind || row?.name || "");
+  const r = await updateDungeonInteractType(key, { kind, scope }, String(type || "explore"));
+  showToast(r.ok ? `✅ ${r.msg}` : `⚠ ${r.msg}`, 2600);
+  if (!r.ok) return;
+  await onSysDungeonEdit(dungeonEditing.value);
+  dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec);
+}
+
+/** ★ 2026-12-19：物件的**实体形象**写回（spec.interact[].sprite） */
+async function onSysDungeonPropSprite(row: any, image: string): Promise<void> {
+  const key = String(dungeonEditing.value?.key || "");
+  const kind = String(row?.kind || row?.name || "");
+  if (!key || !kind) return;
+  const r = await updateDungeonInteractSprite(key, kind, String(image || ""));
+  showToast(r.ok ? `🎨 ${r.msg}` : `⚠ ${r.msg}`, 2600);
+  if (!r.ok) return;
+  await onSysDungeonEdit(dungeonEditing.value);
+  dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec);
+}
+
+/* ★ 2026-12-19：副本编辑器（摆放物件 / 增删障碍） */
+const dungeonPlaceOpen = ref(false);
+const dungeonPlaceData = ref<DungeonEditData | null>(null);
+async function onSysDungeonOpenPlace(): Promise<void> {
+  const key = String(dungeonEditing.value?.key || "");
+  if (!key) { showToast("⚠ 没有正在编辑的副本", 2500); return; }
+  const r = await loadDungeonEditData(key);
+  if (!r.ok || !r.data) { showToast(`⚠ ${r.msg}`, 3000); return; }
+  dungeonPlaceData.value = r.data;
+  dungeonPlaceOpen.value = true;
+}
+async function onDungeonPlaceSave(edit: { interactAts: Record<string, { x: number; y: number }>; customWalls: number[][] }): Promise<void> {
+  const key = String(dungeonEditing.value?.key || "");
+  if (!key) return;
+  const r = await saveDungeonPlacement(key, edit);
+  showToast(r.ok ? `✅ ${r.msg}` : `⚠ ${r.msg}`, 2800);
+  if (!r.ok) return;
+  dungeonPlaceOpen.value = false;
+  await onSysDungeonEdit(dungeonEditing.value);
+  dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec);
+  showToast("🗺 摆放已应用（重新进入副本生效）", 2600);
 }
 
 /** ★ 打开副本实体的「实体形象面板」（预选 / 扩充 / AI 生成 / 我的生成） */
@@ -1730,8 +1786,11 @@ async function onSysDungeonNpcSprite(row: any): Promise<string> {
   const save = loaded.save;
   const spec: any = save.spec || {};
   const w: any = spec.weird || {};
-  const who = row?.kind === "boss" ? "最终 BOSS" : row?.kind === "mob" ? "野怪" : "NPC";
-  const prompt = `${who}「${row?.name || ""}」${row?.desc || ""}，末世废土民俗诡异风格，角色立绘`;
+  const who = row?.kind === "boss" ? "最终 BOSS" : row?.kind === "mob" ? "野怪"
+    : row?.kind === "prop" ? "副本物件" : "NPC";
+  const prompt = row?.kind === "prop"
+    ? `副本里的物件「${row?.name || ""}」${row?.desc || ""}，末世废土民俗诡异风格，物件立绘（单体物品，居中，纯色背景）`
+    : `${who}「${row?.name || ""}」${row?.desc || ""}，末世废土民俗诡异风格，角色立绘`;
   const resp = await sendSysCmdAwait("sys_sprite_generate", { prompt }, 120000);
   let image = "";
   try {
@@ -1747,6 +1806,10 @@ async function onSysDungeonNpcSprite(row: any): Promise<string> {
   } else if (row?.kind === "npc") {
     const n = (w.npcs || []).find((x: any) => String(x?.id) === String(row?.id));
     if (n) n.sprite = image;
+  } else if (row?.kind === "prop") {
+    // ★ 2026-12-19：物件形象写在 spec.interact[] 条目上
+    const it = (Array.isArray(spec.interact) ? spec.interact : []).find((x: any) => String(x?.kind || "") === String(row?.id || ""));
+    if (it) it.sprite = image;
   }
   spec.weird = w;
   save.spec = spec;
@@ -1769,6 +1832,9 @@ function onSysDungeonNpcClearSprite(row: any): void {
   } else if (row?.kind === "npc") {
     const n = (w.npcs || []).find((x: any) => String(x?.id) === String(row?.id));
     if (n) n.sprite = "";
+  } else if (row?.kind === "prop") {
+    const it = (Array.isArray(spec.interact) ? spec.interact : []).find((x: any) => String(x?.kind || "") === String(row?.id || ""));
+    if (it) it.sprite = "";
   }
   spec.weird = w;
   dungeonEditing.value = { ...dungeonEditing.value, spec };
@@ -15886,8 +15952,24 @@ watch(() => state.value?.phase, (p) => {
         :busy="dungeonRegenBusy"
         :on-gen-sprite="onSysDungeonNpcSprite"
         :on-clear-sprite="onSysDungeonNpcClearSprite"
+        :on-set-interact-type="onSysDungeonSetInteractType"
+        :on-open-place="onSysDungeonOpenPlace"
         @open-appearance="onSysDungeonOpenAppearance"
+        @set-type="onSysDungeonSetInteractType"
+        @open-place="onSysDungeonOpenPlace"
         @close="dungeonNpcOpen = false"
+      />
+      <!-- ★ 2026-12-19：副本编辑器（摆放物件 / 增加障碍 / 消除障碍，可拖动可全屏） -->
+      <DungeonPlaceEditor
+        v-if="dungeonPlaceOpen && dungeonPlaceData"
+        :dungeon-title="dungeonNpcTitle"
+        :width="dungeonPlaceData.width"
+        :height="dungeonPlaceData.height"
+        :walls="dungeonPlaceData.walls"
+        :custom-walls="dungeonPlaceData.customWalls"
+        :points="dungeonPlaceData.points"
+        @save="onDungeonPlaceSave"
+        @close="dungeonPlaceOpen = false"
       />
       <!-- ★ 剧情副本弹窗（可拖动 / 可全屏，台词 / 历史双模式 / 心结点选择态）
            ★★ 已移到「系统面板」外层（见模板末尾）：副本入场剧情与诡异副本结算面板

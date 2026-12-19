@@ -1072,7 +1072,10 @@ export async function regenerateDungeonProto(key: string): Promise<{ ok: boolean
  * ★ 重新生成地图 json（2026-12-16）：用存档里的设计单重跑房间编译
  *   （房间布局/物件/出口重掷，外观仍用当前原型图集）。
  */
-export async function regenerateDungeonMap(key: string): Promise<{ ok: boolean; msg: string }> {
+export async function regenerateDungeonMap(
+  key: string,
+  opts?: { keepSeed?: boolean; customWalls?: number[][] },
+): Promise<{ ok: boolean; msg: string }> {
   const k = String(key || "");
   if (!k) return { ok: false, msg: "没有指定副本" };
   const loaded = await dungeonStore.loadDungeon(k);
@@ -1101,9 +1104,15 @@ export async function regenerateDungeonMap(key: string): Promise<{ ok: boolean; 
   const terrainId = themeToTerrainId(String(design.room?.theme || "cellar"));
   const ref2 = await readDungeonTerrain(`terrain.${terrainId}.json`);
   const pal: DungeonPalette = (ref2 && typeof ref2.palette === "object") ? ref2.palette : {};
-  // 换 seed → 布局/物件重掷
-  const seed = Math.floor(Math.random() * 1e6);
-  const room = composeDungeonRoom(design, pal, seed, { atlas });
+  // 换 seed → 布局/物件重掷（keepSeed：副本编辑器保存时保持原布局，只改障碍/落点）
+  const seed = opts?.keepSeed
+    ? (Math.round(Number((spec as any)?.seed)) || 1)
+    : Math.floor(Math.random() * 1e6);
+  const room = composeDungeonRoom(design, pal, seed, {
+    atlas,
+    // ★ 2026-12-19：副本编辑器画的障碍 → 叠加到程序墙之上
+    customWalls: opts?.customWalls ?? (spec as any)?.customWalls ?? [],
+  });
   save.tiled = room.tiled;
   (save.spec as any).seed = seed;
   await externalizeDungeonAtlas(room.tiled, k);
@@ -1120,8 +1129,21 @@ export async function regenerateDungeonMap(key: string): Promise<{ ok: boolean; 
  */
 export function applyDungeonEntitySprite(spec: any, kind: string, id: string, image: string): boolean {
   if (!spec || !image) return false;
-  const w: any = spec.weird || (spec.weird = {});
   const key = String(id || "");
+  // ★ 2026-12-19：物件（prop）的形象写在 spec.interact[] 条目上（按 kind 名匹配）
+  if (kind === "prop") {
+    const list = Array.isArray(spec.interact) ? spec.interact : [];
+    const hit = list.find((x: any) => String(x?.kind || "") === key);
+    if (!hit) return false;
+    hit.sprite = image;
+    const d: any = spec.design;
+    if (d && Array.isArray(d.interact)) {
+      const di = d.interact.find((x: any) => String(x?.kind || "") === key);
+      if (di) di.sprite = image;
+    }
+    return true;
+  }
+  const w: any = spec.weird || (spec.weird = {});
   if (kind === "boss") {
     if (!w.boss) return false;
     w.boss.sprite = image;
@@ -1494,4 +1516,207 @@ async function sendTickAwait(action: string, params: Record<string, unknown>): P
   const r = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 8000);
   if (r.status === "timeout") return "";
   return r.ok ? String(r.response || "") : "";
+}
+
+
+/* ============================================================
+   ★ 副本内容编辑（2026-12-19 用户需求）
+   ------------------------------------------------------------
+   ① 改物件/NPC 的**交互类型**（对话 / 拾取 / 探查）
+   ② 改物件的**实体形象**
+   ③ 副本编辑器：拖动物件 + 增删障碍 → 保存
+   ============================================================ */
+
+/** 交互类型显示名 */
+export const INTERACT_TYPE_LABEL: Record<string, string> = {
+  dialog: "💬 对话",
+  loot: "🍎 拾取",
+  explore: "🔍 探查",
+};
+
+/** 找到 spec.interact 里某条（按 kind 名匹配） */
+function findInteractEntry(spec: any, kind: string): any {
+  const list = Array.isArray(spec?.interact) ? spec.interact : [];
+  return list.find((it: any) => String(it?.kind || "") === String(kind || "")) || null;
+}
+
+/**
+ * 改某个交互对象的**交互类型**。
+ *   · 物件（spec.interact 条目）→ 改 type，落档即生效（宿主按 spec 判行为）
+ *   · NPC（design.objectives 的 explore 目标）→ 改 interactType，需要重编译地图才落点
+ */
+export async function updateDungeonInteractType(
+  key: string,
+  target: { kind: string; scope: "prop" | "npc" },
+  type: string,
+): Promise<{ ok: boolean; msg: string }> {
+  const k = String(key || "");
+  if (!k) return { ok: false, msg: "没有指定副本" };
+  const t = String(type || "");
+  if (!INTERACT_TYPE_LABEL[t]) return { ok: false, msg: `未知的交互类型：${t}` };
+  const loaded = await dungeonStore.loadDungeon(k);
+  if (loaded.status !== "ok") return { ok: false, msg: "副本档读取失败" };
+  const save = loaded.save;
+  const spec: any = save.spec || {};
+  if (target.scope === "prop") {
+    const hit = findInteractEntry(spec, target.kind);
+    if (!hit) return { ok: false, msg: `没找到物件「${target.kind}」` };
+    hit.type = t;
+    // ★ 落档后**同步设计单**（下次重新生成地图别把类型覆盖回去）
+    const d: any = spec.design;
+    if (d && Array.isArray(d.interact)) {
+      const di = d.interact.find((x: any) => String(x?.kind || "") === String(target.kind));
+      if (di) di.type = t;
+    }
+  } else {
+    // NPC（explore 目标）→ 写在设计单的目标条目上
+    const d: any = spec.design;
+    const objs = Array.isArray(d?.objectives) ? d.objectives : [];
+    const hit = objs.find((o: any) => String(o?.desc || "") === String(target.kind));
+    if (!hit) return { ok: false, msg: `没找到 NPC「${target.kind}」` };
+    hit.interactType = t;
+    // 同时在 spec 里留一份（面板回显用）
+    const list = Array.isArray(spec.interact) ? spec.interact : (spec.interact = []);
+    if (!list.some((x: any) => String(x?.kind || "") === String(target.kind))) {
+      list.push({ kind: String(target.kind), type: t, desc: String(hit.desc || ""), fromObjective: true });
+    } else {
+      const e2 = list.find((x: any) => String(x?.kind || "") === String(target.kind));
+      if (e2) e2.type = t;
+    }
+  }
+  save.spec = spec;
+  const res = await dungeonStore.saveDungeon(save);
+  if (!res.ok) return { ok: false, msg: `落档失败：${dungeonSaveFailMsg(String((res as any).reason || ""))}` };
+  // ★ NPC 类型改了要重编译地图（它决定落成「可交互热点」还是「NPC 标记」）
+  if (target.scope === "npc") {
+    const rg = await regenerateDungeonMap(k, { keepSeed: true, customWalls: spec.customWalls || [] });
+    if (!rg.ok) return { ok: false, msg: `类型已保存，但地图重编译失败：${rg.msg}` };
+  }
+  return { ok: true, msg: `「${target.kind}」的交互类型已改成 ${INTERACT_TYPE_LABEL[t]}` };
+}
+
+/** 改物件的**实体形象**（写 spec.interact[].sprite + 设计单同步） */
+export async function updateDungeonInteractSprite(
+  key: string,
+  kind: string,
+  sprite: string,
+): Promise<{ ok: boolean; msg: string }> {
+  const k = String(key || "");
+  if (!k) return { ok: false, msg: "没有指定副本" };
+  const loaded = await dungeonStore.loadDungeon(k);
+  if (loaded.status !== "ok") return { ok: false, msg: "副本档读取失败" };
+  const save = loaded.save;
+  const spec: any = save.spec || {};
+  const hit = findInteractEntry(spec, kind);
+  if (!hit) return { ok: false, msg: `没找到物件「${kind}」` };
+  hit.sprite = String(sprite || "");
+  const d: any = spec.design;
+  if (d && Array.isArray(d.interact)) {
+    const di = d.interact.find((x: any) => String(x?.kind || "") === String(kind));
+    if (di) di.sprite = String(sprite || "");
+  }
+  save.spec = spec;
+  const res = await dungeonStore.saveDungeon(save);
+  if (!res.ok) return { ok: false, msg: `落档失败：${dungeonSaveFailMsg(String((res as any).reason || ""))}` };
+  return { ok: true, msg: sprite ? `「${kind}」形象已更新` : `「${kind}」形象已清除` };
+}
+
+/**
+ * ★ 副本编辑器保存：物件落点（世界坐标）+ 自定义障碍（格坐标）
+ *   → 重编译房间（保持 seed）→ 落档 → 重新注册关卡
+ */
+export async function saveDungeonPlacement(
+  key: string,
+  edit: { interactAts?: Record<string, { x: number; y: number }>; customWalls?: number[][] },
+): Promise<{ ok: boolean; msg: string }> {
+  const k = String(key || "");
+  if (!k) return { ok: false, msg: "没有指定副本" };
+  const loaded = await dungeonStore.loadDungeon(k);
+  if (loaded.status !== "ok") return { ok: false, msg: "副本档读取失败" };
+  const save = loaded.save;
+  const spec: any = save.spec || {};
+  const d: any = spec.design;
+  if (!d || !d.room) return { ok: false, msg: "这个副本没有设计单，无法摆放" };
+
+  // ① 物件落点 → spec.interact[].at（世界坐标，compose 会按它落点）
+  const ats = edit.interactAts || {};
+  for (const [kind, at] of Object.entries(ats)) {
+    const hit = findInteractEntry(spec, kind);
+    if (hit) hit.at = { x: Number(at?.x || 0), y: Number(at?.y || 0) };
+    const di = Array.isArray(d.interact) ? d.interact.find((x: any) => String(x?.kind || "") === kind) : null;
+    if (di) di.at = { x: Number(at?.x || 0), y: Number(at?.y || 0) };
+  }
+  // ② 自定义障碍
+  const walls = (edit.customWalls || []).map((c: any) => [Math.round(Number(c?.[0])), Math.round(Number(c?.[1]))]);
+  spec.customWalls = walls;
+  save.spec = spec;
+
+  // ③ 重编译（保持 seed，只改障碍与落点）
+  const rg = await regenerateDungeonMap(k, { keepSeed: true, customWalls: walls });
+  if (!rg.ok) return { ok: false, msg: `摆放保存失败：${rg.msg}` };
+  // regenerateDungeonMap 已落档 spec（它读的是同一份 save.spec）——补一次确保 customWalls 在档里
+  const loaded2 = await dungeonStore.loadDungeon(k);
+  if (loaded2.status === "ok") {
+    (loaded2.save.spec as any).customWalls = walls;
+    await dungeonStore.saveDungeon(loaded2.save);
+  }
+  return { ok: true, msg: `摆放已保存（物件 ${Object.keys(ats).length} 个 / 障碍 ${walls.length} 格）` };
+}
+
+
+/**
+ * ★ 副本编辑器数据（2026-12-19）：读档 → 房间尺寸 / 碰撞格 / 自定义障碍 / 物件落点
+ *   walls        = 程序墙（只读，红框显示）
+ *   customWalls  = 玩家加的障碍（可编辑）
+ *   points       = 可摆放的物件（来自 spec.interact，带当前世界坐标）
+ */
+export interface DungeonEditData {
+  width: number;
+  height: number;
+  walls: number[][];
+  customWalls: number[][];
+  points: Array<{ kind: string; x: number; y: number; type: string; desc: string }>;
+  theme: string;
+}
+export async function loadDungeonEditData(key: string): Promise<{ ok: boolean; msg: string; data?: DungeonEditData }> {
+  const k = String(key || "");
+  if (!k) return { ok: false, msg: "没有指定副本" };
+  const loaded = await dungeonStore.loadDungeon(k);
+  if (loaded.status !== "ok") return { ok: false, msg: "副本档读取失败" };
+  const save = loaded.save;
+  const spec: any = save.spec || {};
+  const design: any = spec.design;
+  if (!design || !design.room) return { ok: false, msg: "这个副本没有设计单，无法摆放" };
+  const dim = finalRoomDims(design);
+  const W = dim.w;
+  const H = dim.h;
+  // 碰撞格：从已保存地图的 Props 层取（gid = 调色板里的墙 gid）
+  const themeId = themeToTerrainId(String(design.room?.theme || "cellar"));
+  const ref2 = await readDungeonTerrain(`terrain.${themeId}.json`);
+  const pal: DungeonPalette = (ref2 && typeof ref2.palette === "object") ? ref2.palette : {};
+  const gidWall = Math.round(Number(pal.wall ?? 7406)) || 7406;
+  const walls: number[][] = [];
+  const propsLayer = (save.tiled?.layers || []).find((l: any) => l?.name === "Props");
+  const pdata = Array.isArray(propsLayer?.data) ? propsLayer.data : [];
+  for (let r = 0; r < H; r++) {
+    for (let c = 0; c < W; c++) {
+      const gid = Number(pdata[r * W + c] || 0);
+      if (gid && gid === gidWall) walls.push([c, r]);
+    }
+  }
+  const customWalls = (Array.isArray(spec.customWalls) ? spec.customWalls : []).map((c: any) => [Math.round(Number(c?.[0])), Math.round(Number(c?.[1]))]);
+  const points = (Array.isArray(spec.interact) ? spec.interact : [])
+    .filter((it: any) => it && !it.fromObjective)
+    .map((it: any) => ({
+      kind: String(it?.kind || "物件"),
+      x: Number(it?.at?.x ?? 0),
+      y: Number(it?.at?.y ?? 0),
+      type: String(it?.type || ""),
+      desc: String(it?.desc || ""),
+    }));
+  return {
+    ok: true,
+    msg: "",
+    data: { width: W, height: H, walls, customWalls, points, theme: String(design.room?.theme || "cellar") },
+  };
 }

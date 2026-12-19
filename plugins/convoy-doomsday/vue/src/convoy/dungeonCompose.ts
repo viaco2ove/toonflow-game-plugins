@@ -138,7 +138,7 @@ export function composeDungeonRoom(
   design: DungeonDesign,
   pal: DungeonPalette,
   seed: number,
-  opts?: { atlas?: DungeonAtlas | null },
+  opts?: { atlas?: DungeonAtlas | null; /** ★ 自定义障碍（副本编辑器画的）：图块坐标 [c,r][] */ customWalls?: number[][] },
 ): ComposedDungeon {
   const room = design?.room || { size: "small", layout: "open", theme: "cellar" };
   // ★ 诡异副本固定 32×20（诡异副本.增强.v2.详细.md §3.2：房间 32×20，模板落点按此设计）
@@ -197,6 +197,14 @@ export function composeDungeonRoom(
         put(blocked, c, r, 1);
       }
     }
+  }
+  // ★ ②b 自定义障碍（副本编辑器「增加/消除障碍」画的）—— 叠加在程序墙之上
+  for (const cell of (opts?.customWalls || [])) {
+    const c = Math.round(num((cell as any)?.[0], -1));
+    const r = Math.round(num((cell as any)?.[1], -1));
+    if (c < 0 || r < 0 || c >= W || r >= H) continue;
+    put(props, c, r, gidWall);
+    put(blocked, c, r, 1);
   }
 
   // ③ 内部分隔（按 layout）
@@ -420,7 +428,15 @@ export function composeDungeonRoom(
   });
   const interacts = (Array.isArray(design?.interact) ? design.interact : []).slice(0, 2);
   interacts.forEach((it: any, i: number) => {
-    const spot = findFreeSpot(100 + i, i);
+    // ★ 副本编辑器拖动过 → 用 at 落点（世界坐标 → 图块坐标）
+    const _at0 = (it as any)?.at && typeof (it as any).at === "object" ? (it as any).at : null;
+    let spot: { c: number; r: number } | null = null;
+    if (_at0) {
+      const cc = Math.round(num(_at0.x, 0) + W / 2);
+      const rr = Math.round(num(_at0.y, 0) + H / 2);
+      if (cc > 0 && rr > 0 && cc < W - 1 && rr < H - 1 && !isWall(cc, rr)) spot = { c: cc, r: rr };
+    }
+    if (!spot) spot = findFreeSpot(100 + i, i);
     if (!spot) return;
     spawns.push({
       kind: "npc",
@@ -431,6 +447,8 @@ export function composeDungeonRoom(
       y: spot.r - H / 2,
       hp: 30,
       desc: String(it?.desc || ""),
+      // ★ 2026-12-19：物件的**实体形象**（副本内容面板里改的）→ 渲染层用它画这个物件
+      sprite: String(it?.sprite || ""),
     });
   });
 

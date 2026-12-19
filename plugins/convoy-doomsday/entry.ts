@@ -9472,6 +9472,12 @@ function spawnDungeonEntities(s: FieldSurvivalState, dungeonKey: string, spawns:
     // ★ 实体类型（前端编译器给的，如 ZOMBIE / ORC）—— 渲染层靠它选贴图
     if (str(raw.entityType)) (e as any).entity_type = str(raw.entityType);
     if (str(raw.desc)) (e as any).desc = str(raw.desc);
+    // ★ 2026-12-19：物件的**实体形象**（副本内容面板里改的）→ 渲染层按 customSprite 画它
+    if (str(raw.sprite)) {
+      (e as any).exSprite = str(raw.sprite);
+      (e as any).customSprite = { image: str(raw.sprite), source: "dungeon" };
+      (e as any).dungeonSprite = str(raw.sprite);
+    }
     (e as any).isLocal = true;          // 副本怪是本副本专属 → 切图时不带到主轴
     s.entities.push(e);
     n += 1;
