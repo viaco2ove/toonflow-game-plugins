@@ -1302,6 +1302,9 @@ const dungeonGenBusy = ref(false);
 const dungeonGenBusyText = ref("");
 /** ★ 正在修改的副本条目（null = 新建模式） */
 const dungeonEditing = ref<any>(null);
+/** ★ 2026-12-20：**副本 key 的独立备份** —— dungeonEditing 在「保存副本信息」后会被置 null，
+ *   但副本内容面板还开着（改形象 / 清除形象要落档）→ key 不能跟着一起没了。 */
+const dungeonEditingKey = ref<string>("");
 /** ★ 编辑模式：原型图 dataURL / 重生成中 / NPC 弹窗（2026-12-16） */
 const dungeonProtoImage = ref("");
 const dungeonRegenBusy = ref(false);
@@ -1326,6 +1329,7 @@ async function onSysDungeonEdit(entry: any): Promise<void> {
   const loaded = await dungeonStore.loadDungeon(key);
   if (loaded.status !== "ok") { showToast("⚠ 副本档读取失败"); return; }
   const spec = (loaded.save.spec || {}) as any;
+  dungeonEditingKey.value = key;
   dungeonEditing.value = {
     key,
     kind: String(loaded.save.kind || "story"),
@@ -1346,7 +1350,7 @@ async function onSysDungeonEdit(entry: any): Promise<void> {
     showToast(`⚠ 原型插画读取失败：${String(e?.message || e).slice(0, 40)}`, 3200);
   }
   // ★ NPC 清单（BOSS/怪/NPC + 形象 + **非诡异副本的 AI 设计 NPC/物件**）
-  dungeonNpcRows.value = dungeonContentRowsOf(spec);
+  dungeonNpcRows.value = dungeonContentRowsOf(spec, dungeonEditing.value?.key || dungeonEditingKey.value);
   dungeonGenFormPrefill.value = {
     kind: String(loaded.save.kind || "story"),
     subtype: String(loaded.save.subtype || ""),
@@ -1624,8 +1628,11 @@ function dungeonNpcRowsOf(w: any): any[] {
  *   —— explore 目标（地图上的 NPC 标记）与 interact（物件/事件/宝箱）。
  *   这些没有 spec.weird 的 sprite 字段可写回 → editable=false（形象按钮不显示）。
  */
-function dungeonContentRowsOf(spec: any): any[] {
+function dungeonContentRowsOf(spec: any, dKey?: string): any[] {
   const rows = dungeonNpcRowsOf(spec?.weird);
+  // ★ 2026-12-20：每行带上**副本 key** —— 「清除形象」要靠它落档
+  //   （dungeonEditing 在「保存副本信息」后会被置 null → 那时只有行上的 key 可用）
+  const _key = String(dKey || "");
   const d = (spec?.design || {}) as any;
   let i = 0;
   for (const o of (Array.isArray(d.objectives) ? d.objectives : []).filter((x: any) => String(x?.type) === "explore")) {
@@ -1645,6 +1652,7 @@ function dungeonContentRowsOf(spec: any): any[] {
       interactType: String(o?.interactType || _it?.type || "explore"),
       scope: "npc",
       target: _nm,
+      key: _key,
     });
   }
   let j = 0;
@@ -1667,6 +1675,7 @@ function dungeonContentRowsOf(spec: any): any[] {
       // ★ 宝箱（chestNamesOf 补进 spec.interact 的「宝箱N」）：它是地图上的 CHEST 对象，
       //   位置按种子走、没有实体 → 交互类型 / 实体形象 / 摆放都不适用，面板里不给改。
       isChest: String(it?.action || "") === "loot" && /^宝箱\d*$/.test(String(it?.kind || "")),
+      key: _key,
     });
   }
   return rows;
@@ -1706,7 +1715,7 @@ async function onSysDungeonRegenMap(): Promise<string> {
 /** ★ 打开副本 NPC 弹窗 */
 function onSysDungeonOpenNpc(): void {
   const spec = (dungeonEditing.value?.spec || {}) as any;
-  dungeonNpcRows.value = dungeonContentRowsOf(spec);
+  dungeonNpcRows.value = dungeonContentRowsOf(spec, dungeonEditing.value?.key || dungeonEditingKey.value);
   dungeonNpcTitle.value = String(dungeonEditing.value?.title || "");
   dungeonNpcOpen.value = true;
 }
@@ -1803,7 +1812,7 @@ async function onSysDungeonSetInteractType(row: any, type: string): Promise<void
   showToast(r.ok ? `✅ ${r.msg}${live ? "（已应用到当前副本）" : ""}` : `⚠ ${r.msg}`, 2600);
   if (!r.ok) return;
   await onSysDungeonEdit(dungeonEditing.value);
-  dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec);
+  dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec, dungeonEditing.value?.key || dungeonEditingKey.value);
 }
 
 /** ★ 2026-12-19：物件的**实体形象**写回（spec.interact[].sprite） */
@@ -1817,7 +1826,7 @@ async function onSysDungeonPropSprite(row: any, image: string): Promise<void> {
   showToast(r.ok ? `🎨 ${r.msg}${live ? "（已应用到当前副本）" : ""}` : `⚠ ${r.msg}`, 2600);
   if (!r.ok) return;
   await onSysDungeonEdit(dungeonEditing.value);
-  dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec);
+  dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec, dungeonEditing.value?.key || dungeonEditingKey.value);
 }
 
 /* ★ 2026-12-19：副本编辑器（摆放物件 / 增删障碍） */
@@ -1920,7 +1929,7 @@ watch(sampleTilesetRev, () => {
   void prepareDungeonPlaceVisuals(String(dungeonEditing.value?.key || ""));
 });
 async function onSysDungeonOpenPlace(): Promise<void> {
-  const key = String(dungeonEditing.value?.key || "");
+  const key = String(dungeonEditing.value?.key || dungeonEditingKey.value || "");
   // ★ 2026-12-19：点「摆放物件」必须有**可见反馈**（用户反馈「点击没有效果」）
   sysNotice.value = "正在打开副本编辑器…";
   dungeonPlaceStatus.value = "正在打开副本编辑器…";
@@ -1963,7 +1972,7 @@ async function onDungeonPlaceSave(edit: { interactAts: Record<string, { x: numbe
   // ★ 人就在这个副本里 → 原地应用（物件挪位 / 新障碍当场生效，不用离开再进）
   const live = await applyDungeonEditLive(key);
   await onSysDungeonEdit(dungeonEditing.value);
-  dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec);
+  dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec, dungeonEditing.value?.key || dungeonEditingKey.value);
   showToast(live ? "🗺 摆放已应用到当前副本" : "🗺 摆放已保存（进入副本时生效）", 2600);
 }
 
@@ -2005,7 +2014,7 @@ async function onDungeonAppearancePick(image: string, meta?: any): Promise<void>
   await applyDungeonEditLive(key);
   // 刷新面板里的清单与缩略图
   dungeonEditing.value = { ...dungeonEditing.value, spec };
-  dungeonNpcRows.value = dungeonContentRowsOf(spec);
+  dungeonNpcRows.value = dungeonContentRowsOf(spec, dungeonEditing.value?.key || dungeonEditingKey.value);
   showToast(`🎨 「${t.name}」形象已更新`, 2400);
 }
 
@@ -2018,8 +2027,9 @@ const dungeonAppearanceTargets = computed<any[]>(() => {
 
 /** ★ 副本实体形象：AI 生成（宿主 sys_sprite_generate）→ 写回 spec.weird */
 async function onSysDungeonNpcSprite(row: any): Promise<string> {
-  const key = String(dungeonEditing.value?.key || "");
-  if (!key) return "";
+  // ★ 2026-12-20：key 兜底到行上/独立备份（dungeonEditing 可能已被置 null）
+  const key = String(row?.key || dungeonEditing.value?.key || dungeonEditingKey.value || "");
+  if (!key) { showToast("⚠ 找不到副本标识，形象未生成", 3200); return ""; }
   const loaded = await dungeonStore.loadDungeon(key);
   if (loaded.status !== "ok") { showToast("⚠ 副本档读取失败"); return ""; }
   const save = loaded.save;
@@ -2070,40 +2080,46 @@ async function onSysDungeonNpcSprite(row: any): Promise<string> {
   await applyDungeonEditLive(key);
   // 刷新面板里的清单
   dungeonEditing.value = { ...dungeonEditing.value, spec };
-  dungeonNpcRows.value = dungeonContentRowsOf(spec);
+  dungeonNpcRows.value = dungeonContentRowsOf(spec, dungeonEditing.value?.key || dungeonEditingKey.value);
   showToast(`🎨 「${row?.name || "实体"}」新形象已生成并保存`, 2400);
   return image;
 }
 
-/** ★ 清除副本实体形象（★ 2026-12-20：宝箱 / 探查目标也能清） */
+/** ★ 清除副本实体形象（★ 2026-12-20：宝箱 / 探查目标也能清）
+ *  ★★ 真 bug 修复：**必须读最新档再清**，不能用面板快照 spec ——
+ *     面板打开后 dungeonEditing 可能已被置 null（保存副本信息就会置 null），
+ *     旧写法会拿 `{}` 当 spec 落库 → **整份副本内容被空 spec 覆盖**。
+ *     现在：key 取行上/备份 → 读最新档 → 在最新 spec 上清 → 落档 → 重编译 → 原地应用。 */
 function onSysDungeonNpcClearSprite(row: any): void {
-  const spec = (dungeonEditing.value?.spec || {}) as any;
-  const w: any = spec.weird || {};
-  if (row?.kind === "boss" && w.boss) w.boss.sprite = "";
-  else if (row?.kind === "mob") {
-    const m = (w.mobs || []).find((x: any) => String(x?.id) === String(row?.id));
-    if (m) m.sprite = "";
-  } else if (row?.kind === "npc") {
-    const n = (w.npcs || []).find((x: any) => String(x?.id) === String(row?.id));
-    if (n) n.sprite = "";
-    // ★ 探查目标（不在 spec.weird 里）→ 走统一写回（空串 = 清除）
-    else clearDungeonEntitySprite(spec, "npc", String(row?.target || row?.id || ""));
-  } else if (row?.kind === "prop") {
-    // ★ 宝箱 / 普通物件：统一写回（空串 = 清除）
-    clearDungeonEntitySprite(spec, "prop", String(row?.target || row?.id || ""));
-  }
-  spec.weird = w;
-  dungeonEditing.value = { ...dungeonEditing.value, spec };
-  dungeonNpcRows.value = dungeonContentRowsOf(spec);
   void (async () => {
-    const key = String(dungeonEditing.value?.key || "");
+    const key = String(row?.key || dungeonEditing.value?.key || dungeonEditingKey.value || "");
+    if (!key) { showToast("⚠ 找不到副本标识，形象未清除", 3200); return; }
     const loaded = await dungeonStore.loadDungeon(key);
-    if (loaded.status !== "ok") return;
+    if (loaded.status !== "ok") { showToast("⚠ 副本档读取失败，形象未清除", 3200); return; }
+    const spec: any = loaded.save.spec || {};
+    const w: any = spec.weird || {};
+    if (row?.kind === "boss" && w.boss) w.boss.sprite = "";
+    else if (row?.kind === "mob") {
+      const m = (w.mobs || []).find((x: any) => String(x?.id) === String(row?.id));
+      if (m) m.sprite = "";
+    } else if (row?.kind === "npc") {
+      const n = (w.npcs || []).find((x: any) => String(x?.id) === String(row?.id));
+      if (n) n.sprite = "";
+      // ★ 探查目标（不在 spec.weird 里）→ 走统一写回（空串 = 清除）
+      else clearDungeonEntitySprite(spec, "npc", String(row?.target || row?.id || ""));
+    } else if (row?.kind === "prop") {
+      // ★ 宝箱 / 普通物件：统一写回（空串 = 清除）
+      clearDungeonEntitySprite(spec, "prop", String(row?.target || row?.id || ""));
+    }
+    spec.weird = w;
     loaded.save.spec = spec;
     await dungeonStore.saveDungeon(loaded.save);
     // ★ 2026-12-20：重编译地图（形象在 compose 产物里，清了也要重编译才生效）
     const rg = await regenerateDungeonMap(key, { keepSeed: true });
     if (!rg.ok) { showToast(`⚠ 已清除，但地图重编译失败：${rg.msg}`, 3400); return; }
+    // 面板清单刷新
+    if (dungeonEditing.value) dungeonEditing.value = { ...dungeonEditing.value, spec };
+    dungeonNpcRows.value = dungeonContentRowsOf(spec, key);
     // ★ 人就在这个副本里 → 原地应用（场上实体当场换回默认画法）
     await applyDungeonEditLive(key);
     showToast("已清除形象", 1600);
