@@ -141,7 +141,16 @@ export function composeDungeonRoom(
   design: DungeonDesign,
   pal: DungeonPalette,
   seed: number,
-  opts?: { atlas?: DungeonAtlas | null; /** ★ 自定义障碍（副本编辑器画的）：图块坐标 [c,r][] */ customWalls?: number[][] },
+  opts?: {
+    atlas?: DungeonAtlas | null;
+    /** ★ 自定义障碍（副本编辑器画的）：图块坐标 [c,r][] */
+    customWalls?: number[][];
+    /** ★ 2026-12-20：**玩家消除掉的程序墙**（图块坐标 [c,r][]）。
+     *   原型切图副本的程序墙（外墙 / 分隔墙）会把房间切成碎块 → 玩家需要在编辑器里
+     *   「消除障碍」把红墙挖开打通动线。这批格在墙写完后统一挖掉：
+     *   props 清 0（不画墙） + blocked 清 0（不阻挡）+ ground 补地面（不是空洞）。 */
+    removedWalls?: number[][];
+  },
 ): ComposedDungeon {
   const room = design?.room || { size: "small", layout: "open", theme: "cellar" };
   // ★ 诡异副本固定 32×20（诡异副本.增强.v2.详细.md §3.2：房间 32×20，模板落点按此设计）
@@ -327,6 +336,22 @@ export function composeDungeonRoom(
     }
   }
 
+  // ③b ★ 2026-12-20：**挖掉玩家消除的程序墙**（在所有墙写完之后统一处理）
+  //   位置：外墙（②）、自定义障碍（②b）、内部分隔（③）、场景特征（④）之后 —— 玩家消除的
+  //   意图必须**优先于所有程序墙**，所以放到最后统一挖。
+  //   挖掉 = props 清 0（不画墙）+ blocked 清 0（不阻挡）+ ground 补地面（不留空洞）。
+  //   ★ 用户报障「无法消除障碍物」：原型切图副本的程序墙（外墙/分隔墙）把房间切成碎块，
+  //     而编辑器的「消除障碍」原本只能删**玩家自己加的橙墙** → 红墙怎么抹都抹不掉。
+  for (const cell of (opts?.removedWalls || [])) {
+    const c = Math.round(num((cell as any)?.[0], -1));
+    const r = Math.round(num((cell as any)?.[1], -1));
+    if (c < 0 || r < 0 || c >= W || r >= H) continue;
+    put(props, c, r, 0);
+    put(blocked, c, r, 0);
+    // 地面补上（原型图模式下 ground 是插画格；公共图集下是 dirt）
+    if (!ground[c * W + r]) put(ground, c, r, gidFloor);
+  }
+
   // ⑤ 入口 / 出口（对象层）
   const objects: any[] = [];
   let oid = 1;
@@ -365,11 +390,15 @@ export function composeDungeonRoom(
       rr = alt.r;
     }
     _chestTaken.add(`${cc},${rr}`);
+    // ★ 2026-12-20：宝箱的**自定义形象**（design.chests[i].sprite）→ 写进对象属性 sprite_img
+    //   → mapConfig 透传给 npcs[] → 前端注入实体时用 customSprite 画（默认 CHEST 图块不画，避免重影）
+    const _chestSprite = String((c as any)?.sprite || "");
     obj(cc, rr, {
       name: `宝箱${i + 1}`, gid: gidChest,
       properties: [
         { name: "entity_type", type: "string", value: "CHEST" },
         { name: "tier", type: "int", value: Math.max(1, Math.min(3, Math.round(Number(c?.tier) || 1))) },
+        ...(_chestSprite ? [{ name: "sprite_img", type: "string", value: _chestSprite }] : []),
       ],
     });
   });
@@ -405,6 +434,9 @@ export function composeDungeonRoom(
     }
     _markTaken.add(`${tc},${tr}`);
     markerSpots.push({ o, oi, c: tc, r: tr });
+    // ★ 2026-12-20：探查目标的自定义形象（design.objectives[].sprite）→ 对象属性 sprite_img
+    //   → mapConfig 透传 npcs[] → 前端注入 mapnpc_* 时用 customSprite 画
+    const _markSprite = String((o as any)?.sprite || "");
     obj(tc, tr, {
       name: String(o?.desc || "要去的地方"),
       properties: [
@@ -412,6 +444,7 @@ export function composeDungeonRoom(
         { name: "dungeon_explore", type: "bool", value: true },
         { name: "dungeon_explore_desc", type: "string", value: String(o?.desc || "要去的地方") },
         { name: "full_name", type: "string", value: String(o?.desc || "要去的地方") },
+        ...(_markSprite ? [{ name: "sprite_img", type: "string", value: _markSprite }] : []),
       ],
     });
   });

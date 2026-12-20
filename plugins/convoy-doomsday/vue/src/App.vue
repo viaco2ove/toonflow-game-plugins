@@ -50,6 +50,8 @@ import {
   DUNGEON_LEVEL_PREFIX, dungeonLevelName,
   regenerateDungeonProto, regenerateDungeonMap,
   applyDungeonEntitySprite,
+  // ★ 2026-12-20：清除形象（宝箱 / 探查目标也走这条）
+  clearDungeonEntitySprite,
   // ★ 2026-12-19：副本内容编辑（交互类型 / 物件形象 / 摆放）
   updateDungeonInteractType, updateDungeonInteractSprite,
   saveDungeonPlacement, loadDungeonEditData,
@@ -1631,11 +1633,14 @@ function dungeonContentRowsOf(spec: any): any[] {
     const _it = (Array.isArray(spec?.interact) ? spec.interact : []).find((x: any) => String(x?.kind || "") === _nm);
     rows.push({
       kind: "npc",
-      id: `explore_${i++}`,
+      // ★ 2026-12-20：id 用**目标名**（原来用 explore_0，写回时按名找不到条目）
+      id: _nm,
       name: _nm,
       desc: String(o?.desc || ""),
-      sprite: String(_it?.sprite || ""),
-      editable: false,
+      // ★ 形象来源：设计单 objectives 的 sprite（权威）→ 面板缩略图读它
+      sprite: String(o?.sprite || _it?.sprite || ""),
+      // ★ 类型与形象都可改（原来 editable=false 把形象按钮整个藏了 —— 用户 2026-12-20 要求）
+      editable: true,
       // ★ 2026-12-19：NPC 的交互类型可改（写进设计单的 interactType）
       interactType: String(o?.interactType || _it?.type || "explore"),
       scope: "npc",
@@ -1945,7 +1950,7 @@ async function onSysDungeonOpenPlace(): Promise<void> {
     dungeonPlaceStatus.value = `异常：${why}`;
   }
 }
-async function onDungeonPlaceSave(edit: { interactAts: Record<string, { x: number; y: number }>; customWalls: number[][] }): Promise<void> {
+async function onDungeonPlaceSave(edit: { interactAts: Record<string, { x: number; y: number }>; customWalls: number[][]; removedWalls?: number[][] }): Promise<void> {
   const key = String(dungeonEditing.value?.key || "");
   if (!key) return;
   showToast("⏳ 正在保存摆放…", 1200);
@@ -1990,6 +1995,12 @@ async function onDungeonAppearancePick(image: string, meta?: any): Promise<void>
   const w: any = spec.weird || {};
   save.spec = spec;
   await dungeonStore.saveDungeon(save);
+  // ★ 2026-12-20：**必须重编译地图** —— 形象要进到 compose 的产物里才会显示：
+  //   · 物件/宝箱 → spawns 实体带 sprite（宝箱还进了 CHEST 对象的 sprite_img 属性）
+  //   · 探查目标 → explore 标记对象的 sprite_img 属性
+  //   不重编译的话，存档里存了 sprite 但地图/实体还是旧的（设置完看不到变化）。
+  const rg = await regenerateDungeonMap(key, { keepSeed: true });
+  if (!rg.ok) showToast(`⚠ 形象已存，但地图重编译失败：${rg.msg}`, 3600);
   // ★ 人就在这个副本里 → 原地应用（宿主的 dungeonWeird 也是进副本时的快照）
   await applyDungeonEditLive(key);
   // 刷新面板里的清单与缩略图
@@ -2029,7 +2040,8 @@ async function onSysDungeonNpcSprite(row: any): Promise<string> {
     image = String(j?.image || j?.sprite || "");
   } catch { /* 回执不是 JSON → 失败 */ }
   if (!image) { showToast("⚠ 形象生成失败（模型未返回图片）", 3500); return ""; }
-  // 写回 spec.weird 对应实体
+  // 写回对应实体（★ 2026-12-20：统一走 applyDungeonEntitySprite —— 宝箱 / 探查目标
+  //   也能写（它们不在 spec.weird 里），否则这两类行「生成的形象」写不进去）
   if (row?.kind === "boss" && w.boss) w.boss.sprite = image;
   else if (row?.kind === "mob") {
     const m = (w.mobs || []).find((x: any) => String(x?.id) === String(row?.id));
@@ -2037,14 +2049,23 @@ async function onSysDungeonNpcSprite(row: any): Promise<string> {
   } else if (row?.kind === "npc") {
     const n = (w.npcs || []).find((x: any) => String(x?.id) === String(row?.id));
     if (n) n.sprite = image;
+    else if (!applyDungeonEntitySprite(spec, "npc", String(row?.target || row?.id || ""), image)) {
+      showToast("⚠ 没找到该实体的形象位置，形象未保存", 3200);
+      return "";
+    }
   } else if (row?.kind === "prop") {
     // ★ 2026-12-19：物件形象写在 spec.interact[] 条目上（按**对象名** target 定位）
-    const it = (Array.isArray(spec.interact) ? spec.interact : []).find((x: any) => String(x?.kind || "") === String(row?.target || row?.id || ""));
-    if (it) it.sprite = image;
+    if (!applyDungeonEntitySprite(spec, "prop", String(row?.target || row?.id || ""), image)) {
+      showToast("⚠ 没找到该物件，形象未保存", 3200);
+      return "";
+    }
   }
   spec.weird = w;
   save.spec = spec;
   await dungeonStore.saveDungeon(save);
+  // ★ 2026-12-20：重编译地图（形象要进 compose 产物：spawns 实体 / CHEST·explore 对象属性）
+  const rg = await regenerateDungeonMap(key, { keepSeed: true });
+  if (!rg.ok) showToast(`⚠ 形象已存，但地图重编译失败：${rg.msg}`, 3600);
   // ★ 人就在这个副本里 → 原地应用（新形象当场换上）
   await applyDungeonEditLive(key);
   // 刷新面板里的清单
@@ -2054,7 +2075,7 @@ async function onSysDungeonNpcSprite(row: any): Promise<string> {
   return image;
 }
 
-/** ★ 清除副本实体形象 */
+/** ★ 清除副本实体形象（★ 2026-12-20：宝箱 / 探查目标也能清） */
 function onSysDungeonNpcClearSprite(row: any): void {
   const spec = (dungeonEditing.value?.spec || {}) as any;
   const w: any = spec.weird || {};
@@ -2065,9 +2086,11 @@ function onSysDungeonNpcClearSprite(row: any): void {
   } else if (row?.kind === "npc") {
     const n = (w.npcs || []).find((x: any) => String(x?.id) === String(row?.id));
     if (n) n.sprite = "";
+    // ★ 探查目标（不在 spec.weird 里）→ 走统一写回（空串 = 清除）
+    else clearDungeonEntitySprite(spec, "npc", String(row?.target || row?.id || ""));
   } else if (row?.kind === "prop") {
-    const it = (Array.isArray(spec.interact) ? spec.interact : []).find((x: any) => String(x?.kind || "") === String(row?.target || row?.id || ""));
-    if (it) it.sprite = "";
+    // ★ 宝箱 / 普通物件：统一写回（空串 = 清除）
+    clearDungeonEntitySprite(spec, "prop", String(row?.target || row?.id || ""));
   }
   spec.weird = w;
   dungeonEditing.value = { ...dungeonEditing.value, spec };
@@ -2078,6 +2101,9 @@ function onSysDungeonNpcClearSprite(row: any): void {
     if (loaded.status !== "ok") return;
     loaded.save.spec = spec;
     await dungeonStore.saveDungeon(loaded.save);
+    // ★ 2026-12-20：重编译地图（形象在 compose 产物里，清了也要重编译才生效）
+    const rg = await regenerateDungeonMap(key, { keepSeed: true });
+    if (!rg.ok) { showToast(`⚠ 已清除，但地图重编译失败：${rg.msg}`, 3400); return; }
     // ★ 人就在这个副本里 → 原地应用（场上实体当场换回默认画法）
     await applyDungeonEditLive(key);
     showToast("已清除形象", 1600);
@@ -7597,7 +7623,10 @@ function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | 
   for (const npc of cfg.npcs) {
     // ★ 副本交互点（2026-12-14 M1f）：**不注入实体** —— 插画图集里没有角色贴图，
     //   画成 NPC 会很怪。改成单独的「探查点」检测（见 nearDungeonPoint）。
-    if ((npc as any).dungeonInteract) continue;
+    // ★ 2026-12-20 例外：**玩家给副本实体设了自定义形象**（宝箱 / 探查目标）→
+    //   这时要有实体来画那张形象贴图（customSprite 通道），否则设了也看不见。
+    //   装饰层会自动跳过已生成实体的 NPC（npcObjId 去重）→ 不会出现「图块 + 贴纸」重影。
+    if ((npc as any).dungeonInteract && !(npc as any).sprite_img) continue;
     const npcEntityId = `mapnpc_${npc.id}`;
     if (s.entities.some((e) => e.id === npcEntityId)) continue;
     if (me && Math.hypot(npc.x - me.x, npc.y - me.y) > NEAR_RADIUS) continue;
@@ -16271,6 +16300,7 @@ watch(() => state.value?.phase, (p) => {
         :height="dungeonPlaceData.height"
         :walls="dungeonPlaceData.walls"
         :custom-walls="dungeonPlaceData.customWalls"
+        :removed-walls="dungeonPlaceData.removedWalls"
         :points="dungeonPlaceData.points"
         :can-place="dungeonPlaceData.canPlace"
         :place-hint="dungeonPlaceData.placeHint"

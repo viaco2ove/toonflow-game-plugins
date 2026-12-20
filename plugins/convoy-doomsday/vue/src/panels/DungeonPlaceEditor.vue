@@ -33,10 +33,14 @@ const props = defineProps<{
   /** 房间尺寸（格） */
   width: number;
   height: number;
-  /** 程序墙（只读，红框） */
+  /** 程序墙（只读，红框；★ 已被玩家挖掉的格不再显示） */
   walls?: number[][];
   /** 玩家加的障碍（可编辑） */
   customWalls?: number[][];
+  /** ★ 2026-12-20：玩家已挖掉的程序墙（格坐标）—— 保存时落档 spec.removedWalls，
+   *  compose 阶段把这些格挖开（不画墙 / 不阻挡 / 补地面）。
+   *  真因：原型切图副本的程序墙把房间切成碎块，而「消除障碍」原本只能删玩家自加的橙墙。 */
+  removedWalls?: number[][];
   /** 可摆放的物件 */
   points?: DungeonPlacePoint[];
   /** ★ 能不能真的保存摆放（预制副本的地图来自地图集 → 只读） */
@@ -56,8 +60,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: "close"): void;
-  /** 保存：物件落点（世界坐标）+ 自定义障碍（格坐标） */
-  (e: "save", edit: { interactAts: Record<string, { x: number; y: number }>; customWalls: number[][] }): void;
+  /** 保存：物件落点（世界坐标）+ 自定义障碍（格坐标）+ ★ 已挖掉的程序墙（格坐标） */
+  (e: "save", edit: { interactAts: Record<string, { x: number; y: number }>; customWalls: number[][]; removedWalls: number[][] }): void;
 }>();
 
 /* ── 弹窗拖动 / 全屏 ── */
@@ -90,16 +94,22 @@ type Mode = "place" | "addWall" | "delWall";
 const mode = ref<Mode>("place");
 /** 玩家障碍（格坐标 [c,r]） */
 const custom = ref<number[][]>([]);
+/** ★ 2026-12-20：玩家挖掉的**程序墙**（格坐标 [c,r]） */
+const removed = ref<number[][]>([]);
 /** 物件位置（世界坐标），key = kind */
 const ats = ref<Record<string, { x: number; y: number }>>({});
 
 /** 撤销/重做栈（快照） */
-interface Snap { custom: number[][]; ats: Record<string, { x: number; y: number }>; }
+interface Snap { custom: number[][]; removed: number[][]; ats: Record<string, { x: number; y: number }>; }
 const undoStack = ref<Snap[]>([]);
 const redoStack = ref<Snap[]>([]);
 
 function snap(): Snap {
-  return { custom: custom.value.map((c) => [c[0], c[1]] as number[]), ats: JSON.parse(JSON.stringify(ats.value)) };
+  return {
+    custom: custom.value.map((c) => [c[0], c[1]] as number[]),
+    removed: removed.value.map((c) => [c[0], c[1]] as number[]),
+    ats: JSON.parse(JSON.stringify(ats.value)),
+  };
 }
 function pushHistory(): void {
   undoStack.value.push(snap());
@@ -111,6 +121,7 @@ function undo(): void {
   if (!s) return;
   redoStack.value.push(snap());
   custom.value = s.custom.map((c) => [c[0], c[1]] as number[]);
+  removed.value = (s.removed || []).map((c) => [c[0], c[1]] as number[]);
   ats.value = JSON.parse(JSON.stringify(s.ats));
 }
 function redo(): void {
@@ -118,13 +129,15 @@ function redo(): void {
   if (!s) return;
   undoStack.value.push(snap());
   custom.value = s.custom.map((c) => [c[0], c[1]] as number[]);
+  removed.value = (s.removed || []).map((c) => [c[0], c[1]] as number[]);
   ats.value = JSON.parse(JSON.stringify(s.ats));
 }
 
 watch(
-  () => [props.customWalls, props.points],
+  () => [props.customWalls, props.removedWalls, props.points],
   () => {
     custom.value = (props.customWalls || []).map((c) => [Number(c?.[0]) || 0, Number(c?.[1]) || 0] as number[]);
+    removed.value = (props.removedWalls || []).map((c) => [Number(c?.[0]) || 0, Number(c?.[1]) || 0] as number[]);
     const a: Record<string, { x: number; y: number }> = {};
     for (const p of props.points || []) a[p.kind] = { x: p.x, y: p.y };
     ats.value = a;
@@ -188,10 +201,20 @@ function draw(): void {
   for (let c = 0; c <= W.value; c++) { g.beginPath(); g.moveTo(c * CELL + 0.5, 0); g.lineTo(c * CELL + 0.5, h); g.stroke(); }
   for (let r = 0; r <= H.value; r++) { g.beginPath(); g.moveTo(0, r * CELL + 0.5); g.lineTo(w, r * CELL + 0.5); g.stroke(); }
   // ★ 碰撞障碍：红色透明（程序墙 + 玩家障碍）
+  //   ★ 已被玩家挖掉的程序墙不再画红（它已经不是墙了）
+  const removedSet = new Set(removed.value.map((c) => `${c[0]},${c[1]}`));
   g.fillStyle = "rgba(224,72,72,0.34)";
-  for (const c of props.walls || []) g.fillRect(c[0] * CELL, c[1] * CELL, CELL, CELL);
+  for (const c of props.walls || []) {
+    if (removedSet.has(`${c[0]},${c[1]}`)) continue;
+    g.fillRect(c[0] * CELL, c[1] * CELL, CELL, CELL);
+  }
   g.fillStyle = "rgba(255,120,60,0.42)";
   for (const c of custom.value) g.fillRect(c[0] * CELL, c[1] * CELL, CELL, CELL);
+  // ★ 挖开标记（绿色虚点）：告诉玩家「这格原来是墙，现在挖开了」
+  g.fillStyle = "rgba(120,220,140,0.85)";
+  for (const c of removed.value) {
+    g.fillRect(c[0] * CELL + CELL * 0.38, c[1] * CELL + CELL * 0.38, CELL * 0.24, CELL * 0.24);
+  }
   // 物件：★ 2026-12-20 画**实际形象图**（spec.interact[].sprite），没有图才回退彩点
   for (const p of props.points || []) {
     const a = ats.value[p.kind] || { x: p.x, y: p.y };
@@ -276,16 +299,17 @@ function defaultTileImgOf(): HTMLImageElement | null {
 
 onMounted(() => {
   draw();
-  // ★ 调试出口（实机取证用）：window.__dpeEditor → { ats, custom, mode }
+  // ★ 调试出口（实机取证用）：window.__dpeEditor → { ats, custom, removed, mode }
   try {
     (window as any).__dpeEditor = {
       get ats() { return ats.value; },
       get custom() { return custom.value; },
+      get removed() { return removed.value; },
       get mode() { return mode.value; },
     };
   } catch { /* ignore */ }
 });
-watch([custom, ats, props.points, props.walls], () => draw(), { deep: true });
+watch([custom, removed, ats, props.points, props.walls], () => draw(), { deep: true });
 // ★ 2026-12-20：底图 / 物件形象到位后重画（真实地图 + 实际形象）
 watch(() => props.baseCanvas, () => draw());
 watch(() => props.baseRev, () => draw());
@@ -323,20 +347,67 @@ function toggleCell(c: number, r: number, on: boolean): void {
   if (!on && has) custom.value = custom.value.filter((x) => `${x[0]},${x[1]}` !== key);
 }
 
+/** ★ 2026-12-20：程序墙（红墙）集合 —— 「消除障碍」要能抹它 */
+const programWallSet = computed(() => {
+  const s = new Set<string>();
+  for (const c of props.walls || []) s.add(`${c[0]},${c[1]}`);
+  return s;
+});
+const removedSet = computed(() => new Set(removed.value.map((c) => `${c[0]},${c[1]}`)));
+
+/**
+ * ★ 2026-12-20 消除障碍（真因修复）：原来只能删**玩家自加的橙墙**，红墙（程序墙）
+ *   怎么抹都抹不掉 → 用户报「无法消除障碍物」。
+ *   现在：
+ *     · 抹到红墙（程序墙）→ 记进 removed（保存后 compose 挖掉这格）
+ *     · 抹到橙墙（玩家自加）→ 从 custom 移除
+ *     · 抹到已挖开的格    → 撤销这次挖墙（恢复成红墙）
+ */
+function eraseCell(c: number, r: number): void {
+  const key = `${c},${r}`;
+  // ① 已挖开的格 → 撤销挖墙
+  if (removedSet.value.has(key)) {
+    removed.value = removed.value.filter((x) => `${x[0]},${x[1]}` !== key);
+    return;
+  }
+  // ② 玩家自加的橙墙 → 删掉
+  if (customSet.value.has(key)) {
+    custom.value = custom.value.filter((x) => `${x[0]},${x[1]}` !== key);
+    return;
+  }
+  // ③ 程序墙（红墙）→ 标记为挖掉
+  if (programWallSet.value.has(key)) {
+    removed.value = [...removed.value, [c, r]];
+    return;
+  }
+  // ④ 空地 → 什么也不做（别把自定义障碍加到无关格）
+}
+
+/** ★ 增加障碍：把红墙「加回来」（撤销挖墙）或新加一格橙墙 */
+function addCell(c: number, r: number): void {
+  const key = `${c},${r}`;
+  if (removedSet.value.has(key)) {
+    // 这格之前被挖开 → 取消挖墙（恢复红墙），不再加橙墙
+    removed.value = removed.value.filter((x) => `${x[0]},${x[1]}` !== key);
+    return;
+  }
+  toggleCell(c, r, true);
+}
+
 function onCanvasDown(e: PointerEvent): void {
   e.preventDefault();
   const { c, r } = eventCell(e);
   if (mode.value === "addWall") {
     pushHistory();
     painting = 1;
-    toggleCell(c, r, true);
+    addCell(c, r);
     draw();
     return;
   }
   if (mode.value === "delWall") {
     pushHistory();
     painting = 2;
-    toggleCell(c, r, false);
+    eraseCell(c, r);
     draw();
     return;
   }
@@ -353,7 +424,9 @@ function onCanvasDown(e: PointerEvent): void {
 function onCanvasMove(e: PointerEvent): void {
   if (painting) {
     const { c, r } = eventCell(e);
-    toggleCell(c, r, painting === 1);
+    // ★ 拖动涂抹：加 → addCell（红墙会「加回来」）；擦 → eraseCell（红墙可挖开）
+    if (painting === 1) addCell(c, r);
+    else eraseCell(c, r);
     draw();
     return;
   }
@@ -376,6 +449,8 @@ function doSave(): void {
   emit("save", {
     interactAts: JSON.parse(JSON.stringify(ats.value)),
     customWalls: custom.value.map((c) => [c[0], c[1]] as number[]),
+    // ★ 2026-12-20：挖掉的程序墙 → 落档 spec.removedWalls → compose 挖开
+    removedWalls: removed.value.map((c) => [c[0], c[1]] as number[]),
   });
 }
 </script>
@@ -399,8 +474,8 @@ function doSave(): void {
       <button class="dpe__btn" :disabled="!undoStack.length" @click="undo">↩ 撤销</button>
       <button class="dpe__btn" :disabled="!redoStack.length" @click="redo">↪ 重做</button>
       <span class="dpe__hint">
-        {{ mode === 'place' ? '按住物件拖到新位置' : mode === 'addWall' ? '按住涂抹增加障碍' : '按住涂抹消除障碍' }}
-        · 红=碰撞障碍 · 橙=你加的障碍 · 绿=拾取物 · 蓝=可读物 · 黄=探查点 · 紫=NPC
+        {{ mode === 'place' ? '按住物件拖到新位置' : mode === 'addWall' ? '按住涂抹增加障碍' : '按住涂抹消除障碍（红墙也能抹开）' }}
+        · 红=碰撞障碍 · 橙=你加的障碍 · 绿点=已挖开的墙 · 绿=拾取物 · 蓝=可读物 · 黄=探查点 · 紫=NPC
         <b v-if="canPlace === false" class="dpe__warn">（只读：{{ placeHint || '这个副本不能摆放' }}）</b>
       </span>
     </div>

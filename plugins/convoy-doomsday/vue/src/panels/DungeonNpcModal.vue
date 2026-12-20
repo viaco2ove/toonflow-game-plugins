@@ -191,8 +191,9 @@ function clearSprite(row: DungeonEntityRow): void {
           <div class="dnm__info">
             <div class="dnm__name">📦 {{ p.name || p.id }}</div>
             <div class="dnm__desc">{{ p.desc || "" }}</div>
-            <!-- ★ 宝箱：地图上的 CHEST 对象（按种子落点、没有实体）→ 只展示，不给改类型/形象 -->
-            <span v-if="p.isChest" class="dnm__chest-tag">🎁 宝箱（走近开箱，不可改）</span>
+            <!-- ★ 宝箱：地图上的 CHEST 对象（按种子落点、没有实体）→ 位置与交互类型不可改，
+                     但**实体形象可以改**（2026-12-20 用户要求：宝箱/探查点也要能改形象） -->
+            <span v-if="p.isChest" class="dnm__chest-tag">🎁 宝箱（走近开箱，位置不可改）</span>
             <!-- ★ 2026-12-19：物件的**交互类型**可改 -->
             <select v-else class="dnm__type" :value="p.interactType || 'explore'" @change="emit('set-type', p, ($event.target as HTMLSelectElement).value)">
               <option value="dialog">💬 对话</option>
@@ -200,7 +201,8 @@ function clearSprite(row: DungeonEntityRow): void {
               <option value="explore">🔍 探查</option>
             </select>
           </div>
-          <div v-if="!p.isChest" class="dnm__ops">
+          <!-- ★ 2026-12-20：物件（含宝箱）都能改**实体形象** -->
+          <div class="dnm__ops">
             <button class="dnm__btn" :disabled="busy" @click="emit('open-appearance', p)">🎨 实体形象</button>
             <button class="dnm__btn" :disabled="busy" @click="genSprite(p)">✨ 直接 AI 生成</button>
             <button v-if="p.sprite" class="dnm__btn" @click="clearSprite(p)">清除形象</button>
@@ -225,8 +227,9 @@ function clearSprite(row: DungeonEntityRow): void {
             </select>
           </div>
           <div class="dnm__ops">
-            <button v-if="canEdit(n)" class="dnm__btn" :disabled="busy" @click="emit('open-appearance', n)">🎨 实体形象</button>
-            <button v-if="canEdit(n)" class="dnm__btn" :disabled="busy" @click="genSprite(n)">✨ 直接 AI 生成</button>
+            <!-- ★ 2026-12-20：NPC（探查目标）的**实体形象**也能改（原来 editable=false 把按钮整个藏了） -->
+            <button class="dnm__btn" :disabled="busy" @click="emit('open-appearance', n)">🎨 实体形象</button>
+            <button class="dnm__btn" :disabled="busy" @click="genSprite(n)">✨ 直接 AI 生成</button>
             <button v-if="n.sprite" class="dnm__btn" @click="clearSprite(n)">清除形象</button>
           </div>
         </div>

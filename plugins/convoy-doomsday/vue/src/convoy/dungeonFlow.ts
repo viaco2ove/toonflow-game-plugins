@@ -1074,7 +1074,7 @@ export async function regenerateDungeonProto(key: string): Promise<{ ok: boolean
  */
 export async function regenerateDungeonMap(
   key: string,
-  opts?: { keepSeed?: boolean; customWalls?: number[][] },
+  opts?: { keepSeed?: boolean; customWalls?: number[][]; removedWalls?: number[][] },
 ): Promise<{ ok: boolean; msg: string }> {
   const k = String(key || "");
   if (!k) return { ok: false, msg: "没有指定副本" };
@@ -1116,6 +1116,8 @@ export async function regenerateDungeonMap(
     atlas,
     // ★ 2026-12-19：副本编辑器画的障碍 → 叠加到程序墙之上
     customWalls: opts?.customWalls ?? (spec as any)?.customWalls ?? [],
+    // ★ 2026-12-20：玩家消除掉的程序墙 → compose 里统一挖掉（优先级高于所有程序墙）
+    removedWalls: opts?.removedWalls ?? (spec as any)?.removedWalls ?? [],
   });
   save.tiled = room.tiled;
   // ★ 2026-12-19：**spawns 也要跟着更新** —— 进副本时宿主用的是存档里的 `save.spawns`，
@@ -1136,7 +1138,8 @@ export async function regenerateDungeonMap(
  *   （boss / mobs[] / npcs[]）→ 落档后下次进副本生效。返回是否命中该实体。
  */
 export function applyDungeonEntitySprite(spec: any, kind: string, id: string, image: string): boolean {
-  if (!spec || !image) return false;
+  // ★ 2026-12-20：image 允许为空串 = **清除形象**（clearDungeonEntitySprite 走这里）
+  if (!spec) return false;
   const key = String(id || "");
   // ★ 2026-12-19：物件（prop）的形象写在 spec.interact[] 条目上（按 kind 名匹配）
   if (kind === "prop") {
@@ -1145,11 +1148,40 @@ export function applyDungeonEntitySprite(spec: any, kind: string, id: string, im
     if (!hit) return false;
     hit.sprite = image;
     const d: any = spec.design;
+    // ★ 2026-12-20：**宝箱**（chestNamesOf 补进 spec.interact 的「宝箱N」）的形象不写
+    //   design.interact（那会占掉 interactAll 的 5 个实体名额），而是写 design.chests[i].sprite
+    //   → compose 生成 CHEST 对象时带上 sprite_img → 地图上那个箱子显示自定义贴图。
+    if (/^宝箱\d*$/.test(key) && d && Array.isArray(d.chests)) {
+      const idx = Math.max(0, (Number(String(key).replace(/^宝箱/, "")) || 1) - 1);
+      const dc = d.chests[idx];
+      if (dc) dc.sprite = image;
+      return true;
+    }
     if (d && Array.isArray(d.interact)) {
       const di = d.interact.find((x: any) => String(x?.kind || "") === key);
       if (di) di.sprite = image;
     }
     return true;
+  }
+  // ★ 2026-12-20：**探查目标（explore 目标行）**的形象 —— 写在设计单 objectives 的对应项上
+  //   （compose 生成 explore 标记对象时带上 sprite_img → 地图上那个 NPC 显示自定义贴图），
+  //   同时同步 spec.interact 里那条 fromObjective 回写条目（面板缩略图读它）。
+  if (kind === "npc") {
+    const d: any = spec.design;
+    const obj = d && Array.isArray(d.objectives)
+      ? d.objectives.find((o: any) => String(o?.type || "") === "explore" && String(o?.desc || "") === key)
+      : null;
+    if (obj) {
+      obj.sprite = image;
+      const fo = (Array.isArray(spec.interact) ? spec.interact : [])
+        .find((x: any) => x?.fromObjective && String(x?.kind || "") === key);
+      if (fo) fo.sprite = image;
+      else {
+        // 没有回写条目就补一条（面板下次读得到）
+        (spec.interact as any[]).push({ kind: key, type: String(obj.interactType || "explore"), fromObjective: true, sprite: image, desc: String(obj.desc || "") });
+      }
+      return true;
+    }
   }
   const w: any = spec.weird || (spec.weird = {});
   if (kind === "boss") {
@@ -1612,7 +1644,7 @@ export async function updateDungeonInteractType(
   if (!res.ok) return { ok: false, msg: `落档失败：${dungeonSaveFailMsg(String((res as any).reason || ""))}` };
   // ★ 改类型后**必须重编译地图**：对象层（dungeon_interact_type/say/items）也带着类型，
   //   不重编译的话按钮文案/图标还是旧类型（实测：改成拾取后按钮仍显示「查看」）。
-  const rg = await regenerateDungeonMap(k, { keepSeed: true, customWalls: spec.customWalls || [] });
+  const rg = await regenerateDungeonMap(k, { keepSeed: true, customWalls: spec.customWalls || [], removedWalls: spec.removedWalls || [] });
   if (!rg.ok) return { ok: false, msg: `类型已保存，但地图重编译失败：${rg.msg}` };
   return { ok: true, msg: `「${target.kind}」的交互类型已改成 ${INTERACT_TYPE_LABEL[t]}` };
 }
@@ -1649,7 +1681,7 @@ export async function updateDungeonInteractSprite(
  */
 export async function saveDungeonPlacement(
   key: string,
-  edit: { interactAts?: Record<string, { x: number; y: number }>; customWalls?: number[][] },
+  edit: { interactAts?: Record<string, { x: number; y: number }>; customWalls?: number[][]; removedWalls?: number[][] },
 ): Promise<{ ok: boolean; msg: string }> {
   const k = String(key || "");
   if (!k) return { ok: false, msg: "没有指定副本" };
@@ -1692,9 +1724,14 @@ export async function saveDungeonPlacement(
     const di = Array.isArray(d.interact) ? d.interact.find((x: any) => String(x?.kind || "") === kind) : null;
     if (di) di.at = { x: wx, y: wy };
   }
-  // ② 自定义障碍
+  // ② 自定义障碍 + ★ 消除掉的程序墙
   const walls = (edit.customWalls || []).map((c: any) => [Math.round(Number(c?.[0])), Math.round(Number(c?.[1]))]);
   spec.customWalls = walls;
+  // ★ 2026-12-20：玩家在编辑器里「消除障碍」抹掉的**程序墙**（红墙）—— 落档成
+  //   spec.removedWalls → 重编译时 compose 把这些格挖掉（不画墙 / 不阻挡 / 补地面）。
+  //   真因：原型切图副本的程序墙把房间切成碎块，而编辑器原本只能删玩家自加的橙墙。
+  const removed = (edit.removedWalls || []).map((c: any) => [Math.round(Number(c?.[0])), Math.round(Number(c?.[1]))]);
+  spec.removedWalls = removed;
   save.spec = spec;
 
   // ③ ★ **先落档**再重编译：regenerateDungeonMap 会**重新读档**再 compose+落档，
@@ -1703,9 +1740,9 @@ export async function saveDungeonPlacement(
   if (!res0.ok) return { ok: false, msg: `落档失败：${dungeonSaveFailMsg(String((res0 as any).reason || ""))}` };
 
   // ④ 重编译（保持 seed，只改障碍与落点）
-  const rg = await regenerateDungeonMap(k, { keepSeed: true, customWalls: walls });
+  const rg = await regenerateDungeonMap(k, { keepSeed: true, customWalls: walls, removedWalls: removed });
   if (!rg.ok) return { ok: false, msg: `摆放保存失败：${rg.msg}` };
-  return { ok: true, msg: `摆放已保存（物件 ${Object.keys(ats).length} 个 / 障碍 ${walls.length} 格）` };
+  return { ok: true, msg: `摆放已保存（物件 ${Object.keys(ats).length} 个 / 障碍 ${walls.length} 格 / 挖墙 ${removed.length} 格）` };
 }
 
 
@@ -1720,6 +1757,9 @@ export interface DungeonEditData {
   height: number;
   walls: number[][];
   customWalls: number[][];
+  /** ★ 2026-12-20：**玩家已消除的程序墙**（格坐标）—— 编辑器里红墙被挖开的位置。
+   *   这批格在 compose 阶段被挖掉（props 清 0 / blocked 清 0 / 补地面）。 */
+  removedWalls: number[][];
   points: Array<{ kind: string; x: number; y: number; type: string; desc: string; scope?: "prop" | "npc" }>;
   theme: string;
   /** ★ 能不能真的保存摆放（预制副本的地图来自地图集，没有设计单 → 只能看不能摆） */
@@ -1771,16 +1811,23 @@ export async function loadDungeonEditData(key: string): Promise<{ ok: boolean; m
   _probe("terrain-done", { hasPal: !!ref2 });
   const pal: DungeonPalette = (ref2 && typeof ref2.palette === "object") ? ref2.palette : {};
   const gidWall = Math.round(Number(pal.wall ?? 7406)) || 7406;
+  // ★ 2026-12-20：玩家已消除的程序墙（spec.removedWalls）→ 这批格**不再显示为红墙**
+  const removedWalls = (Array.isArray(spec.removedWalls) ? spec.removedWalls : [])
+    .map((c: any) => [Math.round(Number(c?.[0])), Math.round(Number(c?.[1]))] as number[]);
+  const removedSet = new Set(removedWalls.map((c) => `${c[0]},${c[1]}`));
   const walls: number[][] = [];
   const propsLayer = (save.tiled?.layers || []).find((l: any) => l?.name === "Props");
   const pdata = Array.isArray(propsLayer?.data) ? propsLayer.data : [];
   for (let r = 0; r < H; r++) {
     for (let c = 0; c < W; c++) {
       const gid = Number(pdata[r * W + c] || 0);
-      if (gid && gid === gidWall) walls.push([c, r]);
+      if (gid && gid === gidWall && !removedSet.has(`${c},${r}`)) walls.push([c, r]);
     }
   }
-  const customWalls = (Array.isArray(spec.customWalls) ? spec.customWalls : []).map((c: any) => [Math.round(Number(c?.[0])), Math.round(Number(c?.[1]))]);
+  // ★ 被消除的格不该同时出现在「玩家自加障碍」里（否则编辑器显示矛盾、compose 也会重复写）
+  const customWalls = (Array.isArray(spec.customWalls) ? spec.customWalls : [])
+    .map((c: any) => [Math.round(Number(c?.[0])), Math.round(Number(c?.[1]))] as number[])
+    .filter((c) => !removedSet.has(`${c[0]},${c[1]}`));
   // ★ 只有「物件」能摆（2026-12-19 修两处）：
   //   ① 宝箱不算 —— spec.interact 里混着 chestNamesOf 补进来的「宝箱N」（action=loot），
   //      它们是地图上的 CHEST 对象（按种子落点），拖了也不会动，列出来只会误导。
@@ -1851,7 +1898,7 @@ export async function loadDungeonEditData(key: string): Promise<{ ok: boolean; m
     ok: true,
     msg: "",
     data: {
-      width: W, height: H, walls, customWalls, points,
+      width: W, height: H, walls, customWalls, removedWalls, points,
       theme: String(design.room?.theme || "cellar"),
       canPlace: true,
       placeHint: "",
