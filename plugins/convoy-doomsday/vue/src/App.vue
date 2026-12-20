@@ -17,7 +17,7 @@ declare global {
  *   - 默认 zoom = 20，相机看到 ±15 米（30×30 米窗口）
  *   - zoom ∈ [10, 30]：zoom 越大 → 视野越小（放大看脚下）
  */
-import { ref, reactive, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from "vue";
+import { ref, shallowRef, reactive, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from "vue";
 import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased, getHostResponseSeq, getLastHostResponse } from "./bridge";
 // ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景 / 预生成与就绪闸门
 import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment,
@@ -1734,19 +1734,45 @@ async function applyDungeonEditLive(key: string): Promise<boolean> {
   if (cfg) {
     mapCfg.value = cfg;
     initDecorations();
-    // ★ 重建本关的**地图 NPC 实体**（mapnpc_*）：它们是**前端权威**（切图时清空后按新
-    //   mapCfg.npcs 重注入），而注入是幂等的（已存在就跳过）→ 副本内把 NPC 拖走后，
-    //   场上那个可见实体还留在老位置（实测：标记挪到 (-10,-6)，实体还在 (1.3,1.1)）。
-    //   这里按切图同款做法：清掉 mapnpc_* 再重新注入（当前只有本副本图的 NPC 在场）。
+    // ★ 重建本关的**地图 NPC 实体**（mapnpc_*）：它们是**前端权威**（宿主回推不会带回来，
+    //   切图时清空后按新 mapCfg.npcs 重注入），而注入是幂等的（已存在就跳过）→ 副本内把 NPC
+    //   拖走后，场上那个可见实体还留在老位置（实测：标记挪到 (-10,-6)，实体还在 (1.3,1.1)）。
+    //   做法：**就地更新坐标**（不删不建 —— 删了可能被宿主那份顶回同 id 的旧坐标），
+    //   再补齐「新 cfg 里有、场上没有」的 NPC。
     //   ⚠ 不传 debugPullFirstNear —— 那是切图时的测试便利（把第一个 NPC 拉到玩家身边），
     //   副本内原地改时用会把 NPC 莫名贴到玩家脸上。
     const sNow: any = state.value;
     if (sNow && Array.isArray(sNow.entities)) {
-      const beforeNpc = sNow.entities.length;
-      sNow.entities = sNow.entities.filter((e: any) => !String(e.id || "").startsWith("mapnpc_"));
-      injectMapNpcsToState(sNow, cfg);
+      let moved = 0;
+      let dropped = 0;
+      const cfgById = new Map<string, any>(((cfg as any).npcs || []).map((n: any) => [`mapnpc_${n.id}`, n]));
+      for (const e of sNow.entities) {
+        const eid = String(e.id || "");
+        if (!eid.startsWith("mapnpc_")) continue;
+        const npc = cfgById.get(eid);
+        if (!npc) { dropped += 1; continue; }             // 新图里没有这个 NPC → 稍后删掉
+        const pos = freeEnemySpot(Number(npc.x) || 0, Number(npc.y) || 0);
+        if (Math.abs((e.x || 0) - pos.x) > 0.05 || Math.abs((e.y || 0) - pos.y) > 0.05) moved += 1;
+        e.x = pos.x;
+        e.y = pos.y;
+        e.homeX = pos.x;
+        e.homeY = pos.y;
+        e.vx = 0;
+        e.vy = 0;
+        cfgById.delete(eid);
+      }
+      // 新图里才有、场上没有的 → 补落地（inject 对已存在的会跳过，正好只补缺的）
+      if (cfgById.size) injectMapNpcsToState(sNow, cfg);
+      // 新图里没有的旧 NPC → 摘掉
+      if (dropped) {
+        sNow.entities = sNow.entities.filter((e: any) => {
+          const eid = String(e.id || "");
+          if (!eid.startsWith("mapnpc_")) return true;
+          return ((cfg as any).npcs || []).some((n: any) => `mapnpc_${n.id}` === eid);
+        });
+      }
       console.info(
-        `[field-survival] 副本内容改动 → 重建本关地图 NPC 实体（${beforeNpc - sNow.entities.length} 个旧实体移除）`,
+        `[field-survival] 副本内容改动 → 同步本关地图 NPC 实体（挪位 ${moved} / 移除 ${dropped} / 补齐 ${cfgById.size}）`,
       );
     }
   }
@@ -1793,6 +1819,92 @@ const dungeonPlaceOpen = ref(false);
 const dungeonPlaceData = ref<DungeonEditData | null>(null);
 /** ★ 2026-12-19：摆放编辑器的状态（显示在「副本内容」弹窗里，点不动时能看出卡在哪） */
 const dungeonPlaceStatus = ref("");
+/** ★ 2026-12-20：编辑器底图 = **主画面同一套烘焙结果**（地面 + 道具贴图，真实样子）
+ *   之前编辑器只画深色底 + 彩点 → 用户看到的是「黑格子」，看不出副本长什么样。
+ *   ★ 用 shallowRef：canvas 被深度代理成 Proxy 后 drawImage 不可靠（要保留原生对象）。 */
+const dungeonPlaceBase = shallowRef<HTMLCanvasElement | null>(null);
+/** ★ 2026-12-20：物件的**实际形象图**（对象名 → dataURL），画在物件格上 */
+const dungeonPlaceSprites = ref<Record<string, string>>({});
+/** ★ 2026-12-20：默认实体贴图（公共图集第 0 格 = 主画面上的小兵）→ 没有专属形象的实体画它 */
+const dungeonPlaceDefaultTile = ref("");
+/** 专属图集就绪后底图要重烘（原型插画图集是异步加载的） */
+const dungeonPlaceBaseRev = ref(0);
+
+/** 备好编辑器底图（烘焙）+ 物件形象图 */
+/** ★ 从图集裁一格贴图（dataURL）—— 编辑器画「默认实体」用 */
+function cropSheetTile(img: HTMLImageElement, sx: number, sy: number, sw: number, sh: number): string {
+  try {
+    const cv = document.createElement("canvas");
+    cv.width = sw; cv.height = sh;
+    const g = cv.getContext("2d");
+    if (!g) return "";
+    g.imageSmoothingEnabled = false;
+    g.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    return cv.toDataURL("image/png");
+  } catch { return ""; }
+}
+async function prepareDungeonPlaceVisuals(key: string): Promise<void> {
+  // ① 底图：当前关的 tiled + **正确的**图集 → 烘焙成一张离屏画布
+  //   ★ 关键：图的 gid 是按**它自己的 tileset**编号的 —— 用错图集就会画出乱七八糟的图标
+  //   （实测：专属原型插画图集未就绪 → 回退公共图集 → 底图是一堆错位的图标）。
+  //   · tilesets[0].image 是 data:/plugindata: → **专属原型插画图集**（要等它就绪）
+  //   · 否则 → 公共图集（compose 就是用它的 gid 编号 → 直接可用）
+  try {
+    const tiledRaw: any = getTiledRaw();
+    const ts0 = String((tiledRaw?.tilesets ?? [])[0]?.image || "");
+    const isProto = ts0.startsWith("data:") || ts0.startsWith("plugindata:");
+    let ts: HTMLImageElement | null = null;
+    let tsId = "public";
+    if (isProto) {
+      ensureSampleTileset(tiledRaw);
+      for (let i = 0; i < 60; i++) {           // 等图集就绪（最多 ~3.6s）
+        ts = sampleTilesetFor(tiledRaw);
+        if (ts) break;
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      tsId = "proto";
+    } else if (SHEET_TILESET.ready) {
+      ts = SHEET_TILESET.img;
+    }
+    // ★ 缓存键带图集身份：图集换了（public ↔ proto）时不能命中对方的旧烘焙
+    const baked = tiledRaw && ts ? bakeTiledMap(tiledRaw, `${currentLevelName.value || key}|editor|${tsId}`, ts, 1) : null;
+    dungeonPlaceBase.value = baked?.canvas || null;
+    dungeonPlaceBaseRev.value++;
+  } catch { /* 取不到底图 → 编辑器回退网格底 */ }
+  // ①b ★ 默认实体贴图（公共图集第 0 格 = 主画面上「没有专属形象」的小兵）
+  //   → 编辑器里的物件/NPC 点画它，而不是画彩点（用户要「实体的实际样子」）。
+  try {
+    dungeonPlaceDefaultTile.value = SHEET_TILESET.ready
+      ? cropSheetTile(SHEET_TILESET.img, 0, 0, TILE_SIZE, TILE_SIZE)
+      : "";
+  } catch { dungeonPlaceDefaultTile.value = ""; }
+  // ② 物件形象图：spec.interact[].sprite（asset: 引用 → 取回 dataURL）
+  const sprites: Record<string, string> = {};
+  try {
+    const loaded = await dungeonStore.loadDungeon(key);
+    if (loaded.status === "ok") {
+      for (const it of (Array.isArray((loaded.save as any)?.spec?.interact) ? (loaded.save as any).spec.interact : [])) {
+        const nm = String(it?.kind || "");
+        const sp = String(it?.sprite || "");
+        if (!nm || !sp) continue;
+        if (sp.startsWith("asset:")) {
+          const du = await loadSpriteAssetData(sp.slice("asset:".length));
+          if (du) sprites[nm] = du;
+        } else {
+          sprites[nm] = sp;                    // dataURL / 相对路径
+        }
+      }
+    }
+  } catch { /* 取不到 → 物件回退彩点 */ }
+  dungeonPlaceSprites.value = sprites;
+}
+/** ★ 2026-12-20：专属（原型插画）图集是**异步加载**的 —— 编辑器打开时它可能还没就绪，
+ *   这时烘焙会回退公共图集 → gid 映射错位（底图变成一堆乱图标）。
+ *   图集就绪（sampleTilesetRev++）后必须**重烘**一次。 */
+watch(sampleTilesetRev, () => {
+  if (!dungeonPlaceOpen.value) return;
+  void prepareDungeonPlaceVisuals(String(dungeonEditing.value?.key || ""));
+});
 async function onSysDungeonOpenPlace(): Promise<void> {
   const key = String(dungeonEditing.value?.key || "");
   // ★ 2026-12-19：点「摆放物件」必须有**可见反馈**（用户反馈「点击没有效果」）
@@ -1811,6 +1923,8 @@ async function onSysDungeonOpenPlace(): Promise<void> {
     }
     dungeonPlaceData.value = r.data;
     dungeonPlaceOpen.value = true;
+    // ★ 2026-12-20：备好**真实底图**（主画面同一套烘焙）+ 物件实际形象图 → 编辑器里能看到副本长什么样
+    void prepareDungeonPlaceVisuals(key);
     sysNotice.value = r.data.canPlace ? "副本编辑器已打开" : `（只读）${r.data.placeHint}`;
     dungeonPlaceStatus.value = r.data.canPlace ? "编辑器已打开" : `只读：${r.data.placeHint}`;
     try { (window as any).__dpeProbe = { phase: "opened", key, canPlace: r.data.canPlace }; } catch { /* ignore */ }
@@ -1896,8 +2010,10 @@ async function onSysDungeonNpcSprite(row: any): Promise<string> {
   const prompt = row?.kind === "prop"
     ? `副本里的物件「${row?.name || ""}」${row?.desc || ""}，末世废土民俗诡异风格，物件立绘（单体物品，居中，纯色背景）`
     : `${who}「${row?.name || ""}」${row?.desc || ""}，末世废土民俗诡异风格，角色立绘`;
+  // ★ v0.7.26：物件 → **非生物**通道（明确「没有头身脚、不要画人」）；角色/怪 → 生物通道
+  const genKind = row?.kind === "prop" ? "nonbio" : "bio";
   // ★ source=npc_ai：生成的图要落进**实体侧**图库（副本面板的「我的生成」只看实体侧）
-  const resp = await sendSysCmdAwait("sys_sprite_generate", { prompt, source: "npc_ai" }, 120000);
+  const resp = await sendSysCmdAwait("sys_sprite_generate", { prompt, source: "npc_ai", kind: genKind }, 120000);
   let image = "";
   try {
     const j = JSON.parse(String(resp || ""));
@@ -4848,18 +4964,22 @@ function onAppearanceUnbind(target: string) {
   sysNotice.value = "正在恢复原始形象…";
   runSysCmd("sys_sprite_unbind", { target });
 }
-function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string }) {
+function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string; kind?: "" | "bio" | "nonbio" }) {
   // ★ 2026-12-19：按面板用途把生成结果落进**对应分区的图库**
   //   （角色侧 ai / 实体侧 npc_ai / 载具侧 veh_ai）—— 否则副本物件的面板生成的图
   //   落进角色侧图库，副本面板的「我的生成」根本看不见（用户选了半截发现没法选）。
   const src = String(opts?.source || "");
+  // ★ v0.7.26：形象类型（生物 / 非生物）—— 非生物走**物件版**系统提示词
+  //   （原来只有角色通道，提示词写死「全身照有头身脚」→ 给「广告贴纸」生成贴纸会**画出一个人**）。
+  //   前端不选就传空串 → 宿主按提示词关键词自动推断。
+  const kd = String(opts?.kind || "");
   if (opts && opts.programmatic) {
     sysNotice.value = "正在程序生成形象…";
-    runSysCmd("sys_sprite_generate", { prompt, refImages: refs, programmatic: true, source: src });
+    runSysCmd("sys_sprite_generate", { prompt, refImages: refs, programmatic: true, source: src, kind: kd });
     return;
   }
   sysNotice.value = "正在生成形象…";
-  runSysCmd("sys_sprite_generate", { prompt, refImages: refs, source: src });
+  runSysCmd("sys_sprite_generate", { prompt, refImages: refs, source: src, kind: kd });
 }
 /** ★ 2026-12-12 按用途分区删除/清空：角色侧只碰 source=ai/upload 的条目，
  *  绝不误删 NPC 实体形象（npc_ai/npc_program）或载具形象（veh_ai）。
@@ -16127,6 +16247,10 @@ watch(() => state.value?.phase, (p) => {
         :points="dungeonPlaceData.points"
         :can-place="dungeonPlaceData.canPlace"
         :place-hint="dungeonPlaceData.placeHint"
+        :base-canvas="dungeonPlaceBase"
+        :base-rev="dungeonPlaceBaseRev"
+        :sprites="dungeonPlaceSprites"
+        :default-tile="dungeonPlaceDefaultTile"
         @save="onDungeonPlaceSave"
         @close="dungeonPlaceOpen = false"
       />

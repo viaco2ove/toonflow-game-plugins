@@ -43,6 +43,15 @@ const props = defineProps<{
   canPlace?: boolean;
   /** 只读原因（给 UI 提示） */
   placeHint?: string;
+  /** ★ 2026-12-20：真实底图（主画面同一套烘焙：地面 + 道具贴图）——空则回退网格底 */
+  baseCanvas?: HTMLCanvasElement | null;
+  /** ★ 底图版本号（图集就绪后会变 → 重画） */
+  baseRev?: number;
+  /** ★ 2026-12-20：物件的**实际形象图**（对象名 → dataURL / URL） */
+  sprites?: Record<string, string>;
+  /** ★ 2026-12-20：默认实体贴图（公共图集第 0 格 = 主画面上的小兵）——
+   *   没有专属形象的实体（零食推车 / NPC 探查点）在主画面上就是它 → 编辑器里也画它。 */
+  defaultTile?: string;
 }>();
 
 const emit = defineEmits<{
@@ -160,11 +169,21 @@ function draw(): void {
   const h = H.value * CELL;
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   g.clearRect(0, 0, w, h);
-  // 底色
-  g.fillStyle = "rgba(30,34,44,0.92)";
-  g.fillRect(0, 0, w, h);
+  // ── 底图：★ 2026-12-20 真实地图（主画面同一套烘焙：地面 + 道具贴图）
+  //   以前只有深色底 + 网格 → 用户看到「黑格子」，看不出副本长什么样。
+  const base = props.baseCanvas;
+  if (base && base.width > 0) {
+    g.imageSmoothingEnabled = false;      // 像素风：禁插值
+    g.drawImage(base, 0, 0, w, h);
+    // 底图整体压暗一点 → 网格与标记更清楚
+    g.fillStyle = "rgba(8,10,16,0.28)";
+    g.fillRect(0, 0, w, h);
+  } else {
+    g.fillStyle = "rgba(30,34,44,0.92)";
+    g.fillRect(0, 0, w, h);
+  }
   // 网格
-  g.strokeStyle = "rgba(255,255,255,0.06)";
+  g.strokeStyle = "rgba(255,255,255,0.10)";
   g.lineWidth = 1;
   for (let c = 0; c <= W.value; c++) { g.beginPath(); g.moveTo(c * CELL + 0.5, 0); g.lineTo(c * CELL + 0.5, h); g.stroke(); }
   for (let r = 0; r <= H.value; r++) { g.beginPath(); g.moveTo(0, r * CELL + 0.5); g.lineTo(w, r * CELL + 0.5); g.stroke(); }
@@ -173,25 +192,46 @@ function draw(): void {
   for (const c of props.walls || []) g.fillRect(c[0] * CELL, c[1] * CELL, CELL, CELL);
   g.fillStyle = "rgba(255,120,60,0.42)";
   for (const c of custom.value) g.fillRect(c[0] * CELL, c[1] * CELL, CELL, CELL);
-  // 物件
+  // 物件：★ 2026-12-20 画**实际形象图**（spec.interact[].sprite），没有图才回退彩点
   for (const p of props.points || []) {
     const a = ats.value[p.kind] || { x: p.x, y: p.y };
     const { c, r } = cellOf(a.x, a.y);
     const px = c * CELL + CELL / 2;
     const py = r * CELL + CELL / 2;
-    g.beginPath();
-    g.arc(px, py, CELL * 0.36, 0, Math.PI * 2);
-    g.fillStyle = p.scope === "npc" ? "rgba(198,140,255,0.92)"
-      : p.type === "loot" ? "rgba(120,220,140,0.92)" : p.type === "dialog" ? "rgba(120,190,255,0.92)" : "rgba(230,200,120,0.92)";
-    g.fill();
-    g.strokeStyle = "rgba(0,0,0,0.5)";
-    g.lineWidth = 1;
-    g.stroke();
-    g.fillStyle = "#101318";
-    g.font = "10px sans-serif";
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.fillText((p.kind || "?").slice(0, 2), px, py + 0.5);
+    const sp = spriteImgOf(p.kind);
+    const dt = (!sp || !sp.complete || !sp.naturalWidth) ? defaultTileImgOf() : null;
+    const img = (sp && sp.complete && sp.naturalWidth) ? sp : (dt && dt.complete && dt.naturalWidth ? dt : null);
+    if (img) {
+      // ★ 按原图比例缩到格内（贴纸是横向的 → 别压成方形）
+      const maxW = CELL * 1.7;
+      const maxH = CELL * 1.7;
+      const sc = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+      const dw = img.naturalWidth * sc;
+      const dh = img.naturalHeight * sc;
+      g.drawImage(img, px - dw / 2, py - dh / 2, dw, dh);
+      // 名字标签
+      g.font = "10px sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillStyle = "rgba(0,0,0,0.55)";
+      g.fillText((p.kind || "?").slice(0, 4), px, py - CELL * 0.85);
+      g.fillStyle = "#ffe9a8";
+      g.fillText((p.kind || "?").slice(0, 4), px, py - CELL * 0.85 - 1);
+    } else {
+      g.beginPath();
+      g.arc(px, py, CELL * 0.36, 0, Math.PI * 2);
+      g.fillStyle = p.scope === "npc" ? "rgba(198,140,255,0.92)"
+        : p.type === "loot" ? "rgba(120,220,140,0.92)" : p.type === "dialog" ? "rgba(120,190,255,0.92)" : "rgba(230,200,120,0.92)";
+      g.fill();
+      g.strokeStyle = "rgba(0,0,0,0.5)";
+      g.lineWidth = 1;
+      g.stroke();
+      g.fillStyle = "#101318";
+      g.font = "10px sans-serif";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      g.fillText((p.kind || "?").slice(0, 2), px, py + 0.5);
+    }
   }
   // 拖动中的提示
   if (dragKind.value) {
@@ -200,6 +240,38 @@ function draw(): void {
     g.lineWidth = 2;
     g.strokeRect(c * CELL + 1, r * CELL + 1, CELL - 2, CELL - 2);
   }
+}
+
+/* ── 物件形象图（按对象名取，缓存 Image 对象） ── */
+const spriteImgs = new Map<string, HTMLImageElement>();
+function spriteImgOf(kind: string): HTMLImageElement | null {
+  const k = String(kind || "");
+  const url = String((props.sprites || {})[k] || "");
+  if (!url) return null;
+  const cached = spriteImgs.get(k);
+  if (cached) return cached;
+  const img = new Image();
+  spriteImgs.set(k, img);
+  img.onload = () => draw();
+  img.onerror = () => { spriteImgs.delete(k); draw(); };
+  img.src = url;
+  return img;
+}
+
+/** ★ 默认实体贴图（没有专属形象时用） */
+let defaultTileImg: HTMLImageElement | null = null;
+let defaultTileUrl = "";
+function defaultTileImgOf(): HTMLImageElement | null {
+  const url = String(props.defaultTile || "");
+  if (!url) return null;
+  if (url === defaultTileUrl && defaultTileImg) return defaultTileImg;
+  defaultTileUrl = url;
+  const img = new Image();
+  defaultTileImg = img;
+  img.onload = () => draw();
+  img.onerror = () => { defaultTileImg = null; draw(); };
+  img.src = url;
+  return img;
 }
 
 onMounted(() => {
@@ -214,6 +286,11 @@ onMounted(() => {
   } catch { /* ignore */ }
 });
 watch([custom, ats, props.points, props.walls], () => draw(), { deep: true });
+// ★ 2026-12-20：底图 / 物件形象到位后重画（真实地图 + 实际形象）
+watch(() => props.baseCanvas, () => draw());
+watch(() => props.baseRev, () => draw());
+watch(() => props.sprites, () => { spriteImgs.clear(); draw(); }, { deep: true });
+watch(() => props.defaultTile, () => { defaultTileUrl = ""; defaultTileImg = null; draw(); });
 
 /* ── 交互 ── */
 const dragKind = ref<string>("");

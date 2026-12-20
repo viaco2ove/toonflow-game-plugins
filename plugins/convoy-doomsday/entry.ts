@@ -33,6 +33,8 @@ import {
   PROMPT_FIELD_SURVIVAL_QUEST_GENER,
   PROMPT_FIELD_SURVIVAL_SHOP_GENER,
   PROMPT_FIELD_SURVIVAL_SPRITE_GENER,
+  PROMPT_FIELD_SURVIVAL_PROP_GENER,
+  inferSpriteKind,
   PROMPT_FIELD_SURVIVAL_TRADE_GIFT_IN,
   PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT,
   PROMPT_CONVOY_SEG_IMG,
@@ -2462,6 +2464,10 @@ async function dropSpriteAsset(api: any, assetId: string): Promise<void> {
 export const SPRITE_SOURCE_ROLE = ["ai", "upload"];
 export const SPRITE_SOURCE_ENTITY = ["npc_ai", "npc_program"];
 export const SPRITE_SOURCE_VEHICLE = ["veh_ai"];
+/** ★ v0.7.26：形象类型推断（生物 / 非生物）—— 导出以便单元测试直接断言。
+ *  非生物 = 物件 / 静物（广告贴纸、报纸、推车…）→ 走**物件版**系统提示词；
+ *  生物 = 角色 / 怪物 → 走角色版提示词。 */
+export { inferSpriteKind };
 
 /** 把一条形象条目插入会话共享图库（s.spriteGallery）：
  *  超上限时淘汰「最旧的、且没被任何角色使用」的条目（宁可超也不删正在用的）。 */
@@ -8944,6 +8950,7 @@ async function generateSpriteByAI(
   context: PluginGameContext | undefined,
   prompt: string,
   refImages: string[],
+  kind: "bio" | "nonbio" = "bio",
 ): Promise<{ ok: boolean; image?: string; error?: string; matting?: string; note?: string }> {
   const run = context?.tsApi?.agent?.run;
   if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
@@ -8953,6 +8960,9 @@ async function generateSpriteByAI(
     .filter((x) => x.startsWith("data:") || /^https?:/i.test(x))
     .slice(0, 3);
   const card = (s.playerCard || {}) as Record<string, any>;
+  // ★ v0.7.26：生物 / 非生物两条通道 —— 非生物走**物件版**系统提示词
+  //   （原来的通道写死「角色形象 / 全身照有头身脚」→ 给「广告贴纸」生成贴纸会**画出一个人**）
+  const isProp = kind === "nonbio";
   const input = {
     prompt: prompt.slice(0, 800),
     refImages: refs,
@@ -8962,7 +8972,7 @@ async function generateSpriteByAI(
     playerName: str(card.name, ""),
     level: Math.round(num(card.level, 1)),
     /** 系统提示词由插件自带传入（宿主不再持有插件提示词） */
-    systemPrompt: PROMPT_FIELD_SURVIVAL_SPRITE_GENER,
+    systemPrompt: isProp ? PROMPT_FIELD_SURVIVAL_PROP_GENER : PROMPT_FIELD_SURVIVAL_SPRITE_GENER,
   };
   try {
     const r = await withTimeout(
@@ -11904,6 +11914,12 @@ async function handle_action_inner(
       const _srcRaw = str(params?.source);
       const SPRITE_SOURCE_AI = ["ai", "npc_ai", "npc_program", "veh_ai"];
       const genSource = SPRITE_SOURCE_AI.includes(_srcRaw) ? _srcRaw : "ai";
+      // ★ v0.7.26：形象类型（生物 / 非生物）—— 前端可显式传；不传就按提示词**自动推断**。
+      //   非生物 → 走物件版系统提示词（明确「没有头身脚、不要出现人物」）。
+      //   ★ 真因（用户实测）：原来只有角色通道（提示词写死「全身照有头身脚」）→ 给「广告贴纸」
+      //     生成贴纸会**画出一个人**。
+      const _kindRaw = str(params?.kind);
+      const genKind: "bio" | "nonbio" = _kindRaw === "nonbio" ? "nonbio" : _kindRaw === "bio" ? "bio" : inferSpriteKind(prompt);
       // 防重入：上一次还在生成时直接拒绝（避免连点烧额度）
       if (s.spriteGen?.status === "running") return okResp("上一张形象还在生成中，请稍候…");
       s.spriteGen = { status: "running", message: "", at: Date.now() };
@@ -11919,7 +11935,7 @@ async function handle_action_inner(
           r = { ok: false, error: "程序生成失败：" + String(e?.message || e) };
         }
       } else {
-        r = await generateSpriteByAI(s, context, prompt, refs);
+        r = await generateSpriteByAI(s, context, prompt, refs, genKind);
       }
       if (!r.ok || !r.image) {
         s.spriteGen = { status: "error", message: r.error || "生成失败", at: Date.now() };

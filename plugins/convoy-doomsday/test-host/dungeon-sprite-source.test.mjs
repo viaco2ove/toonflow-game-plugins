@@ -13,7 +13,7 @@
  *
  * 运行：node test-host/dungeon-sprite-source.test.mjs
  */
-import { handle_action } from "../entry.js";
+import { handle_action, inferSpriteKind } from "../entry.js";
 
 let passed = 0;
 const failures = [];
@@ -80,6 +80,27 @@ section("⑤ 生成结果可用");
   ok(!!a.entry && String(a.entry.image || "").length > 0, "生成的图有内容：" + String(a.entry && a.entry.image || "").slice(0, 24));
   ok(a.gen && a.gen.status === "done", "生成状态 done：" + JSON.stringify(a.gen || null));
   ok(String(a.entry?.prompt || "").includes("广告贴纸"), "提示词记在条目上：" + String(a.entry?.prompt || ""));
+}
+
+/* ══════════════════════════════════════════════════════════════
+   ⑥ 形象类型推断（生物 / 非生物）—— 2026-12-19 用户实测根因
+   ══════════════════════════════════════════════════════════════ */
+section("⑥ 形象类型推断：物件别再生成出人");
+{
+  // ★ 真因：生图通道原来只有「角色形象」一条（系统提示词写死「全身照、有头身脚」），
+  //   只写「广告贴纸」→ 模型按角色理解 → **生成出一个人**。
+  //   修：新增**非生物**通道（物件版提示词）+ inferSpriteKind 自动推断。
+  const nonbio = ["广告贴纸", "报纸", "报纸架", "零食推车", "饮料格", "宝箱", "路灯", "桌子", "钥匙", "干粮", "矿泉水", "海报"];
+  for (const t of nonbio) {
+    ok(inferSpriteKind(t) === "nonbio", `「${t}」判为非生物（物件）`);
+  }
+  const bio = ["乘客", "司机", "乘务员", "怪物", "野狗", "纸扎童", "红衣新娘", "车队医官", "裂瞳阿叔"];
+  for (const t of bio) {
+    ok(inferSpriteKind(t) === "bio", `「${t}」判为生物（角色/怪物）`);
+  }
+  ok(inferSpriteKind("随便什么") === "bio", "认不出 → 默认生物（向后兼容原角色通道）");
+  // ★ 优先顺序：物件关键词先判（避免「报纸上的乘客」被当成生物）
+  ok(inferSpriteKind("报纸上的乘客") === "nonbio", "「报纸上的乘客」→ 物件关键词优先（nonbio）");
 }
 
 console.log(`\n${"═".repeat(54)}`);

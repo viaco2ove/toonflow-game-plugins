@@ -49,7 +49,7 @@ const emit = defineEmits<{
   /** 绑定：image 是 data:URL / 插件内相对路径 / asset: 引用；spriteId 传图库条目 id（后端优先用它解析引用）；source/prompt 透传给后端 */
   (e: "bind", target: string, image: string, meta?: { source?: string; prompt?: string; createdAt?: number; spriteId?: string }): void;
   (e: "unbind", target: string): void;
-  (e: "generate", prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string }): void;
+  (e: "generate", prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string; kind?: "" | "bio" | "nonbio" }): void;
   (e: "delete", id: string): void;
   /** 左右翻转图库形象：id = 图库条目，dataUrl = 前端 canvas 翻转后的新图 */
   (e: "flip", id: string, dataUrl: string): void;
@@ -64,6 +64,22 @@ const MAX_REFS = 3;
 
 const tab = ref<"preset" | "ai" | "mine">("preset");
 const prompt = ref("人物形象参考图1，面部朝左，2.5D 俯视像素风");
+/** ★ v0.7.26：形象类型（生物 / 非生物）——
+ *  真因（用户实测）：生图通道原来只有「角色形象」一条（系统提示词写死「全身照、有头身脚」），
+ *  只写「广告贴纸」→ 模型按角色理解 → **生成出一个人**。
+ *  这里让用户显式选类型；不选就由宿主按提示词关键词自动推断（inferSpriteKind）。
+ *  · bio    = 生物（角色 / 怪物）：全身照、有头身脚
+ *  · nonbio = 非生物（物件 / 静物）：单个物件居中、没有头身脚、不要出现人物 */
+const kind = ref<"" | "bio" | "nonbio">("");
+const kindLabel: Record<string, string> = { bio: "🧬 生物（角色/怪物）", nonbio: "📦 非生物（物件/静物）" };
+/** 切换类型时给对应的提示词示例（用户可再改） */
+const kindExample: Record<string, string> = {
+  bio: "人物形象参考图1，面部朝左，2.5D 俯视像素风",
+  nonbio: "物件参考图1：贴在车身上的破旧广告纸，单体居中，纯色背景，2.5D 俯视像素风",
+};
+function onKindChange(): void {
+  if (kind.value) prompt.value = kindExample[kind.value] || prompt.value;
+}
 /** 参考图：preset = 内置形象路径；upload = 已压成 data:URL 的上传图；avatar = 角色头像 */
 const refs = ref<Array<{ key: string; url: string; kind: "preset" | "upload" | "avatar" }>>([]);
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -241,7 +257,8 @@ async function onGenerate(opts?: { programmatic?: boolean }): Promise<void> {
       }
     }
     // ★ 带上分区（2026-12-19）：生成结果要落进**本面板能看见**的那个图库分区
-    emit("generate", text, list, { ...(opts || {}), source: props.genSource || "" });
+    //   ★ 带上类型（2026-12-19）：生物 / 非生物 → 宿主换系统提示词（物件通道明确「没有头身脚」）
+    emit("generate", text, list, { ...(opts || {}), source: props.genSource || "", kind: kind.value });
   } finally {
     preparing.value = false;
   }
@@ -368,6 +385,18 @@ watch(
 
           <!-- ② AI 生成 -->
           <div v-else-if="tab === 'ai'" class="apm-ai">
+            <!-- ★ v0.7.26：形象类型（生物 / 非生物）——
+                 不选则由宿主按提示词关键词自动推断；选「非生物」会明确告诉模型
+                 「这是静物、没有头身脚、不要画人」（原来只有角色通道 → 给「广告贴纸」生成了一个人）。 -->
+            <div class="apm-kind">
+              <span class="apm-kind-label">形象类型</span>
+              <select class="apm-sel apm-sel--kind" :value="kind" @change="kind = ($event.target as HTMLSelectElement).value as any; onKindChange()">
+                <option value="">自动判断</option>
+                <option value="bio">{{ kindLabel.bio }}</option>
+                <option value="nonbio">{{ kindLabel.nonbio }}</option>
+              </select>
+              <span class="apm-kind-tip">{{ kind === "nonbio" ? "物件通道：单体居中、没有头身脚" : kind === "bio" ? "角色通道：全身照、有头身脚" : "不选则按提示词自动判断" }}</span>
+            </div>
             <textarea
               v-model="prompt"
               class="apm-ta"
@@ -593,6 +622,11 @@ watch(
 .apm-cell--on { border-color: #5a9bff; background: rgba(90, 155, 255, 0.2); box-shadow: 0 0 0 1px #5a9bff inset; }
 .apm-cell--ref.apm-cell--on { border-color: #ffd76a; box-shadow: 0 0 0 1px #ffd76a inset; }
 .apm-ai { display: flex; flex-direction: column; gap: 7px; }
+/* ★ v0.7.26：形象类型（生物 / 非生物）选择行 */
+.apm-kind { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #9fb0c2; }
+.apm-kind-label { flex: none; }
+.apm-sel--kind { margin-left: 0; max-width: 210px; }
+.apm-kind-tip { color: #7d8fa1; }
 .apm-ta {
   width: 100%;
   resize: vertical;

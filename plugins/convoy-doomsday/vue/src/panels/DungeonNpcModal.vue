@@ -91,21 +91,27 @@ function toggleFull(): void {
 
 /* ── 形象缩略图：asset 引用异步取回 ── */
 const spriteUrls = ref<Record<string, string>>({});
+/** ★ 已取过图的**来源引用**（变了就重取） */
+const spriteSrcs = ref<Record<string, string>>({});
 watch(
   () => props.rows,
   async (rows) => {
     const next: Record<string, string> = { ...spriteUrls.value };
     for (const r of rows || []) {
       const key = `${r.kind}:${r.id}`;
-      if (!r.sprite) { next[key] = ""; continue; }
-      if (next[key]) continue;
+      const src = String(r.sprite || "");
+      // ★ 形象换了要**重新取图**（2026-12-19）：以前只看「有没有图」→ 换了形象后
+      //   缩略图还是上一张（实测：选中新贴纸，面板里还是旧的人物立绘）。
+      if (spriteSrcs.value[key] === src) continue;
+      spriteSrcs.value[key] = src;
+      if (!src) { next[key] = ""; continue; }
       try {
         // ★ 必须用 **loadSpriteAssetData**（返回 Promise<dataURL>）：
         //   ensureSpriteAssetData 是**同步**版 —— 首次命中缓存才返回图，否则返回 "" 并在后台异步拉取
         //   → await 它永远拿到空串 → 缩略图一直是空的（实测：刷新后广告贴纸的缩略图不显示）
-        const u = await loadSpriteAssetData(String(r.sprite).replace(/^asset:/, ""));
-        if (u) next[key] = u;
-      } catch { /* 忽略 */ }
+        const u = await loadSpriteAssetData(src.replace(/^asset:/, ""));
+        next[key] = u || "";
+      } catch { next[key] = ""; }
     }
     spriteUrls.value = next;
   },
