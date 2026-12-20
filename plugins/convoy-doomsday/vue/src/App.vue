@@ -5831,6 +5831,39 @@ const netLatencyTitle = computed(() => {
   return `网络延迟（往返 RTT）：${v}ms${v >= 250 ? " · 偏高，操作可能感觉卡" : ""}`;
 });
 
+/** ★ 2026-12-20（用户要求）：HUD 数值**不要无限长度显示**——
+ *  HP 1.1e20 直接把延迟挤到屏幕外。规则：
+ *  · ≥1000 用 k/m/g/b 缩写（最多 1 位小数：1.1k / 2.5m / 3g）；
+ *  · 缩写后仍超过 6 字符 → 截断加省略号；
+ *  · 悬停 tooltip 显示完整数值。 */
+function fmtHudNum(n: number): string {
+  const v = Math.max(0, Math.round(Number(n) || 0));
+  // ★ 单位表到 t（1e12）：用户实测 HP 能到 1.1e23 量级，只到 g 会出「110000g」这种
+  //   超长串（虽有截断防线，但信息量为零）。1e15 以上直接科学计数（短且不误导）。
+  const units: Array<[number, string]> = [[1e12, "t"], [1e9, "g"], [1e6, "m"], [1e3, "k"]];
+  if (v >= 1e15) return v.toExponential(1).replace("e+", "e");
+  let out = String(v);
+  for (const [div, suffix] of units) {
+    if (v >= div) {
+      const q = v / div;
+      const t = (q >= 100 ? Math.round(q) : Math.round(q * 10) / 10);
+      out = `${t}${suffix}`;
+      break;
+    }
+  }
+  return out.length > 6 ? out.slice(0, 5) + "…" : out;
+}
+/** 完整数值（悬停 tooltip 用；缩写会丢精度） */
+const hudFullNums = computed(() => ({
+  hp: `${Math.round(me?.value?.hp ?? 0)}/${hudMaxHp.value}`,
+  mp: `${Math.round(me?.value?.mp ?? 0)}/${hudMaxMp.value}`,
+  exp: `${Math.round(me?.value?.exp ?? 0)}/${hudExpToNext.value}`,
+}));
+const hudStatTitle = computed(() =>
+  `HP ${hudFullNums.value.hp} · MP ${hudFullNums.value.mp} · EXP ${hudFullNums.value.exp}
+延迟 ${netLatencyText.value}${rtShow.value ? ` · 积压 ${rtRatioPct.value}% / 排队 ${rtWaitSec.value}s / 队列 ${rtDepth.value}个` : ""}`,
+);
+
 /* ★ 2026-12-20（用户要求「在旁边把积压也显示一下」）：
    积压 = 宿主动作队列排队（与「网络延迟」是两个维度）。
    三项：占比%（waitMs/(wait+exec)）· 排队秒数 · 队列深度（个数）。
@@ -15771,19 +15804,20 @@ watch(() => state.value?.phase, (p) => {
           <!-- 等级 + HP 条 ★ 满血HP = 100 + 等级*10 + 道具/技能加成（宿主侧计算） -->
           <div class="lv-hud">Lv.{{ me?.level ?? 1 }}</div>
           <div class="hp"><div class="hp__bar" :style="{ width: (me?.hp ?? 0) / hudMaxHp * 100 + '%' }"></div></div>
-          <!-- ★ 2026-12-20：血条旁显示**网络延迟**（用户要求）——
-               RTT = 前端发 tick → 宿主回推状态 的往返时延（bridge.ts 自测）。 -->
-          <div class="hud__txt">HP {{ Math.round(me?.hp ?? 0) }}/{{ hudMaxHp }}
-            <span class="hud__lat" :class="netLatencyClass" :title="netLatencyTitle">{{ netLatencyText }}</span>
-            <!-- ★ 积压徽标：只在真堵时出现；悬停给完整三项（占比% / 排队秒数 / 队列个数） -->
-            <span v-if="rtShow" class="hud__rt" :class="rtClass" :title="rtTitle">⚠{{ rtRatioPct }}%·{{ rtWaitSec }}s·{{ rtDepth }}个</span>
-          </div>
+          <div class="hud__txt">HP {{ fmtHudNum(me?.hp ?? 0) }}/{{ fmtHudNum(hudMaxHp) }}</div>
           <!-- MP 条（蓝）★ 满蓝MP = 100 + 等级*10 + 道具/技能加成 -->
           <div class="mp"><div class="mp__bar" :style="{ width: (me?.mp ?? 0) / hudMaxMp * 100 + '%' }"></div></div>
-          <div class="hud__txt">MP {{ Math.round(me?.mp ?? 0) }}/{{ hudMaxMp }}</div>
+          <div class="hud__txt">MP {{ fmtHudNum(me?.mp ?? 0) }}/{{ fmtHudNum(hudMaxMp) }}</div>
+          <!-- ★ 2026-12-20：延迟 + 积压显示在**血条正后方**（用户要求：不与 HP 文本耦合——
+               HP 数值再长也不会把它们挤走，它们也不占 HP 文本的宽度）。
+               绝对定位在 .hud__left 右侧一条固定竖带上，任何情况下不挤压/被挤压。 -->
+          <div class="hud__stat" :title="hudStatTitle">
+            <span class="hud__lat" :class="netLatencyClass">{{ netLatencyText }}</span>
+            <span v-if="rtShow" class="hud__rt" :class="rtClass">⚠{{ rtRatioPct }}%·{{ rtWaitSec }}s·{{ rtDepth }}个</span>
+          </div>
           <!-- EXP 条 ★ next_level_exp = 当前等级 * 100 -->
           <div class="exp"><div class="exp__bar" :style="{ width: (me?.exp ?? 0) / hudExpToNext * 100 + '%' }"></div></div>
-          <div class="hud__txt">EXP {{ Math.round(me?.exp ?? 0) }}/{{ hudExpToNext }}</div>
+          <div class="hud__txt">EXP {{ fmtHudNum(me?.exp ?? 0) }}/{{ fmtHudNum(hudExpToNext) }}</div>
         </div>
         <div class="hud__mid">
           <span v-if="mapTheme" class="hud__map" :title="mapSourceLabel">🗺 {{ mapTheme }}</span>
@@ -17396,6 +17430,33 @@ body {
 
 .hud__left {
   min-width: 8rem;
+  position: relative;   /* 延迟/积压浮层的定位基准（血条正后方） */
+}
+
+/* 延迟 + 积压：**浮层**（overlay）——贴血条右缘悬浮，不占布局空间。
+   ★ v0.7.35 修「提前挤兑」：上一版预留 118px 固定竖带 = 没堵时也白占一块地，
+   且徽标宽时把「退出」等按钮推远（用户报「浪费空间/提前挤兑」）。
+   现在：position:absolute 不占布局 → 后面的按钮位置完全不受影响；
+   出现时浮在原 UI 之上（半透明黑底胶囊保证可读），消失时场地自动干净。 */
+.hud__stat {
+  position: absolute;
+  top: 1px;              /* 与 HP 条同一行；★这一行右侧整条都是空地 */
+  left: 138px;            /* 血条(8rem+边框≈132px)正后方 */
+  display: flex;
+  flex-direction: row;    /* ★横排：第二行(y27起)有退出等按钮，纵向延伸会盖住它们 → 单行横向 */
+  gap: 6px;
+  align-items: flex-start;
+  pointer-events: none;   /* 容器不挡点击；胶囊本体单独开 */
+  z-index: 3;
+  white-space: nowrap;    /* 不换行：这一行往右全是空地，横向随便延伸 */
+}
+.hud__stat .hud__lat,
+.hud__stat .hud__rt {
+  pointer-events: auto;
+  background: rgba(10, 12, 18, 0.72);   /* 半透明黑底胶囊：浮在按钮上也清晰 */
+  border-radius: 3px;
+  padding: 0 5px;
+  line-height: 15px;
 }
 
 .hp {
@@ -17458,6 +17519,12 @@ body {
   color: #ececec;
   margin-top: 1px;
   font-weight: 600;
+  /* ★ 数值最大显示宽度（超出省略号）：fmtHudNum 已缩写，这是最后防线 */
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
 }
 
 /* ★ 网络延迟（血条旁）：绿=顺畅 黄=偏慢 红=卡 */
