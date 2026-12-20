@@ -53,6 +53,7 @@ import {
   // ★ 2026-12-19：副本内容编辑（交互类型 / 物件形象 / 摆放）
   updateDungeonInteractType, updateDungeonInteractSprite,
   saveDungeonPlacement, loadDungeonEditData,
+  restoreDungeonAtlas,
   type DungeonEditData,
 } from "./convoy/dungeonFlow";
 import DungeonPlaceEditor from "./panels/DungeonPlaceEditor.vue";
@@ -1844,31 +1845,39 @@ function cropSheetTile(img: HTMLImageElement, sx: number, sy: number, sw: number
   } catch { return ""; }
 }
 async function prepareDungeonPlaceVisuals(key: string): Promise<void> {
-  // ① 底图：当前关的 tiled + **正确的**图集 → 烘焙成一张离屏画布
-  //   ★ 关键：图的 gid 是按**它自己的 tileset**编号的 —— 用错图集就会画出乱七八糟的图标
-  //   （实测：专属原型插画图集未就绪 → 回退公共图集 → 底图是一堆错位的图标）。
-  //   · tilesets[0].image 是 data:/plugindata: → **专属原型插画图集**（要等它就绪）
-  //   · 否则 → 公共图集（compose 就是用它的 gid 编号 → 直接可用）
+  // ① 底图：**副本自己存档里的 tiled**（不是当前关卡的 getTiledRaw！）
+  //   ★ 2026-12-20 用户反馈「没有加载地图副本，反而加载了当前路段的路段原型图」：
+  //     在路段里打开副本的编辑面板时，当前关卡 = 路段 → getTiledRaw() 给的是路段的图。
+  //     编辑器要显示的是**副本自己的地图**，所以底图必须取副本存档里的 tiled。
+  //   ★ 图集也要按该副本的 tileset 选（Tiled 的 gid 按它自己的图集编号）：
+  //     data:/plugindata: → 专属原型插画图集（异步加载，要等就绪）；否则公共图集。
   try {
-    const tiledRaw: any = getTiledRaw();
-    const ts0 = String((tiledRaw?.tilesets ?? [])[0]?.image || "");
-    const isProto = ts0.startsWith("data:") || ts0.startsWith("plugindata:");
-    let ts: HTMLImageElement | null = null;
-    let tsId = "public";
-    if (isProto) {
-      ensureSampleTileset(tiledRaw);
-      for (let i = 0; i < 60; i++) {           // 等图集就绪（最多 ~3.6s）
-        ts = sampleTilesetFor(tiledRaw);
-        if (ts) break;
-        await new Promise((r) => setTimeout(r, 60));
+    const loaded0 = await dungeonStore.loadDungeon(key);
+    const tiledRaw: any = loaded0.status === "ok" ? (loaded0.save as any)?.tiled : null;
+    if (tiledRaw) {
+      // 外置图集引用（plugindata:）先还原成 dataURL，否则拿不到图集
+      await restoreDungeonAtlas(tiledRaw);
+      const ts0 = String((tiledRaw?.tilesets ?? [])[0]?.image || "");
+      const isProto = ts0.startsWith("data:") || ts0.startsWith("plugindata:");
+      let ts: HTMLImageElement | null = null;
+      let tsId = "public";
+      if (isProto) {
+        ensureSampleTileset(tiledRaw);
+        for (let i = 0; i < 60; i++) {           // 等图集就绪（最多 ~3.6s）
+          ts = sampleTilesetFor(tiledRaw);
+          if (ts) break;
+          await new Promise((r) => setTimeout(r, 60));
+        }
+        tsId = "proto";
+      } else if (SHEET_TILESET.ready) {
+        ts = SHEET_TILESET.img;
       }
-      tsId = "proto";
-    } else if (SHEET_TILESET.ready) {
-      ts = SHEET_TILESET.img;
+      // ★ 缓存键带图集身份：图集换了（public ↔ proto）时不能命中对方的旧烘焙
+      const baked = ts ? bakeTiledMap(tiledRaw, `${key}|editor|${tsId}`, ts, 1) : null;
+      dungeonPlaceBase.value = baked?.canvas || null;
+    } else {
+      dungeonPlaceBase.value = null;
     }
-    // ★ 缓存键带图集身份：图集换了（public ↔ proto）时不能命中对方的旧烘焙
-    const baked = tiledRaw && ts ? bakeTiledMap(tiledRaw, `${currentLevelName.value || key}|editor|${tsId}`, ts, 1) : null;
-    dungeonPlaceBase.value = baked?.canvas || null;
     dungeonPlaceBaseRev.value++;
   } catch { /* 取不到底图 → 编辑器回退网格底 */ }
   // ①b ★ 默认实体贴图（公共图集第 0 格 = 主画面上「没有专属形象」的小兵）
@@ -4924,10 +4933,26 @@ const appearanceGallery = computed(() => {
   const all = Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : [];
   return all.filter((g: any) => ROLE_SPRITE_SOURCES.includes(String(g?.source || "")));
 });
-/** 实体侧形象图库（给 NPC 面板「我的生成」） */
+/** ★ v0.7.29 实体侧条目的**用途**（dungeon=副本物件｜npc=NPC 面板｜invasion=入侵种）：
+ *  条目自带 use 优先；legacy 旧条目没有 use → 按 id 前缀兜底
+ *  （sp_fresh_* 必是入侵种链产物；其余 untagged 当作 NPC 面板的）。
+ *  依据：实体形象弹窗.md「不同的实体用途显示各自的『我的生成』」。 */
+const spriteUseOf = (g: any): string => {
+  const u = String(g?.use || "").trim();
+  if (u) return u;
+  return String(g?.id || "").startsWith("sp_fresh_") ? "invasion" : "npc";
+};
+/** 实体侧形象图库（给 NPC 面板「我的生成」；面板内部再按 普通扩充/入侵种 分） */
 const npcSpriteGallery = computed(() => {
   const all = Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : [];
   return all.filter((g: any) => isNpcSideSprite(g));
+});
+/** ★ 副本物件面板的「我的生成」（v0.7.29 按用途分区）：只显示 use=dungeon 的实体侧条目。
+ *  之前副本面板直接用全量实体侧图库 → NPC 面板/入侵种生成的怪图全混进来
+ *  （用户 2026-12-20 报「是不是加载了别的用途的形象了？」——就是）。 */
+const dungeonSpriteGallery = computed(() => {
+  const all = Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : [];
+  return all.filter((g: any) => isNpcSideSprite(g) && spriteUseOf(g) === "dungeon");
 });
 /** ★ 2026-12-12 载具侧形象图库（给「重铸形象」弹窗的「我的生成」页签）：
  *  只显示 source=veh_ai 的条目（载具重铸/图纸生图的产物）——
@@ -4964,7 +4989,7 @@ function onAppearanceUnbind(target: string) {
   sysNotice.value = "正在恢复原始形象…";
   runSysCmd("sys_sprite_unbind", { target });
 }
-function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string; kind?: "" | "bio" | "nonbio" }) {
+function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string; kind?: "" | "bio" | "nonbio"; use?: string }) {
   // ★ 2026-12-19：按面板用途把生成结果落进**对应分区的图库**
   //   （角色侧 ai / 实体侧 npc_ai / 载具侧 veh_ai）—— 否则副本物件的面板生成的图
   //   落进角色侧图库，副本面板的「我的生成」根本看不见（用户选了半截发现没法选）。
@@ -4973,13 +4998,15 @@ function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programma
   //   （原来只有角色通道，提示词写死「全身照有头身脚」→ 给「广告贴纸」生成贴纸会**画出一个人**）。
   //   前端不选就传空串 → 宿主按提示词关键词自动推断。
   const kd = String(opts?.kind || "");
+  // ★ v0.7.29：实体侧用途（dungeon/npc/invasion）随生成落库，「我的生成」按用途分区
+  const use = String(opts?.use || "");
   if (opts && opts.programmatic) {
     sysNotice.value = "正在程序生成形象…";
-    runSysCmd("sys_sprite_generate", { prompt, refImages: refs, programmatic: true, source: src, kind: kd });
+    runSysCmd("sys_sprite_generate", { prompt, refImages: refs, programmatic: true, source: src, kind: kd, use });
     return;
   }
   sysNotice.value = "正在生成形象…";
-  runSysCmd("sys_sprite_generate", { prompt, refImages: refs, source: src, kind: kd });
+  runSysCmd("sys_sprite_generate", { prompt, refImages: refs, source: src, kind: kd, use });
 }
 /** ★ 2026-12-12 按用途分区删除/清空：角色侧只碰 source=ai/upload 的条目，
  *  绝不误删 NPC 实体形象（npc_ai/npc_program）或载具形象（veh_ai）。
@@ -16506,10 +16533,11 @@ watch(() => state.value?.phase, (p) => {
       :pick-mode="true"
       :target-id="dungeonAppearanceTarget?.id || ''"
       :targets="dungeonAppearanceTargets"
-      :gallery="npcSpriteGallery"
+      :gallery="dungeonSpriteGallery"
       :binds="{}"
       :gen="appearanceGen"
       :gen-source="'npc_ai'"
+      :gen-use="'dungeon'"
       :busy-action="pendingSys.startsWith('sys_sprite_') ? pendingSys : ''"
       @close="dungeonAppearanceOpen = false"
       @pick-image="onDungeonAppearancePick"

@@ -452,7 +452,7 @@ async function externalizeDungeonAtlas(tiled: any, key: string): Promise<any> {
  *   期间一直用公共图集（用户实测「原型图生成了却满屏图标」）。
  *   读不到就保留 plugindata: 引用（渲染层会自己去 pluginData 取，仍可用）。
  */
-async function restoreDungeonAtlas(tiled: any): Promise<any> {
+export async function restoreDungeonAtlas(tiled: any): Promise<any> {
   try {
     const ts = (tiled as any)?.tilesets?.[0];
     const img = String(ts?.image || "");

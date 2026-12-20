@@ -41,6 +41,10 @@ const props = defineProps<{
    *   ★ 不传的后果：副本物件的面板生成出来的图落进角色侧图库，而本面板的「我的生成」
    *     只显示实体侧 → 刚生成的图自己都看不见，根本选不了（用户流程断在这里）。 */
   genSource?: string;
+  /** ★ v0.7.29 实体侧按**用途**再细分（dungeon=副本物件｜npc=NPC 面板｜invasion=入侵种）：
+   *  生成时随 use 落库，「我的生成」按用途各自显示（设计：实体形象弹窗.md）。
+   *  空 = 不限（角色/载具侧不需要）。 */
+  genUse?: string;
 }>();
 
 const emit = defineEmits<{
@@ -49,7 +53,7 @@ const emit = defineEmits<{
   /** 绑定：image 是 data:URL / 插件内相对路径 / asset: 引用；spriteId 传图库条目 id（后端优先用它解析引用）；source/prompt 透传给后端 */
   (e: "bind", target: string, image: string, meta?: { source?: string; prompt?: string; createdAt?: number; spriteId?: string }): void;
   (e: "unbind", target: string): void;
-  (e: "generate", prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string; kind?: "" | "bio" | "nonbio" }): void;
+  (e: "generate", prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string; kind?: "" | "bio" | "nonbio"; use?: string }): void;
   (e: "delete", id: string): void;
   /** 左右翻转图库形象：id = 图库条目，dataUrl = 前端 canvas 翻转后的新图 */
   (e: "flip", id: string, dataUrl: string): void;
@@ -258,7 +262,8 @@ async function onGenerate(opts?: { programmatic?: boolean }): Promise<void> {
     }
     // ★ 带上分区（2026-12-19）：生成结果要落进**本面板能看见**的那个图库分区
     //   ★ 带上类型（2026-12-19）：生物 / 非生物 → 宿主换系统提示词（物件通道明确「没有头身脚」）
-    emit("generate", text, list, { ...(opts || {}), source: props.genSource || "", kind: kind.value });
+    //   ★ 带上用途（v0.7.29）：实体侧再按 dungeon/npc/invasion 细分，「我的生成」各看各的
+    emit("generate", text, list, { ...(opts || {}), source: props.genSource || "", kind: kind.value, use: props.genUse || "" });
   } finally {
     preparing.value = false;
   }

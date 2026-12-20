@@ -691,6 +691,10 @@ interface SpriteEntry {
   createdAt: number;
   /** 背景分离结果（仅 ai）：厂商名 = 已透明化；skipped = 未配置/未分离；空 = 旧数据 */
   matting?: string;
+  /** ★ 2026-12-20 实体侧再按**用途**细分：dungeon=副本物件｜npc=NPC 面板｜invasion=入侵种
+   *  （空 = legacy，前端按 id 前缀兜底：sp_fresh_* → invasion，其余 → npc）。
+   *  设计依据：实体形象弹窗.md「不同的实体用途显示各自的『我的生成』」。 */
+  use?: string;
 }
 /** 形象图库上限：pluginData.set 整体上传 sys_state，base64 体积要控 */
 const SPRITE_GALLERY_MAX = 16;
@@ -10025,6 +10029,15 @@ async function persistSys(context: PluginGameContext | undefined, s: FieldSurviv
       if (cur && typeof cur === "object") prev = cur;
     } catch { /* 读失败 → 退化为覆盖写 */ }
 
+    // ★ 单调序号守门（2026-12-20「我的生成丢图」兜底）：内存态若被宿主侧回滚成旧快照
+    //   （世界行影子重建等），内存里的 _sysSeq 会小于 DB 镜像已持久化的 _sysSeq。
+    //   此时内存里的一切（含图库）都是过期的 → 本次拒写，保住 DB 里更新的镜像；
+    //   等下次 restoreSys/start 把序号对齐后再恢复写入。序号只在通过守门时递增。
+    const prevSeq = Math.round(num(prev?._sysSeq, 0));
+    const memSeq = Math.round(num((s as any)._sysSeq, 0));
+    if (prevSeq > memSeq) return;
+    (s as any)._sysSeq = Math.max(memSeq, prevSeq) + 1;
+
     // 合并保护：内存态为空 → 用 DB 旧值顶上；内存态非空 → 用内存态。
     //
     // ★ 例外：用户**主动删除**（删图库最后一张 / 解绑最后一个角色）时，
@@ -10049,6 +10062,8 @@ async function persistSys(context: PluginGameContext | undefined, s: FieldSurviv
     const memNpcCards = s.npcCards || [];
 
     await api.set(SYS_DATA_KEY, {
+      // ★ 单调序号（见上方守门注释）：每次成功落库 +1，restoreSys 对齐回内存
+      _sysSeq: Math.round(num((s as any)._sysSeq, 0)),
       ring: s.ring || { items: [], skills: [] },
       party: s.partyIds || [],
       // ★ 2026-11-15：AI 托管名单（角色级）随系统数据持久化 —— 刷新页面后勾选状态不丢
@@ -10166,6 +10181,8 @@ async function restoreSys(context: PluginGameContext | undefined, s: FieldSurviv
   try {
     const d: any = await api.get(SYS_DATA_KEY);
     if (!d || typeof d !== "object") return;
+    // ★ 序号对齐（persistSys 单调守门的基准）：镜像序号只升不降地灌回内存
+    if (d._sysSeq != null) (s as any)._sysSeq = Math.max(Math.round(num((s as any)._sysSeq, 0)), Math.round(num(d._sysSeq, 0)));
     if (d.skillMeta && typeof d.skillMeta === "object") s.skillMeta = d.skillMeta;
     if (d.itemMeta && typeof d.itemMeta === "object") s.itemMeta = d.itemMeta;
     if (d.ring && typeof d.ring === "object") {
@@ -10233,6 +10250,10 @@ if (Array.isArray(d.spriteGallery)) {
             refCount: Math.round(num(g.refCount, 0)),
             source,
             createdAt: Math.round(num(g.createdAt, Date.now())),
+            // ★ 2026-12-20：用途标签（dungeon/npc/invasion，空=legacy 由前端按 id 前缀兜底）
+            //   与抠图方式一并带回——旧版 map 把 matting 丢了，刷新后前端品红兜底判定失准
+            use: str((g as any).use, ""),
+            matting: str((g as any).matting, ""),
           };
         });
     }
@@ -11914,6 +11935,9 @@ async function handle_action_inner(
       const _srcRaw = str(params?.source);
       const SPRITE_SOURCE_AI = ["ai", "npc_ai", "npc_program", "veh_ai"];
       const genSource = SPRITE_SOURCE_AI.includes(_srcRaw) ? _srcRaw : "ai";
+      // ★ v0.7.29 实体侧按用途再细分（副本物件 / NPC / 入侵种各自看各自的「我的生成」）：
+      //   前端把面板用途带在 use 上；角色侧（ai/upload）与载具侧不需要。
+      const genUse = str(params?.use).trim().slice(0, 24);
       // ★ v0.7.26：形象类型（生物 / 非生物）—— 前端可显式传；不传就按提示词**自动推断**。
       //   非生物 → 走物件版系统提示词（明确「没有头身脚、不要出现人物」）。
       //   ★ 真因（用户实测）：原来只有角色通道（提示词写死「全身照有头身脚」）→ 给「广告贴纸」
@@ -11950,6 +11974,7 @@ async function handle_action_inner(
         source: genSource,
         createdAt: Date.now(),
         matting: r.matting,
+        use: genUse || undefined,
       };
       // ★ 资产外置：大 dataURL 不进 state，落独立 key，条目只存引用。
       //   落库失败 → 本次生成报错（不留取不到图的坏引用）；小图（程序生成的占位）原样存。
@@ -15147,6 +15172,8 @@ async function handle_action_inner(
           const galEntry: any = {
             id: aid, image: `asset:${aid}`, prompt: spPrompt.slice(0, 200), refCount: spRefs.length,
             source: spProgrammatic ? "npc_program" : "npc_ai", createdAt: Date.now(), matting,
+            // ★ v0.7.29：入侵种链产物带用途标签（实体面板「我的生成」按用途分区）
+            use: "invasion",
           };
           const gal = Array.isArray(s.spriteGallery) ? s.spriteGallery.slice() : [];
           gal.unshift(galEntry);

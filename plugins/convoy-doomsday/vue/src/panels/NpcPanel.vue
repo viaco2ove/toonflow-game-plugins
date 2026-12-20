@@ -266,11 +266,24 @@ const showRefPool = ref(false);
  *     · 角色侧形象（source=ai / upload）：角色头像「人物形象参考图1…」那类
  *     · 实体侧形象（source=npc_ai / npc_program）：入侵种/扩充/新鲜实体的 AI 形象
  *   之前不分区 → 入侵种的「我的生成」里看到的是**角色的脸像**（用户 2026-12-12 报 bug）。
- *   现在实体面板只显示实体用途的条目 + NPC 三档库里已生成的 dataURL 形象。 */
+ *   现在实体面板只显示实体用途的条目 + NPC 三档库里已生成的 dataURL 形象。
+ *   ★ v0.7.29 再按**用途**细分（实体形象弹窗.md「不同的实体用途显示各自的」）：
+ *   入侵种档只看 invasion（含 legacy sp_fresh_* 前缀兜底）；普通/扩充只看 npc；
+ *   副本物件（use=dungeon）两档都不出现（用户 2026-12-20 报「加载了别的用途的形象」）。 */
 const NPC_SPRITE_SOURCES = ["npc_ai", "npc_program"];
+const spriteUseOf = (g: any): string => {
+  const u = String(g?.use || "").trim();
+  if (u) return u;
+  return String(g?.id || "").startsWith("sp_fresh_") ? "invasion" : "npc";
+};
 const gallery = computed<any[]>(() => {
   const all = Array.isArray(props.spriteGallery) ? props.spriteGallery : [];
-  const entitySide = all.filter((g: any) => NPC_SPRITE_SOURCES.includes(String(g?.source || "")));
+  // 当前挑形象的条目属于哪一档（没在挑 = 跟随面板当前档）
+  const activeTier = String(spritePickFor.value?.tier || tier.value || "common");
+  const wantUse = activeTier === "fresh" ? "invasion" : "npc";
+  const entitySide = all.filter(
+    (g: any) => NPC_SPRITE_SOURCES.includes(String(g?.source || "")) && spriteUseOf(g) === wantUse,
+  );
   // NPC 库（普通/扩充/入侵种）里已生成的 dataURL 形象也并进来（不在共享图库里的那些）
   const known = new Set(entitySide.map((g: any) => String(g?.id || "")));
   const extra = myGeneratedSprites()
