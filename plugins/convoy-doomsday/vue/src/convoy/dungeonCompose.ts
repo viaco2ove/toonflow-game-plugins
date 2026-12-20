@@ -89,7 +89,10 @@ export function themeToTerrainId(theme: string): string {
   return THEME_TERRAIN[t] || "basement";
 }
 
-/** 确定性哈希（同 seed 同结果） */
+/** 确定性哈希（同 seed 同结果）
+ *  ★ 取高位必须用**无符号**右移 `h >>> n`：本函数返回无符号 32 位数（约一半 ≥ 2³¹），
+ *    用有符号 `h >> n` 会得到负数 → 行号为负 → 被当成墙 → 物件 / 宝箱 / 特征**静默丢失**
+ *    （2026-12-19 实测：没拖过的交互点约一半不出现在副本里）。 */
 function hash(c: number, r: number, seed: number, salt: number): number {
   return (Math.imul(c + 1, 2654435761) ^ Math.imul(r + 1, 40503) ^ Math.imul(seed | 0, 971) ^ Math.imul(salt, 6151)) >>> 0;
 }
@@ -168,6 +171,56 @@ export function composeDungeonRoom(
   };
   const at = (c: number, r: number) => (c < 0 || r < 0 || c >= W || r >= H) ? 0 : ground[r * W + c];
   const isWall = (c: number, r: number) => c < 0 || r < 0 || c >= W || r >= H || blocked[r * W + c] === 1;
+
+  /**
+   * ★ 副本编辑器拖动后的落点解析（2026-12-19）：世界坐标 → 图块坐标。
+   *   落点压在墙上 → **就近找空地**（保持"大致在拖的位置"），
+   *   而不是直接回退到随机位置（那会让玩家觉得"拖了没反应"）。
+   *   实体（spawns）与对象层热点（dungeon_interact）都用它 → 两者位置一致。
+   */
+  const resolveAtSpot = (at: any): { c: number; r: number } | null => {
+    if (!at || typeof at !== "object") return null;
+    const cc = Math.round(num(at.x, 0) + W / 2);
+    const rr = Math.round(num(at.y, 0) + H / 2);
+    if (cc < 0 || rr < 0 || cc >= W || rr >= H) return null;
+    if (!isWall(cc, rr)) return { c: cc, r: rr };
+    for (let rad = 1; rad <= 6; rad++) {
+      for (let dr = -rad; dr <= rad; dr++) {
+        for (let dc = -rad; dc <= rad; dc++) {
+          if (Math.max(Math.abs(dr), Math.abs(dc)) !== rad) continue;
+          const c2 = cc + dc;
+          const r2 = rr + dr;
+          if (c2 < 0 || r2 < 0 || c2 >= W || r2 >= H) continue;
+          if (!isWall(c2, r2)) return { c: c2, r: r2 };
+        }
+      }
+    }
+    return null;
+  };
+
+  /**
+   * ★ 某格**旁边的空地**（2026-12-19）：给「NPC 改了交互类型后补的类型化热点」与
+   *   「算到同一格的物件」用 —— 要紧挨原格，又不能和别的热点叠在一起
+   *   （两个热点重叠 → 永远只摸得到第一个）。
+   *   右 / 左 / 下 / 上四个方向各试 1~4 格（从 salt 推出起始方向与起始距离）；
+   *   是墙或在 avoid 集合里（已被占）就换下一个；都不行才原格返回。
+   */
+  const nearFreeCell = (c0: number, r0: number, salt = 0, avoid?: Set<string>): { c: number; r: number } => {
+    const rot = ((salt % 4) + 4) % 4;            // 起始方向：同一格上要放好几个时各走各的方向
+    const start = Math.floor(salt / 4) + 1;       // 起始距离：四个方向都占满了再往外一圈
+    for (let d = start; d <= start + 3; d++) {
+      const cands = [[d, 0], [-d, 0], [0, d], [0, -d]];
+      for (let k = 0; k < 4; k++) {
+        const [dc, dr] = cands[(k + rot) % 4];
+        const c = c0 + dc;
+        const r = r0 + dr;
+        if (isWall(c, r)) continue;
+        if (avoid && avoid.has(`${c},${r}`)) continue;
+        return { c, r };
+      }
+    }
+    return { c: c0, r: r0 };
+  };
 
   // ① 地板
   //   ★ agent_img 模式：地面直接用「原型插画切出来的图集」格（gid = 1 + row*cols + col，
@@ -254,7 +307,7 @@ export function composeDungeonRoom(
     if (where === "east") return { c: W - wallThick - 3, r: Math.round(H / 2) };
     if (where === "west") return { c: wallThick + 2, r: Math.round(H / 2) };
     const h = hash(features.indexOf(f), 0, seed, 37);
-    return { c: wallThick + 2 + (h % Math.max(1, W - wallThick * 2 - 4)), r: wallThick + 2 + ((h >> 8) % Math.max(1, H - wallThick * 2 - 4)) };
+    return { c: wallThick + 2 + (h % Math.max(1, W - wallThick * 2 - 4)), r: wallThick + 2 + ((h >>> 8) % Math.max(1, H - wallThick * 2 - 4)) };
   };
   const featureR = (size: string): number => (size === "small" ? 1 : size === "large" ? 3 : 2);
   for (const f of features) {
@@ -297,12 +350,21 @@ export function composeDungeonRoom(
   });
 
   // ⑥ 宝箱（对象层 → 前端能画；奖励结算走 objectives）
+  //   ★ 2026-12-19：哈希位压在墙上（内墙 / 玩家后涂的障碍）或与别的宝箱同格 → 就近挪，不再整只丢掉
+  //     （实测：玩家在副本里涂了两格障碍后重编译，「宝箱1」正好算到障碍格上 → 副本里凭空少一个箱子）。
   const chests = (Array.isArray(design?.chests) ? design.chests : []).slice(0, 3);
+  const _chestTaken = new Set<string>();
   chests.forEach((c: any, i: number) => {
     const h = hash(i, 3, seed, 53);
-    const cc = wallThick + 3 + (h % Math.max(1, W - wallThick * 2 - 6));
-    const rr = wallThick + 2 + ((h >> 9) % Math.max(1, H - wallThick * 2 - 4));
-    if (isWall(cc, rr)) return;
+    let cc = wallThick + 3 + (h % Math.max(1, W - wallThick * 2 - 6));
+    let rr = wallThick + 2 + ((h >>> 9) % Math.max(1, H - wallThick * 2 - 4));
+    if (isWall(cc, rr) || _chestTaken.has(`${cc},${rr}`)) {
+      const alt = nearFreeCell(cc, rr, i, _chestTaken);
+      if (isWall(alt.c, alt.r)) return;
+      cc = alt.c;
+      rr = alt.r;
+    }
+    _chestTaken.add(`${cc},${rr}`);
     obj(cc, rr, {
       name: `宝箱${i + 1}`, gid: gidChest,
       properties: [
@@ -317,14 +379,32 @@ export function composeDungeonRoom(
   const exploreObjs = (Array.isArray(design?.objectives) ? design.objectives : [])
     .filter((o: any) => String(o?.type) === "explore")
     .slice(0, 3);
-  exploreObjs.forEach((o: any) => {
+  // 已占格：几个目标都没给 at 时会全部算到房间中心（标记叠成一堆、热点也叠在一起）
+  const _markTaken = new Set<string>();
+  const _hotTaken = new Set<string>();
+  const markerSpots: Array<{ o: any; oi: number; c: number; r: number }> = [];
+  exploreObjs.forEach((o: any, oi: number) => {
     const at0 = (o as any)?.at && typeof (o as any).at === "object" ? (o as any).at : null;
     const zn = (o as any)?.zone && typeof (o as any).zone === "object" ? (o as any).zone : null;
     const tx = at0 ? num(at0.x, W / 2) : (zn ? num(zn.x, W / 2) : Math.round(W / 2));
     const ty = at0 ? num(at0.y, H / 2) : (zn ? num(zn.y, H / 2) : Math.round(H / 2));
-    const tc = Math.max(1, Math.min(W - 2, Math.round(tx)));
-    const tr = Math.max(1, Math.min(H - 2, Math.round(ty)));
-    if (isWall(tc, tr)) return;
+    let tc = Math.max(1, Math.min(W - 2, Math.round(tx)));
+    let tr = Math.max(1, Math.min(H - 2, Math.round(ty)));
+    if (isWall(tc, tr)) {
+      // ★ 带落点却压在墙上（编辑器把 NPC 拖到了墙上 / 后来涂了障碍）→ 就近找空地，不把标记整个丢掉
+      const alt = at0 ? resolveAtSpot({ x: tc - W / 2, y: tr - H / 2 }) : null;
+      if (!alt) return;
+      tc = alt.c;
+      tr = alt.r;
+    }
+    // ★ 没给落点的第 2 个目标起挪到旁边空地（否则「乘客区」「报纸架」全叠在房间正中）
+    if (oi > 0 && !at0 && !zn) {
+      const mk = nearFreeCell(tc, tr, oi - 1, _markTaken);
+      tc = mk.c;
+      tr = mk.r;
+    }
+    _markTaken.add(`${tc},${tr}`);
+    markerSpots.push({ o, oi, c: tc, r: tr });
     obj(tc, tr, {
       name: String(o?.desc || "要去的地方"),
       properties: [
@@ -335,33 +415,79 @@ export function composeDungeonRoom(
       ],
     });
   });
+  // ★ 2026-12-19：NPC 的交互类型被玩家改过（副本内容面板 NPC 行的下拉 → design.objectives[].interactType）
+  //   → 在它的探查标记旁边再落一个**类型化交互热点**（💬 交谈 / 🍎 拾取）；标记与它的 NPC 实体原样保留。
+  //   不落这个热点 = 面板里改的类型只是存起来了，副本里没有任何变化（实测：改成拾取后走过去没按钮）。
+  //   ★ 第二遍再放热点：此时**所有**标记都落定了 → 热点避让「全部标记格 + 已放热点」，
+  //     不会压在别的 NPC 标记上（实测：乘客区的对话热点曾正好落在报纸架的标记格上）。
+  markerSpots.forEach(({ o, oi, c, r }) => {
+    const _npType = String((o as any)?.interactType || "");
+    if (_npType !== "dialog" && _npType !== "loot") return;
+    const avoid = new Set<string>([..._markTaken, ..._hotTaken]);
+    const hs = nearFreeCell(c, r, oi, avoid);
+    _hotTaken.add(`${hs.c},${hs.r}`);
+    obj(hs.c, hs.r, {
+      name: String(o?.desc || "要去的地方"),
+      properties: [
+        { name: "entity_type", type: "string", value: "NPC" },
+        { name: "dungeon_interact", type: "bool", value: true },
+        { name: "dungeon_interact_desc", type: "string", value: String(o?.desc || "") },
+        { name: "dungeon_interact_action", type: "string", value: _npType === "loot" ? "loot" : "explore" },
+        { name: "dungeon_interact_type", type: "string", value: _npType },
+        { name: "dungeon_interact_say", type: "string", value: String((o as any)?.say || "") },
+        { name: "dungeon_interact_items", type: "string", value: JSON.stringify(Array.isArray((o as any)?.items) ? (o as any).items : []) },
+        { name: "full_name", type: "string", value: String(o?.desc || "要去的地方") },
+      ],
+    });
+  });
 
   // ⑥b 交互点（物件 / 事件）→ 对象层的 NPC 标记
   //   ★ 不注入实体、不出现在画面上 —— 前端按「dungeon_interact」单独检测，
   //     靠近出「🔍 探查」按钮（画成 NPC 会很怪：插画图集里没有角色贴图）。
   //   ★ 2026-12-15：诡异副本的交互点更多（真相碎片 3~4 + 心结点 1 + 可开关物 1）→
   //     切片上限从 3 放宽到 8（否则 state 规则的载体被挤掉 → 规则永不触发）。
-  const interactPoints = (Array.isArray(design?.interact) ? design.interact : []).slice(0, isWeird ? 8 : 3);
-  interactPoints.forEach((it: any, i: number) => {
-    const spot = (() => {
-      // ★ 带落点的（诡异副本的真相碎片/心结点）→ 世界坐标换算成图块坐标
-      const at0 = (it as any)?.at;
-      if (at0 && typeof at0 === "object") {
-        const cc = Math.round(num(at0.x, 0) + W / 2);
-        const rr = Math.round(num(at0.y, 0) + 1 + H / 2);
-        if (cc > wallThick && rr > wallThick && cc < W - wallThick - 1 && rr < H - wallThick - 1 && !isWall(cc, rr)) {
-          return { cc, rr };
-        }
-      }
+  //   ★ 2026-12-19 修三处截断/错位（实测「乘客/报纸/广告/食物/饮料」五类没法同时在场）：
+  //     ① 热点上限：非诡异副本以前只取前 3 个 → 校验层放宽到 5 个物件后，第 4、5 个被静默吞掉
+  //        （面板里列着、副本里没有）→ 统一 8 个。
+  //     ② 没拖过的物件：热点按一套哈希、实体按另一套哈希各自找位置 → **看得见的实体**与
+  //        **能交互的热点**不在同一格 → 改成两者共用同一份落点（interactSpots）。
+  //     ③ 实体上限见 ⑦（以前只给前 2 个物件实体）。
+  const interactAll: any[] = Array.isArray(design?.interact) ? design.interact : [];
+  const interactSpots: Array<{ it: any; i: number; c: number; r: number }> = [];
+  const _taken = new Set<string>();
+  interactAll.slice(0, 8).forEach((it: any, i: number) => {
+    // ★ 带落点的（编辑器拖过 / 诡异副本的真相碎片/心结点）→ 世界坐标换算成图块坐标，
+    //   压墙时就近找空地（resolveAtSpot）。
+    const at0 = (it as any)?.at;
+    const _atSpot = resolveAtSpot(at0);
+    let cc: number;
+    let rr: number;
+    if (_atSpot) {
+      cc = _atSpot.c;
+      rr = _atSpot.r;
+    } else {
       const h = hash(i, 11, seed, 91);
-      const cc = wallThick + 2 + (h % Math.max(1, W - wallThick * 2 - 4));
-      const rr = wallThick + 2 + ((h >> 13) % Math.max(1, H - wallThick * 2 - 4));
-      return { cc, rr };
-    })();
-    if (isWall(spot.cc, spot.rr)) return;
+      cc = wallThick + 2 + (h % Math.max(1, W - wallThick * 2 - 4));
+      rr = wallThick + 2 + ((h >>> 13) % Math.max(1, H - wallThick * 2 - 4));
+      // ★ 哈希位正好是墙（内墙 / 玩家后加的障碍）→ 就近找空地，而不是把这个物件整个丢掉
+      const alt = isWall(cc, rr) ? resolveAtSpot({ x: cc - W / 2, y: rr - H / 2 }) : null;
+      if (alt) { cc = alt.c; rr = alt.r; }
+    }
+    if (isWall(cc, rr)) return;
+    // ★ 两个物件算到同一格 → 挪到旁边的空地（叠在一起的话永远只摸得到第一个）
+    const _k = `${cc},${rr}`;
+    if (_taken.has(_k)) {
+      const alt = nearFreeCell(cc, rr, i, _taken);
+      cc = alt.c;
+      rr = alt.r;
+    }
+    _taken.add(`${cc},${rr}`);
+    interactSpots.push({ it, i, c: cc, r: rr });
+  });
+  interactSpots.forEach(({ it, c, r }) => {
     // ★ 2026-12-18：交互点**类型化**（dialog 对话 / loot 拾取）+ 可读内容 + 掉落物
     const _it = normalizeInteract(it);
-    obj(spot.cc, spot.rr, {
+    obj(c, r, {
       name: String(it?.kind || "痕迹"),
       properties: [
         { name: "entity_type", type: "string", value: "NPC" },
@@ -393,7 +519,7 @@ export function composeDungeonRoom(
     for (let k = 0; k < 12; k++) {
       const h = hash(salt, idx * 13 + k, seed, 71);
       const cc = wallThick + 2 + (h % spanC);
-      const rr = wallThick + 2 + ((h >> 11) % spanR);
+      const rr = wallThick + 2 + ((h >>> 11) % spanR);
       if (!isWall(cc, rr)) return { c: cc, r: rr };
     }
     // 兜底：线性扫一遍空地
@@ -426,25 +552,19 @@ export function composeDungeonRoom(
       });
     }
   });
-  const interacts = (Array.isArray(design?.interact) ? design.interact : []).slice(0, 2);
-  interacts.forEach((it: any, i: number) => {
-    // ★ 副本编辑器拖动过 → 用 at 落点（世界坐标 → 图块坐标）
-    const _at0 = (it as any)?.at && typeof (it as any).at === "object" ? (it as any).at : null;
-    let spot: { c: number; r: number } | null = null;
-    if (_at0) {
-      const cc = Math.round(num(_at0.x, 0) + W / 2);
-      const rr = Math.round(num(_at0.y, 0) + H / 2);
-      if (cc > 0 && rr > 0 && cc < W - 1 && rr < H - 1 && !isWall(cc, rr)) spot = { c: cc, r: rr };
-    }
-    if (!spot) spot = findFreeSpot(100 + i, i);
-    if (!spot) return;
+  // ★ 实体上限 5 = 校验层 design.interact 的上限（乘客/报纸/广告/食物/饮料五类都要有身体）；
+  //   诡异副本自动追加的真相碎片 / 心结点排在设计单物件之后，不占实体（它们本来就是纯热点）。
+  //   以前只给前 2 个 → 第 3 个物件起「面板里有、地图上有热点、画面上却没有这个东西」。
+  //   ★ 位置与热点**完全同格**（interactSpots）—— 以前实体另找位置，看得见的与摸得着的不是一个点。
+  interactSpots.forEach(({ it, i, c, r }) => {
+    if (i >= 5) return;
     spawns.push({
       kind: "npc",
       id: `it_${i}`,
       name: String(it?.kind || "痕迹"),
       side: "spectator",
-      x: spot.c - W / 2,
-      y: spot.r - H / 2,
+      x: c - W / 2,
+      y: r - H / 2,
       hp: 30,
       desc: String(it?.desc || ""),
       // ★ 2026-12-19：物件的**实体形象**（副本内容面板里改的）→ 渲染层用它画这个物件

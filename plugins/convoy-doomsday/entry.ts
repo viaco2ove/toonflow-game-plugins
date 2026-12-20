@@ -8998,7 +8998,12 @@ function applySpriteBindToEntities(s: FieldSurvivalState, target: string): void 
       };
     } else {
       // 解绑 → 清掉 customSprite，entity 回退到 tileset 渲染
-      delete (e as any).customSprite;
+      // ★ 2026-12-19 查清「副本立绘每拍被洗掉」的真凶：ensureNpcCards 每轮会对**所有**实体
+      //   调本函数（见下方 forEach），对没有形象绑定的实体走到这里 → 把副本实体自己的立绘
+      //   （物件 / 诡异实体，source = dungeon / dungeon_weird）也一并 delete 了。
+      //   副本形象不归 binds 管 → 不在这里清（它们的清除走 reattachDungeonPropSprites）。
+      const _src = str(((e as any).customSprite || {}).source);
+      if (_src !== "dungeon" && _src !== "dungeon_weird") delete (e as any).customSprite;
     }
   };
   (s.entities || []).forEach((e) => { if (String(e.id) === target) setOn(e); });
@@ -9444,6 +9449,99 @@ function restoreVehicles(s: FieldSurvivalState, list: any[], levelName: string):
 }
 
 /**
+ * ★ 把副本规则编译成 state.dungeonRules（2026-12-19 抽函数，块内容原样搬自 sys_dungeon_enter）：
+ *   规则来源优先级 / 载体校验 / 字段归一化。进副本（sys_dungeon_enter）与**副本内改内容**
+ *   （sys_dungeon_apply_edit）共用同一套 —— 玩家把某个物件改成拾取型之后，
+ *   「最多只开 N 个」这种原本因为没有载体被丢掉的规矩要能重新生效。
+ *   dropped = 因为「在这里没有载体」被丢弃的规矩（进副本时以事件形式告知玩家）。
+ */
+function buildDungeonStateRules(
+  spec: any,
+  _weird: any,
+  _isWeird: boolean,
+): { rules: DungeonRuleItem[]; dropped: string[] } {
+  // ★ 规则来源优先级：weird.rules（诡异专属，带载体/线索）→ spec.rules → 题材兜底 → 通用兜底
+  let _rules: any[] = [];
+  if (_weird && Array.isArray(_weird.rules) && _weird.rules.length) _rules = _weird.rules as any[];
+  else if (Array.isArray((spec as any)?.rules)) _rules = (spec as any).rules as any[];
+  else if (_isWeird) _rules = dungeonWeirdRulesByOrigin(str(_weird?.setting?.origin));
+  else _rules = Array.isArray((spec as any)?.rules) ? ((spec as any).rules as any[]) : [];
+  if (_isWeird && !_rules.some((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))) {
+    _rules = dungeonWeirdRulesByOrigin(str(_weird?.setting?.origin));
+  }
+  // ★★ 载体校验（硬门，2026-12-15）：规则没有载体 = 运行时永不触发 = 假诡异 → 直接丢弃。
+  //   state 规则的 point 必须真在副本的 interact 列表里；
+  //   loot/count 必须真有可开箱物；area 必须有命名空间。
+  const _itNames: string[] = (Array.isArray((spec as any)?.interact) ? ((spec as any).interact as any[]) : [])
+    .map((it: any) => str(it?.kind)).filter(Boolean);
+  const _toggles: string[] = (Array.isArray((spec as any)?.interact) ? ((spec as any).interact as any[]) : [])
+    .filter((it: any) => str(it?.action) === "toggle").map((it: any) => str(it?.kind)).filter(Boolean);
+  const _loots: string[] = _itNames.filter((n) => {
+    const it = (Array.isArray((spec as any)?.interact) ? ((spec as any).interact as any[]) : []).find((x: any) => str(x?.kind) === n);
+    // ★ 拾取型载体：action=loot（宝箱 / 老档）**或** type=loot（2026-12-18 类型化的物件，
+    //   如「零食推车」只有 type 没有 action）。以前只认 action → 类型化拾取物的副本，
+    //   「最多只开 N 个」这类规矩进副本时就被当成「没有可开的东西」丢掉。
+    return str(it?.action) === "loot" || str(it?.type) === "loot";
+  });
+  const _areaNames: string[] = (_weird?.areas || []).map((a: any) => str(a?.name)).filter(Boolean);
+  const _dropped: string[] = [];
+  const _rulesKeep = _rules.filter((r: any) => {
+    if (!r || !DUNGEON_RULE_FORBIDS.includes(String(r.forbid))) return false;
+    const f = String(r.forbid);
+    if (f === "state" && !_toggles.includes(str(r.point))) { _dropped.push(`${str(r.text) || r.forbid}（没有「${str(r.point) || "?"}」这个可开关的物件）`); return false; }
+    if ((f === "loot" || f === "count") && !_loots.length) { _dropped.push(`${str(r.text) || r.forbid}（这个副本里没有可开的东西）`); return false; }
+    if (f === "area") {
+      const nm = str(r.carrier);
+      const hasNamed = !!nm && _areaNames.includes(nm);
+      const hasRect = !!(r.area && typeof r.area === "object");
+      if (!hasNamed && !hasRect) { _dropped.push(`${str(r.text) || r.forbid}（禁区没有位置也没有名字）`); return false; }
+    }
+    return true;
+  });
+  const _stateRules: DungeonRuleItem[] = _rulesKeep
+    .slice(0, 8)
+    .map((r: any, i: number) => {
+      // ★ area 禁区的中心点归一化成世界坐标（1 格 = 1 米，w/h 两口径同值不换算）
+      const _ar = (r.area && typeof r.area === "object") ? r.area : null;
+      const _ac = _ar ? dungeonToWorld(spec, num((_ar as any).x, 0), num((_ar as any).y, 0)) : null;
+      // ★ area 规则优先用命名空间（weird.areas 里找同名）→ HUD 上显示"别进婚房"而不是坐标
+      let _ax = _ac ? _ac.x : 0;
+      let _ay = _ac ? _ac.y : 0;
+      let _aw = _ar ? Math.max(1, Math.round(num((_ar as any).w, 4))) : 0;
+      let _ah = _ar ? Math.max(1, Math.round(num((_ar as any).h, 4))) : 0;
+      if (String(r.forbid) === "area") {
+        const _named = (_weird?.areas || []).find((a: any) => str(a?.name) === str(r.carrier) || str(a?.id) === str(r.carrier));
+        if (_named) {
+          const _nc = dungeonToWorld(spec, num(_named.x, 0), num(_named.y, 0));
+          _ax = _nc.x; _ay = _nc.y;
+          _aw = Math.max(1, Math.round(num(_named.w, 6)));
+          _ah = Math.max(1, Math.round(num(_named.h, 6)));
+        }
+      }
+      return {
+        id: str(r.id) || `rule_${i}`,
+        text: str(r.text).slice(0, 40) || "别乱动这里的东西",
+        forbid: String(r.forbid),
+        // ★ 规则参数：timer 限时秒数 / area 禁区矩形 / count 限开箱数
+        limit: Math.max(1, Math.round(num(r.limit, 0))) || undefined,
+        area: (_ar || String(r.forbid) === "area")
+          ? { x: _ax, y: _ay, w: _aw || 4, h: _ah || 4 }
+          : undefined,
+        // ★ 2026-12-15：state 规则的「物件名 + 禁止状态」——以前映射时丢了这两个字段，
+        //   「别开灯」（forbid=state / point=吊灯 / value=on）永远匹配不上 → 从不判违规。
+        point: str(r.point).slice(0, 24) || undefined,
+        value: str(r.value).slice(0, 12) || undefined,
+        // ★★ 规则五元组：载体 / 线索 / 惩罚 / 生效阶段
+        carrier: str(r.carrier).slice(0, 24) || undefined,
+        tell: str(r.tell).slice(0, 80) || undefined,
+        punish: (["fail", "hp", "boss_wake"].includes(str(r.punish)) ? str(r.punish) : "fail") as any,
+        activeFrom: Math.max(0, Math.round(num(r.activeFrom, 0))) || undefined,
+        activeUntil: Math.max(0, Math.round(num(r.activeUntil, 0))) || undefined,
+      } as DungeonRuleItem;
+    });
+  return { rules: _stateRules, dropped: _dropped };
+}
+/**
  * 副本内容落地：把前端给的 spawns 清单变成宿主实体。
  * kind: enemy（敌怪）/ npc（中立或友方角色）
  */
@@ -9499,6 +9597,142 @@ function clearDungeonEntities(s: FieldSurvivalState, dungeonKey: string): number
     }
   }
   return before - (s.entities || []).length;
+}
+
+/**
+ * ★ 副本物件的实体形象保活（2026-12-19）：与 reattachDungeonWeirdSprites 同一个道理 ——
+ *   每拍 state 经 host↔iframe 往返 / applyLocalEnemies 重建链后，实体上的 customSprite
+ *   会被剥掉（makeEntity 只认固定字段）。诡异实体按 state.dungeonWeird 补回，
+ *   物件实体（dungeon_<key>_it_N，副本内容面板里改的「实体形象」）按 dungeonContext.spec.interact 补回。
+ *   权威源是 spec.interact[].sprite（按对象名对实体），不依赖 spawns 里带没带 sprite。
+ */
+function reattachDungeonPropSprites(s: FieldSurvivalState): void {
+  const dc = (s as any).dungeonContext;
+  const spec = dc && typeof dc === "object" ? dc.spec : null;
+  const list: any[] = Array.isArray(spec?.interact) ? spec.interact : [];
+  if (!list.length) return;
+  const prefix = `${DUNGEON_ENTITY_PREFIX}${str(dc.key)}_it_`;
+  for (const e of (Array.isArray(s.entities) ? (s.entities as any[]) : [])) {
+    const id = str(e?.id);
+    if (!id.startsWith(prefix)) continue;                       // 只处理物件实体
+    const it = list.find((x: any) => str(x?.kind) === str(e?.name))
+      || list[Number(id.slice(prefix.length).replace(/\D+/g, ""))];
+    const sprite = str(it && it.sprite).slice(0, 400);
+    if (sprite) {
+      e.exSprite = sprite;
+      e.customSprite = { image: sprite, source: "dungeon" };
+      e.dungeonSprite = sprite;
+    } else if (e.customSprite && str(e.customSprite.source) === "dungeon") {
+      delete e.customSprite;                                    // 形象被玩家清掉 → 回退默认画法
+      delete e.exSprite;
+      delete e.dungeonSprite;
+    }
+  }
+}
+
+/**
+ * ★ 副本内改内容的**原地应用**（2026-12-19）：人就站在这个副本里时，改了
+ *   交互类型 / 物件形象 / 摆放（含加障碍）→ 把新的 spec 与 spawns 就地应用。
+ *   以前：宿主手里的 spec 是「进副本那一刻」的快照 → 改完必须离开副本再进才生效
+ *   （用户实测：把广告改成拾取，走过去按钮还是「查看」）。
+ *
+ * 做的事：
+ *   ① dungeonContext.spec 换新（交互类型 / say / items / 规则载体都从它读）
+ *   ② 实体按 id 对齐新 spawns：位置 / 形象 / 描述就地更新；新出现的物件补落地；清单里没有的旧物件摘掉
+ *   ③ 规矩重新编译（物件改成拾取型后，「最多只开 N 个」这类原先没载体的规矩能重新生效）
+ *   ④ 探查目标 / 物件状态按新 spec 对齐（已完成的进度保留）
+ * **不动**的东西：玩家位置、副本进度（击杀 / 开箱 / 探查 / 真相）、已经打死的怪（不复活）。
+ */
+function applyDungeonEditInPlace(
+  s: FieldSurvivalState,
+  dungeonKey: string,
+  spec: any,
+  spawns: any[],
+): { updated: number; added: number; removed: number } {
+  const dc = (s as any).dungeonContext as any;
+  const out = { updated: 0, added: 0, removed: 0 };
+  if (!dc || !spec || typeof spec !== "object") return out;
+  const prefix = `${DUNGEON_ENTITY_PREFIX}${dungeonKey}_`;
+  dc.spec = spec;
+
+  // ①② 实体按 id 对齐（spawnDungeonEntities 的 id = dungeon_<key>_<spawn.id>）
+  const list = s.entities as any[];
+  const seen = new Set<string>();
+  (spawns || []).forEach((raw: any, i: number) => {
+    if (!raw || typeof raw !== "object") return;
+    const id = `${prefix}${str(raw.id) || i}`;
+    seen.add(id);
+    const e = list.find((x: any) => String(x?.id) === id);
+    if (!e) {
+      // ★ 只有「物件 / NPC」会补落地；怪不在场上 = 已经被打死了（死亡实体会被摘出实体表）→ 不复活
+      if (str(raw.kind) !== "enemy") { spawnDungeonEntities(s, dungeonKey, [raw]); out.added += 1; }
+      return;
+    }
+    const nx = num(raw.x, num(e.x, 0));
+    const ny = num(raw.y, num(e.y, 0));
+    if (e.alive !== false) { e.x = nx; e.y = ny; e.vx = 0; e.vy = 0; }
+    e.homeX = nx;
+    e.homeY = ny;
+    if (str(raw.name)) e.name = str(raw.name);
+    if (str(raw.desc)) e.desc = str(raw.desc);
+    if (str(raw.entityType)) e.entity_type = str(raw.entityType);
+    out.updated += 1;
+  });
+  for (let i = list.length - 1; i >= 0; i--) {
+    const id = str((list[i] as any)?.id);
+    // 只动本副本 spawns 落的实体；诡异实体（_w_）另有归属，不在这里摘
+    if (!id.startsWith(prefix) || id.includes("_w_")) continue;
+    if (seen.has(id)) continue;
+    list.splice(i, 1);
+    out.removed += 1;
+  }
+  reattachDungeonPropSprites(s);
+
+  // ③ 规矩重新编译（与进副本同一套：载体校验会按新的 interact 列表重算）
+  const _w = (s as any).dungeonWeird;
+  const _isWeird = String(spec?.type || spec?.subtype || "") === "weird";
+  (s as any).dungeonRules = buildDungeonStateRules(spec, _w, _isWeird).rules;
+
+  // ④ 探查目标：按新 spec.objectives 重建，已完成的 got 按 id 保留
+  const _oldT: any[] = Array.isArray((s as any).dungeonExploreTargets) ? (s as any).dungeonExploreTargets : [];
+  const _objs: any[] = Array.isArray(spec?.objectives) ? spec.objectives : [];
+  (s as any).dungeonExploreTargets = _objs
+    .filter((o: any) => String(o?.type) === "explore")
+    .slice(0, 3)
+    .map((o: any, i: number) => {
+      const at0 = o?.at && typeof o.at === "object" ? o.at : null;
+      const zn = o?.zone && typeof o.zone === "object" ? o.zone : null;
+      const atW = at0 ? dungeonToWorld(spec, num(at0.x, 0), num(at0.y, 0)) : null;
+      const znW = zn ? dungeonToWorld(spec, num(zn.x, 0), num(zn.y, 0)) : null;
+      const prev = _oldT.find((t: any) => str(t?.id) === (str(o?.id) || `exp_${i}`));
+      return {
+        id: str(o?.id) || `exp_${i}`,
+        desc: str(o?.desc).slice(0, 20) || "摸清这里",
+        need: Math.max(1, Math.round(num(o?.count, 1))),
+        at: atW ? { x: atW.x, y: atW.y, r: Math.max(1, num(at0!.r, 3)) } : null,
+        zone: znW ? { x: znW.x, y: znW.y, r: Math.max(1, num(zn!.r, 5)) } : null,
+        got: Math.max(0, Math.round(num(prev?.got, 0))),
+      };
+    });
+  // 物件状态（可开关物）：新 spec 里的初始状态只给**还没出现过**的物件补上
+  const _psAll: any = ((s as any).dungeonPointStates && typeof (s as any).dungeonPointStates === "object")
+    ? (s as any).dungeonPointStates
+    : ((s as any).dungeonPointStates = {});
+  const _psBucket: Record<string, string> = (_psAll[dungeonKey] && typeof _psAll[dungeonKey] === "object")
+    ? _psAll[dungeonKey]
+    : (_psAll[dungeonKey] = {});
+  for (const it of (Array.isArray(spec?.interact) ? spec.interact : [])) {
+    const nm = str(it?.kind).slice(0, 24);
+    const st0 = str(it?.init_state);
+    if (nm && st0 && _psBucket[nm] == null) _psBucket[nm] = st0;
+  }
+  (s as any).dungeonWeather = dungeonWeatherMods(str(spec?.weather) || "阴", str(spec?.time) || "黄昏");
+  // ⑤ 诡异内容块（boss / 野怪 / NPC 的立绘在里面）按新 spec 刷新，立绘强制重算
+  //   （运行时不往 dungeonWeird 里写任何进度字段，整块替换是安全的）
+  const _wRaw = dungeonWeirdOf(spec);
+  if (_wRaw) (s as any).dungeonWeird = normalizeDungeonWeird(_wRaw, num(spec?.dangerLv, 2));
+  reattachDungeonWeirdSprites(s, true);
+  return out;
 }
 
 /* ============================================================
@@ -9648,7 +9882,7 @@ function spawnDungeonWeirdEntities(s: FieldSurvivalState, dungeonKey: string, we
  *   这里按实体 id 反查 boss/mob/npc，幂等补回，永不丢失。
  *   只在缺字段时补，不覆盖玩家手动换的形象。
  */
-function reattachDungeonWeirdSprites(s: FieldSurvivalState): void {
+function reattachDungeonWeirdSprites(s: FieldSurvivalState, force: boolean = false): void {
   const w = (s as any).dungeonWeird;
   if (!w || typeof w !== "object") return;
   const entities = Array.isArray(s.entities) ? (s.entities as any[]) : [];
@@ -9668,7 +9902,8 @@ function reattachDungeonWeirdSprites(s: FieldSurvivalState): void {
   for (const e of entities) {
     const id = str(e.id);
     if (!id.startsWith(prefix) || !id.includes("_w_")) continue;  // 只处理诡异副本实体
-    if (e.customSprite && str(e.customSprite.image)) continue;      // 已有形象 → 不覆盖
+    if (!force && e.customSprite && str(e.customSprite.image)) continue;  // 已有形象 → 不覆盖
+    //   （force：副本内刚改了立绘 → 按 dungeonWeird 的最新值重算，换掉旧的）
     let sprite = "";
     if (e.dungeonBoss === true) sprite = bossSprite;
     else {
@@ -9678,6 +9913,7 @@ function reattachDungeonWeirdSprites(s: FieldSurvivalState): void {
       else if (n) sprite = npcSprites.get(n[1]) || "";
     }
     if (sprite) e.customSprite = { image: sprite, source: "dungeon_weird" };
+    else if (force && e.customSprite && str(e.customSprite.source) === "dungeon_weird") delete e.customSprite;
   }
 }
 
@@ -10801,6 +11037,8 @@ async function handle_action_inner(
       const localBuilt = applyLocalEnemies(s, (params as any)?.localEnemies);
       // ★ 诡异副本立绘保活（2026-12-16）：state 往返剥掉的 customSprite 按 dungeonWeird 补回
       reattachDungeonWeirdSprites(s);
+      // ★ 副本物件形象保活（2026-12-19）：同上，按 dungeonContext.spec.interact 补回
+      reattachDungeonPropSprites(s);
       // ★ 2026-12-12：把「意图早于实体接入」时排队的 mob_intent 补挂到刚收编的实体上。
       flushQueuedMobIntents(s);
       void localBuilt;
@@ -11657,8 +11895,15 @@ async function handle_action_inner(
     case "sys_sprite_generate": {
       const prompt = str(params?.prompt).trim();
       if (!prompt) return okResp("请先填写形象描述（例如：银发黑衣的游侠，背负长弓）");
-      const refs = Array.isArray(params?.refImages) ? (params.refImages as unknown[]).map(String) : [];
+      const refs = Array.isArray(params?.refImages) ? (params?.refImages as unknown[]).map(String) : [];
       const programmatic = params?.programmatic === true;
+      // ★ 2026-12-19：生成产物落进**哪个图库分区**（前端按用途传）：
+      //   ai = 角色侧（默认）｜npc_ai = 副本 / NPC 实体侧 ｜npc_program = 程序生成（实体侧）
+      //   ｜veh_ai = 载具侧。不分区的话，副本物件的面板生成的图会落进角色侧图库，
+      //   而副本面板的「我的生成」只显示实体侧 → 刚生成的图自己都看不见（选不了）。
+      const _srcRaw = str(params?.source);
+      const SPRITE_SOURCE_AI = ["ai", "npc_ai", "npc_program", "veh_ai"];
+      const genSource = SPRITE_SOURCE_AI.includes(_srcRaw) ? _srcRaw : "ai";
       // 防重入：上一次还在生成时直接拒绝（避免连点烧额度）
       if (s.spriteGen?.status === "running") return okResp("上一张形象还在生成中，请稍候…");
       s.spriteGen = { status: "running", message: "", at: Date.now() };
@@ -11686,7 +11931,7 @@ async function handle_action_inner(
         image: r.image,
         prompt: prompt.slice(0, 200),
         refCount: refs.length,
-        source: "ai",
+        source: genSource,
         createdAt: Date.now(),
         matting: r.matting,
       };
@@ -11694,7 +11939,7 @@ async function handle_action_inner(
       //   落库失败 → 本次生成报错（不留取不到图的坏引用）；小图（程序生成的占位）原样存。
       if (isBigSpriteDataUrl(r.image)) {
         const api = context?.tsApi?.pluginData;
-        if (!(await putSpriteAsset(api, entry.id, r.image, { source: "ai", createdAt: entry.createdAt }))) {
+        if (!(await putSpriteAsset(api, entry.id, r.image, { source: genSource, createdAt: entry.createdAt }))) {
           s.spriteGen = { status: "error", message: "形象数据保存失败，请重试", at: Date.now() };
           s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
           return okResp("形象数据保存失败，请重试");
@@ -13647,6 +13892,8 @@ async function handle_action_inner(
         enteredAt: Date.now(),
         returnPoint,
       };
+      // ★ 物件形象保活：dungeonContext 落地之后才能按 spec.interact 反查（每拍 tick 还会再补）
+      reattachDungeonPropSprites(s);
       // ★ 副本进度（清怪 / 开箱）：退出时按 objectives 判定并结算奖励
       (s as any).dungeonProgress = { kills: 0, chests: 0 };
       // ★ 诡异副本的规则（缺口①）：设计单里的 rules 灌进 state.dungeonRules，
@@ -13661,83 +13908,11 @@ async function handle_action_inner(
       // ★ 诡异副本的实体（boss / 野怪 / NPC）统一由 spec.weird 落地（预制与 AI 两条路同一套）
       if (_weird) spawnDungeonWeirdEntities(s, key, _weird, spec);
       reattachDungeonWeirdSprites(s);
-      // ★ 规则来源优先级：weird.rules（诡异专属，带载体/线索）→ spec.rules → 题材兜底 → 通用兜底
-      let _rules: any[] = [];
-      if (_weird && Array.isArray(_weird.rules) && _weird.rules.length) _rules = _weird.rules as any[];
-      else if (Array.isArray((spec as any)?.rules)) _rules = (spec as any).rules as any[];
-      else if (_isWeird) _rules = dungeonWeirdRulesByOrigin(str(_weird?.setting?.origin));
-      else _rules = Array.isArray((spec as any)?.rules) ? ((spec as any).rules as any[]) : [];
-      if (_isWeird && !_rules.some((r: any) => r && DUNGEON_RULE_FORBIDS.includes(String(r.forbid)))) {
-        _rules = dungeonWeirdRulesByOrigin(str(_weird?.setting?.origin));
-      }
-      // ★★ 载体校验（硬门，2026-12-15）：规则没有载体 = 运行时永不触发 = 假诡异 → 直接丢弃。
-      //   state 规则的 point 必须真在副本的 interact 列表里；
-      //   loot/count 必须真有可开箱物；area 必须有命名空间。
-      const _itNames: string[] = (Array.isArray((spec as any)?.interact) ? ((spec as any).interact as any[]) : [])
-        .map((it: any) => str(it?.kind)).filter(Boolean);
-      const _toggles: string[] = (Array.isArray((spec as any)?.interact) ? ((spec as any).interact as any[]) : [])
-        .filter((it: any) => str(it?.action) === "toggle").map((it: any) => str(it?.kind)).filter(Boolean);
-      const _loots: string[] = _itNames.filter((n) => {
-        const it = (Array.isArray((spec as any)?.interact) ? ((spec as any).interact as any[]) : []).find((x: any) => str(x?.kind) === n);
-        return str(it?.action) === "loot";
-      });
-      const _areaNames: string[] = (_weird?.areas || []).map((a: any) => str(a?.name)).filter(Boolean);
-      const _dropped: string[] = [];
-      const _rulesKeep = _rules.filter((r: any) => {
-        if (!r || !DUNGEON_RULE_FORBIDS.includes(String(r.forbid))) return false;
-        const f = String(r.forbid);
-        if (f === "state" && !_toggles.includes(str(r.point))) { _dropped.push(`${str(r.text) || r.forbid}（没有「${str(r.point) || "?"}」这个可开关的物件）`); return false; }
-        if ((f === "loot" || f === "count") && !_loots.length) { _dropped.push(`${str(r.text) || r.forbid}（这个副本里没有可开的东西）`); return false; }
-        if (f === "area") {
-          const nm = str(r.carrier);
-          const hasNamed = !!nm && _areaNames.includes(nm);
-          const hasRect = !!(r.area && typeof r.area === "object");
-          if (!hasNamed && !hasRect) { _dropped.push(`${str(r.text) || r.forbid}（禁区没有位置也没有名字）`); return false; }
-        }
-        return true;
-      });
-      (s as any).dungeonRules = _rulesKeep
-        .slice(0, 8)
-        .map((r: any, i: number) => {
-          // ★ area 禁区的中心点归一化成世界坐标（1 格 = 1 米，w/h 两口径同值不换算）
-          const _ar = (r.area && typeof r.area === "object") ? r.area : null;
-          const _ac = _ar ? dungeonToWorld(spec, num((_ar as any).x, 0), num((_ar as any).y, 0)) : null;
-          // ★ area 规则优先用命名空间（weird.areas 里找同名）→ HUD 上显示"别进婚房"而不是坐标
-          let _ax = _ac ? _ac.x : 0;
-          let _ay = _ac ? _ac.y : 0;
-          let _aw = _ar ? Math.max(1, Math.round(num((_ar as any).w, 4))) : 0;
-          let _ah = _ar ? Math.max(1, Math.round(num((_ar as any).h, 4))) : 0;
-          if (String(r.forbid) === "area") {
-            const _named = (_weird?.areas || []).find((a: any) => str(a?.name) === str(r.carrier) || str(a?.id) === str(r.carrier));
-            if (_named) {
-              const _nc = dungeonToWorld(spec, num(_named.x, 0), num(_named.y, 0));
-              _ax = _nc.x; _ay = _nc.y;
-              _aw = Math.max(1, Math.round(num(_named.w, 6)));
-              _ah = Math.max(1, Math.round(num(_named.h, 6)));
-            }
-          }
-          return {
-            id: str(r.id) || `rule_${i}`,
-            text: str(r.text).slice(0, 40) || "别乱动这里的东西",
-            forbid: String(r.forbid),
-            // ★ 规则参数：timer 限时秒数 / area 禁区矩形 / count 限开箱数
-            limit: Math.max(1, Math.round(num(r.limit, 0))) || undefined,
-            area: (_ar || String(r.forbid) === "area")
-              ? { x: _ax, y: _ay, w: _aw || 4, h: _ah || 4 }
-              : undefined,
-            // ★ 2026-12-15：state 规则的「物件名 + 禁止状态」——以前映射时丢了这两个字段，
-            //   「别开灯」（forbid=state / point=吊灯 / value=on）永远匹配不上 → 从不判违规。
-            point: str(r.point).slice(0, 24) || undefined,
-            value: str(r.value).slice(0, 12) || undefined,
-            // ★★ 规则五元组：载体 / 线索 / 惩罚 / 生效阶段
-            carrier: str(r.carrier).slice(0, 24) || undefined,
-            tell: str(r.tell).slice(0, 80) || undefined,
-            punish: (["fail", "hp", "boss_wake"].includes(str(r.punish)) ? str(r.punish) : "fail") as any,
-            activeFrom: Math.max(0, Math.round(num(r.activeFrom, 0))) || undefined,
-            activeUntil: Math.max(0, Math.round(num(r.activeUntil, 0))) || undefined,
-          } as DungeonRuleItem;
-        });
-      for (const d of _dropped) pushEvent(s, `（这条规矩在这里没有载体，已失效：${d}）`);
+      // ★ 规则编译 → buildDungeonStateRules（与 sys_dungeon_apply_edit 共用同一套：
+      //   来源优先级 / 载体校验 / 字段归一化只写一遍）
+      const _builtRules = buildDungeonStateRules(spec, _weird, _isWeird);
+      (s as any).dungeonRules = _builtRules.rules;
+      for (const d of _builtRules.dropped) pushEvent(s, `（这条规矩在这里没有载体，已失效：${d}）`);
       // ★ 诡异副本上下文：真相碎片 / 选择 / boss 阶段 / 击杀 / 交互计数
       (s as any).dungeonTruths = (_weird?.truths || []).map((t: any) => ({ id: t.id, name: t.name, desc: t.desc, got: false }));
       (s as any).dungeonChoice = "";
@@ -14016,6 +14191,23 @@ async function handle_action_inner(
       pushEvent(s, `你发现了${title ? "「" + title + "」" : "一个地方"}`);
       void persistSys(ctxRef(), s).catch(() => {});
       return okResp(`发现了「${title || placeId}」`);
+    }
+
+    case "sys_dungeon_apply_edit": {
+      // ★ 副本内改内容的原地应用（2026-12-19）：前端改了交互类型 / 物件形象 / 摆放并落档之后，
+      //   人**就站在这个副本里**时调用 → 宿主换 spec + 按新 spawns 增删改实体，
+      //   不重置进度、不挪玩家（见 applyDungeonEditInPlace）。
+      //   人不在副本里 → 什么都不做（下次进入自然读到新档）。
+      const dcNow = (s as any).dungeonContext as any;
+      const editKey = str(params?.key);
+      if (!dcNow) return okResp("当前不在副本里");
+      if (str(dcNow.key) !== editKey) return okResp("当前所在副本不是它");
+      const editSpec = (params?.spec || {}) as Record<string, any>;
+      const editSpawns = Array.isArray(params?.spawns) ? (params.spawns as any[]) : [];
+      const r = applyDungeonEditInPlace(s, editKey, editSpec, editSpawns);
+      s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
+      void persistSys(context, s).catch(() => {});
+      return okResp(`已应用到当前副本（更新 ${r.updated} / 新增 ${r.added} / 移除 ${r.removed}）`);
     }
 
     case "sys_dungeon_interact": {

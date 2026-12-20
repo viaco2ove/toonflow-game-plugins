@@ -7,12 +7,12 @@
  *   ① 副本内的 BOSS / 野怪 / NPC 清单（名字、描述、形象缩略图）
  *   ② 每个实体可【AI 生成形象】（调宿主 sys_sprite_generate，真 LLM 生图）
  *      与【清除形象】
- *   ③ 形象是「asset:<id>」引用 → 本组件用 ensureSpriteAssetData 取回并显示
+ *   ③ 形象是「asset:<id>」引用 → 本组件用 loadSpriteAssetData 取回并显示
  *
  * 弹窗可拖动、可全屏（与 DungeonGenModal 同一套交互）。
  */
 import { computed, ref, watch } from "vue";
-import { ensureSpriteAssetData } from "../assets";
+import { loadSpriteAssetData } from "../assets";
 
 export interface DungeonEntityRow {
   /** boss | mob | npc | prop（prop = 非诡异副本里 AI 设计的物件/事件） */
@@ -28,6 +28,8 @@ export interface DungeonEntityRow {
   interactType?: string;
   /** ★ 2026-12-19：这一行属于「物件」还是「NPC」（决定类型写回哪里） */
   scope?: "prop" | "npc";
+  /** ★ 2026-12-19：宝箱行（地图上的 CHEST 对象）—— 类型 / 形象 / 摆放都不适用，只展示 */
+  isChest?: boolean;
 }
 
 const props = defineProps<{
@@ -98,7 +100,10 @@ watch(
       if (!r.sprite) { next[key] = ""; continue; }
       if (next[key]) continue;
       try {
-        const u = await ensureSpriteAssetData(String(r.sprite).replace(/^asset:/, ""));
+        // ★ 必须用 **loadSpriteAssetData**（返回 Promise<dataURL>）：
+        //   ensureSpriteAssetData 是**同步**版 —— 首次命中缓存才返回图，否则返回 "" 并在后台异步拉取
+        //   → await 它永远拿到空串 → 缩略图一直是空的（实测：刷新后广告贴纸的缩略图不显示）
+        const u = await loadSpriteAssetData(String(r.sprite).replace(/^asset:/, ""));
         if (u) next[key] = u;
       } catch { /* 忽略 */ }
     }
@@ -180,14 +185,16 @@ function clearSprite(row: DungeonEntityRow): void {
           <div class="dnm__info">
             <div class="dnm__name">📦 {{ p.name || p.id }}</div>
             <div class="dnm__desc">{{ p.desc || "" }}</div>
+            <!-- ★ 宝箱：地图上的 CHEST 对象（按种子落点、没有实体）→ 只展示，不给改类型/形象 -->
+            <span v-if="p.isChest" class="dnm__chest-tag">🎁 宝箱（走近开箱，不可改）</span>
             <!-- ★ 2026-12-19：物件的**交互类型**可改 -->
-            <select class="dnm__type" :value="p.interactType || 'explore'" @change="emit('set-type', p, ($event.target as HTMLSelectElement).value)">
+            <select v-else class="dnm__type" :value="p.interactType || 'explore'" @change="emit('set-type', p, ($event.target as HTMLSelectElement).value)">
               <option value="dialog">💬 对话</option>
               <option value="loot">🍎 拾取</option>
               <option value="explore">🔍 探查</option>
             </select>
           </div>
-          <div class="dnm__ops">
+          <div v-if="!p.isChest" class="dnm__ops">
             <button class="dnm__btn" :disabled="busy" @click="emit('open-appearance', p)">🎨 实体形象</button>
             <button class="dnm__btn" :disabled="busy" @click="genSprite(p)">✨ 直接 AI 生成</button>
             <button v-if="p.sprite" class="dnm__btn" @click="clearSprite(p)">清除形象</button>
@@ -313,6 +320,7 @@ function clearSprite(row: DungeonEntityRow): void {
   background: rgba(255, 255, 255, 0.07); color: #dfe8f0;
   border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px;
 }
+.dnm__chest-tag { display: inline-block; margin-top: 4px; font-size: 11px; color: #e8c27a; }
 .dnm__foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .dnm__busy { color: #ffd76a; }
 .dnm__place-status { color: #9fd0ff; font-size: 11px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

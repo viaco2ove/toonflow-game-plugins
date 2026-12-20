@@ -13,7 +13,7 @@
  *   地图集 maps/dungeon/index.json（清单）+ maps/dungeon/<file>.json（Tiled JSON）
  *   读取顺序与路段地形一致：故事地图包 → /story-data 直读 → 插件包内 getAsset
  */
-import { sendTick } from "../bridge";
+import { sendTick, getHostResponseSeq, getLastHostResponse } from "../bridge";
 import { getStoryMapEntry, registerStoryMapFile, envInfo } from "../storyMap";
 import { resolveAssetPath } from "../assets";
 import { dungeonStore } from "./dungeonRuntime";
@@ -1118,6 +1118,10 @@ export async function regenerateDungeonMap(
     customWalls: opts?.customWalls ?? (spec as any)?.customWalls ?? [],
   });
   save.tiled = room.tiled;
+  // ★ 2026-12-19：**spawns 也要跟着更新** —— 进副本时宿主用的是存档里的 `save.spawns`，
+  //   不重新 compose（enterSavedDungeon: spawns: save.spawns || []）→
+  //   只更新地图不更新 spawns 的话，摆放/改布局后物件仍在老位置。
+  (save as any).spawns = room.spawns;
   (save.spec as any).seed = seed;
   await externalizeDungeonAtlas(room.tiled, k);
   const res2 = await dungeonStore.saveDungeon(save);
@@ -1513,13 +1517,28 @@ function questDone(questId: string): boolean {
   return st === "turned" || st === "done";
 }
 
-/** 小工具：发 action 并等回执（受理型会自动转 opId 等待） */
-async function sendTickAwait(action: string, params: Record<string, unknown>): Promise<string> {
-  const opId = newOpId(action);
-  sendTick(action, { ...params, opId });
-  const r = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 8000);
-  if (r.status === "timeout") return "";
-  return r.ok ? String(r.response || "") : "";
+/** 小工具：发**同步型** action 并等回执文本（超时返回 ""）。
+ *  ★ 2026-12-19 修：以前按 pendingOps[opId] 等结果 —— 那是**受理型**（两段式）命令的通道，
+ *    同步型命令的回执只走 state.response（只在推送那一瞬间存在）→ 永远等不到 → 每次
+ *    都干等 8 秒超时。「地点发现」因此从不上屏（宿主其实已经记下了发现）。 */
+async function sendTickAwait(action: string, params: Record<string, unknown>, timeoutMs = 8000): Promise<string> {
+  // ★ 判据用 bridge 的回执序号：每条带非空 response 的推送必 +1（不依赖文案、不怕错过瞬间值）
+  const seqAt = getHostResponseSeq();
+  sendTick(action, { ...params });
+  return new Promise<string>((resolve) => {
+    const t0 = Date.now();
+    const timer = window.setInterval(() => {
+      if (getHostResponseSeq() > seqAt) {
+        window.clearInterval(timer);
+        resolve(getLastHostResponse());
+        return;
+      }
+      if (Date.now() - t0 > timeoutMs) {
+        window.clearInterval(timer);
+        resolve("");
+      }
+    }, 60);
+  });
 }
 
 
@@ -1591,11 +1610,10 @@ export async function updateDungeonInteractType(
   save.spec = spec;
   const res = await dungeonStore.saveDungeon(save);
   if (!res.ok) return { ok: false, msg: `落档失败：${dungeonSaveFailMsg(String((res as any).reason || ""))}` };
-  // ★ NPC 类型改了要重编译地图（它决定落成「可交互热点」还是「NPC 标记」）
-  if (target.scope === "npc") {
-    const rg = await regenerateDungeonMap(k, { keepSeed: true, customWalls: spec.customWalls || [] });
-    if (!rg.ok) return { ok: false, msg: `类型已保存，但地图重编译失败：${rg.msg}` };
-  }
+  // ★ 改类型后**必须重编译地图**：对象层（dungeon_interact_type/say/items）也带着类型，
+  //   不重编译的话按钮文案/图标还是旧类型（实测：改成拾取后按钮仍显示「查看」）。
+  const rg = await regenerateDungeonMap(k, { keepSeed: true, customWalls: spec.customWalls || [] });
+  if (!rg.ok) return { ok: false, msg: `类型已保存，但地图重编译失败：${rg.msg}` };
   return { ok: true, msg: `「${target.kind}」的交互类型已改成 ${INTERACT_TYPE_LABEL[t]}` };
 }
 
@@ -1643,27 +1661,50 @@ export async function saveDungeonPlacement(
   if (!d || !d.room) return { ok: false, msg: "这个副本没有设计单，无法摆放" };
 
   // ① 物件落点 → spec.interact[].at（世界坐标，compose 会按它落点）
+  //    ★ NPC 探查点（设计单 objectives 里的 explore 目标）→ objectives[].at
+  //    ★★ NPC 判定必须排在物件前面（2026-12-19 实测）：NPC 行改过交互类型后，spec.interact 里会有它的
+  //      fromObjective 回写条目 → 按「名字」先命中它 → 当成物件写了世界坐标的 at，目标本身的 at 没动
+  //      → 保存后 NPC 标记纹丝不动。所以先看名字对不对得上某个 explore 目标。
   const ats = edit.interactAts || {};
+  const dim = finalRoomDims(d);
   for (const [kind, at] of Object.entries(ats)) {
+    const wx = Number(at?.x || 0);
+    const wy = Number(at?.y || 0);
+    const obj = (Array.isArray(d.objectives) ? d.objectives : [])
+      .find((o: any) => String(o?.type || "") === "explore" && String(o?.desc || "") === kind);
+    if (obj) {
+      // ★ 设计单里存**图块坐标**（compose ⑥a 按图块读标记位置）；
+      //   spec.objectives 里存**世界坐标**（宿主 dungeonToWorld 把落在 ±半宽范围内的数一律当世界坐标，
+      //   口径有歧义 —— 探查判定点必须给它无歧义的世界坐标，两处各存各的口径）。
+      obj.at = { x: Math.round(wx + dim.w / 2), y: Math.round(wy + dim.h / 2) };
+      const so = (Array.isArray(spec.objectives) ? spec.objectives : [])
+        .find((o: any) => String(o?.type || "") === "explore" && String(o?.desc || "") === kind);
+      if (so) so.at = { x: wx, y: wy, r: Math.max(1, Math.round(Number(so?.at?.r) || 3)) };
+      // spec.interact 里它的回写条目也带上世界坐标（只是留档一致，宿主 / compose 都不读这里的 at）
+      const fo = (Array.isArray(spec.interact) ? spec.interact : [])
+        .find((x: any) => x?.fromObjective && String(x?.kind || "") === kind);
+      if (fo) fo.at = { x: wx, y: wy };
+      continue;
+    }
     const hit = findInteractEntry(spec, kind);
-    if (hit) hit.at = { x: Number(at?.x || 0), y: Number(at?.y || 0) };
+    if (!hit) continue;
+    hit.at = { x: wx, y: wy };
     const di = Array.isArray(d.interact) ? d.interact.find((x: any) => String(x?.kind || "") === kind) : null;
-    if (di) di.at = { x: Number(at?.x || 0), y: Number(at?.y || 0) };
+    if (di) di.at = { x: wx, y: wy };
   }
   // ② 自定义障碍
   const walls = (edit.customWalls || []).map((c: any) => [Math.round(Number(c?.[0])), Math.round(Number(c?.[1]))]);
   spec.customWalls = walls;
   save.spec = spec;
 
-  // ③ 重编译（保持 seed，只改障碍与落点）
+  // ③ ★ **先落档**再重编译：regenerateDungeonMap 会**重新读档**再 compose+落档，
+  //   如果 at/customWalls 还在内存里没落档，就会被它读到的旧档覆盖回去（实测 at 全丢）。
+  const res0 = await dungeonStore.saveDungeon(save);
+  if (!res0.ok) return { ok: false, msg: `落档失败：${dungeonSaveFailMsg(String((res0 as any).reason || ""))}` };
+
+  // ④ 重编译（保持 seed，只改障碍与落点）
   const rg = await regenerateDungeonMap(k, { keepSeed: true, customWalls: walls });
   if (!rg.ok) return { ok: false, msg: `摆放保存失败：${rg.msg}` };
-  // regenerateDungeonMap 已落档 spec（它读的是同一份 save.spec）——补一次确保 customWalls 在档里
-  const loaded2 = await dungeonStore.loadDungeon(k);
-  if (loaded2.status === "ok") {
-    (loaded2.save.spec as any).customWalls = walls;
-    await dungeonStore.saveDungeon(loaded2.save);
-  }
   return { ok: true, msg: `摆放已保存（物件 ${Object.keys(ats).length} 个 / 障碍 ${walls.length} 格）` };
 }
 
@@ -1679,7 +1720,7 @@ export interface DungeonEditData {
   height: number;
   walls: number[][];
   customWalls: number[][];
-  points: Array<{ kind: string; x: number; y: number; type: string; desc: string }>;
+  points: Array<{ kind: string; x: number; y: number; type: string; desc: string; scope?: "prop" | "npc" }>;
   theme: string;
   /** ★ 能不能真的保存摆放（预制副本的地图来自地图集，没有设计单 → 只能看不能摆） */
   canPlace: boolean;
@@ -1704,14 +1745,16 @@ export async function loadDungeonEditData(key: string): Promise<{ ok: boolean; m
   const tiledH = Math.round(Number(save.tiled?.height) || 0);
   if (!design || !design.room) {
     if (!tiledW || !tiledH) return { ok: false, msg: "这个副本没有房间数据，无法打开编辑器" };
+    // ★ 宝箱不算可摆物件（同下方生成型分支的口径）
+    const _chest0 = new Set(chestNamesOf(save.tiled).map((c) => c.kind));
+    const _p0 = (Array.isArray(spec.interact) ? spec.interact : []).filter((it: any) => it && !it.fromObjective && !_chest0.has(String(it?.kind)));
     return {
       ok: true,
       msg: "",
       data: {
         width: tiledW, height: tiledH,
         walls: [], customWalls: [],
-        points: (Array.isArray(spec.interact) ? spec.interact : []).filter((it: any) => it && !it.fromObjective)
-          .map((it: any) => ({ kind: String(it?.kind || "物件"), x: Number(it?.at?.x ?? 0), y: Number(it?.at?.y ?? 0), type: String(it?.type || ""), desc: String(it?.desc || "") })),
+        points: _p0.map((it: any, idx: number) => ({ kind: String(it?.kind || "物件"), x: Number(it?.at?.x ?? (idx - _p0.length / 2) * 4), y: Number(it?.at?.y ?? 0), type: String(it?.type || ""), desc: String(it?.desc || "") })),
         theme: "",
         canPlace: false,
         placeHint: "预制副本的地图来自地图集，不能在这里摆放（只支持 AI 生成的副本）",
@@ -1738,22 +1781,72 @@ export async function loadDungeonEditData(key: string): Promise<{ ok: boolean; m
     }
   }
   const customWalls = (Array.isArray(spec.customWalls) ? spec.customWalls : []).map((c: any) => [Math.round(Number(c?.[0])), Math.round(Number(c?.[1]))]);
-  // ★ 物件的当前落点：编辑器拖过 → 用 at；没拖过 → 给一个**错开的默认位**
-  //   （否则所有物件都叠在 (0,0)，保存时又写回同一个点）
-  const _pts = (Array.isArray(spec.interact) ? spec.interact : []).filter((it: any) => it && !it.fromObjective);
+  // ★ 只有「物件」能摆（2026-12-19 修两处）：
+  //   ① 宝箱不算 —— spec.interact 里混着 chestNamesOf 补进来的「宝箱N」（action=loot），
+  //      它们是地图上的 CHEST 对象（按种子落点），拖了也不会动，列出来只会误导。
+  //   ② 没拖过的物件也要给**真实落点** —— 以前给一个「错开的默认位」，而保存时会把
+  //      编辑器里的所有位置写回 → 只涂了一面墙、没动过的物件也全搬到默认位（实测搬家）。
+  //      真实落点：存档 spawns 里的实体坐标（= 画面上它在哪）→ 没有实体就取地图热点 → 都没有才给默认位。
+  const _chestNames = new Set(chestNamesOf(save.tiled).map((c) => c.kind));
+  const _pts = (Array.isArray(spec.interact) ? spec.interact : []).filter((it: any) => it && !it.fromObjective && !_chestNames.has(String(it?.kind)));
+  const _posByName = new Map<string, { x: number; y: number }>();
+  for (const sp of (Array.isArray(save.spawns) ? save.spawns : [])) {
+    if (sp && String(sp.kind || "") === "npc" && String(sp.name || "") && Number.isFinite(Number(sp.x)) && Number.isFinite(Number(sp.y))) {
+      _posByName.set(String(sp.name), { x: Number(sp.x), y: Number(sp.y) });
+    }
+  }
+  const _markByName = new Map<string, { x: number; y: number }>();   // NPC 探查标记的实际位置
+  for (const layer of (Array.isArray(save.tiled?.layers) ? save.tiled.layers : [])) {
+    if (layer?.type !== "objectgroup" || !Array.isArray(layer.objects)) continue;
+    for (const o of layer.objects) {
+      const op: Record<string, any> = Array.isArray(o?.properties)
+        ? Object.fromEntries((o.properties as any[]).map((p: any) => [p.name, p.value]))
+        : {};
+      const nm = String(o.name || "");
+      if (!nm) continue;
+      // 世界坐标：Tiled 对象 y 是 1-indexed（与 mapConfig.normalizeTiledMap 同口径）
+      const wx = Number(o.x) / 32 - W / 2;
+      const wy = Number(o.y) / 32 - 1 - H / 2;
+      if (op.dungeon_interact === true && !_posByName.has(nm)) _posByName.set(nm, { x: wx, y: wy });
+      if (op.dungeon_explore === true && !_markByName.has(nm)) _markByName.set(nm, { x: wx, y: wy });
+    }
+  }
   const points = _pts.map((it: any, idx: number) => {
-    const hasAt = it?.at && typeof it.at === "object" && (Number(it.at.x) !== 0 || Number(it.at.y) !== 0);
+    const nm = String(it?.kind || "物件");
+    const real = _posByName.get(nm);
+    const hasAt = !!real;
     const defX = (3 + (idx % 4) * 4) - W / 2;
     const defY = Math.round(H / 2) - H / 2;
     return {
-      kind: String(it?.kind || "物件"),
-      x: hasAt ? Number(it.at.x) : defX,
-      y: hasAt ? Number(it.at.y) : defY,
-      moved: !!hasAt,
+      kind: nm,
+      x: hasAt ? real!.x : defX,
+      y: hasAt ? real!.y : defY,
+      moved: hasAt,
       type: String(it?.type || ""),
       desc: String(it?.desc || ""),
     };
   });
+  // ★ NPC 探查点也能拖（2026-12-19）：设计单 objectives 里的 explore 目标就是副本内容面板里的「NPC 行」
+  //   （如「走进九排乘客区」「读报纸架旧报」）。位置 = 目标自己的 at（**图块口径**，compose ⑥a 按图块读）
+  //   → 没有就取地图上探查标记的实际位置。保存时写回 objectives[].at（见 saveDungeonPlacement）。
+  for (const o of (Array.isArray(design.objectives) ? design.objectives : [])) {
+    if (String(o?.type || "") !== "explore") continue;
+    const nm = String(o?.desc || "");
+    if (!nm || points.some((p) => p.kind === nm)) continue;       // 与某个物件同名的略过（物件优先）
+    const hasAt = !!(o?.at && typeof o.at === "object" && Number.isFinite(Number(o.at.x)) && Number.isFinite(Number(o.at.y)));
+    const real = hasAt
+      ? { x: Number(o.at.x) - W / 2, y: Number(o.at.y) - H / 2 }     // 图块 → 世界（compose ⑥a 的落点口径）
+      : _markByName.get(nm);
+    points.push({
+      kind: nm,
+      x: real ? real.x : 0,
+      y: real ? real.y : 0,
+      moved: !!real,
+      type: String(o?.interactType || "explore"),
+      desc: nm,
+      scope: "npc",
+    });
+  }
   return {
     ok: true,
     msg: "",

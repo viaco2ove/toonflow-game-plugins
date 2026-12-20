@@ -23,6 +23,8 @@ export interface DungeonPlacePoint {
   y: number;
   type: string;
   desc: string;
+  /** ★ npc = 副本内容面板里的「NPC 行」（设计单 objectives 的探查目标）；缺省 = 物件 */
+  scope?: "prop" | "npc";
 }
 
 const props = defineProps<{
@@ -179,7 +181,8 @@ function draw(): void {
     const py = r * CELL + CELL / 2;
     g.beginPath();
     g.arc(px, py, CELL * 0.36, 0, Math.PI * 2);
-    g.fillStyle = p.type === "loot" ? "rgba(120,220,140,0.92)" : p.type === "dialog" ? "rgba(120,190,255,0.92)" : "rgba(230,200,120,0.92)";
+    g.fillStyle = p.scope === "npc" ? "rgba(198,140,255,0.92)"
+      : p.type === "loot" ? "rgba(120,220,140,0.92)" : p.type === "dialog" ? "rgba(120,190,255,0.92)" : "rgba(230,200,120,0.92)";
     g.fill();
     g.strokeStyle = "rgba(0,0,0,0.5)";
     g.lineWidth = 1;
@@ -320,7 +323,7 @@ function doSave(): void {
       <button class="dpe__btn" :disabled="!redoStack.length" @click="redo">↪ 重做</button>
       <span class="dpe__hint">
         {{ mode === 'place' ? '按住物件拖到新位置' : mode === 'addWall' ? '按住涂抹增加障碍' : '按住涂抹消除障碍' }}
-        · 红=碰撞障碍 · 绿=拾取物 · 蓝=可读物
+        · 红=碰撞障碍 · 橙=你加的障碍 · 绿=拾取物 · 蓝=可读物 · 黄=探查点 · 紫=NPC
         <b v-if="canPlace === false" class="dpe__warn">（只读：{{ placeHint || '这个副本不能摆放' }}）</b>
       </span>
     </div>

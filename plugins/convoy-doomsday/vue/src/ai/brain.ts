@@ -14,6 +14,7 @@
 import type {
   AIAction,
   AIGameEvent,
+  AIMemory,
   AIPerception,
   AIState,
   LLMDecision,

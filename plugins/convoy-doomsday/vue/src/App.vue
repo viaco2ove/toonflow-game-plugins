@@ -41,7 +41,9 @@ import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, reques
 import { dungeonStore } from "./convoy/dungeonRuntime";
 // ★ 副本进入 / 退出流程（2026-12-14）：感应圈 → 副本门 → 宿主记回程锚点 → 切图
 import { enterPresetDungeon, enterSavedDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons, generateDungeon, rollDungeonFormAI,
-  enterSpaceCabin, removeVehicleSpaces } from "./convoy/dungeonFlow";
+  enterSpaceCabin, removeVehicleSpaces,
+  discoverPlacesForSegment } from "./convoy/dungeonFlow";
+// ★ 2026-12-19 补漏 import：上方 dungeonFlow 块里的 discoverPlacesForSegment —— 下方「切图后地点发现」的 watch 调了它却没导入 → 地点从来不会自动发现
 import { interactVerb, normalizeInteract } from "./convoy/dungeonInteract";
 import { setDungeonAiTargets, registerDungeonInteractHandler, DUNGEON_PT_PREFIX, type DungeonAiTarget } from "./ai/dungeonTargets";
 import {
@@ -240,6 +242,7 @@ import {
   vehicleStateOf, upgradeQuality, rerollSkill, cargoStore, cargoTake, saveGarage,
   enterRide, exitRide, setSquadLeader, recruitUid, kickUid, addBlueprint, getBlueprint, removeBlueprint, upsertBlueprint,
   bpPool, bpPoolRev, loadBpPool, requestBpPool, bpStatusOf, regenBp, removeBpFromPool,
+  consumeFuelForSegment,   // ★ 2026-12-19 补漏 import：下方「驾驶中进段油耗」的 watch 调了它却没导入 → 一进段就 ReferenceError（油耗从不扣）
 } from "./convoy/vehicleStore";
 // ★ 剧情·路段·发言（2026-12-07）：进段弹幕/剧情聊天框/boss 刷出
 import { runBarrageChain, BARRAGE_ROLL_P, barrageRev, barrageLog } from "./convoy/barrageStore";
@@ -1635,10 +1638,14 @@ function dungeonContentRowsOf(spec: any): any[] {
       // ★ 2026-12-19：NPC 的交互类型可改（写进设计单的 interactType）
       interactType: String(o?.interactType || _it?.type || "explore"),
       scope: "npc",
+      target: _nm,
     });
   }
   let j = 0;
   for (const it of Array.isArray(spec?.interact) ? spec.interact : []) {
+    // ★ 2026-12-19：NPC 行改过类型后，会在 spec.interact 里留一条 fromObjective 的回写条目 ——
+    //   它已经以上面的「NPC 行」身份列过了，这里跳过，否则同一个对象在面板里出现两行。
+    if ((it as any)?.fromObjective) continue;
     rows.push({
       kind: "prop",
       id: String(it?.kind || `prop_${j++}`),   // ★ id 用 kind 名 → 形象/类型写回能定位到条目
@@ -1649,6 +1656,11 @@ function dungeonContentRowsOf(spec: any): any[] {
       editable: true,
       interactType: String(it?.type || "explore"),
       scope: "prop",
+      // target = 这一行对应的**对象名**（写回时按它定位条目；kind 只是类别标记）
+      target: String(it?.kind || ""),
+      // ★ 宝箱（chestNamesOf 补进 spec.interact 的「宝箱N」）：它是地图上的 CHEST 对象，
+      //   位置按种子走、没有实体 → 交互类型 / 实体形象 / 摆放都不适用，面板里不给改。
+      isChest: String(it?.action || "") === "loot" && /^宝箱\d*$/.test(String(it?.kind || "")),
     });
   }
   return rows;
@@ -1693,14 +1705,70 @@ function onSysDungeonOpenNpc(): void {
   dungeonNpcOpen.value = true;
 }
 
+/**
+ * ★ 副本内改了内容 → **原地应用到当前所在副本**（2026-12-19）
+ *   根因：宿主手里的 spec 是「进副本那一刻」的快照，前端当前关的 mapCfg / 碰撞 / 烘焙
+ *   也只在切图时建一次 → 人站在副本里改交互类型 / 物件形象 / 摆放，走过去看到的还是旧的
+ *   （实测：把广告改成拾取，按钮仍是「查看」；以前必须离开副本再进才生效）。
+ *   做法：人就站在这个副本里时 → 宿主 sys_dungeon_apply_edit（换 spec + 按新 spawns 增删改实体，
+ *   不重置进度、不挪玩家）→ 前端重建当前关的 mapCfg / 装饰索引 / 碰撞网格 / 烘焙图
+ *   （与路段覆盖 segmentRev 重建是同款）。
+ *   人不在副本里 → 什么都不做（下次进入自然读到新档）。
+ * @returns 是否真的原地应用了
+ */
+async function applyDungeonEditLive(key: string): Promise<boolean> {
+  const k = String(key || "");
+  const s: any = state.value;
+  const inside = !!k && !!s?.dungeonContext && String(s.dungeonContext.key || "") === k
+    && String(currentLevelName.value || "") === k;
+  if (!inside) return false;
+  const loaded = await dungeonStore.loadDungeon(k);
+  if (loaded.status !== "ok") return false;
+  const save = loaded.save;
+  const resp = await sendSysCmdAwait("sys_dungeon_apply_edit", {
+    key: k, spec: save.spec || {}, spawns: save.spawns || [],
+  }, 8000);
+  if (!resp || resp.startsWith("当前不在副本里") || resp.startsWith("当前所在副本不是它")) return false;
+  // 前端：mapCfg（热点的类型 / 位置）→ 装饰分块索引 → 碰撞网格（新涂的障碍）→ 烘焙图（画面）
+  const cfg = await loadLevelByName(k);
+  if (cfg) {
+    mapCfg.value = cfg;
+    initDecorations();
+    // ★ 重建本关的**地图 NPC 实体**（mapnpc_*）：它们是**前端权威**（切图时清空后按新
+    //   mapCfg.npcs 重注入），而注入是幂等的（已存在就跳过）→ 副本内把 NPC 拖走后，
+    //   场上那个可见实体还留在老位置（实测：标记挪到 (-10,-6)，实体还在 (1.3,1.1)）。
+    //   这里按切图同款做法：清掉 mapnpc_* 再重新注入（当前只有本副本图的 NPC 在场）。
+    //   ⚠ 不传 debugPullFirstNear —— 那是切图时的测试便利（把第一个 NPC 拉到玩家身边），
+    //   副本内原地改时用会把 NPC 莫名贴到玩家脸上。
+    const sNow: any = state.value;
+    if (sNow && Array.isArray(sNow.entities)) {
+      const beforeNpc = sNow.entities.length;
+      sNow.entities = sNow.entities.filter((e: any) => !String(e.id || "").startsWith("mapnpc_"));
+      injectMapNpcsToState(sNow, cfg);
+      console.info(
+        `[field-survival] 副本内容改动 → 重建本关地图 NPC 实体（${beforeNpc - sNow.entities.length} 个旧实体移除）`,
+      );
+    }
+  }
+  await rebuildWalkGrid(k);
+  invalidateBake();
+  console.info(`[field-survival] 副本内容改动已原地应用（${k}）：${resp}`);
+  return true;
+}
+
 /** ★ 2026-12-19：改某一行的**交互类型**（物件 / NPC 都可改） */
 async function onSysDungeonSetInteractType(row: any, type: string): Promise<void> {
   const key = String(dungeonEditing.value?.key || "");
   if (!key || !row) return;
   const scope = String(row?.scope || "prop") as "prop" | "npc";
-  const kind = String(row?.kind || row?.name || "");
+  // ★ 用 target（对象名）定位条目；kind 只是类别标记（prop/npc），不能拿去当名字用
+  const kind = String(row?.target || row?.id || row?.name || "");
+  // ★ 先给即时反馈：落档 + 重编译 + 原地应用合计要 1~2 秒（有 LLM 调用占着动作锁时更久），别让人以为点了没反应
+  showToast("⏳ 正在保存并应用…", 1200);
   const r = await updateDungeonInteractType(key, { kind, scope }, String(type || "explore"));
-  showToast(r.ok ? `✅ ${r.msg}` : `⚠ ${r.msg}`, 2600);
+  // ★ 人就在这个副本里 → 原地应用（不离开副本也能立刻看到新类型）
+  const live = r.ok ? await applyDungeonEditLive(key) : false;
+  showToast(r.ok ? `✅ ${r.msg}${live ? "（已应用到当前副本）" : ""}` : `⚠ ${r.msg}`, 2600);
   if (!r.ok) return;
   await onSysDungeonEdit(dungeonEditing.value);
   dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec);
@@ -1709,10 +1777,12 @@ async function onSysDungeonSetInteractType(row: any, type: string): Promise<void
 /** ★ 2026-12-19：物件的**实体形象**写回（spec.interact[].sprite） */
 async function onSysDungeonPropSprite(row: any, image: string): Promise<void> {
   const key = String(dungeonEditing.value?.key || "");
-  const kind = String(row?.kind || row?.name || "");
+  const kind = String(row?.target || row?.id || row?.name || "");
   if (!key || !kind) return;
+  showToast("⏳ 正在保存形象…", 1200);
   const r = await updateDungeonInteractSprite(key, kind, String(image || ""));
-  showToast(r.ok ? `🎨 ${r.msg}` : `⚠ ${r.msg}`, 2600);
+  const live = r.ok ? await applyDungeonEditLive(key) : false;
+  showToast(r.ok ? `🎨 ${r.msg}${live ? "（已应用到当前副本）" : ""}` : `⚠ ${r.msg}`, 2600);
   if (!r.ok) return;
   await onSysDungeonEdit(dungeonEditing.value);
   dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec);
@@ -1755,15 +1825,18 @@ async function onSysDungeonOpenPlace(): Promise<void> {
 async function onDungeonPlaceSave(edit: { interactAts: Record<string, { x: number; y: number }>; customWalls: number[][] }): Promise<void> {
   const key = String(dungeonEditing.value?.key || "");
   if (!key) return;
+  showToast("⏳ 正在保存摆放…", 1200);
   const r = await saveDungeonPlacement(key, edit);
   sysNotice.value = r.ok ? `摆放已保存：${r.msg}` : `摆放保存失败：${r.msg}`;
   dungeonPlaceStatus.value = r.ok ? `已保存：${r.msg}` : `保存失败：${r.msg}`;
   showToast(r.ok ? `✅ ${r.msg}` : `⚠ ${r.msg}`, 2800);
   if (!r.ok) return;
   dungeonPlaceOpen.value = false;
+  // ★ 人就在这个副本里 → 原地应用（物件挪位 / 新障碍当场生效，不用离开再进）
+  const live = await applyDungeonEditLive(key);
   await onSysDungeonEdit(dungeonEditing.value);
   dungeonNpcRows.value = dungeonContentRowsOf((dungeonEditing.value as any)?.spec);
-  showToast("🗺 摆放已应用（重新进入副本生效）", 2600);
+  showToast(live ? "🗺 摆放已应用到当前副本" : "🗺 摆放已保存（进入副本时生效）", 2600);
 }
 
 /** ★ 打开副本实体的「实体形象面板」（预选 / 扩充 / AI 生成 / 我的生成） */
@@ -1794,6 +1867,8 @@ async function onDungeonAppearancePick(image: string, meta?: any): Promise<void>
   const w: any = spec.weird || {};
   save.spec = spec;
   await dungeonStore.saveDungeon(save);
+  // ★ 人就在这个副本里 → 原地应用（宿主的 dungeonWeird 也是进副本时的快照）
+  await applyDungeonEditLive(key);
   // 刷新面板里的清单与缩略图
   dungeonEditing.value = { ...dungeonEditing.value, spec };
   dungeonNpcRows.value = dungeonContentRowsOf(spec);
@@ -1821,7 +1896,8 @@ async function onSysDungeonNpcSprite(row: any): Promise<string> {
   const prompt = row?.kind === "prop"
     ? `副本里的物件「${row?.name || ""}」${row?.desc || ""}，末世废土民俗诡异风格，物件立绘（单体物品，居中，纯色背景）`
     : `${who}「${row?.name || ""}」${row?.desc || ""}，末世废土民俗诡异风格，角色立绘`;
-  const resp = await sendSysCmdAwait("sys_sprite_generate", { prompt }, 120000);
+  // ★ source=npc_ai：生成的图要落进**实体侧**图库（副本面板的「我的生成」只看实体侧）
+  const resp = await sendSysCmdAwait("sys_sprite_generate", { prompt, source: "npc_ai" }, 120000);
   let image = "";
   try {
     const j = JSON.parse(String(resp || ""));
@@ -1837,13 +1913,15 @@ async function onSysDungeonNpcSprite(row: any): Promise<string> {
     const n = (w.npcs || []).find((x: any) => String(x?.id) === String(row?.id));
     if (n) n.sprite = image;
   } else if (row?.kind === "prop") {
-    // ★ 2026-12-19：物件形象写在 spec.interact[] 条目上
-    const it = (Array.isArray(spec.interact) ? spec.interact : []).find((x: any) => String(x?.kind || "") === String(row?.id || ""));
+    // ★ 2026-12-19：物件形象写在 spec.interact[] 条目上（按**对象名** target 定位）
+    const it = (Array.isArray(spec.interact) ? spec.interact : []).find((x: any) => String(x?.kind || "") === String(row?.target || row?.id || ""));
     if (it) it.sprite = image;
   }
   spec.weird = w;
   save.spec = spec;
   await dungeonStore.saveDungeon(save);
+  // ★ 人就在这个副本里 → 原地应用（新形象当场换上）
+  await applyDungeonEditLive(key);
   // 刷新面板里的清单
   dungeonEditing.value = { ...dungeonEditing.value, spec };
   dungeonNpcRows.value = dungeonContentRowsOf(spec);
@@ -1863,7 +1941,7 @@ function onSysDungeonNpcClearSprite(row: any): void {
     const n = (w.npcs || []).find((x: any) => String(x?.id) === String(row?.id));
     if (n) n.sprite = "";
   } else if (row?.kind === "prop") {
-    const it = (Array.isArray(spec.interact) ? spec.interact : []).find((x: any) => String(x?.kind || "") === String(row?.id || ""));
+    const it = (Array.isArray(spec.interact) ? spec.interact : []).find((x: any) => String(x?.kind || "") === String(row?.target || row?.id || ""));
     if (it) it.sprite = "";
   }
   spec.weird = w;
@@ -1875,6 +1953,8 @@ function onSysDungeonNpcClearSprite(row: any): void {
     if (loaded.status !== "ok") return;
     loaded.save.spec = spec;
     await dungeonStore.saveDungeon(loaded.save);
+    // ★ 人就在这个副本里 → 原地应用（场上实体当场换回默认画法）
+    await applyDungeonEditLive(key);
     showToast("已清除形象", 1600);
   })();
 }
@@ -2609,7 +2689,7 @@ async function onVehReforgeGenerate(id: string, prompt: string, refs: string[], 
 function onVehReforgeGenerateProgram(id: string, prompt: string): void {
   const v = getVehicle(id);
   if (!v) return;
-  runVehCmd("veh_sprite_generate", "sys_sprite_generate", { prompt, refImages: [], programmatic: true });
+  runVehCmd("veh_sprite_generate", "sys_sprite_generate", { prompt, refImages: [], programmatic: true, source: "veh_ai" });
   showToast(`已程序生成形象（在角色侧「我的生成」里可选用）`);
 }
 
@@ -4768,14 +4848,18 @@ function onAppearanceUnbind(target: string) {
   sysNotice.value = "正在恢复原始形象…";
   runSysCmd("sys_sprite_unbind", { target });
 }
-function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programmatic?: boolean }) {
+function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string }) {
+  // ★ 2026-12-19：按面板用途把生成结果落进**对应分区的图库**
+  //   （角色侧 ai / 实体侧 npc_ai / 载具侧 veh_ai）—— 否则副本物件的面板生成的图
+  //   落进角色侧图库，副本面板的「我的生成」根本看不见（用户选了半截发现没法选）。
+  const src = String(opts?.source || "");
   if (opts && opts.programmatic) {
     sysNotice.value = "正在程序生成形象…";
-    runSysCmd("sys_sprite_generate", { prompt, refImages: refs, programmatic: true });
+    runSysCmd("sys_sprite_generate", { prompt, refImages: refs, programmatic: true, source: src });
     return;
   }
   sysNotice.value = "正在生成形象…";
-  runSysCmd("sys_sprite_generate", { prompt, refImages: refs });
+  runSysCmd("sys_sprite_generate", { prompt, refImages: refs, source: src });
 }
 /** ★ 2026-12-12 按用途分区删除/清空：角色侧只碰 source=ai/upload 的条目，
  *  绝不误删 NPC 实体形象（npc_ai/npc_program）或载具形象（veh_ai）。
@@ -4783,6 +4867,16 @@ function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programma
 function onAppearanceDelete(id: string) {
   sysNotice.value = "正在删除形象…";
   runSysCmd("sys_sprite_gallery_del", { id, sources: ["ai", "upload"] });
+}
+/** ★ 2026-12-19：副本实体侧的删除 / 清空（分区 = 实体侧 npc_ai / npc_program）。
+ *   副本面板的「我的生成」显示的就是实体侧图库，用角色侧 sources 删 → 宿主按分区保护拒绝 → 点了没反应。 */
+function onDungeonAppearanceDelete(id: string) {
+  sysNotice.value = "正在删除形象…";
+  runSysCmd("sys_sprite_gallery_del", { id, sources: ["npc_ai", "npc_program"] });
+}
+function onDungeonAppearanceClear() {
+  sysNotice.value = "正在清空形象…";
+  runSysCmd("sys_sprite_gallery_clear", { sources: ["npc_ai", "npc_program"] });
 }
 function onAppearanceClear() {
   sysNotice.value = "正在清空形象…";
@@ -6477,6 +6571,23 @@ function dungeonWeirdSpriteOf(e: any): { image: string; source: string } | null 
     }
   }
   return sprite ? { image: sprite, source: "dungeon_weird" } : null;
+}
+
+/**
+ * ★ 副本**物件**形象兜底（2026-12-19）：与 dungeonWeirdSpriteOf 同理 ——
+ *   物件实体（dungeon_<key>_it_N，副本内容面板里改的「实体形象」）的 customSprite
+ *   若被 state 往返洗掉，按 state.dungeonContext.spec.interact（宿主每拍都带）现算，
+ *   渲染不依赖实体字段是否存活。
+ */
+function dungeonPropSpriteOf(e: any): { image: string; source: string } | null {
+  const dc = (state.value as any)?.dungeonContext;
+  const key = String(dc?.key || "");
+  const id = String(e?.id || "");
+  if (!key || !id.startsWith(`dungeon_${key}_it_`)) return null;
+  const list: any[] = Array.isArray(dc?.spec?.interact) ? dc.spec.interact : [];
+  const it = list.find((x: any) => String(x?.kind) === String(e?.name));
+  const sprite = String(it?.sprite || "");
+  return sprite ? { image: sprite, source: "dungeon" } : null;
 }
 
 function drawDungeonWeirdSprite(
@@ -9355,6 +9466,9 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
     // ★ 兜底：宿主往返洗掉 customSprite 时，从 state.dungeonWeird 现算立绘
     const fb = dungeonWeirdSpriteOf(e)!;
     drawDungeonWeirdSprite(ctx, fb.image, px, py, dw, !facingLeft, _animTick);
+  } else if (dungeonPropSpriteOf(e)) {
+    // ★ 兜底：宿主往返洗掉 customSprite 时，从 dungeonContext.spec.interact 现算物件形象
+    drawAvatarCustomSprite(ctx, dungeonPropSpriteOf(e)!.image, dx, dy, dw, dh, !facingLeft, _animTick);
   } else if (SHEET_TILESET.ready) {
     drawTile(ctx, tileId, dx, dy, dw, dh, !facingLeft);
   } else {
@@ -11664,9 +11778,21 @@ function renderOneDecoration(
       ctx.fillStyle = "#5c3a1e";
       ctx.fillRect(px - dw / 2, py - dh + 4, dw, dh);
       ctx.restore();
-    } else if (dec.kind === "rock" && SHEET_TILESET.ready) {
+    } else if (dec.kind === "rock") {
+      // ★ 2026-12-19：这里原来调 TILE_ROCK_ID —— 该常量在 assets.ts 里**根本不存在**，
+      //   画面上一旦出现 rock 装饰，渲染循环每帧 ReferenceError（整帧画不出来）。
+      //   图集没有登记「石头」贴图常量 → 直接画一块灰石头。
       const dh = Math.round(0.9 * sx), dw = dh;
-      drawTile(ctx, TILE_ROCK_ID, px - dw / 2, py - dh + 4, dw, dh);
+      ctx.save();
+      ctx.fillStyle = "#7d7f84";
+      ctx.beginPath();
+      ctx.ellipse(px, py - dh * 0.3, dw * 0.5, dh * 0.42, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(0,0,0,0.22)";
+      ctx.beginPath();
+      ctx.ellipse(px + dw * 0.12, py - dh * 0.2, dw * 0.24, dh * 0.15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     } else {
       // 兜底形状（屏幕像素）
       ctx.save(); ctx.globalAlpha = 0.5;
@@ -16259,11 +16385,13 @@ watch(() => state.value?.phase, (p) => {
       :gallery="npcSpriteGallery"
       :binds="{}"
       :gen="appearanceGen"
+      :gen-source="'npc_ai'"
       :busy-action="pendingSys.startsWith('sys_sprite_') ? pendingSys : ''"
       @close="dungeonAppearanceOpen = false"
       @pick-image="onDungeonAppearancePick"
       @generate="onAppearanceGenerate"
-      @delete="onAppearanceDelete"
+      @delete="onDungeonAppearanceDelete"
+      @clear="onDungeonAppearanceClear"
       @flip="onAppearanceFlip"
     />
 

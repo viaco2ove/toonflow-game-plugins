@@ -36,6 +36,11 @@ const props = defineProps<{
   /** ★ 「选定图片」模式（2026-12-17 副本实体形象用）：预选/图库点击不绑角色，
    *   改为 pick-image 交调用方落库（副本实体不是 state 里的角色，绑不了） */
   pickMode?: boolean;
+  /** ★ 2026-12-19：本面板的生成产物**该进哪个图库分区**
+   *   （"ai" = 角色侧 / "npc_ai" = 实体侧 / "veh_ai" = 载具侧；缺省 = 角色侧）。
+   *   ★ 不传的后果：副本物件的面板生成出来的图落进角色侧图库，而本面板的「我的生成」
+   *     只显示实体侧 → 刚生成的图自己都看不见，根本选不了（用户流程断在这里）。 */
+  genSource?: string;
 }>();
 
 const emit = defineEmits<{
@@ -44,7 +49,7 @@ const emit = defineEmits<{
   /** 绑定：image 是 data:URL / 插件内相对路径 / asset: 引用；spriteId 传图库条目 id（后端优先用它解析引用）；source/prompt 透传给后端 */
   (e: "bind", target: string, image: string, meta?: { source?: string; prompt?: string; createdAt?: number; spriteId?: string }): void;
   (e: "unbind", target: string): void;
-  (e: "generate", prompt: string, refs: string[], opts?: { programmatic?: boolean }): void;
+  (e: "generate", prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string }): void;
   (e: "delete", id: string): void;
   /** 左右翻转图库形象：id = 图库条目，dataUrl = 前端 canvas 翻转后的新图 */
   (e: "flip", id: string, dataUrl: string): void;
@@ -235,7 +240,8 @@ async function onGenerate(opts?: { programmatic?: boolean }): Promise<void> {
         } catch { /* 单张参考图失败 → 跳过 */ }
       }
     }
-    emit("generate", text, list, opts);
+    // ★ 带上分区（2026-12-19）：生成结果要落进**本面板能看见**的那个图库分区
+    emit("generate", text, list, { ...(opts || {}), source: props.genSource || "" });
   } finally {
     preparing.value = false;
   }
