@@ -18,7 +18,7 @@ declare global {
  *   - zoom ∈ [10, 30]：zoom 越大 → 视野越小（放大看脚下）
  */
 import { ref, shallowRef, reactive, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from "vue";
-import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased, getHostResponseSeq, getLastHostResponse } from "./bridge";
+import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased, getHostResponseSeq, getLastHostResponse, getNetLatencyMs, onNetLatency, sendNetPing, onRtMetrics, type RtMetrics } from "./bridge";
 // ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景 / 预生成与就绪闸门
 import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment,
   ensureBackPortalDoor,
@@ -5811,6 +5811,55 @@ const hudLevel = computed(() => Math.max(1, Number(me.value?.level ?? 1) || 1));
 const hudMaxHp = computed(() => Math.max(1, Math.round(Number(me.value?.maxHp ?? 0) || (100 + hudLevel.value * 10))));
 const hudMaxMp = computed(() => Math.max(1, Math.round(Number(me.value?.maxMp ?? 0) || (100 + hudLevel.value * 10))));
 const hudExpToNext = computed(() => Math.max(1, Math.round(Number(me.value?.expToNext ?? 0) || hudLevel.value * 100)));
+
+/* ★ 2026-12-20（用户要求「血条旁显示网络延迟」）：
+   RTT = 前端发 tick → 宿主回推状态的往返时延（bridge.ts 自测，零后端改动）。
+   -1 = 还没测到（刚进游戏 / 宿主没回推）→ 显示「⏱ —」
+   配色：<80ms 绿 / <250ms 黄 / >=250ms 红。 */
+const netLatency = ref(-1);
+const netLatencyText = computed(() => (netLatency.value < 0 ? "⏱ —" : `⏱ ${netLatency.value}ms`));
+const netLatencyClass = computed(() => {
+  const v = netLatency.value;
+  if (v < 0) return "hud__lat--none";
+  if (v < 80) return "hud__lat--good";
+  if (v < 250) return "hud__lat--warn";
+  return "hud__lat--bad";
+});
+const netLatencyTitle = computed(() => {
+  const v = netLatency.value;
+  if (v < 0) return "网络延迟：尚未测到（等待宿主回推）";
+  return `网络延迟（往返 RTT）：${v}ms${v >= 250 ? " · 偏高，操作可能感觉卡" : ""}`;
+});
+
+/* ★ 2026-12-20（用户要求「在旁边把积压也显示一下」）：
+   积压 = 宿主动作队列排队（与「网络延迟」是两个维度）。
+   三项：占比%（waitMs/(wait+exec)）· 排队秒数 · 队列深度（个数）。
+   展示策略：**平时不显示**（没堵的时候不吵），一旦有排队就出现一个紧凑徽标，
+   鼠标悬停给出完整三项明细。 */
+const rtMetrics = ref<RtMetrics>({ waitMs: 0, execMs: 0, depth: 0 });
+/** 排队占比（0~100） */
+const rtRatioPct = computed(() => {
+  const w = rtMetrics.value.waitMs;
+  const e = rtMetrics.value.execMs;
+  const total = w + e;
+  if (total <= 0) return 0;
+  return Math.round((w / total) * 100);
+});
+/** 排队等待时长（秒，一位小数） */
+const rtWaitSec = computed(() => (rtMetrics.value.waitMs / 1000).toFixed(1));
+/** 队列深度（积压数量） */
+const rtDepth = computed(() => rtMetrics.value.depth);
+/** 要不要显示积压徽标：有排队（waitMs>30ms 或 depth>0）才显示 */
+const rtShow = computed(() => rtMetrics.value.waitMs > 50 || rtMetrics.value.depth > 0);
+const rtClass = computed(() => {
+  const pct = rtRatioPct.value;
+  if (pct >= 60 || rtMetrics.value.depth >= 5) return "hud__rt--bad";
+  if (pct >= 25 || rtMetrics.value.depth >= 2) return "hud__rt--warn";
+  return "hud__rt--mild";
+});
+const rtTitle = computed(() =>
+  `动作积压：这次操作有 ${rtRatioPct.value}% 的时间花在排队上 · 最堵的一次排了 ${rtWaitSec.value}s · 队列里还排着 ${rtDepth.value} 个动作`,
+);
 
 // ★ v7：reactive 数组直接 push/splice 触发响应式（最简单可靠）
 function toggle(arr: string[], id: string) {
@@ -14411,6 +14460,12 @@ function localReviveIfStillOver() {
 
 /* ---------------- 生命周期 ---------------- */
 let stopHost: (() => void) | null = null;
+/** ★ 网络延迟订阅的清理函数（血条旁的 RTT 显示用） */
+let stopNetLatency: (() => void) | null = null;
+/** ★ 网络延迟 ping 定时器（每 2 秒一次） */
+let netPingTimer: number | null = null;
+/** ★ 动作积压指标的订阅清理 */
+let stopRtMetrics: (() => void) | null = null;
 
 // ★ 刷新恢复去重标记 + 兜底 watch（2026-12-10）：--conn 下刷新后先 phase=select，
 //   点「开始游戏」后宿主才把 convoy 恢复推来——若只 watch convoy.current，可能
@@ -14449,6 +14504,20 @@ watch(
 
 /** 应用启动：加载地图 → 初始化 chunk / 装饰 → 开启渲染循环 */
 onMounted(async () => {
+  // ★ 网络延迟（血条旁显示）：订阅 bridge 的 RTT 变化（专用 ping 一发一收 → 真实往返时延）
+  stopNetLatency = onNetLatency((v) => { netLatency.value = v; });
+  // ★ 动作积压指标（waitMs 排队等待 / execMs 执行 / depth 队列深度）
+  stopRtMetrics = onRtMetrics((v) => { rtMetrics.value = v; });
+  //   每 2 秒 ping 一次；进局后（playing）才发，避免选人页无谓请求
+  netPingTimer = window.setInterval(() => {
+    // ★ 任何阶段都测（选人页也能看到延迟）—— ping 是独立通道，不依赖 tick
+    if (!state.value) return;
+    sendNetPing();
+  }, 3000);
+  //   进局立刻测一次（不然要等 2 秒才出数）
+  window.setTimeout(() => {
+    if (String((state.value as any)?.phase || "") === "playing") sendNetPing();
+  }, 800);
   // ★ 音效手势解锁：插件 UI 跑在宿主 iframe 里，宿主外层的手势**不传递**到 iframe，
   //   所以必须挂在插件文档自身的 pointerdown/keydown 上（浏览器自动播放策略要求）。
   //   音效总开关关闭时这个监听会立刻自我移除（bindUnlockGesture → unlockAudio 直接 return）。
@@ -15431,6 +15500,9 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   stopHost?.();
+  stopNetLatency?.();
+  stopRtMetrics?.();
+  if (netPingTimer != null) { window.clearInterval(netPingTimer); netPingTimer = null; }
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("keyup", onKeyUp);
   window.removeEventListener("resize", fitCanvas);
@@ -15699,7 +15771,13 @@ watch(() => state.value?.phase, (p) => {
           <!-- 等级 + HP 条 ★ 满血HP = 100 + 等级*10 + 道具/技能加成（宿主侧计算） -->
           <div class="lv-hud">Lv.{{ me?.level ?? 1 }}</div>
           <div class="hp"><div class="hp__bar" :style="{ width: (me?.hp ?? 0) / hudMaxHp * 100 + '%' }"></div></div>
-          <div class="hud__txt">HP {{ Math.round(me?.hp ?? 0) }}/{{ hudMaxHp }}</div>
+          <!-- ★ 2026-12-20：血条旁显示**网络延迟**（用户要求）——
+               RTT = 前端发 tick → 宿主回推状态 的往返时延（bridge.ts 自测）。 -->
+          <div class="hud__txt">HP {{ Math.round(me?.hp ?? 0) }}/{{ hudMaxHp }}
+            <span class="hud__lat" :class="netLatencyClass" :title="netLatencyTitle">{{ netLatencyText }}</span>
+            <!-- ★ 积压徽标：只在真堵时出现；悬停给完整三项（占比% / 排队秒数 / 队列个数） -->
+            <span v-if="rtShow" class="hud__rt" :class="rtClass" :title="rtTitle">⚠{{ rtRatioPct }}%·{{ rtWaitSec }}s·{{ rtDepth }}个</span>
+          </div>
           <!-- MP 条（蓝）★ 满蓝MP = 100 + 等级*10 + 道具/技能加成 -->
           <div class="mp"><div class="mp__bar" :style="{ width: (me?.mp ?? 0) / hudMaxMp * 100 + '%' }"></div></div>
           <div class="hud__txt">MP {{ Math.round(me?.mp ?? 0) }}/{{ hudMaxMp }}</div>
@@ -17381,6 +17459,31 @@ body {
   margin-top: 1px;
   font-weight: 600;
 }
+
+/* ★ 网络延迟（血条旁）：绿=顺畅 黄=偏慢 红=卡 */
+.hud__lat {
+  margin-left: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.92;
+  white-space: nowrap;
+}
+.hud__lat--good { color: #7fe08a; }
+.hud__lat--warn { color: #ffd76a; }
+.hud__lat--bad { color: #ff7a6a; }
+.hud__lat--none { color: #8fa0b0; opacity: 0.6; }
+
+/* ★ 动作积压徽标（延迟右侧） */
+.hud__rt {
+  margin-left: 5px;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+  opacity: 0.95;
+}
+.hud__rt--mild { color: #ffd76a; }
+.hud__rt--warn { color: #ffa64d; }
+.hud__rt--bad { color: #ff7a6a; }
 
 .hud__mid {
   display: flex;

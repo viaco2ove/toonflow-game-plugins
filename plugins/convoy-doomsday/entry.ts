@@ -12126,6 +12126,16 @@ async function handle_action_inner(
       return okResp("已删除该形象");
     }
 
+    case "sys_net_ping": {
+      // ★ 2026-12-20（用户要求「血条旁显示网络延迟」）：**专用 ping**，不依赖 tick。
+      //   为什么不用 tick 测 RTT：dev-host / 宿主回推频率与客户端发 tick 的频率**不对应**
+      //   （dev-host 是 50ms 服务器定时器驱动，客户端可能 60fps 发 tick）→ 按 FIFO 配对
+      //   必然算出虚高的时延。专用 ping 一发一收，才能得到真实的往返 RTT。
+      //   本 case **不改任何状态**（纯回执），几微秒完成，不影响 tick。
+      const pid = str(params?.id).trim();
+      return { code: 0, message: "ok", state: s, response: `pong:${pid}` };
+    }
+
     case "sys_sprite_flip": {
       // 左右翻转一张图库形象（AI 生成有时面向右边，用户要求可翻转）：
       // 替换图库条目 image，并同步所有「绑定图 == 旧图」的绑定，让已使用的角色立即换向
