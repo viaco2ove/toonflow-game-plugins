@@ -356,7 +356,14 @@ export function onHostState(handler: (data: HostState) => void): () => void {
         hostResponseSeq++;
         lastHostResponse = d.response;
       }
-      handler(data);
+      // ★★ 2026-12-21：插件处理宿主态时抛异常不能让整条消息"静默蒸发"——
+      //   异常会中断后续监听器（宿主推的下一帧状态也就丢了），且控制台看不到堆栈。
+      //   这里兜住并打印：等价于"整帧丢弃但可见"。
+      try {
+        handler(data);
+      } catch (e) {
+        console.error("[bridge] onHostState handler 抛异常：", e);
+      }
     }
   };
   window.addEventListener("message", listener);
