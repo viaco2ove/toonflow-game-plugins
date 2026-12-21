@@ -25,7 +25,7 @@ import { getVehicle as getVehicleCard } from "./vehicleStore";
 import { sliceProtoImage } from "./protoSlice";
 import { toonflowJsApi } from "../toonflowJsApi";
 // ★ 副本类型矩阵与生成方式枚举
-import { defaultTitleFor, findSubtype, type DungeonGenMode } from "./dungeonTypes";
+import { DEFAULT_VIEW_TYPE, DUNGEON_VIEW_TYPES, defaultTitleFor, findSubtype, type DungeonGenMode } from "./dungeonTypes";
 // ★ 诡异副本内核（2026-12-15）：校验 + 自动补齐 + 兜底模板
 import { validateWeirdDesign, weirdTemplates } from "./dungeonWeird";
 import { normalizeInteracts } from "./dungeonInteract";
@@ -700,6 +700,8 @@ export async function generateDungeon(opts?: {
   time?: string;
   risk?: string;
   dangerLv?: number;
+  /** ★ 背景图视角类型（2026-12-22 副本背景图.设计.md）：AI 原型插画的机位描述，见 DUNGEON_VIEW_TYPES */
+  viewType?: string;
   /* ---------- ★ 诡异副本的诡异设定（2026-12-15） ---------- */
   weirdOrigin?: string;
   weirdHeart?: string;
@@ -726,6 +728,10 @@ export async function generateDungeon(opts?: {
   const time = String(opts?.time || "黄昏");
   const risk = String(opts?.risk || "safe");
   const dangerLv = Math.max(1, Math.min(3, Math.round(Number(opts?.dangerLv) || 1)));
+  // ★ 背景图视角类型（2026-12-22）：按表单值解析出 label/prompt，宿主生图时拼进 prompt。
+  //   值不在表里（老档/AI 越界）→ 回退默认鸟瞰图。
+  const viewType = String(opts?.viewType || DEFAULT_VIEW_TYPE);
+  const viewOpt = DUNGEON_VIEW_TYPES.find((v) => v.value === viewType) || DUNGEON_VIEW_TYPES[0];
   const progress = (t: string) => { try { opts?.onProgress?.(t); } catch { /* ignore */ } };
   const mode = resolveGenMode(opts?.genMode, seed);
   progress(`生成方式：${mode}`);
@@ -804,6 +810,8 @@ export async function generateDungeon(opts?: {
         desc, weather, time, risk, dangerLv,
         props: propText, events: eventText,
         prompt: promptText,
+        // ★ 背景图视角（2026-12-22）：值 + 解析好的描述（宿主不持有选项表，前端解析）
+        viewType, viewLabel: viewOpt.label, viewPrompt: viewOpt.prompt,
       });
       const res = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 240000);
       if (!res.ok || !res.response) {
@@ -923,6 +931,8 @@ export async function generateDungeon(opts?: {
       // ★ 生成方式（2026-12-17 补：修改弹窗要回显当初用的哪种生成方式，
       //   之前写死 preset → 用户看到的与自己选的不一致）
       genMode: mode,
+      // ★ 背景图视角类型（2026-12-22）：落档 → 修改弹窗回显 + 「重新生成并切图」沿用
+      viewType,
       // ★ 原型图引用（2026-12-16）：宿主在 sys_dungeon_generate_proto 里已把原图
       //   存到 pluginData「convoy_dungeon_proto_img:<key>」→ 这里只记引用，
       //   修改面板据此显示原图并支持「重新生成并切图」。
@@ -1074,12 +1084,16 @@ export async function regenerateDungeonProto(key: string): Promise<{ ok: boolean
   const opId = newOpId("dgp");
   const dgn = newOpId("dgn");
   const title = String(save.title || k);
+  // ★ 背景图视角类型（2026-12-22）：沿用存档里落档的值；老档没有 → 默认鸟瞰图
+  const _viewType = String((spec as any).viewType || DEFAULT_VIEW_TYPE);
+  const _viewOpt = DUNGEON_VIEW_TYPES.find((v) => v.value === _viewType) || DUNGEON_VIEW_TYPES[0];
   sendTick("sys_dungeon_generate_proto", {
     opId, key: k, title, kind: save.kind || "story", subtype: String(save.subtype || "quest"),
     theme: String(design.room?.theme || spec.theme || "cellar"),
     desc: String(spec.desc || ""), weather: String(spec.weather || "阴"), time: String(spec.time || "黄昏"),
     risk: String(spec.risk || "safe"), dangerLv: Math.max(1, Math.min(3, Math.round(Number(spec.dangerLv) || 1))),
     props: String(spec.props || ""), events: String(spec.events || ""), prompt: String(spec.prompt || ""),
+    viewType: _viewType, viewLabel: _viewOpt.label, viewPrompt: _viewOpt.prompt,
   });
   const res = await awaitOpResult(() => (window as any).__FS_DEBUG__?.state, opId, 240000);
   if (!res.ok || !res.response) {

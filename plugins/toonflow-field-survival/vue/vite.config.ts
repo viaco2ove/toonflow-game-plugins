@@ -896,7 +896,10 @@ const log = (m) => {
 };
 const post = (state, response) => {
   if (state && typeof state === "object") state.response = response || "";
-  document.getElementById("game").contentWindow.postMessage({ type: "tf_plugin_state", state, actions: ["init","start","tick","skill","item","page","exit","revive","sys","sys_sell","sys_use_item","sys_sort","sys_ring_move","sys_use_skill","sys_shop_refresh","sys_shop_buy","sys_party","sys_teleport","sys_travel","ai_command","sys_brain"], response: response || "" }, "*");
+  // ★ 2026-12-22（移植自 convoy-doomsday）：带上**动作队列指标**（waitMs 排队等待 / execMs 执行 / depth 积压数量）
+  //   → 插件 HUD 在网络延迟旁边显示「积压」三项（占比% / 秒数 / 数量）。
+  const __rt = { waitMs: rtLastWaitMs, execMs: rtLastExecMs, depth: rtLastDepth, at: Date.now() };
+  document.getElementById("game").contentWindow.postMessage({ type: "tf_plugin_state", state, actions: ["init","start","tick","skill","item","page","exit","revive","sys","sys_sell","sys_use_item","sys_sort","sys_ring_move","sys_use_skill","sys_shop_refresh","sys_shop_buy","sys_party","sys_teleport","sys_travel","ai_command","sys_brain"], response: response || "", __rt }, "*");
 };
 // ★ 插件侧 agent 调用通道（App.vue 直接调，不走 entry.js）
 // ★ 写入 window.top（跨 iframe boundary）：Vue 在 iframe 内，dev-host PAGE 在 top，
@@ -1664,14 +1667,44 @@ async function tryEntryAction(action, params) {
    tick 积压时直接丢弃（下一帧还会再来），避免队列越滚越长。 */
 let entryChain = Promise.resolve();
 let entryTickPending = false;
+
+/* ★ 2026-12-22（移植自 convoy-doomsday）：**动作队列指标**
+   —— 延迟（网络 RTT）与积压（宿主动作排队）是两个维度：
+      · waitMs = 本次 action 入队 → 开始执行的等待时长（积压造成的排序等待）
+      · execMs = 开始执行 → 完成的执行时长
+      · depth  = 执行时队列里还排着几个（积压数量）
+   占比 = waitMs / (waitMs + execMs) = 「这次操作有多少时间花在排队上」。
+   桩 post() 每次回推都带上 → 前端 HUD 显示。 */
+let rtQueueDepth = 0;
+let rtLastWaitMs = 0;
+let rtLastExecMs = 0;
+let rtLastDepth = 0;
+
 function queueEntryAction(action, params) {
+  // ★ 网络延迟 ping（移植自 convoy-doomsday）：**插队立即执行**。
+  //   本桩的 action 是严格串行的（entryChain），队列里常堆着 LLM 类慢动作
+  //   （剧情/弹幕）→ ping 排在后面要等好几秒 → 测出 6 秒的**假延迟**。
+  //   ping 零状态改动、几微秒完成，插队不影响任何逻辑（真宿主那边是 fast 锁，本来就不排队）。
+  if (action === "sys_net_ping") {
+    return tryEntryAction(action, params);
+  }
   if (action === "tick") {
     if (entryTickPending) return Promise.resolve(true);
     entryTickPending = true;
   }
-  const run = () => tryEntryAction(action, params).finally(() => {
-    if (action === "tick") entryTickPending = false;
-  });
+  const enqueuedAt = Date.now();
+  rtQueueDepth++;
+  const run = () => {
+    const startedAt = Date.now();
+    rtLastWaitMs = startedAt - enqueuedAt;   // ★排队等待（积压造成的排序等待）
+    rtLastDepth = rtQueueDepth;              // ★执行时的队列深度（积压数量）
+    const t0 = Date.now();
+    return tryEntryAction(action, params).finally(() => {
+      rtLastExecMs = Date.now() - t0;        // ★执行时长
+      rtQueueDepth--;
+      if (action === "tick") entryTickPending = false;
+    });
+  };
   const p = entryChain.then(run, run);
   entryChain = p.catch(() => {});
   return p;

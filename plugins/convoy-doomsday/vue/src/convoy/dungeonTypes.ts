@@ -116,6 +116,61 @@ export function allSubtypes(): Array<{ kind: string; subtype: DungeonSubtype }> 
    ============================================================ */
 export type DungeonGenMode = "auto" | "agent" | "agent_img" | "preset" | "sample" | "fallback";
 
+/* ============================================================
+   ★ 背景图视角类型（2026-12-22 副本背景图.设计.md）
+   ------------------------------------------------------------
+   副本背景图 = agent_img 模式的 16:9 原型插画。视角类型决定
+   生图提示词里的机位/投影描述；宿主按前端解析出的 prompt 拼接。
+   ============================================================ */
+export interface DungeonViewType {
+  value: string;
+  label: string;
+  /** 写进原型插画 prompt 的视角描述 */
+  prompt: string;
+}
+
+/** 副本背景图（原型插画）的视角类型，default = bird_eye_view（鸟瞰图） */
+export const DUNGEON_VIEW_TYPES: DungeonViewType[] = [
+  {
+    value: "bird_eye_view",
+    label: "鸟瞰图",
+    prompt: "鸟瞰视角，高空斜向下俯视，能同时看到场景顶面、地面和部分立面，空间关系清晰，具有纵深感",
+  },
+  {
+    value: "high_angle_overhead",
+    label: "高角度斜俯视",
+    prompt: "高机位斜俯视，相机位于场景上方并向下倾斜，可见桌面、地面和人物上半身，保留部分立面与环境细节",
+  },
+  {
+    value: "top_down",
+    label: "正俯视 / 垂直俯视",
+    prompt: "正上方垂直俯视，接近90度顶视，主要呈现地面、桌面和物体顶部轮廓，弱化立面",
+  },
+  {
+    value: "plan_view",
+    label: "平面图",
+    prompt: "二维平面布局图，正上方垂直投影，只表现墙体、家具和物体的顶面轮廓，强调空间布局与比例，不表现人物立面和氛围光影",
+  },
+  {
+    value: "isometric",
+    label: "等距轴测图",
+    prompt: "等距轴测视角，平行投影，无消失点，物体三个方向保持统一比例，适合展示空间结构和家具布局",
+  },
+  {
+    value: "eye_level",
+    label: "平视视角",
+    prompt: "人眼高度平视视角，相机与人物视线齐平，自然透视，重点表现人物正面和室内立面",
+  },
+  {
+    value: "low_angle",
+    label: "仰视视角",
+    prompt: "低机位仰视视角，相机位于低处向上拍摄，突出建筑、吊灯和人物的高度感",
+  },
+];
+
+/** 默认视角：鸟瞰图 */
+export const DEFAULT_VIEW_TYPE = "bird_eye_view";
+
 export interface DungeonGenModeDef {
   id: DungeonGenMode;
   label: string;
@@ -161,6 +216,8 @@ export interface DungeonGenForm {
   risk: "safe" | "danger";
   /** 敌人强度档（1~3），影响设计单的敌人数量与属性 */
   dangerLv: number;
+  /** ★ 背景图视角类型（2026-12-22）：副本背景图（AI 原型插画）的机位描述，见 DUNGEON_VIEW_TYPES */
+  viewType: string;
   /* ---------- ★ 诡异副本的诡异设定（subtype=weird 时生效，2026-12-15） ---------- */
   /** 诡异来源（与心结成对，见 WEIRD_ORIGINS） */
   weirdOrigin: string;
@@ -206,6 +263,7 @@ export const DEFAULT_GEN_FORM: DungeonGenForm = {
   time: "黄昏",
   risk: "safe",
   dangerLv: 1,
+  viewType: DEFAULT_VIEW_TYPE,
   ...DEFAULT_WEIRD_FORM,
 };
 
@@ -382,6 +440,8 @@ export function rollDungeonForm(form: DungeonGenForm, seed?: number): DungeonGen
   const eventList = pickOf(pools.events, 1 + Math.floor(rnd() * 2), rnd);
   const weather = ["阴", "雨", "雾", "雪", "晴", "沙尘"][Math.floor(rnd() * 6) % 6];
   const time = ["清晨", "正午", "黄昏", "夜", "深夜"][Math.floor(rnd() * 5) % 5];
+  // ★ 背景图视角类型也一并随机（2026-12-22：骰子=随机填满整张表单）
+  const viewType = DUNGEON_VIEW_TYPES[Math.floor(rnd() * DUNGEON_VIEW_TYPES.length) % DUNGEON_VIEW_TYPES.length].value;
   // 空间副本偏安全、剧情副本偏危险
   const dangerBase = form.kind === "space" ? 0.25 : 0.65;
   const risk = rnd() < dangerBase ? "danger" : "safe";
@@ -396,6 +456,7 @@ export function rollDungeonForm(form: DungeonGenForm, seed?: number): DungeonGen
     time,
     risk,
     dangerLv,
+    viewType,
   };
   // ★ 诡异副本：骰子额外抽「诡异源 + 心结」（**成对**，避免语义错位）
   if (form.subtype === "weird") {

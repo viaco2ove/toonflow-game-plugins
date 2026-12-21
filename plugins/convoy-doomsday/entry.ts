@@ -14415,6 +14415,10 @@ async function handle_action_inner(
       form.time = str(form.time) || "黄昏";
       form.risk = str(form.risk) === "danger" ? "danger" : "safe";
       form.dangerLv = Math.max(1, Math.min(3, Math.round(num(form.dangerLv, dangerLv))));
+      // ★ 背景图视角类型（2026-12-22）：AI 骰子按场景挑一个；越界值 → 回退默认鸟瞰图
+      //   （合法值与 vue/src/convoy/dungeonTypes.ts 的 DUNGEON_VIEW_TYPES 对齐）
+      const _VIEW_IDS = ["bird_eye_view", "high_angle_overhead", "top_down", "plan_view", "isometric", "eye_level", "low_angle"];
+      form.viewType = _VIEW_IDS.includes(str(form.viewType)) ? str(form.viewType) : "bird_eye_view";
       if (subtype === "weird") {
         form.weirdOrigin = str(form.weirdOrigin).slice(0, 80);
         form.weirdHeart = str(form.weirdHeart).slice(0, 60);
@@ -14541,6 +14545,9 @@ async function handle_action_inner(
         // ★ 诡异副本：把「诡异来源」也带进生图 prompt（构图要"诡异"）
         weirdOrigin: str(params?.weirdOrigin).slice(0, 80),
       };
+      // ★ 背景图视角类型（2026-12-22 副本背景图.设计.md）：前端按 view_type 解析好
+      //   描述文本传过来（宿主不持有选项表）；有则用【视角】行替代硬编码的"俯视偏横版"。
+      const viewPrompt = str(params?.viewPrompt).slice(0, 120);
       const prompt = [
         `${brief.title}｜${brief.kind === "space" ? "空间副本" : "剧情副本"}｜${brief.subtype}`,
         `场景：${brief.theme || brief.subtype}。${brief.desc}`,
@@ -14552,7 +14559,10 @@ async function handle_action_inner(
         // ★ 诡异副本的构图约束（2026-12-15，诡异副本.增强.v2.详细.md §4.5）
         ...(brief.subtype === "weird" ? [
           "",
-          "【构图】俯视偏横版 16:9 概念插画；画面正中留出一块空地；视线尽头的门/帘作为焦点；",
+          // ★ 选了视角类型 → 构图行的机位描述让位给【视角】（避免"俯视偏横版"与"平视/仰视"互相打架）
+          viewPrompt
+            ? `【构图】${viewPrompt}；画面正中留出一块空地；视线尽头的门/帘作为焦点；`
+            : "【构图】俯视偏横版 16:9 概念插画；画面正中留出一块空地；视线尽头的门/帘作为焦点；",
           "大量**重复的同款物件**（一排朝向外的椅子 / 一堆一模一样的纸人 / 同款空碗）；",
           "画面只允许**一个暖光源**（一支烛/一盏灯），其余全部冷青；",
           "至少有**一处不该在那里的东西**（一双朝向玩家的鞋 / 一个空轿子 / 多出来的第三把椅子）。",
@@ -14560,7 +14570,12 @@ async function handle_action_inner(
           "【氛围】末世废土 + 民俗诡异；一切正常，除了那处不该在的东西。",
           brief.weirdOrigin ? `【诡异来源】${brief.weirdOrigin}` : "",
         ].filter(Boolean) : []),
-        "末世废土风格，16:9 横向概念插画，俯视偏横版的室内/场地场景，用于切成图块地图。",
+        // ★ 背景图视角（2026-12-22）：独立一行，机位/投影描述以玩家选择为准
+        viewPrompt ? `【视角】${viewPrompt}。` : "",
+        // ★ 未选视角（老档重生成）→ 维持原措辞，保证旧副本重生成结果不变
+        viewPrompt
+          ? "末世废土风格，16:9 横向概念插画，用于切成图块地图。"
+          : "末世废土风格，16:9 横向概念插画，俯视偏横版的室内/场地场景，用于切成图块地图。",
       ].join("\n");
       const img = await generateProtoImageAI(context, prompt);
       if (!img.ok || !img.image) {

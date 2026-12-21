@@ -12,7 +12,7 @@
  */
 import { computed, ref, watch } from "vue";
 import {
-  DUNGEON_KINDS, DUNGEON_GEN_MODES, DEFAULT_GEN_FORM, DEFAULT_WEIRD_FORM, defaultTitleFor, rollDungeonForm,
+  DUNGEON_KINDS, DUNGEON_GEN_MODES, DUNGEON_VIEW_TYPES, DEFAULT_GEN_FORM, DEFAULT_WEIRD_FORM, defaultTitleFor, rollDungeonForm,
   WEIRD_ORIGINS,
   type DungeonGenForm,
 } from "../convoy/dungeonTypes";
@@ -290,6 +290,13 @@ function submit(): void {
             <span>时段</span>
             <select v-model="form.time">
               <option v-for="t in ['清晨', '正午', '黄昏', '夜', '深夜']" :key="t" :value="t">{{ t }}</option>
+            </select>
+          </label>
+          <!-- ★ 背景图视角类型（2026-12-22 副本背景图.设计.md）：决定 AI 原型插画的机位/投影 -->
+          <label class="dgm__field dgm__field--sm">
+            <span>视角类型<span class="dgm__opt">（影响背景图）</span></span>
+            <select v-model="form.viewType">
+              <option v-for="v in DUNGEON_VIEW_TYPES" :key="v.value" :value="v.value" :title="v.prompt">{{ v.label }}</option>
             </select>
           </label>
           <label v-if="form.kind === 'space'" class="dgm__field dgm__field--wide">

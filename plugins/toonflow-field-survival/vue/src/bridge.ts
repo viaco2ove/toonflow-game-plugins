@@ -135,6 +135,98 @@ export function sendTick(action: string, params: Record<string, unknown> = {}): 
   postSafely({ type: "tf_plugin_tick", action, params });
 }
 
+/* ══════════════════════════════════════════════════════════════
+   ★ 网络延迟（RTT）测量 —— HUD 血条旁显示（移植自 convoy-doomsday，2026-12-22）
+   ══════════════════════════════════════════════════════════════
+   原理：**专用 ping**，一发一收 → 真实往返 RTT。
+   ★ 为什么不能用 tick 测：宿主回推频率与客户端发 tick 的频率**不对应**
+     （dev-host 是 50ms 服务器定时器驱动，客户端可能 60fps 发 tick）→
+     按 FIFO 配对必然算出虚高的时延（实测永远超阈值 → 永远显示「—」）。
+   流程：sendNetPing() 发 `sys_net_ping{id}` → 宿主回执 `pong:<id>`
+        → 回执到达时 now − 发出时刻 = RTT → 通知订阅者。
+*/
+let pingSeq = 0;
+/** 在途 ping：id → 发出时刻 */
+const inflightPings = new Map<string, number>();
+/** 最近 8 个 RTT 样本（显示取最小值，见 settleNetLatency 注释） */
+const rttSamples: number[] = [];
+let lastRttMs = -1;
+const rttListeners = new Set<(v: number) => void>();
+
+/** 发送一次 ping（宿主零状态改动，几微秒回执） */
+export function sendNetPing(): void {
+  const id = `p${Date.now().toString(36)}${(pingSeq++).toString(36)}`;
+  inflightPings.set(id, Date.now());
+  // 在途的 ping 超过 10 个说明回执丢了（后端没实现这个 action）→ 清空，避免无限增长
+  if (inflightPings.size > 10) {
+    const oldest = inflightPings.keys().next().value;
+    if (oldest) inflightPings.delete(oldest);
+  }
+  try {
+    postSafely({ type: "tf_plugin_tick", action: "sys_net_ping", params: { id } });
+  } catch { /* ignore */ }
+}
+
+/** 当前网络延迟（毫秒）；-1 = 尚未测到 */
+export function getNetLatencyMs(): number {
+  return lastRttMs;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   ★ 动作队列「积压」指标（与「网络延迟」是两个维度）
+   ══════════════════════════════════════════════════════════════
+   宿主/桩在回推状态时带上顶层 __rt：
+     · waitMs = 本次动作入队 → 开始执行的等待时长（积压造成的排序等待）
+     · execMs = 开始执行 → 完成的执行时长
+     · depth  = 执行时队列里还排着几个（积压数量）
+   占比 = waitMs / (waitMs + execMs) → 「这次操作有多少时间花在排队上」。 */
+export interface RtMetrics { waitMs: number; execMs: number; depth: number; }
+let lastRt: RtMetrics = { waitMs: 0, execMs: 0, depth: 0 };
+/** ★ 排队等待的滑窗（8 个样本）：显示取**最大值** ——
+ *   waitMs 是瞬时值（这次动作排了多久），队列一空就掉到 0 → 数字会闪。
+ *   积压是「刚刚堵过」的状态，取窗口最大值更能代表积压严重程度。 */
+const rtWaitSamples: number[] = [];
+const rtListeners = new Set<(v: RtMetrics) => void>();
+
+/** 当前积压指标 */
+export function getRtMetrics(): RtMetrics {
+  return lastRt;
+}
+
+/** 订阅积压指标变化（返回取消函数） */
+export function onRtMetrics(cb: (v: RtMetrics) => void): () => void {
+  rtListeners.add(cb);
+  return () => rtListeners.delete(cb);
+}
+
+/** 订阅延迟变化（返回取消函数） */
+export function onNetLatency(cb: (v: number) => void): () => void {
+  rttListeners.add(cb);
+  return () => rttListeners.delete(cb);
+}
+
+/** 回执里匹配 ping → 算出 RTT（内部用） */
+function settleNetLatency(response: string): void {
+  const resp = String(response || "");
+  if (!resp.startsWith("pong:")) return;
+  const id = resp.slice(5);
+  const t0 = inflightPings.get(id);
+  if (t0 == null) return;
+  inflightPings.delete(id);
+  const rtt = Date.now() - t0;
+  if (rtt < 0 || rtt > 30000) return;
+  // ★ 取**窗口最小值**而不是平均/最新：
+  //   宿主动作队列繁忙时，回执会被排队拖慢（实测 dev-host 队列积压时一次 ping 达 7 秒），
+  //   那属于「宿主忙」而不是「网络慢」→ 用最小值代表「网络能跑多快」更贴近玩家关心的事。
+  //   窗口 8 个样本，最旧的丢掉。
+  rttSamples.push(rtt);
+  if (rttSamples.length > 8) rttSamples.shift();
+  lastRttMs = Math.min(...rttSamples);
+  for (const cb of rttListeners) {
+    try { cb(lastRttMs); } catch { /* ignore */ }
+  }
+}
+
 let loadedNotifyTimer: number | null = null;
 
 export function notifyLoaded(): void {
@@ -173,6 +265,25 @@ export function onHostState(handler: (data: HostState) => void): () => void {
     if (!d || typeof d !== "object") return;
     if (d.type === "tf_plugin_state" && d.state) {
       hostReady = true;
+      // ★ 网络延迟：ping 回执匹配（pong:<id>）→ 算出往返 RTT（血条旁显示）
+      settleNetLatency(typeof d.response === "string" ? d.response : "");
+      // ★ 动作队列积压指标（waitMs / execMs / depth）→ HUD 延迟旁显示
+      const rt = (d as any).__rt;
+      if (rt && typeof rt === "object") {
+        const wait = Math.max(0, Math.round(Number(rt.waitMs) || 0));
+        rtWaitSamples.push(wait);
+        if (rtWaitSamples.length > 8) rtWaitSamples.shift();
+        lastRt = {
+          // 滑窗最大值（别让数字在 0 ↔ 5s 之间乱跳）
+          waitMs: Math.max(...rtWaitSamples),
+          execMs: Math.max(0, Math.round(Number(rt.execMs) || 0)),
+          // ★ 深度扣掉「自己这一条」：队列里只有它 = 没积压
+          depth: Math.max(0, Math.round(Number(rt.depth) || 0) - 1),
+        };
+        for (const cb of rtListeners) {
+          try { cb(lastRt); } catch { /* ignore */ }
+        }
+      }
       // ★ 字段补齐（2026-10-21）：宿主下发的 state 可能缺 entities 等数组字段
       //   （编排路径 / 旧存档 / phase=select 精简态），App.vue 裸数组访问会抛
       //   "Cannot read properties of undefined (reading 'find')"。

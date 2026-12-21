@@ -18,7 +18,7 @@ declare global {
  *   - zoom ∈ [10, 30]：zoom 越大 → 视野越小（放大看脚下）
  */
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from "vue";
-import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased } from "./bridge";
+import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased, onNetLatency, sendNetPing, onRtMetrics, type RtMetrics } from "./bridge";
 import { startProactivePoller, stopProactivePoller } from "./sms/proactivePoller";
 import { toonflowJsApi } from "./toonflowJsApi";
 import { loadStoryMapBundle, getStoryFirstMap, getStoryTilesetObjectUrl, getStoryMapBundle, setStoryContext, readStoryJson, envInfo, mapPackState } from "./storyMap";
@@ -2590,6 +2590,51 @@ const hudLevel = computed(() => Math.max(1, Number(me.value?.level ?? 1) || 1));
 const hudMaxHp = computed(() => Math.max(1, Math.round(Number(me.value?.maxHp ?? 0) || (100 + hudLevel.value * 10))));
 const hudMaxMp = computed(() => Math.max(1, Math.round(Number(me.value?.maxMp ?? 0) || (100 + hudLevel.value * 10))));
 const hudExpToNext = computed(() => Math.max(1, Math.round(Number(me.value?.expToNext ?? 0) || hudLevel.value * 100)));
+
+/* ★ 2026-12-22（移植自 convoy-doomsday，用户要求「hud__stat 也做到 field-survival」）：
+   延迟（网络 RTT）与积压（宿主动作队列排队）显示在血条正后方——两个独立维度：
+   - RTT = 前端发专用 ping → 宿主回执 pong 的往返时延（bridge.ts 自测，零后端状态改动）
+     -1 = 还没测到 → 显示「⏱ —」；配色 <80ms 绿 / <250ms 黄 / >=250ms 红。
+   - 积压 = 宿主动作队列排队：占比%（waitMs/(wait+exec)）· 排队秒数 · 队列深度（个数）。
+     展示策略：**平时不显示**（没堵的时候不吵），一旦有排队就出现一个紧凑徽标。 */
+const netLatency = ref(-1);
+const netLatencyText = computed(() => (netLatency.value < 0 ? "⏱ —" : `⏱ ${netLatency.value}ms`));
+const netLatencyClass = computed(() => {
+  const v = netLatency.value;
+  if (v < 0) return "hud__lat--none";
+  if (v < 80) return "hud__lat--good";
+  if (v < 250) return "hud__lat--warn";
+  return "hud__lat--bad";
+});
+const rtMetrics = ref<RtMetrics>({ waitMs: 0, execMs: 0, depth: 0 });
+/** 排队占比（0~100） */
+const rtRatioPct = computed(() => {
+  const w = rtMetrics.value.waitMs;
+  const e = rtMetrics.value.execMs;
+  const total = w + e;
+  if (total <= 0) return 0;
+  return Math.round((w / total) * 100);
+});
+/** 排队等待时长（秒，一位小数） */
+const rtWaitSec = computed(() => (rtMetrics.value.waitMs / 1000).toFixed(1));
+/** 队列深度（积压数量） */
+const rtDepth = computed(() => rtMetrics.value.depth);
+/** 要不要显示积压徽标：有排队（waitMs>50ms 或 depth>0）才显示 */
+const rtShow = computed(() => rtMetrics.value.waitMs > 50 || rtMetrics.value.depth > 0);
+const rtClass = computed(() => {
+  const pct = rtRatioPct.value;
+  if (pct >= 60 || rtMetrics.value.depth >= 5) return "hud__rt--bad";
+  if (pct >= 25 || rtMetrics.value.depth >= 2) return "hud__rt--warn";
+  return "hud__rt--mild";
+});
+/** 悬停 tooltip：完整数值 + 延迟/积压明细 */
+const hudStatTitle = computed(() =>
+  `HP ${Math.round(me.value?.hp ?? 0)}/${hudMaxHp.value} · MP ${Math.round(me.value?.mp ?? 0)}/${hudMaxMp.value} · EXP ${Math.round(me.value?.exp ?? 0)}/${hudExpToNext.value}\n延迟 ${netLatencyText.value}${rtShow.value ? ` · 积压 ${rtRatioPct.value}% / 排队 ${rtWaitSec.value}s / 队列 ${rtDepth.value}个` : ""}`,
+);
+/** 订阅/定时器句柄（onBeforeUnmount 里清） */
+let stopNetLatency: (() => void) | null = null;
+let stopRtMetrics: (() => void) | null = null;
+let netPingTimer: number | null = null;
 
 // ★ v7：reactive 数组直接 push/splice 触发响应式（最简单可靠）
 function toggle(arr: string[], id: string) {
@@ -9268,6 +9313,17 @@ let stopHost: (() => void) | null = null;
 
 /** 应用启动：加载地图 → 初始化 chunk / 装饰 → 开启渲染循环 */
 onMounted(async () => {
+  // ★ 网络延迟 + 积压（HUD 血条旁，移植自 convoy-doomsday）：订阅 bridge 的变化
+  stopNetLatency = onNetLatency((v) => { netLatency.value = v; });
+  stopRtMetrics = onRtMetrics((v) => { rtMetrics.value = v; });
+  //   每 3 秒 ping 一次（专用通道不依赖 tick，选人页也能看到延迟）；进局立刻补测一次
+  netPingTimer = window.setInterval(() => {
+    if (!state.value) return;
+    sendNetPing();
+  }, 3000);
+  window.setTimeout(() => {
+    if (String((state.value as any)?.phase || "") === "playing") sendNetPing();
+  }, 800);
   // ★ 音效手势解锁：插件 UI 跑在宿主 iframe 里，宿主外层的手势**不传递**到 iframe，
   //   所以必须挂在插件文档自身的 pointerdown/keydown 上（浏览器自动播放策略要求）。
   //   音效总开关关闭时这个监听会立刻自我移除（bindUnlockGesture → unlockAudio 直接 return）。
@@ -10046,6 +10102,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   stopHost?.();
+  // ★ 网络延迟 + 积压（HUD 血条旁）：摘订阅、停 ping 定时器
+  if (stopNetLatency) { stopNetLatency(); stopNetLatency = null; }
+  if (stopRtMetrics) { stopRtMetrics(); stopRtMetrics = null; }
+  if (netPingTimer !== null) { window.clearInterval(netPingTimer); netPingTimer = null; }
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("keyup", onKeyUp);
   window.removeEventListener("resize", fitCanvas);
@@ -10252,6 +10312,12 @@ watch(() => state.value?.phase, (p) => {
           <!-- MP 条（蓝）★ 满蓝MP = 100 + 等级*10 + 道具/技能加成 -->
           <div class="mp"><div class="mp__bar" :style="{ width: (me?.mp ?? 0) / hudMaxMp * 100 + '%' }"></div></div>
           <div class="hud__txt">MP {{ Math.round(me?.mp ?? 0) }}/{{ hudMaxMp }}</div>
+          <!-- ★ 2026-12-22：延迟 + 积压显示在血条正后方（移植自 convoy-doomsday hud__stat；
+               不与 HP/MP/EXP 文本耦合——绝对定位在 .hud__left 右侧空地上，不挤压也不被挤压） -->
+          <div class="hud__stat" :title="hudStatTitle">
+            <span class="hud__lat" :class="netLatencyClass">{{ netLatencyText }}</span>
+            <span v-if="rtShow" class="hud__rt" :class="rtClass">⚠{{ rtRatioPct }}%·{{ rtWaitSec }}s·{{ rtDepth }}个</span>
+          </div>
           <!-- EXP 条 ★ next_level_exp = 当前等级 * 100 -->
           <div class="exp"><div class="exp__bar" :style="{ width: (me?.exp ?? 0) / hudExpToNext * 100 + '%' }"></div></div>
           <div class="hud__txt">EXP {{ Math.round(me?.exp ?? 0) }}/{{ hudExpToNext }}</div>
@@ -11435,6 +11501,7 @@ body {
 
 .hud__left {
   min-width: 8rem;
+  position: relative;   /* 延迟/积压浮层的定位基准（血条正后方） */
 }
 
 .hp {
@@ -11498,6 +11565,55 @@ body {
   margin-top: 1px;
   font-weight: 600;
 }
+
+/* ★ 2026-12-22 延迟 + 积压：**浮层**（overlay）——贴血条右缘悬浮，不占布局空间。
+   position:absolute → HP/MP/EXP 与右侧按钮位置完全不受影响；
+   出现时浮在原 UI 之上（半透明黑底胶囊保证可读），消失时场地自动干净。 */
+.hud__stat {
+  position: absolute;
+  top: 1px;              /* 与 HP 条同一行；这一行右侧整条都是空地 */
+  left: 138px;           /* 血条(8rem+边框≈132px)正后方 */
+  display: flex;
+  flex-direction: row;   /* ★横排：第二行(y27起)有 MP 文本，纵向延伸会盖住它们 → 单行横向 */
+  gap: 6px;
+  align-items: flex-start;
+  pointer-events: none;  /* 容器不挡点击；胶囊本体单独开 */
+  z-index: 3;
+  white-space: nowrap;   /* 不换行：这一行往右全是空地，横向随便延伸 */
+}
+.hud__stat .hud__lat,
+.hud__stat .hud__rt {
+  pointer-events: auto;
+  background: rgba(10, 12, 18, 0.72);   /* 半透明黑底胶囊：浮在按钮上也清晰 */
+  border-radius: 3px;
+  padding: 0 5px;
+  line-height: 15px;
+}
+
+/* ★ 网络延迟（血条旁）：绿=顺畅 黄=偏慢 红=卡 */
+.hud__lat {
+  margin-left: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  opacity: 0.92;
+  white-space: nowrap;
+}
+.hud__lat--good { color: #7fe08a; }
+.hud__lat--warn { color: #ffd76a; }
+.hud__lat--bad { color: #ff7a6a; }
+.hud__lat--none { color: #8fa0b0; opacity: 0.6; }
+
+/* ★ 动作积压徽标（延迟右侧） */
+.hud__rt {
+  margin-left: 5px;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+  opacity: 0.95;
+}
+.hud__rt--mild { color: #ffd76a; }
+.hud__rt--warn { color: #ffa64d; }
+.hud__rt--bad { color: #ff7a6a; }
 
 .hud__mid {
   display: flex;

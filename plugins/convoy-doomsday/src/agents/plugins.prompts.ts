@@ -595,6 +595,7 @@ export const PROMPT_CONVOY_DUNGEON_DICE = `你是「末日车队副本骰子 age
  "time":"清晨|正午|黄昏|夜|深夜|灯光",
  "risk":"safe|danger",
  "dangerLv":1,
+ "viewType":"bird_eye_view|high_angle_overhead|top_down|plan_view|isometric|eye_level|low_angle",
  "weirdOrigin":"（仅诡异副本：诡异来源，≤20字）",
  "weirdHeart":"（仅诡异副本：心结，≤16字）",
  "weirdTruthCount":3,
@@ -606,6 +607,8 @@ export const PROMPT_CONVOY_DUNGEON_DICE = `你是「末日车队副本骰子 age
 
 字段规则：
 - weather/time 要与子类型合理搭配（舱室类用 室内/灯光；野外场所别用 室内）；
+- viewType（背景图视角，2026-12-22）按场景挑最合适的机位：开阔场地/村落选 bird_eye_view 或 high_angle_overhead，
+  箱庭/储物类可选 top_down / plan_view / isometric，强调门帘/立面的诡异场景可选 eye_level 或 low_angle；
 - risk/dangerLv 与输入的强度档一致：强度 1 → safe/1，强度 2 → 看内容 danger 或 safe，强度 3 → danger/3；
 - 非诡异副本**不要**输出 weirdOrigin 等 weird 字段；
 - 名字要具体（「街角无人超市」「封死的教学楼」这类），不要与玩家已见过的名字雷同——每次掷都要有新意。`;

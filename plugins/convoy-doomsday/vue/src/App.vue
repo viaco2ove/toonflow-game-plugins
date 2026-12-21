@@ -66,7 +66,7 @@ import DungeonGenModal from "./panels/DungeonGenModal.vue";
 import DungeonStoryModal from "./panels/DungeonStoryModal.vue";
 // ★ 诡异副本结算面板（2026-12-15）
 import DungeonResultModal from "./panels/DungeonResultModal.vue";
-import { DEFAULT_GEN_FORM, interactDelta, dungeonTone, type DungeonGenForm } from "./convoy/dungeonTypes";
+import { DEFAULT_GEN_FORM, DEFAULT_VIEW_TYPE, interactDelta, dungeonTone, type DungeonGenForm } from "./convoy/dungeonTypes";
 // ★ 兜底天空图（AI 生图未就绪/失败时用，按路段天气/时段挑）
 import skyDayImg from "./convoy/assets/sky/sky-day.jpg";
 import skyDuskImg from "./convoy/assets/sky/sky-dusk.jpg";
@@ -1369,6 +1369,8 @@ async function onSysDungeonEdit(entry: any): Promise<void> {
     time: String(spec.time || "黄昏"),
     risk: (String(spec.risk) === "danger" ? "danger" : "safe") as any,
     dangerLv: Math.max(1, Math.min(3, Math.round(Number(spec.dangerLv) || 1))),
+    // ★ 背景图视角类型回显（2026-12-22）：老档没有 → 回退默认鸟瞰图
+    viewType: String(spec.viewType || DEFAULT_VIEW_TYPE),
     // ★ 诡异设定回显（2026-12-17）：从 spec.weird 映射回表单，
     //   之前完全不填 → 显示成默认值（城郊「喜鹊楼」/ 有人亲口回答她一次）
     weirdOrigin: String((spec.weird?.setting?.origin) || ""),
@@ -1407,6 +1409,8 @@ async function onSysDungeonSaveEdit(form: DungeonGenForm): Promise<void> {
     time: form.time,
     risk: form.risk,
     dangerLv: form.dangerLv,
+    // ★ 背景图视角类型（2026-12-22）：落进 spec → 「重新生成并切图」按新视角出图
+    viewType: form.viewType,
   };
   // ★ 诡异设定写回 spec.weird（2026-12-17）：改了来源/心结/数量要真的生效
   if (String(save.subtype || "") === "weird") {
@@ -1497,6 +1501,8 @@ async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
       time: form.time,
       risk: form.risk,
       dangerLv: form.dangerLv,
+      // ★ 背景图视角类型（2026-12-22 副本背景图.设计.md）：AI 原型插画按它定机位
+      viewType: form.viewType,
       // ★ 诡异副本的诡异设定（2026-12-15）
       weirdOrigin: form.weirdOrigin,
       weirdHeart: form.weirdHeart,

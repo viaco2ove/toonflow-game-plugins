@@ -7857,6 +7857,16 @@ async function handle_action_inner(
       return okResp(useBagItem(s, item.name));
     }
 
+    case "sys_net_ping": {
+      // ★ 2026-12-22（移植自 convoy-doomsday「血条旁显示网络延迟」）：**专用 ping**，不依赖 tick。
+      //   为什么不用 tick 测 RTT：dev-host / 宿主回推频率与客户端发 tick 的频率**不对应**
+      //   （dev-host 是 50ms 服务器定时器驱动，客户端可能 60fps 发 tick）→ 按 FIFO 配对
+      //   必然算出虚高的时延。专用 ping 一发一收，才能得到真实的往返 RTT。
+      //   本 case **不改任何状态**（纯回执），几微秒完成，不影响 tick。
+      const pid = str(params?.id).trim();
+      return okResp(`pong:${pid}`);
+    }
+
     /* ============ ★ v5：系统面板（背包 / 纳戒 / 商城 / 技能 / 地图 / 角色卡）============ */
 
     case "sys": {
