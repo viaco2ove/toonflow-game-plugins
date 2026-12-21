@@ -558,10 +558,21 @@ export function normalizeTiledMap(obj: Record<string, unknown>, levelName?: stri
           const wz = obj.y / 32 - 1 - H / 2;
           // ★ 可拾取物（pickup_item）：斧头等
           const isPickup = typeof props.pickup_item === "string" && String(props.pickup_item).length > 0;
+          // ★ 2026-12-21：副本**纯交互热点**（compose ⑥b 物件热点 / ⑥a 标记旁类型化热点）
+          //   不进装饰层 —— 它们在实体层被 injectMapNpcsToState 按「dungeonInteract && !sprite_img」
+          //   跳过（永远不成实体）→ 装饰层去重（mapnpc_<npcObjId>）永远不命中 →
+          //   兜底画出 tile 4695「默认村民」小人，且与同格的 it_N 物件实体重叠
+          //   （实测：咖啡沙龙吧台上凭空多出小人、还叠着另一个）。
+          //   带 sprite_img 的热点会成为 mapnpc 实体 → 去重命中 → 装饰层本就不画，入列无妨。
+          //   宝箱（entity_type=CHEST）不带 dungeon_interact 属性，不受影响 ——
+          //   它靠 gid 走装饰层画箱子贴图（没配形象时的默认画法）。
+          const _pureHotspot =
+            props.dungeon_interact === true &&
+            !(typeof props.sprite_img === "string" && props.sprite_img.length > 0);
           // ★ 装饰层：普通 NPC 都画（variant = gid-1 → 图集 tile id，绘制层按 gid 出图）；
           //   可拾取物**不进装饰层**——由实体层 drawPickupAxe 绘制，拾取后实体 alive=false，
           //   若残留装饰层会在拾取点画出多余的 tile-0 残图（装饰层去重只看 alive!==false 的实体）。
-          if (!isPickup) decorations.push({
+          if (!isPickup && !_pureHotspot) decorations.push({
             id: `n_${decIdx++}`,
             kind: "npc",
             x: wx,

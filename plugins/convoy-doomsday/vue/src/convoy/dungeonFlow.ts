@@ -1012,6 +1012,51 @@ export async function enterSavedDungeon(key: string): Promise<{ ok: boolean; msg
 }
 
 /**
+ * ★ 2026-12-21 修「刷新后副本状态错乱」：
+ *   玩家在副本里刷新页面 → 宿主把 levelName 复原成副本关卡并下发传送，
+ *   但生成型副本的地图**只存在于副本储存位**（不随故事地图包分发）→
+ *   不先注册进地图包，前端切图会报「关卡 xxx 加载失败（地图文件缺失）」。
+ *   这里读档 → 还原图集 → 注册进地图包（与 enterSavedDungeon 的前半段同链）。
+ */
+export async function reattachDungeonMap(key: string, opts?: { notifyHost?: boolean }): Promise<{ ok: boolean; msg: string }> {
+  const k = String(key || "");
+  if (!k) return { ok: false, msg: "没有副本标识" };
+  try {
+    const loaded = await dungeonStore.loadDungeon(k);
+    if (loaded.status !== "ok") {
+      return { ok: false, msg: `副本档读不出来（${loaded.status}）` };
+    }
+    const save = loaded.save;
+    if (save.tiled) {
+      await restoreDungeonAtlas(save.tiled);
+      registerStoryMapFile(save.key, save.tiled);
+    }
+    // ★ 通知宿主重新落地副本实体与客人：刷新时宿主的 start 清空了实体表
+    //   （副本上下文还在 → 不重新落地的话副本变空房、客人凭空消失）。
+    //   ★ 只在「恢复路径」通知（notifyHost）：宿主回包会再下发一次传送 →
+    //   若每次切到副本关卡都通知，就会自触发成环（传送 → 复原 → 传送 …）。
+    if (opts?.notifyHost) {
+      try {
+        const st = (window as any).__FS_DEBUG__?.state;
+        const dc = st?.dungeonContext;
+        sendTick("sys_dungeon_reattach", {
+          key: save.key,
+          levelName: save.key,
+          spec: save.spec || {},
+          spawns: save.spawns || [],
+          guests: Array.isArray(dc?.guests) ? dc.guests : [],
+        });
+      } catch (e) {
+        console.warn("[convoy] 副本复原通知宿主失败：", e);
+      }
+    }
+    return { ok: true, msg: `已回到副本「${save.title || k}」` };
+  } catch (e) {
+    return { ok: false, msg: `副本复原异常：${String((e as any)?.message || e)}` };
+  }
+}
+
+/**
  * ★ 重新生成并切图（2026-12-16）：AI 原型图模式下换一张原型插画 → 重新切片 → 重新拼图。
  *   落档更新：tiled（地面换成新插画）+ protoRef（新原图引用）。
  */

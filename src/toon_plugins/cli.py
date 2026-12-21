@@ -62,10 +62,87 @@ SKIP_DIRS = {
     "bak",
     ".pytest_cache", ".mypy_cache", ".ruff_cache",
     "test_data",
+    # ★ 2026-12-21：.cache = 开发期缓存/调试产物（bsk 调试脚本、patch_*.py、
+    #   bsk-shots 截图；convoy-doomsday 单此目录 4.2MB）——运行期完全用不到。
+    #   基名匹配，任意层级都跳（vue/.cache 的 vite 缓存也一并去掉）。
+    ".cache",
 }
 
 # 可选跳过的目录：默认跳过，但可通过 include-test-data 回退放行
 SKIP_DIRS_OPTIONAL = {"test_data"}
+
+# ── 打包瘦身（2026-12-21）────────────────────────────────────────────────
+# 插件 zip 里混进了大量**运行期不需要**的开发产物。手机 Ubuntu 上装插件时，
+# 包体积是「压缩 CPU」+「上传带宽」的双重成本，每 MB 都要付两次钱：
+#   vue/src + vue/scripts  6.1MB  前端源码（运行期用 ui/game.html 产物）
+#   test-host/             0.6MB  单测文件
+#   ui.tbg（根目录）       4.1MB  嵌套包（内容与 ui/ 重复）
+# 合计约 10.8MB，占包体积四分之一 —— 白传白压。
+# 需要带源码调试时用 --include-dev-artifacts 整体还原。
+SKIP_PATHS_DEV = {
+    "test-host",
+    "vue/src",
+    "vue/scripts",
+}
+
+# 永远跳过的相对路径前缀（与是否 include-dev 无关）
+SKIP_PATHS_ALWAYS = {
+    # ★ vite build 时 public 会被完整拷贝进输出目录 ui/（vite 行为保证），
+    #   包里再带一份是纯双份冗余（convoy-doomsday 此目录 104MB）。
+    "vue/public",
+}
+
+# 永远跳过的单文件（相对插件根目录）
+SKIP_FILES_ALWAYS = {"ui.tbg"}   # 根目录嵌套包（内容与 ui/ 重复）
+
+
+def resolve_skip_paths(include_dev_artifacts=False):
+    """返回本次打包要跳过的**相对路径前缀**集合。
+
+    include_dev_artifacts 为真时，vue/src / vue/scripts / test-host 放行
+    （需要带源码调试时用），vue/public 仍然跳过（vite 会拷进 ui/）。
+    """
+    paths = set(SKIP_PATHS_ALWAYS)
+    if not include_dev_artifacts:
+        paths |= set(SKIP_PATHS_DEV)
+    return paths
+
+
+def iter_pack_files(plugin_dir, skip_names, skip_paths, skip_files=()):
+    """遍历插件目录中要打包的文件，产出 (绝对路径, 包内相对路径)。
+
+    剔除规则：
+      · 目录名命中 skip_names（任意层级，如 node_modules / .cache / bak）
+      · 目录相对路径命中 skip_paths（整棵子树跳过，如 vue/src）
+      · 单文件相对路径命中 skip_files（如根目录的 ui.tbg）
+    """
+    for base, dirs, files in os.walk(plugin_dir):
+        rel_base = os.path.relpath(base, plugin_dir).replace(os.sep, "/")
+        if rel_base == ".":
+            rel_base = ""
+        # 目录级剔除：basename 命中 或 相对路径命中 skip_paths
+        kept = []
+        for d in dirs:
+            if d in skip_names:
+                continue
+            child_rel = (rel_base + "/" + d) if rel_base else d
+            if any(child_rel == p or child_rel.startswith(p + "/") for p in skip_paths):
+                continue
+            kept.append(d)
+        dirs[:] = kept
+        for fn in files:
+            if fn.endswith(".pyc") or fn == ".DS_Store":
+                continue
+            # ★ Windows 设备名（nul/con/prn/aux 等）打包会触发 relpath 抛
+            #   ValueError: path is on mount '\\.\nul'，跳过
+            if fn.lower() in {"nul", "con", "prn", "aux"}:
+                continue
+            fp = os.path.join(base, fn)
+            rel = os.path.relpath(fp, plugin_dir).replace(os.sep, "/")
+            if rel in skip_files:
+                continue
+            yield fp, rel
+
 
 # raw 流式上传的默认切换阈值：8MB（可由 .env 的 plugin_upload_raw_threshold 覆盖）
 DEFAULT_RAW_UPLOAD_THRESHOLD = 8 * 1024 * 1024
@@ -79,6 +156,20 @@ def want_include_test_data(cli_flag=False):
     if cli_flag:
         return True
     return str(os.environ.get("TOON_INCLUDE_TEST_DATA", "")).strip().lower() in (
+        "1", "true", "yes", "on",
+    )
+
+
+def want_include_dev_artifacts(cli_flag=False):
+    """是否把开发期产物（vue/src、vue/scripts、test-host）一并打包。
+
+    默认瘦身：这些运行期用不到，手机上每 MB 都要多付一次压缩 CPU + 一次上传带宽。
+    需要带源码到部署机调试时用 CLI 参数 --include-dev-artifacts 或
+    环境变量 TOON_INCLUDE_DEV_ARTIFACTS=1 放行。
+    """
+    if cli_flag:
+        return True
+    return str(os.environ.get("TOON_INCLUDE_DEV_ARTIFACTS", "")).strip().lower() in (
         "1", "true", "yes", "on",
     )
 
@@ -339,9 +430,15 @@ def main(ctx, env, repo_root):
               help="Upload channel: auto (by size) / raw (stream) / json (base64)")
 @click.option("--include-test-data", is_flag=True,
               help="Include test_data/ in package (default: slim package, test_data skipped)")
+@click.option("--include-dev-artifacts", is_flag=True,
+              help="Include vue/src, vue/scripts, test-host/ in package (default: slim)")
+@click.option("--skip-build", is_flag=True,
+              help="Don't build vue/ on this machine; use the prebuilt ui/ artifact "
+                   "(for slow devices: build on PC, upload only)")
 @click.option("--enable/--no-enable", default=True, help="Enable after install")
 @click.pass_context
-def plugins(ctx, install_all, install, plugins_dir, no_tpg, upload_mode, include_test_data, enable):
+def plugins(ctx, install_all, install, plugins_dir, no_tpg, upload_mode, include_test_data,
+            include_dev_artifacts, skip_build, enable):
     """List / install plugins"""
 
     client = resolve_client(ctx.obj["env_path"])
@@ -388,8 +485,23 @@ def plugins(ctx, install_all, install, plugins_dir, no_tpg, upload_mode, include
                 continue
 
             # ── Build vue/ subdirectory if present ──────────────────
+            # ★ 2026-12-21：--skip-build 时**不**在当前机器跑 vite build
+            #   （手机 Ubuntu 上 yarn install + vite build 要几分钟，还大概率
+            #   撞 120s 超时 → 只 WARN 不阻断 → 装上一份陈旧前端）。
+            #   改为要求 ui/ 里已有构建产物，没有就跳过该插件并报错。
             vue_dir = os.path.join(pdir, "vue")
-            if os.path.isdir(vue_dir):
+            _mg = (manifest.get("contributes", {}) or {}).get("minigame", {}) or {}
+            mg_entry_path = str((_mg.get("entry", "") if isinstance(_mg, dict) else "") or "")
+            if skip_build:
+                if mg_entry_path and os.path.isfile(os.path.join(pdir, mg_entry_path)):
+                    click.echo("  [BUILD] " + tname + ": skipped (--skip-build), " +
+                               "使用既有产物 " + mg_entry_path)
+                else:
+                    click.secho("  [SKIP] " + tname + ": --skip-build 但缺少构建产物 " +
+                                (mg_entry_path or "(manifest 未声明 entry)"), fg="red")
+                    fail_count += 1
+                    continue
+            elif os.path.isdir(vue_dir):
                 import shutil, subprocess
                 pkg_json = os.path.join(vue_dir, "package.json")
                 if os.path.isfile(pkg_json):
@@ -460,27 +572,10 @@ def plugins(ctx, install_all, install, plugins_dir, no_tpg, upload_mode, include
             # Build zip in memory（默认瘦身：SKIP_DIRS 剔除 test_data 等冗余目录）
             buf = io.BytesIO()
             skip = resolve_skip_dirs(want_include_test_data(include_test_data))
+            skip_paths = resolve_skip_paths(want_include_dev_artifacts(include_dev_artifacts))
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-                for base, dirs, files in os.walk(pdir):
-                    dirs[:] = [d for d in dirs if d not in skip]
-                    # ★ 2026-12-10：跳过 vue/public——vite build 时 public 会被完整拷贝进
-                    #   输出目录 ui/（vite 行为保证），包里再带一份是纯双份冗余
-                    #   （convoy-doomsday 此目录 104MB，包从 193MB 降到 ~90MB）。
-                    #   entry.ts 源码保留（部署机 rebuild_entry 现编要用）。
-                    rel_base = os.path.relpath(base, pdir).replace(os.sep, "/")
-                    if rel_base == "vue/public" or rel_base.startswith("vue/public/"):
-                        dirs[:] = []
-                        continue
-                    for fn in files:
-                        if fn.endswith(".pyc") or fn == ".DS_Store":
-                            continue
-                        # ★ Windows 设备名（nul/con/prn/aux 等）打包会触发 relpath 抛
-                        #   ValueError: path is on mount '\\.\nul'，跳过
-                        if fn.lower() in {"nul", "con", "prn", "aux"}:
-                            continue
-                        fp = os.path.join(base, fn)
-                        rel = os.path.relpath(fp, pdir).replace(os.sep, "/")
-                        zf.write(fp, rel)
+                for fp, rel in iter_pack_files(pdir, skip, skip_paths, SKIP_FILES_ALWAYS):
+                    zf.write(fp, rel)
             zip_bytes = buf.getvalue()
 
             # Save .tpg to disk (optional)
@@ -535,9 +630,14 @@ def plugins(ctx, install_all, install, plugins_dir, no_tpg, upload_mode, include
               help="Upload channel: auto (by size) / raw (stream) / json (base64)")
 @click.option("--include-test-data", is_flag=True,
               help="Include test_data/ in package (default: slim package, test_data skipped)")
+@click.option("--include-dev-artifacts", is_flag=True,
+              help="Include vue/src, vue/scripts, test-host/ in package (default: slim)")
+@click.option("--skip-build", is_flag=True,
+              help="Don't build vue/ on this machine; use the prebuilt ui/ artifact")
 @click.option("--enable/--no-enable", default=True, help="Enable after install")
 @click.pass_context
-def install_cmd(ctx, plugin_dir, upload_mode, include_test_data, enable):
+def install_cmd(ctx, plugin_dir, upload_mode, include_test_data, include_dev_artifacts,
+                skip_build, enable):
     """Install a single plugin from directory"""
     import zipfile, io
 
@@ -555,8 +655,18 @@ def install_cmd(ctx, plugin_dir, upload_mode, include_test_data, enable):
         return
 
     # ── Build vue/ subdirectory if present ──────────────────
+    # ★ 2026-12-21：--skip-build 时不在本机跑 vite build（见 plugins 命令同处注释）
     vue_dir = os.path.join(plugin_dir, "vue")
-    if os.path.isdir(vue_dir):
+    _mg = (manifest.get("contributes", {}) or {}).get("minigame", {}) or {}
+    mg_entry_path = str((_mg.get("entry", "") if isinstance(_mg, dict) else "") or "")
+    if skip_build:
+        if mg_entry_path and os.path.isfile(os.path.join(plugin_dir, mg_entry_path)):
+            click.echo("[BUILD] skipped (--skip-build), 使用既有产物 " + mg_entry_path)
+        else:
+            click.secho("[ERR] --skip-build 但缺少构建产物 " +
+                        (mg_entry_path or "(manifest 未声明 entry)"), fg="red")
+            return
+    elif os.path.isdir(vue_dir):
         import shutil, subprocess
         pkg_json = os.path.join(vue_dir, "package.json")
         if os.path.isfile(pkg_json):
@@ -614,18 +724,10 @@ def install_cmd(ctx, plugin_dir, upload_mode, include_test_data, enable):
     # 打包（默认瘦身：SKIP_DIRS 剔除 test_data 等冗余目录）
     buf = io.BytesIO()
     skip = resolve_skip_dirs(want_include_test_data(include_test_data))
+    skip_paths = resolve_skip_paths(want_include_dev_artifacts(include_dev_artifacts))
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for base, dirs, files in os.walk(plugin_dir):
-            dirs[:] = [d for d in dirs if d not in skip]
-            for fn in files:
-                if fn.endswith(".pyc") or fn == ".DS_Store":
-                    continue
-                # ★ Windows 设备名（nul/con/prn/aux 等）跳过
-                if fn.lower() in {"nul", "con", "prn", "aux"}:
-                    continue
-                fp = os.path.join(base, fn)
-                rel = os.path.relpath(fp, plugin_dir).replace(os.sep, "/")
-                zf.write(fp, rel)
+        for fp, rel in iter_pack_files(plugin_dir, skip, skip_paths, SKIP_FILES_ALWAYS):
+            zf.write(fp, rel)
     zip_bytes = buf.getvalue()
 
     click.echo("Installing " + plugin_id + " ...")

@@ -153,7 +153,10 @@ function clearSprite(row: DungeonEntityRow): void {
       <div v-if="boss" class="dnm__sec">
         <div class="dnm__sec-h">BOSS</div>
         <div class="dnm__card">
-          <img class="dnm__pic" :src="spriteUrls['boss:' + boss.id] || ''" alt="" />
+          <!-- ★ 2026-12-21：空形象显示「未设置」占位 —— `<img src="">` 会渲染成碎图图标，
+               看起来像「配置丢了/裂图」，面板要诚实区分「没配」和「配了没取到」 -->
+          <img v-if="spriteUrls['boss:' + boss.id]" class="dnm__pic" :src="spriteUrls['boss:' + boss.id]" alt="" />
+          <div v-else class="dnm__pic dnm__pic--none">未设置</div>
           <div class="dnm__info">
             <div class="dnm__name">☠ {{ boss.name || "（未命名）" }}</div>
             <div class="dnm__desc">{{ boss.desc || "" }}</div>
@@ -170,7 +173,8 @@ function clearSprite(row: DungeonEntityRow): void {
       <div v-if="mobs.length" class="dnm__sec">
         <div class="dnm__sec-h">野怪（{{ mobs.length }}）</div>
         <div v-for="m in mobs" :key="'m' + m.id" class="dnm__card">
-          <img class="dnm__pic" :src="spriteUrls['mob:' + m.id] || ''" alt="" />
+          <img v-if="spriteUrls['mob:' + m.id]" class="dnm__pic" :src="spriteUrls['mob:' + m.id]" alt="" />
+          <div v-else class="dnm__pic dnm__pic--none">未设置</div>
           <div class="dnm__info">
             <div class="dnm__name">{{ m.name || m.id }}</div>
             <div class="dnm__desc">{{ m.desc || "" }}</div>
@@ -187,7 +191,8 @@ function clearSprite(row: DungeonEntityRow): void {
       <div v-if="props_.length" class="dnm__sec">
         <div class="dnm__sec-h">物件（{{ props_.length }}）</div>
         <div v-for="p in props_" :key="'p' + p.id" class="dnm__card">
-          <img class="dnm__pic" :src="spriteUrls['prop:' + p.id] || ''" alt="" />
+          <img v-if="spriteUrls['prop:' + p.id]" class="dnm__pic" :src="spriteUrls['prop:' + p.id]" alt="" />
+          <div v-else class="dnm__pic dnm__pic--none">未设置</div>
           <div class="dnm__info">
             <div class="dnm__name">📦 {{ p.name || p.id }}</div>
             <div class="dnm__desc">{{ p.desc || "" }}</div>
@@ -215,7 +220,8 @@ function clearSprite(row: DungeonEntityRow): void {
         <div class="dnm__sec-h">NPC（{{ npcs.length }}）</div>
         <div v-if="!npcs.length" class="dnm__empty">这个副本没有 NPC</div>
         <div v-for="n in npcs" :key="'n' + n.id" class="dnm__card">
-          <img class="dnm__pic" :src="spriteUrls['npc:' + n.id] || ''" alt="" />
+          <img v-if="spriteUrls['npc:' + n.id]" class="dnm__pic" :src="spriteUrls['npc:' + n.id]" alt="" />
+          <div v-else class="dnm__pic dnm__pic--none">未设置</div>
           <div class="dnm__info">
             <div class="dnm__name">{{ n.name || n.id }}</div>
             <div class="dnm__desc">{{ n.desc || "" }}</div>
@@ -306,6 +312,14 @@ function clearSprite(row: DungeonEntityRow): void {
   background: rgba(0, 0, 0, 0.35);
   border-radius: 4px;
   image-rendering: pixelated;
+}
+/* ★ 空形象占位（2026-12-21）：明确「未设置」，不再是碎图观感 */
+.dnm__pic--none {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #5d6b7a;
+  font-size: 10px;
 }
 .dnm__info { flex: 1; min-width: 0; }
 .dnm__name { font-size: 13px; color: #e6edf5; }

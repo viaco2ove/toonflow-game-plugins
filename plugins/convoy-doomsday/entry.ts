@@ -971,6 +971,8 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType
         type: String(o.type),
         count: Math.max(1, Math.min(9, Math.round(num(o.count, 1)))),
         desc: str(o.desc).slice(0, 30),
+        // ★ 2026-12-21：保留 explore 目标显式关联的互动点名（之前在这里被丢掉）
+        interact: str(o.interact).slice(0, 24) || undefined,
         // ★ 2026-12-15：explore 的落点以前在这里被丢掉 → 副本没有目标坐标，
         //   「摸清这里」永远摸不到 → 奖励永不发。at/zone 保留（没有就不给，退出时按到达处理）。
         at: at0 ? { x: num(at0.x, 0), y: num(at0.y, 0), r: Math.max(1, num(at0.r, 3)) } : undefined,
@@ -987,16 +989,27 @@ function validateDungeonDesign(doc: any, arch: string[], loot: string[], subType
   const interact = (Array.isArray(doc.interact) ? doc.interact : [])
     .slice(0, 5)
     .filter((i: any) => i && str(i.kind))
-    .map((i: any) => ({
-      kind: str(i.kind).slice(0, 12),
-      desc: str(i.desc).slice(0, 40),
-      type: str(i.type).slice(0, 8) === "loot" ? "loot" : str(i.type).slice(0, 8) === "dialog" ? "dialog" : undefined,
-      say: str(i.say || i.text).slice(0, 200) || undefined,
-      items: (Array.isArray(i.items) ? i.items : [])
+    .map((i: any) => {
+      const kind = str(i.kind).slice(0, 12);
+      let type: string | undefined = str(i.type).slice(0, 8) === "loot" ? "loot" : str(i.type).slice(0, 8) === "dialog" ? "dialog" : undefined;
+      let items = (Array.isArray(i.items) ? i.items : [])
         .slice(0, 3)
         .map((x: any) => ({ name: str(x?.name).slice(0, 16), qty: Math.max(1, Math.round(num(x?.qty ?? x?.count, 1))) }))
-        .filter((x: any) => x.name),
-    }));
+        .filter((x: any) => x.name);
+      // ★ 2026-12-21：吧台/柜台类互动点必须是拾取点（用户要求：吧台拾取饮料/咖啡，效果类似宝箱）。
+      //   AI 常把它写成 dialog（say 里还写着「端上一杯咖啡」）且 items 为空 → 归正为 loot + 咖啡。
+      if (type !== "loot" && /(吧台|柜台|水吧|饮料柜)/.test(kind)) {
+        type = "loot";
+        if (!items.length) items = [{ name: "咖啡", qty: 1 }];
+      }
+      return {
+        kind,
+        desc: str(i.desc).slice(0, 40),
+        type,
+        say: str(i.say || i.text).slice(0, 200) || undefined,
+        items,
+      };
+    });
   /* ---------- ★ 诡异副本的 weird 块（2026-12-15） ---------- */
   //   设定层（来源/真相/心结）+ 规则五元组（载体/线索/惩罚/阶段）+ 结局矩阵 + 实体 + 剧情。
   //   ★ 数值（boss 血量/攻击）由程序在进副本时算（normalizeDungeonWeird）——LLM 不给数值。
@@ -4424,6 +4437,19 @@ function regionOutOfMap(s: FieldSurvivalState, r: RegionDef): boolean {
  * 返回实际重建数量。
  */
 function applyLocalEnemies(s: FieldSurvivalState, payload: any): number {
+  // ★ 2026-12-21 修「副本里混入路段的入侵种野怪」（用户实测：副本「鎏金天鹅咖啡馆」里
+  //   出现雪嵌影/霜喉/雪骨蠕追杀玩家）。
+  //   根因：前端每拍把 state.entities 里的**路段怪**（localmob_fresh_* / zone_ / mapmob_）
+  //   连同 localEnemies 清单上报，宿主在这里**无条件**按清单重建敌怪表 → 路段怪被
+  //   重建进副本（副本权威敌怪是 sys_dungeon_enter 落地的 dungeon_* 实体）。
+  //   修法：副本期间一律**不收本地敌怪**，并把宿主表里已混入的本地怪清掉
+  //   （它们在 sys_dungeon_enter 里已被 park 到原路段，这里只清副本里残留的）。
+  if ((s as any).dungeonContext) {
+    s.entities = s.entities.filter(
+      (e) => !((e.side === "enemy" || (e as any).trainingDummy === true) && isLocalEnemyId(e.id)),
+    );
+    return 0;
+  }
   // ★ fix⑥（缺口②）：前端 sendTick 只在 localMobsEpoch 变化时才发 localEnemies，
   //   但后端 applyLocalEnemies 假设每次 tick 都带。导致首次上报后后续 tick 永远收不到
   //   → entities 被清空 → AI 永远空跑 → 玩家永远不被攻击。
@@ -10910,7 +10936,16 @@ async function handle_action_inner(
       await restoreChainState(context, s);
       buildChainView(s);
       // ★ 本局关卡：库里上局 level 优先（按库恢复），其次前端上报，最后兜底 start_map
-      const curLv = str(str((params as any)?.levelName) || s.levelName || "", "") || "Mulberry Town";
+      // ★ 2026-12-21 修「刷新后副本状态错乱」（实测：副本里刷新页面 →
+      //   HUD 还挂着「鎏金天鹅咖啡馆（空间）」，但玩家其实在路段1，地图/规则全对不上）：
+      //   玩家在副本里时，前端开局上报的是**默认路段关卡** → 宿主把 levelName 覆盖成路段，
+      //   而 dungeonContext 还在 → 宿主以为在路段、前端画路段、副本上下文成孤儿。
+      //   修法：副本期间 levelName 以副本为准（忽略前端上报的路段名）。
+      const dcRestore = (s as any).dungeonContext as any;
+      const dungeonLevel = dcRestore ? str((dcRestore as any).levelName || (dcRestore as any).key) : "";
+      const curLv = dungeonLevel
+        ? dungeonLevel
+        : (str(str((params as any)?.levelName) || s.levelName || "", "") || "Mulberry Town");
       s.levelName = curLv;
       s.entities = [];
       // ★ fix⑦：新开局清空实体后必须同时清 localMobsEpoch——restoreSys 会把上局的
@@ -11016,43 +11051,55 @@ async function handle_action_inner(
       ensureTown(s);
       initRegions(s);
       // ★ v4：初始铺怪 —— 每个野区各刷满自己的配额（城镇配额 0，安全区内无野怪）
-      WORLD_REGIONS.forEach((r) => { if (!r.safe && r.mobs > 0) spawnRegionMobs(s, r, r.mobs); });
+      // ★ 2026-12-21 修「副本内混入路段野怪（start 路径）」：
+      //   副本期间敌怪权威 = 副本 spawns（sys_dungeon_enter 落地的那批）。
+      //   但 start 开头无条件按**路段地图**铺了 6 个野区的野怪（25 只 mob_wood_*/mob_wild_* …）
+      //   → 玩家在副本里刷新页面后，副本里凭空出现 25 只路段哥布林/蝙蝠（实测复活后
+      //   「存活敌人 25 个」），它们按内置 FSM 追人 → 又变成「副本内被追杀」。
+      //   修法：副本期间不铺路段野区的怪（副本实体由 dcRestore 分支按 spawns 复原）。
+      if (!dungeonLevel) {
+        WORLD_REGIONS.forEach((r) => { if (!r.safe && r.mobs > 0) spawnRegionMobs(s, r, r.mobs); });
+      }
       // ★ v4：宝箱 / 血瓶仍按地图数据铺设一次（区域刷新只补野怪，不重置宝箱）
-      if (!s.chests.length) {
-        (s.map?.chests || []).forEach((c, i) => {
-          s.chests.push({
-            ...(c as any),
-            id: `chest_map_${i}`,
-            x: clampX(num((c as any).x, 0)),
-            y: clampY(num((c as any).y, 0)),
-            opened: false,
+      // ★ 2026-12-21：副本期间不铺路段地图的宝箱 / 血瓶（副本的拾取走 spec.interact，
+      //   这里铺的是路段世界的战利品 → 副本里凭空出现路段宝箱/血瓶，同属「路段物件混入副本」）。
+      if (!dungeonLevel) {
+        if (!s.chests.length) {
+          (s.map?.chests || []).forEach((c, i) => {
+            s.chests.push({
+              ...(c as any),
+              id: `chest_map_${i}`,
+              x: clampX(num((c as any).x, 0)),
+              y: clampY(num((c as any).y, 0)),
+              opened: false,
+            });
           });
-        });
-      }
-      if (!s.potions.length) {
-        (s.map?.potions || []).forEach((p, i) => {
-          s.potions.push({
-            id: `potion_map_${i}`,
-            x: clampX(num((p as any).x, 0)),
-            y: clampY(num((p as any).y, 0)),
-            heal: num((p as any).heal, 40),
+        }
+        if (!s.potions.length) {
+          (s.map?.potions || []).forEach((p, i) => {
+            s.potions.push({
+              id: `potion_map_${i}`,
+              x: clampX(num((p as any).x, 0)),
+              y: clampY(num((p as any).y, 0)),
+              heal: num((p as any).heal, 40),
+            });
           });
-        });
-      }
-      // 兜底：地图数据没给宝箱 / 血瓶时，按野区（非城镇）各铺 3 个
-      if (!s.chests.length) {
-        ["wood", "ruin", "wild"].forEach((rid, i) => {
-          const r = WORLD_REGIONS.find((z) => z.id === rid) as RegionDef;
-          const at = regionSpawnPoint(s, r);
-          s.chests.push({ id: `chest_${rid}_${i}`, x: at.x, y: at.y, opened: false, loot: { exp: 12 + i * 5, money: 10 + i * 4, item: "干粮" } });
-        });
-      }
-      if (!s.potions.length) {
-        ["shore", "mine", "marsh"].forEach((rid, i) => {
-          const r = WORLD_REGIONS.find((z) => z.id === rid) as RegionDef;
-          const at = regionSpawnPoint(s, r);
-          s.potions.push({ id: `potion_${rid}_${i}`, x: at.x, y: at.y, heal: 24 + i * 6 });
-        });
+        }
+        // 兜底：地图数据没给宝箱 / 血瓶时，按野区（非城镇）各铺 3 个
+        if (!s.chests.length) {
+          ["wood", "ruin", "wild"].forEach((rid, i) => {
+            const r = WORLD_REGIONS.find((z) => z.id === rid) as RegionDef;
+            const at = regionSpawnPoint(s, r);
+            s.chests.push({ id: `chest_${rid}_${i}`, x: at.x, y: at.y, opened: false, loot: { exp: 12 + i * 5, money: 10 + i * 4, item: "干粮" } });
+          });
+        }
+        if (!s.potions.length) {
+          ["shore", "mine", "marsh"].forEach((rid, i) => {
+            const r = WORLD_REGIONS.find((z) => z.id === rid) as RegionDef;
+            const at = regionSpawnPoint(s, r);
+            s.potions.push({ id: `potion_${rid}_${i}`, x: at.x, y: at.y, heal: 24 + i * 6 });
+          });
+        }
       }
       // ★ v5：恢复系统面板持久化数据（纳戒 / 队伍 / 角色卡 / 背包顺序 / 商城）
       // ★ 已在实体生成前恢复过一次（要拿角色位置）；这里不再重复，
@@ -11067,7 +11114,10 @@ async function handle_action_inner(
       s.items = buildItems(s.playerCard || {}, QUICKBAR_PAGE_SIZE, s.itemMeta);   // ★ 开局重建物品栏（顺带清掉旧存档里的「备用物N」假格子）
       clampQuickbarPages(s);
       syncCardFromContext(s, context); // ★ start 也同步参数卡
-      if (str((params as any)?.levelName)) s.levelName = str((params as any).levelName, s.levelName || "");
+      // ★ 2026-12-21：副本期间**不采纳**前端上报的路段关卡名（副本关卡名以副本为准）
+      if (str((params as any)?.levelName) && !dungeonLevel) {
+        s.levelName = str((params as any).levelName, s.levelName || "");
+      }
       // ★ fix：开局 levelName 与前端对齐（前端 DEFAULT_START_LEVEL = "Mulberry Town"）。
       //   不再用 map.theme（如"野外·清晨"）兜底——theme 与前端关卡名分属两套命名，
       //   混用会让 ally.mapName 对齐到 theme，第一个 tick 上报 "Mulberry Town" 时
@@ -11122,6 +11172,60 @@ async function handle_action_inner(
       if (_gr && _gr.raised) {
         pushEvent(s, `金币账本已对齐：+${_gr.delta} 金（旧任务/开箱奖励结算，现已可花）`);
       }
+      // ★ 2026-12-21 修「刷新后副本状态错乱」第 2 段：
+      //   s.entities = [] 把副本实体（dungeon_*）与被邀请的客人（spaceguest_*）一起清空了
+      //   → 刷新回来副本变成空房、客人消失（而且 AI 托管名单里还有这个角色 → 前端建假实体）。
+      //   这里按副本上下文里的存档（spawns / guests）重新落地，并把玩家放回副本入口，
+      //   再下发传送让前端切回副本关卡（前端地图由副本储存位注册）。
+      if (dcRestore) {
+        const dkey = str((dcRestore as any).key || "");
+        const dlevel = str((dcRestore as any).levelName || dkey) || dkey;
+        const dspec = ((dcRestore as any).spec || {}) as any;
+        const dspawns = Array.isArray((dcRestore as any).spawns) ? ((dcRestore as any).spawns as any[]) : [];
+        const dguests = Array.isArray((dcRestore as any).guests) ? ((dcRestore as any).guests as any[]) : [];
+        spawnDungeonEntities(s, dkey, dspawns);
+        // 客人复原（被邀请进空间副本的旁观者）
+        const dplayer = s.entities.find((e) => e.side === "player");
+        for (const g of dguests) {
+          const gid = str((g as any)?.roleId || "");
+          if (!gid) continue;
+          if (s.entities.some((e: any) => String((e as any).originRoleId || "") === gid)) continue;
+          const gc = (s.npcCards || []).find((c: any) => String(c.id) === gid);
+          const gent = makeEntity({
+            id: `spaceguest_${gid}_${Date.now().toString(36)}`,
+            name: String((g as any)?.name || gc?.name || gid),
+            hp: Math.max(1, Math.round(num((g as any)?.hp, num(gc?.hp, 100)) || 100)),
+            level: Math.max(1, Math.round(num((g as any)?.level, num(gc?.level, 1)) || 1)),
+          }, "spectator", dplayer ? dplayer.x + 1.5 : 0, dplayer ? dplayer.y : 0, s.entities.length) as any;
+          gent.maxHp = gent.hp;
+          gent.mapName = dlevel;
+          gent.dungeonKey = dkey;
+          gent.isLocal = true;
+          (gent as any).originRoleId = gid;
+          s.entities.push(gent);
+        }
+        // 玩家落回副本入口
+        const dent = (dspec.entrance || {}) as Record<string, any>;
+        const dme = s.entities.find((e) => e.side === "player");
+        if (dme) {
+          dme.x = num(dent.x, num(dme.x, 0));
+          dme.y = num(dent.y, num(dme.y, 0));
+          dme.vx = 0;
+          dme.vy = 0;
+          (dme as any).mapName = dlevel;
+        }
+        s.levelName = dlevel;
+        (s as any)._levelAt = dlevel;
+        s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
+        issueTeleport(s, {
+          mapName: dlevel,
+          x: dme ? num(dme.x, 0) : 0,
+          y: dme ? num(dme.y, 0) : 0,
+          name: str((dcRestore as any).title) || dlevel,
+          rev: s.sysRevision,
+        });
+        pushEvent(s, `已回到副本「${str((dcRestore as any).title) || dlevel}」`);
+      }
       return okResp(`进入「${theme}」`);
     }
 
@@ -11170,7 +11274,16 @@ async function handle_action_inner(
           // 无 pending 传送：前端上报即权威（含走路穿传送门的 switchLevel——
           // ★ fix：此前三条件 guard 在"走路切图"时全部不匹配 → levelName 永不更新
           //   → handleLevelChange 永不触发 → 未组队 ally 不进 parked，两张图都画同一批角色）
-          s.levelName = incomingLv;
+          // ★ 2026-12-21 修「副本上下文被前端覆盖成孤儿」：副本期间前端可能还在
+          //   路段图（前端切副本失败 / 复活后未回副本）→ 它上报的**非副本**关卡名
+          //   若被采纳，宿主 levelName 变成路段、dungeonContext 还在 → 状态自相矛盾
+          //   （实测：复活后 levelName=convoySeg1，而副本上下文还在）。
+          //   修法：副本期间只接受**副本关卡名**。
+          const dcNow = (s as any).dungeonContext as any;
+          const dcLv = dcNow ? str(dcNow.levelName || dcNow.key) : "";
+          if (!(dcNow && dcLv && incomingLv !== dcLv)) {
+            s.levelName = incomingLv;
+          }
           void ackLv;
         }
         // else: keep s.levelName as-is (sys_travel's pending target); front will switchLevel
@@ -13344,7 +13457,9 @@ async function handle_action_inner(
       //   前端有时仍按**角色 id** 发指令 → 找不到实体 → 指令被丢弃 → 客人不动。
       //   这里按 originRoleId 兜底命中场上那个客人。
       if (!ent) {
-        ent = s.entities.find((x: any) => String((x as any).originRoleId || "") === String(rid)) || null;
+        // ★ 2026-12-21：同一角色可能残留多个客人实体 → 取**最新**那个（当前在场的）
+        const _gs = s.entities.filter((x: any) => String((x as any).originRoleId || "") === String(rid));
+        ent = _gs.length ? _gs[_gs.length - 1] : null;
       }
       if (!ent) return okResp(`ai_command: 实体 ${rid} 不在场上`);
       // ★ V2.1 行为链「更新角色卡」（2026-11-15，用户需求）：把行为链经历沉淀进
@@ -13873,7 +13988,31 @@ async function handle_action_inner(
       // ★ 2026-12-17：记下来源角色 id —— 托管名单按**角色 id** 匹配，
       //   临时实体 id 是 spaceguest_<roleId>_<ts> → 不记的话被邀请的角色永远不被 AI 托管。
       (ent as any).originRoleId = String(c.id || roleId);
+      // ★ 2026-12-21 修「同一角色残留多个客人实体 → AI 托管驱动了旧的那个」：
+      //   刷新/复原会重新落地客人 → 同一 originRoleId 出现多个 spaceguest_* →
+      //   前端按 originRoleId 找「第一个」→ 托管开在旧实体上 → 当前客人站着不动。
+      //   修法：**同一个角色只保留最新一个客人实体**（旧的清掉）。
+      for (let i = s.entities.length - 1; i >= 0; i--) {
+        const old = s.entities[i] as any;
+        if (String(old?.originRoleId || "") === String(c.id || roleId) && String(old?.id || "") !== String(ent.id)) {
+          s.entities.splice(i, 1);
+        }
+      }
       s.entities.push(ent);
+      // ★ 2026-12-21：客人名单存进副本上下文 → 玩家在副本里刷新页面后，
+      //   宿主的 start 能把这个旁观者实体复原出来（否则客人凭空消失，AI 托管也没人可驱）。
+      {
+        const _gl: any[] = Array.isArray((dc as any).guests) ? (dc as any).guests : ((dc as any).guests = []);
+        const _gid = String(c.id || roleId);
+        if (!_gl.some((g: any) => String(g?.roleId || "") === _gid)) {
+          _gl.push({
+            roleId: _gid,
+            name: String(c.name || roleId),
+            hp: Math.max(1, Math.round(num(c.hp, 100))),
+            level: Math.max(1, Math.round(num(c.level, 1))),
+          });
+        }
+      }
       // 好感度 +5（答应邀请本身就是一个互动）
       const aff = await changeAffinity(context, s, String(c.id || roleId), 5, "接受空间邀请");
       pushEvent(s, `${c.name} 接受了邀请：${doc.reply}（好感度 ${aff.value}·${aff.tier}${aff.tierChanged ? " ↑" : ""}）`);
@@ -13886,6 +14025,88 @@ async function handle_action_inner(
       _arr.push({ who: String(c.name || roleId), roleId: String(c.id || roleId), text: String(doc.reply || "").slice(0, 120), at: Date.now() });
       if (_arr.length > 8) _arr.splice(0, _arr.length - 8);
       return { code: 0, message: "ok", state: s, response: `${c.name}：「${doc.reply}」（好感度 ${aff.value}·${aff.tier}${aff.tierChanged ? "，关系提升！" : ""}）` };
+    }
+
+    case "sys_dungeon_reattach": {
+      // ★ 2026-12-21 修「刷新后副本状态错乱」的前端对接动作：
+      //   玩家在副本里刷新页面 → 宿主的 start 已把 levelName 复原成副本关卡，
+      //   但副本实体（dungeon_*）与被邀请的客人（spaceguest_*）在 start 的
+      //   s.entities=[] 里被清空了；**旧存档的副本上下文里又没有 spawns/guests**
+      //   （那是本次修复后才加的字段）→ 副本会变成空房、客人凭空消失。
+      //   这里由前端把副本储存位里的存档（spawns/spec/客人名单）带回来，
+      //   宿主负责重新落地实体 + 客人 + 落点 + 下发传送。
+      const dc = (s as any).dungeonContext as any;
+      if (!dc) return okResp("当前不在副本里，无需复原");
+      const key = str(params?.key) || str(dc.key);
+      const levelName = str(params?.levelName) || str(dc.levelName) || key;
+      // ★ 2026-12-21 修「客人名单被前端空名单覆盖」：
+      //   前端复原时带回来的 guests/spawns 可能是**空数组**（前端那份副本档没存客人，
+      //   或读档时 guests 缺失）→ 直接覆盖会把宿主上下文里的客人名单清空 →
+      //   之后 start 复原时无客可落 → AI 托管客人凭空消失（托管名单里还留着该角色）。
+      //   修法：**按 roleId / id 做并集合并**，宿主已有的名单不丢；前端带的是新增才补。
+      const _oldGuests = Array.isArray(dc.guests) ? (dc.guests as any[]) : [];
+      const _newGuests = Array.isArray(params?.guests) ? (params.guests as any[]) : [];
+      const guests: any[] = _oldGuests.slice();
+      for (const g of _newGuests) {
+        const gid = str((g as any)?.roleId || (g as any)?.id || "");
+        if (!gid) continue;
+        if (!guests.some((x: any) => str(x?.roleId || x?.id || "") === gid)) guests.push(g);
+      }
+      const _oldSpawns = Array.isArray(dc.spawns) ? (dc.spawns as any[]) : [];
+      const _newSpawns = Array.isArray(params?.spawns) ? (params.spawns as any[]) : [];
+      const spawns: any[] = _oldSpawns.length ? _oldSpawns.slice() : _newSpawns.slice();
+      if (params?.spec && typeof params.spec === "object") dc.spec = { ...(dc.spec || {}), ...(params.spec as any) };
+      dc.key = key;
+      dc.levelName = levelName;
+      dc.spawns = spawns;
+      dc.guests = guests;
+      // 重新落地副本实体（同 key 的旧实体先清）
+      clearDungeonEntities(s, key);
+      spawnDungeonEntities(s, key, spawns);
+      // 客人（被邀请进空间副本的旁观者）
+      const player0 = s.entities.find((e) => e.side === "player");
+      for (const g of guests) {
+        const gid = str((g as any)?.roleId || "");
+        if (!gid) continue;
+        if (s.entities.some((e: any) => String((e as any).originRoleId || "") === gid)) continue;
+        const gc = (s.npcCards || []).find((c: any) => String(c.id) === gid);
+        const gent = makeEntity({
+          id: `spaceguest_${gid}_${Date.now().toString(36)}`,
+          name: String((g as any)?.name || gc?.name || gid),
+          hp: Math.max(1, Math.round(num((g as any)?.hp, num(gc?.hp, 100)) || 100)),
+          level: Math.max(1, Math.round(num((g as any)?.level, num(gc?.level, 1)) || 1)),
+        }, "spectator", player0 ? player0.x + 1.5 : 0, player0 ? player0.y : 0, s.entities.length) as any;
+        gent.maxHp = gent.hp;
+        gent.mapName = levelName;
+        gent.dungeonKey = key;
+        gent.isLocal = true;
+        (gent as any).originRoleId = gid;
+        s.entities.push(gent);
+      }
+      // 关卡与落点归位（副本入口）
+      const dent = ((dc.spec as any)?.entrance || {}) as Record<string, any>;
+      const dme = s.entities.find((e) => e.side === "player");
+      if (dme) {
+        dme.x = num(dent.x, num(dme.x, 0));
+        dme.y = num(dent.y, num(dme.y, 0));
+        dme.vx = 0;
+        dme.vy = 0;
+        (dme as any).mapName = levelName;
+      }
+      s.levelName = levelName;
+      (s as any)._levelAt = levelName;
+      (s as any)._travelPending = false;
+      s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
+      issueTeleport(s, {
+        mapName: levelName,
+        x: dme ? num(dme.x, 0) : 0,
+        y: dme ? num(dme.y, 0) : 0,
+        name: str(dc.title) || levelName,
+        rev: s.sysRevision,
+      });
+      pushEvent(s, `已回到副本「${str(dc.title) || levelName}」`);
+      void persistSys(context, s).catch(() => {});
+      return okResp(`已回到副本「${str(dc.title) || levelName}」`);
     }
 
     case "sys_guest_talk": {
@@ -14034,11 +14255,17 @@ async function handle_action_inner(
       // ⑦ 记录副本上下文 + 下发落点（前端 watch state.teleportTarget → switchLevel）
       (s as any).dungeonContext = {
         key,
+        // ★ 2026-12-21：关卡名与 spawns 一并存档 —— 玩家在副本里刷新页面时，
+        //   宿主要靠它们把副本实体与关卡复原（否则副本变空房、levelName 被前端覆盖成路段）。
+        levelName,
+        spawns,
         kind: str(params?.kind) || str(spec.kind) || "story",
         title: str(params?.title) || str(spec.title) || key,
         spec,
         enteredAt: Date.now(),
         returnPoint,
+        // ★ 被邀请进空间副本的客人名单（刷新后复原旁观者实体）
+        guests: Array.isArray((s as any).dungeonContext?.guests) ? (s as any).dungeonContext.guests : [],
       };
       // ★ 物件形象保活：dungeonContext 落地之后才能按 spec.interact 反查（每拍 tick 还会再补）
       reattachDungeonPropSprites(s);
@@ -14250,15 +14477,39 @@ async function handle_action_inner(
       let lastErr = "";
       // ★ 重试一次（2026-12-17）：模型偶发输出非 JSON（带废话/截断）→ 反馈一次再来
       const retryHint = "上一次输出不是合法 JSON（或被截断）。请**只输出一个 JSON 对象**，不要任何解释、不要 markdown 围栏、所有字段写完整。";
-      for (let attempt = 0; attempt < 2; attempt++) {
+      // ★ 2026-12-21：设计单可能合法但没给 interact（实测空 interact → 场景里没有店员/顾客/吧台，
+      //   只剩一个「宝箱1」）→ 反馈一次让模型补全（最多 3 次尝试）
+      const emptyInteractHint = "上一次输出的 interact 是空数组。请补上 brief.prompt 里玩家点名的每个对象对应的 interact 互动点：会说话的角色（店员/顾客）= type dialog + say；可拾取的（吧台/饮料/咖啡）= type loot + items[{name,qty}]。";
+      let bestDesign: any = null;
+      let hint = "";
+      for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          design = await generateDungeonDesignAI(context, brief, arch, loot, attempt > 0 ? retryHint : "");
-          break;
+          const d0 = await generateDungeonDesignAI(context, brief, arch, loot, hint);
+          if (d0) {
+            bestDesign = d0;
+            if (!Array.isArray(d0.interact) || d0.interact.length === 0) {
+              lastErr = "设计单缺少 interact 互动点（interact 为空）";
+              hint = emptyInteractHint;
+              continue;
+            }
+            // ★ 2026-12-21：玩家提示词里有可拾取/可喝的对象（吧台/咖啡/饮料…）→ 必须有 type=loot 的互动点
+            const needLoot = /(吧台|柜台|饮料|咖啡|拾取|买)/.test(str(brief?.prompt))
+              && !d0.interact.some((x: any) => String(x?.type) === "loot");
+            if (needLoot) {
+              lastErr = "设计单缺少 type=loot 的拾取互动点";
+              hint = "上一次输出的 interact 里没有 type=loot 的拾取点。玩家提示词里可拾取/可喝的对象的 interact 必须写 type:\"loot\"，并在 items 给出具体物品（如 [{\"name\":\"咖啡\",\"qty\":1}]），不要写 dialog。";
+              continue;
+            }
+            design = d0;
+            break;
+          }
         } catch (e: any) {
           lastErr = String(e?.message || e).slice(0, 120);
           console.warn(`[convoy] 副本设计单第 ${attempt + 1} 次失败：`, lastErr);
+          hint = retryHint;
         }
       }
+      if (!design) design = bestDesign;   // 3 次都空 → 用最后一次（行为同旧版）
       if (!design) throw new Error(`AI 设计单失败（${lastErr}）`);
       try {
         await context?.tsApi?.pluginData?.set?.(`convoy_dungeon_design:${key}`, { design, at: Date.now() });

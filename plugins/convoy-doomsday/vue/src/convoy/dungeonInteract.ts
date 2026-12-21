@@ -89,6 +89,12 @@ const KIND_RULES: KindRule[] = [
   },
   {
     type: "loot",
+    keys: ["吧台", "柜台", "水吧", "饮料柜"],
+    items: [{ name: "咖啡", qty: 1 }],
+    verb: "🥤 拾取",
+  },
+  {
+    type: "loot",
     keys: ["饮", "水", "瓶", "咖啡", "茶", "汤", "暖水"],
     items: [{ name: "矿泉水", qty: 1 }],
     verb: "🥤 拾取",

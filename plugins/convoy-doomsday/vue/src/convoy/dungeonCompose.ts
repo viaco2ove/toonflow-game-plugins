@@ -628,6 +628,12 @@ export function composeDungeonRoom(
       { type: "tilelayer", name: "Props", width: W, height: H, data: props },
       { type: "objectgroup", name: "Actors", objects },
     ],
+    // ★ 2026-12-21：碰撞只信本图 compose 出来的 blocked 掩码。
+    //   副本图集是切片/换皮图集（gid 1..N 与通用 compiled_dawnlike 编号体系不同）——
+    //   不设 ignoreTileFlags 时 buildWalkGrid 拿通用图集的 blocked 标志套在副本 gid 上
+    //   → 上半张图整片「空气墙」（实测 y<0.5 走不进去、托管客人也原地不动）。
+    ignoreTileFlags: true,
+    blockedCells: blocked,
   };
 
   return {

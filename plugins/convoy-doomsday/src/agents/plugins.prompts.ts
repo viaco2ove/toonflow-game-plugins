@@ -644,10 +644,15 @@ export const PROMPT_CONVOY_DUNGEON_LITE = `你是「末日车队副本设计师 
 - 诡异副本（type=weird）必须给 weird 块；其它类型可省略。
 - ★ 2026-12-18 rules 的 point：规矩针对**某个具体物件**时必须给 point（如「别掀报纸看日期」→ point=报纸）；
   针对全局的规矩不给 point。
-- ★ 2026-12-21 规则冲突约束：rules 的 point **不得指向 type=loot 的互动点**（能被拾取的东西不能又写成「别碰/别拿」的违规物件）；
-  point 文案必须与对应 interact 的 kind **完全一致**（规则按 point 精确匹配物件）。
+- ★ 2026-12-21 规则冲突约束：rules 的 point **不得指向任何 interact 的 kind**（dialog / loot 都不行）——
+  玩家一和那个互动点交互就会命中这条规矩直接判负（实测「银匙须留在杯沿」point=吧台 → 点吧台副本就失败）。
+  想做「别碰某物」的规矩：把该物写成**不可交互**的物件，或规矩不给 point（针对全局）。
 - ★ 2026-12-21 互动点必须覆盖玩家要求：brief.prompt 里玩家点名要存在的对象（如「有店员、有顾客、有买咖啡的吧台」）→
   每个都要在 interact 里给出对应互动点（kind 用玩家说法），**不能只写在 objectives 里**。
+- ★ 2026-12-21 拾取型互动点：玩家要求「拾取 / 拿 / 买 / 喝」的对象（如吧台上的咖啡、饮料、吧台）→
+  type 必须 = loot，并在 items 写成具体物品（如 [{"name":"黑咖啡","qty":1}]）；不写 dialog。
+  会说话/会回应的角色与可阅读物才写 dialog + say。
+- ★ 2026-12-21 interact 数组不能为空：至少 2 项，brief.prompt 里玩家点名的每个对象一一对应（店员/顾客/吧台…）。
 - ★ 2026-12-21 explore 目标关联：每条 explore 目标都写 interact = 对应 interact 的 kind（同名），玩家和它交互即计入完成。
 - **不要输出 story / 结局矩阵 / 阶段**——程序会用 setting.origin/heart 按副本题面拼装
   （输出越短越不容易超限，这是本设计单唯一的硬约束）。

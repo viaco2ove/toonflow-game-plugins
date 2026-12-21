@@ -41,7 +41,7 @@ import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, reques
 import { dungeonStore } from "./convoy/dungeonRuntime";
 // ★ 副本进入 / 退出流程（2026-12-14）：感应圈 → 副本门 → 宿主记回程锚点 → 切图
 import { enterPresetDungeon, enterSavedDungeon, exitDungeon, parseDungeonPortal, listPresetDungeons, generateDungeon, rollDungeonFormAI,
-  enterSpaceCabin, removeVehicleSpaces,
+  enterSpaceCabin, removeVehicleSpaces, reattachDungeonMap,
   discoverPlacesForSegment } from "./convoy/dungeonFlow";
 // ★ 2026-12-19 补漏 import：上方 dungeonFlow 块里的 discoverPlacesForSegment —— 下方「切图后地点发现」的 watch 调了它却没导入 → 地点从来不会自动发现
 import { interactVerb, normalizeInteract } from "./convoy/dungeonInteract";
@@ -427,6 +427,8 @@ import { bindUnlockGesture } from "./audio/audioEngine";
 import { sfx, updateFootstep, resetFootstep, detectDamage, resetDamageDetect } from "./audio/gameSounds";
 // ★ AI 托管系统（ally 类型角色的 AI 控制）
 import { enableAI, disableAI, tickAllAIs, isAIEnabled, registerAILLM, registerMapNpcResolver, notifyAICombat, notifyAILoot, issueAIChatCommand, wakeAiForPlayerSms } from "./ai";
+// ★ AI 托管的独立心跳（2026-12-21）：Worker 驱动，不受页面可见性节流
+import { startAiClock } from "./ai/aiClock";
 // ★ 通信(短信)：状态管理（唯一数据源）
 import {
   load as loadSms,
@@ -1754,8 +1756,6 @@ async function applyDungeonEditLive(key: string): Promise<boolean> {
     //   拖走后，场上那个可见实体还留在老位置（实测：标记挪到 (-10,-6)，实体还在 (1.3,1.1)）。
     //   做法：**就地更新坐标**（不删不建 —— 删了可能被宿主那份顶回同 id 的旧坐标），
     //   再补齐「新 cfg 里有、场上没有」的 NPC。
-    //   ⚠ 不传 debugPullFirstNear —— 那是切图时的测试便利（把第一个 NPC 拉到玩家身边），
-    //   副本内原地改时用会把 NPC 莫名贴到玩家脸上。
     const sNow: any = state.value;
     if (sNow && Array.isArray(sNow.entities)) {
       let moved = 0;
@@ -4797,6 +4797,13 @@ watch(
 async function applyTeleport(tp: any): Promise<void> {
   const target = String(tp?.mapName || "");
   if (target && !sameLevel(target, currentLevelName.value)) {
+    // ★ 2026-12-21：副本关卡的地图**只存在副本储存位**（生成型副本不随故事地图包分发）
+    //   → 刷新后切到副本关卡前必须先读档注册地图，否则报「关卡 xxx 加载失败（地图文件缺失）」。
+    const dc0 = (state.value as any)?.dungeonContext;
+    if (dc0 && (target === String(dc0.key || "") || target === String(dc0.levelName || ""))) {
+      const rr = await reattachDungeonMap(String(dc0.key || target));
+      if (!rr.ok) console.warn("[convoy] 副本地图复原失败：", rr.msg);
+    }
     // ★ 切图失败就不要再落点：否则会把玩家坐标写进旧图的坐标空间（越界 / 卡墙）
     const ok = await switchLevel(levelKeyOf(target) || target);
     if (!ok) return;
@@ -5131,6 +5138,18 @@ function onSysFollow(id: string, on: boolean) {
  */
 const aiUserDisabledIds = new Set<string>();
 
+/**
+ * ★ 2026-12-21：按 originRoleId 找**当前**的客人实体（被邀请进空间副本的旁观者）。
+ *   注意取**最后一个**：同一角色可能残留多个 spaceguest_*（刷新/复原会重新落地），
+ *   取第一个会拿到**旧**实体 → AI 托管开在旧实体上 → 当前客人站着不动。
+ */
+function findGuestEntity(s: any, roleId: string): any | null {
+  const list = ((s?.entities || []) as any[]).filter(
+    (x: any) => String(x?.originRoleId || "") === String(roleId),
+  );
+  return list.length ? list[list.length - 1] : null;
+}
+
 /* ★ AI 托管 toggle：启用/关闭角色的 AI 控制 */
 function onSysAIToggle(id: string, on: boolean) {
   console.info(`[ai] onSysAIToggle 触发: id=${id}, on=${on}`);
@@ -5143,7 +5162,7 @@ function onSysAIToggle(id: string, on: boolean) {
   //   否则会退到下面的 npcCards 伪造一个 id=角色的假实体 → AI 托管建在假实体上，
   //   发出去的 ai_command 用角色 id → 宿主「实体不在场上」→ 客人永远不动。
   if (!ent) {
-    ent = ((state.value as any)?.entities || []).find((e: any) => String(e?.originRoleId || "") === String(id)) || null;
+    ent = findGuestEntity(state.value as any, String(id));
   }
   if (!ent) {
     const npcCards = ((state.value as any)?.npcCards || []) as any[];
@@ -5172,7 +5191,8 @@ function onSysAIToggle(id: string, on: boolean) {
     if (!ent) {
       // ★ 2026-12-17：被邀请进空间副本的临时实体（spaceguest_*）id ≠ 角色 id →
       //   按 originRoleId 找场上的那个，否则 AI 托管建在假实体上 → 角色不会动。
-      ent = ((state.value as any)?.entities || []).find((e: any) => String(e?.originRoleId || "") === String(id)) || null;
+      //   ★ 2026-12-21：取**最新**那个（同角色可能有多个残留客人实体）。
+      ent = findGuestEntity(state.value as any, String(id));
     }
     if (!ent) {
       const card = (((state.value as any)?.npcCards || []) as any[]).find((c: any) => String(c?.id) === id);
@@ -7488,9 +7508,16 @@ function localEnemiesPayload(): { epoch: number; bounds: { lx: number; ly: numbe
   //   ② 脚本 setField(side:"enemy") 后 epoch 不变 → 宿主永远收不到这份更新
   //     → 「模拟实战」假人不追击不攻击（实测：duel 假人站着不动）。
   //   假人进宿主表后：stand 模式由宿主 AI 守卫原地不动；duel 模式走正常敌人 AI。
+  // ★ 2026-12-21 修「副本里混入路段的入侵种野怪」：
+  //   在副本里时，路段怪（localmob_fresh_*/zone_/mapmob_）**不上报**——
+  //   它们属于路段（进副本时宿主已 park 到原路段），上报会被宿主按清单重建进副本。
+  //   副本的敌怪权威是宿主落地的 dungeon_* 实体，与本清单无关。
+  const inDungeon = !!((state.value as any)?.dungeonContext);
   const list = ((state.value?.entities || []) as Array<any>).filter(
     (e) =>
       typeof e?.id === "string" &&
+      // ★ 副本内：只允许载具（veh_*）继续上报，其余本地实体一律不上报
+      (!inDungeon || e.id.startsWith("veh_")) &&
       // ★ 副本实体（dungeon_*）是**宿主权威实体**（宿主 sys_dungeon_enter 手写并管其生命周期）。
       //   一旦上报，宿主 applyLocalEnemies 会把它**重建**成普通野怪（makeEntity 只带 id/name/hp/level）
       //   → dungeonKey / dungeonBoss / phases / onHit 全丢 → boss 三阶段免疫与「怪的 onHit 触发规则」失效。
@@ -7722,7 +7749,7 @@ function injectMapMobsToState(s: GameState | null | undefined, cfg: MapConfig | 
  *   - 玩家附近的 npc：临时调试下把第 0 个挪到玩家 1.0m 内（CHAT_RADIUS_M=1.6）
  *     （用户验证"neutral 也得交谈"功能专用；正式版移除）
  */
-function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | null | undefined, opts: { debugPullFirstNear?: boolean } = {}): void {
+function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | null | undefined): void {
   if (!s || !cfg?.npcs?.length) return;
   const me = s.entities.find((e) => e.side === "player");
   // ★ 只注入玩家附近 50 米内的 NPC（地图 Tiled Actors 层常放几十个占位 NPC，
@@ -7779,16 +7806,10 @@ function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | 
   }
   // （装饰层无需再清理：normalizeTiledMap 已在解析时把「无名占位 NPC」提前跳过，
   //   有名字/有 dialog 的地图 NPC 头像与实体一一对应，全部保留）
-  if (opts.debugPullFirstNear) {
-    // ★ 重新取 me：上面 inject 循环时 me 可能是 settleSpawn 之前的旧坐标，
-    //   现在所有 NPC 都已入 state，玩家也是 settleSpawn 之后最新坐标
-    const meNow = s.entities.find((e) => e.side === "player");
-    const first = s.entities.find((e) => typeof e.id === "string" && e.id.startsWith("mapnpc_"));
-    if (first && meNow) {
-      first.x = meNow.x + 0.8;
-      first.y = meNow.y + 0.6;
-    }
-  }
+  // ★ 2026-12-21：删掉 debugPullFirstNear（把第一个 mapnpc 挪到玩家身边的「测试便利」）——
+  //   它在切图/开局/恢复 4 处调用点全被传 true，等于进了任何地图都会把第一个 NPC
+  //   （副本里=第一个探查标记）瞬移到玩家脚边（实测：一进咖啡沙龙就有一只带名牌的
+  //   小人贴着玩家）。NPC 该在哪就在哪，不再拉人。
   console.info(
     "[field-survival] 已加载 NPC：",
     s.entities.filter((e) => String(e.id).startsWith("mapnpc_")).length,
@@ -8064,7 +8085,7 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
     //   现在生成 side=neutral 实体：玩家走近 1.6m 内触发"💬 聊天"，sys_chat 走旁白 (entry.js:2522-2530)。
     if (s && next.npcs?.length) {
       console.log("npc:",next.npcs);
-      injectMapNpcsToState(s, next, { debugPullFirstNear: true });
+      injectMapNpcsToState(s, next);
       state.value.events.push(`[${next.name}] 发现 ${next.npcs.length} 位 NPC！`);
     }
     state.value = s ? { ...s } : s;
@@ -9127,13 +9148,23 @@ function localTick(): void {
         // ★ 2026-12-18：被邀请进空间副本的客人实体 id = spaceguest_<roleId>_<ts> ≠ 角色 id，
         //   AI 托管开在客人实体上 → 用角色 id 查 isAIEnabled 会误判「没开」→ 自愈又建一个
         //   假实体（id=角色 id）→ 两份 AI 状态互相打架，客人还是不动。
-        const guestEnt = (s.entities || []).find((x: any) => String(x?.originRoleId || "") === id);
-        const localOn = isAIEnabled(id) || (guestEnt ? isAIEnabled(String(guestEnt.id)) : false);
-        if (cardManaged && !localOn) {
+        const guestEnt = findGuestEntity(s, id);
+        // ★ 2026-12-21 修「客人被托管却不动」第 2 根因：
+        //   角色级 AI 状态（key = 角色 id npc_1）与**客人实体**（key = spaceguest_<roleId>_<ts>）
+        //   是两份独立的 AI 状态。刷新后 loadBehaviorChains 恢复出 npc_1 的旧状态并被 enableAI
+        //   → isAIEnabled(npc_1) 为真 → 旧逻辑认为「已经开着」→ **不再**给当前客人实体开 AI
+        //   → 客人实体永远不是决策候选 → 站着不动。
+        //   修法：客人实体在场时，**以客人实体自己的托管状态为准**（缺开就补开）。
+        const roleOn = isAIEnabled(id);
+        const guestOn = guestEnt ? isAIEnabled(String(guestEnt.id)) : false;
+        const localOn = roleOn || guestOn;
+        if (cardManaged && (!roleOn || (guestEnt && !guestOn))) {
           // ★ 2026-12-14：用户显式取消过的角色不参与反向自愈（否则「取消」永远失效）
           if (aiUserDisabledIds.has(id)) continue;
           // 反向自愈：entry 名单说托管中 → 前端补开（用卡片数据建临时实体）
-          const ent = (s.entities || []).find((x: any) => String(x.id) === id) || guestEnt || {
+          // ★ 2026-12-21：客人在场时**优先用客人实体**（角色 id ≠ 客人实体 id，
+          //   对着角色 id 开托管等于托管了一份不在场的影子 → 客人还是不动）
+          const ent = guestEnt || (s.entities || []).find((x: any) => String(x.id) === id) || {
             // ★ 2026-12-14：阵营取卡片真实值（硬编码 ally 会把敌对托管角色当友方）
             id: c.id, name: c.name, side: String(c.side || "ally"),
             x: c.x || 0, y: c.y || 0,
@@ -9159,8 +9190,10 @@ function localTick(): void {
     } catch (e) {
       console.warn("[ai] 托管状态自愈异常:", e);
     }
-    // ★ AI 托管系统：每 tick 检查 AI 角色（异步、不阻塞游戏循环）
-    void tickAllAIs(s, s.tick || 0);
+    // ★ AI 托管系统：决策循环**不再**挂在 localTick（rAF 驱动）——页面进后台时 rAF
+    //   被冻结、兜底定时器被浏览器强节流 → 托管角色几乎不动（用户实测「客人站着不动」）。
+    //   改由 ai/aiClock.ts 的独立心跳（Worker 驱动，不受页面可见性节流）统一触发，
+    //   避免双驱动导致行为链步骤被推进两次。
     const portals = (mapCfg.value?.decorations || []).filter((d: any) => (d as any).kind === "portal");
     const distTo = (p: any) => Math.hypot(p.x - (meNow?.x ?? 0), p.y - (meNow?.y ?? 0));
     if (isSegmentLevel(currentLevelName.value)) {
@@ -12539,6 +12572,10 @@ let raf = 0;
 //   路段推进/切段/战斗冻结。哨兵 1Hz 检查，hidden 且 playing 时手动跑 10 个
 //   localTick（与前台 10Hz 等速），不渲染、不上报宿主 tick；前台时 loop 正常接管。
 let hiddenTickTimer: number | null = null;
+/** ★ AI 托管独立心跳句柄（2026-12-21，ai/aiClock.ts） */
+let aiClockHandle: { stop(): void; readonly driver: "worker" | "timer" } | null = null;
+/** AI 心跳计数（诊断用） */
+let aiClockTicks = 0;
 let lastTickAt = 0;
 let lastSendAt = 0;
 let lastMinimapAt = 0;
@@ -14584,11 +14621,41 @@ watch(
   [
     () => (state.value as any)?.convoy?.current,
     () => (state.value as any)?.phase,
+    // ★ 2026-12-21：副本上下文也要进监听源 —— 宿主可能在 phase 不变的情况下
+    //   才把 dungeonContext 推过来（刷新恢复 / 复活），只听 [current, phase] 会漏掉。
+    () => (state.value as any)?.dungeonContext?.key || "",
   ] as any,
   async (vals) => {
-    if (convoyRestoreDone) return;
     const s: any = state.value;
     if (!s || s.phase !== "playing") return;
+    // ★ 2026-12-21：人在副本里（dungeonContext）**优先回副本**，且不受
+    //   convoyRestoreDone 影响 —— 之前「先判 convoyRestoreDone 再判副本」，
+    //   导致：刷新后先做过一次路段恢复（标记置真）→ 之后副本上下文才到 →
+    //   watch 直接 return → **前端永远留在路段**，副本上下文成孤儿
+    //   （实测：复活后宿主 levelName 被前端覆盖成 convoySeg1，副本地图没显示）。
+    // ★ 2026-12-21 补齐：刷新/复活时**要回副本**，而不是留在路段。
+    //   根因：生成型副本的地图只存在副本储存位，刷新后前端手里没有副本地图；
+    //   这里先读档注册地图（并通知宿主重落地副本实体），再切回副本关卡。
+    const dc0 = (s as any).dungeonContext;
+    if (dc0) {
+      const dk = String(dc0.key || "");
+      const dlv = String(dc0.levelName || dk || "");
+      if (dk && dlv && dlv !== currentLevelName.value) {
+        const rr = await reattachDungeonMap(dk, { notifyHost: true });
+        if (rr.ok) {
+          try {
+            await switchLevel(dlv, { skipImageGate: true });
+            console.info("[convoy] 刷新恢复：回到副本", dlv);
+          } catch (e) {
+            console.warn("[convoy] 刷新恢复：切回副本失败：", e);
+          }
+        } else {
+          console.warn("[convoy] 刷新恢复：副本地图复原失败：", rr.msg);
+        }
+      }
+      return;
+    }
+    if (convoyRestoreDone) return;
     const no = Number(vals?.[0]);
     if (!Number.isFinite(no) || no < 0) return;
     const visitedN = Object.keys(s.convoy?.visited || {}).length;
@@ -14691,6 +14758,27 @@ async function bootPlugin() {
     }
   }, 1000);
   onUnmounted(() => { if (hiddenTickTimer != null) { window.clearInterval(hiddenTickTimer); hiddenTickTimer = null; } });
+  // ★ AI 托管独立心跳（2026-12-21）：Worker 定时器 → 页面进后台也不被节流 →
+  //   托管角色照常决策、走动、与场景交互（用户实测「客人站着不动」的根因修复）。
+  //   只在 playing 阶段驱动（菜单/结算不驱动），避免空转。
+  aiClockHandle = startAiClock(() => {
+    const stA = state.value;
+    if (!stA || stA.phase !== "playing" || tickHalted.value) return;
+    void tickAllAIs(stA as any, (stA as any).tick || 0);
+    // ★ 诊断探针：心跳是否真的在跑（跨源 iframe 抓不到 console → 写 pluginData）
+    aiClockTicks += 1;
+    if (aiClockTicks % 50 === 0) {
+      void toonflowJsApi.pluginData.set("ai_clock_diag", {
+        ticks: aiClockTicks,
+        driver: aiClockHandle?.driver || "?",
+        at: Date.now(),
+        phase: (stA as any).phase,
+        hostTick: (stA as any).tick || 0,
+        hidden: typeof document !== "undefined" ? !!document.hidden : false,
+      }).catch(() => {});
+    }
+  });
+  onUnmounted(() => { if (aiClockHandle) { aiClockHandle.stop(); aiClockHandle = null; } });
   // ★ TEMP-TEST（2026-12-04 路段切段/夹取验证用，验完删）：瞬移玩家到指定 x 米
   (window as any).__segTestJump = (m: number) => {
     const st = state.value;
@@ -14958,9 +15046,8 @@ async function bootPlugin() {
       }
     }
     // ★ 注入地图 NPC（mapnpc_*）→ 让玩家可对话（与 switchLevel 同源逻辑）
-    //   必须在 settleSpawn 之后，否则 debugPullFirstNear 会把 NPC 挪到玩家旧坐标，
-    //   然后 settleSpawn 又把玩家挪走 → NPC 仍离玩家 14m+ → 永远触发不了聊天按钮
-    injectMapNpcsToState(state.value, cfg, { debugPullFirstNear: true });
+    //   放在 settleSpawn 之后：注入有「玩家 50m 内」距离闸，用最终落点判距最准
+    injectMapNpcsToState(state.value, cfg);
     // ★ 注入地图怪物 / 练习假人（mapmob_*）—— 与 switchLevel 同源逻辑。
     //   ★ 开局原本**不注入** mobs → 练习假人（trainingDummy）等本地权威实体在开局时
     //   根本不存在 → 走近也没按钮、也打不了。开局必须补上这一步。
@@ -15080,10 +15167,15 @@ async function bootPlugin() {
       //   id 同为 mapmob_* 前缀，只有"世代 ts == currentMapMobTs"的才是本图刚建的；
       //   旧世代怪一律视为宿主在途残留：不合并（下面各分支都不再放行）、由 incoming
       //   整份替换自然丢弃。localmob_/zone_ 不在世代体系内，仍按前缀识别。
+      // ★ 2026-12-21 修「副本里混入路段的入侵种野怪」：在副本里时，
+      //   路段怪（localmob_/zone_/mapmob_）**不进**客户端权威合并基准 →
+      //   宿主整份替换时它们自然消失（它们已被宿主 park 回原路段，退出副本再回填）。
+      const mergingInDungeon = !!((incoming as any)?.dungeonContext);
       const localEnemies = prevEntities.filter(
         (e: any) =>
           e?.side === "enemy" &&
           typeof e?.id === "string" &&
+          !mergingInDungeon &&
           // ★ 副本实体（dungeon_*）是**宿主权威**（宿主推什么就是什么）→ 不进「客户端权威怪」合并基准。
           //   否则宿主清掉副本实体（退出/失败）后，前端会把 prevEntities 里的旧副本怪回补回来 → 副本残留。
           !String(e.id).startsWith("dungeon_") &&
@@ -15431,7 +15523,7 @@ async function bootPlugin() {
       // ★ 竞态兜底：--conn 模式下 onMounted 注入时宿主 state 可能尚未推送（state.value=null
       //   → injectMapNpcsToState early-return），表现为"开局后地图 NPC 全部缺失"。
       //   这里在真正进入 playing 时再补一次注入（函数内部按 id 去重 + 50m 距离闸，幂等安全）。
-      setTimeout(() => injectMapNpcsToState(state.value, mapCfg.value, { debugPullFirstNear: true }), 320);
+      setTimeout(() => injectMapNpcsToState(state.value, mapCfg.value), 320);
       // ★ 同理补注入地图怪物 / 练习假人（mapmob_*）——
       //   onMounted 注入时 state.value 可能还是 null（宿主还没推 playing），
       //   导致练习假人等「本地权威实体」开局时不存在 → 走近没按钮、也打不了。
@@ -15567,7 +15659,7 @@ async function bootPlugin() {
                 );
                 currentMapMobTs = String(Date.now());
                 injectMapMobsToState(sRe, cfg);
-                injectMapNpcsToState(sRe, cfg, { debugPullFirstNear: true });
+                injectMapNpcsToState(sRe, cfg);
                 console.info(
                   "[field-survival] 同名关卡内容替换：实体集已按故事包重建（清理",
                   beforeN - sRe.entities.length,

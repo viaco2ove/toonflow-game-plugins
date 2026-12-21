@@ -350,7 +350,10 @@ export function tickAllAIs(state: GameState, currentTick: number): void {
   // ★ v6：收集候选托管角色（供调度器做战斗态「最近 N 个」筛选）
   const managed = candidates.filter((e) => isAIEnabled(e.id));
   // ★ 限频诊断：每 100 tick（10s）dump 一次候选/托管名单（排查「某角色不被驱动」）
-  if (currentTick - (tickAllAIs as any)._lastDiag > 100) {
+  //   ★ 2026-12-21 修「诊断永不触发」：_lastDiag 初值 undefined → currentTick - undefined = NaN
+  //   → NaN > 100 恒为 false → 这条探针从来没 dump 过（排障时看到的是旧数据）。
+  const _diagAt = Number((tickAllAIs as any)._lastDiag || 0);
+  if (currentTick - _diagAt > 100) {
     (tickAllAIs as any)._lastDiag = currentTick;
     debugChainDump("tick_candidates", {
       tick: currentTick,
