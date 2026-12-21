@@ -1893,6 +1893,14 @@ function checkDungeonRule(s: FieldSurvivalState, forbid: string, detail = "", op
         return false;
       }
     }
+    // ★ 2026-12-21：loot 规则也要按 point 物件指向（与 touch 同款）。
+    //   实测：「别往窗外看车辙」(forbid=loot, point=窗) 命中了「打开白瓷咖啡杯」→ 任何拾取都被误判违规。
+    //   规则点名了物件 → 只对该物件生效；没点名 → 泛指「什么都别拿」。
+    if (forbid === "loot") {
+      if (opts?.point != null && r.point != null && str(r.point) !== "" && str(r.point) !== str(opts.point)) {
+        return false;
+      }
+    }
     return true;
   });
   if (!hit) return false;
@@ -1929,6 +1937,71 @@ function checkDungeonRule(s: FieldSurvivalState, forbid: string, detail = "", op
   if (pe) floater(s, "违规！", pe.x, pe.y - 1.6);
   failDungeon(s, text);
   return true;
+}
+
+/**
+ * ★ 2026-12-21：explore 目标按「交互」推进。
+ *   之前 explore 目标只有 at/zone 位置检查点（step() 里）能推进；
+ *   AI 生成的目标不带坐标（at=null/zone=null）→ 永远 0/N、永远完不成（实测「与店员和顾客交谈」聊过店员仍 got=0）。
+ *   规则：
+ *     · 只有**没有 at/zone** 的 explore 目标走这里（位置型检查点仍由 step() 判定）；
+ *     · 目标带 interact 字段 → 与交互点名精确匹配；否则按描述词命中：
+ *       描述包含交互名（或反之）、或对话类型词+dialog / 拾取类型词+loot。
+ * @param ptype 交互类型 dialog|loot|explore
+ */
+function longestCommonSubLen(a: string, b: string): number {
+  if (!a || !b) return 0;
+  const m = a.length, n = b.length;
+  let best = 0;
+  const dp = new Array(n + 1).fill(0);
+  for (let i = 1; i <= m; i++) {
+    for (let j = n; j >= 1; j--) {
+      if (a[i - 1] === b[j - 1]) {
+        dp[j] = dp[j - 1] + 1;
+        if (dp[j] > best) best = dp[j];
+      } else dp[j] = 0;
+    }
+  }
+  return best;
+}
+
+function bumpExploreTargetsByInteract(s: FieldSurvivalState, name: string, ptype: string): void {
+  const list = Array.isArray((s as any).dungeonExploreTargets) ? ((s as any).dungeonExploreTargets as any[]) : [];
+  if (!list.length) return;
+  const nm = str(name);
+  if (!nm || !ptype) return;
+  let hitDesc = "";
+  let hitGot = 0;
+  let hitNeed = 1;
+  for (const t of list) {
+    if (!t) continue;
+    if (t.at || t.zone) continue;          // 位置型检查点仍由 step() 判定
+    const need = Math.max(1, Math.round(num(t.need, 1)));
+    const got = Math.round(num(t.got, 0));
+    if (got >= need) continue;
+    const desc = str(t.desc);
+    const rel = str(t.interact);
+    if (rel) {
+      // 显式关联：只认指定互动点
+      if (rel !== nm) continue;
+    } else {
+      // 无显式关联：描述与交互点名的**公共子串 ≥2 字**才计入
+      //   （「与店员和顾客交谈」↔「擦杯店员」共享「店员」；
+      //    「听完唱机一首黑胶」↔「黑胶唱机」共享「黑胶」/「唱机」）
+      if (longestCommonSubLen(desc, nm) < 2) continue;
+    }
+    t.got = Math.min(need, got + 1);
+    hitDesc = desc || nm;
+    hitGot = t.got;
+    hitNeed = need;
+  }
+  if (hitDesc) {
+    pushEvent(s, `摸清了「${hitDesc}」（${hitGot}/${hitNeed}）`);
+    if (hitGot >= hitNeed) {
+      const pl = playerEntity(s);
+      floater(s, "摸清了", pl?.x ?? 0, (pl?.y ?? 0) - 1.6);
+    }
+  }
 }
 
 /**
@@ -9723,6 +9796,8 @@ function applyDungeonEditInPlace(
         id: str(o?.id) || `exp_${i}`,
         desc: str(o?.desc).slice(0, 20) || "摸清这里",
         need: Math.max(1, Math.round(num(o?.count, 1))),
+        // ★ 2026-12-21：显式关联的互动点名（没有 at/zone 的 explore 目标靠它/描述词在交互时推进）
+        interact: str(o?.interact).slice(0, 24),
         at: atW ? { x: atW.x, y: atW.y, r: Math.max(1, num(at0!.r, 3)) } : null,
         zone: znW ? { x: znW.x, y: znW.y, r: Math.max(1, num(zn!.r, 5)) } : null,
         got: Math.max(0, Math.round(num(prev?.got, 0))),
@@ -11087,7 +11162,10 @@ async function handle_action_inner(
         if ((s as any)._travelPending) {
           // sys_travel 发起、前端尚未完成切图：忽略前端旧地图名，
           // 直到前端上报目标名才解除 pending（防止 pending target 被旧值覆盖）
-          if (incomingLv === s.levelName) (s as any)._travelPending = false;
+          if (incomingLv === s.levelName) {
+            (s as any)._travelPending = false;
+            (s as any)._travelNeed = null;
+          }
         } else {
           // 无 pending 传送：前端上报即权威（含走路穿传送门的 switchLevel——
           // ★ fix：此前三条件 guard 在"走路切图"时全部不匹配 → levelName 永不更新
@@ -11097,6 +11175,25 @@ async function handle_action_inner(
         }
         // else: keep s.levelName as-is (sys_travel's pending target); front will switchLevel
         // and the next tick will carry the new value (matches s.levelName) → safe to adopt.
+      }
+      // ★ 2026-12-21 切图看门狗：sys_dungeon_enter 下发了 teleportTarget，但前端迟迟没上报目标关卡名
+      //   （实测：进副本后前端保持旧路段图、玩家被原路段野怪打死）→ 传送目标被消费/过期后按需重发。
+      //   每次重发换新 rev（前端 watch 按 rev 去重，不会重复传送）。
+      if ((s as any)._travelPending && (s as any)._travelNeed) {
+        const need = (s as any)._travelNeed as any;
+        const ageMs = Date.now() - num(need.lastIssueAt, 0);
+        if (!s.teleportTarget && ageMs >= 1500 && String(need.mapName || "") === String(s.levelName || "")) {
+          s.sysRevision = Math.round(num(s.sysRevision, 0)) + 1;
+          issueTeleport(s, {
+            mapName: str(need.mapName),
+            x: num(need.x, 0),
+            y: num(need.y, 0),
+            name: str(need.name) || str(need.mapName),
+            rev: s.sysRevision,
+          });
+          need.lastIssueAt = Date.now();
+          console.log(`[convoy] 切图看门狗：前端尚未上报「${str(need.mapName)}」→ 重发 teleportTarget rev=${s.sysRevision}`);
+        }
       }
       syncCardFromContext(s, context);
       applyBagAttributes(s); // ★ game.md 背包被动属性加成（Defense/Attack/Life/Blue）
@@ -13994,6 +14091,8 @@ async function handle_action_inner(
             id: str(o?.id) || `exp_${i}`,
             desc: str(o?.desc).slice(0, 20) || "摸清这里",
             need: Math.max(1, Math.round(num(o?.count, 1))),
+            // ★ 2026-12-21：显式关联的互动点名（没有 at/zone 的 explore 目标靠它/描述词在交互时推进）
+            interact: str(o?.interact).slice(0, 24),
             at: atW ? { x: atW.x, y: atW.y, r: Math.max(1, num(at0!.r, 3)) } : null,
             zone: znW ? { x: znW.x, y: znW.y, r: Math.max(1, num(zn!.r, 5)) } : null,
             got: 0,
@@ -14024,6 +14123,13 @@ async function handle_action_inner(
         name: str(params?.title) || str(spec.title) || levelName,
         rev: s.sysRevision,
       });
+      // ★ 2026-12-21：记录本次切图的目标 + 上次签发时刻 —— 帧 tick 发现前端迟迟没上报
+      //   目标关卡名（teleportTarget 被消费但没切图 / 被丢弃）时按需重发（见 tick 里的看门狗）
+      (s as any)._travelNeed = {
+        mapName: levelName, x: ex, y: ey,
+        name: str(params?.title) || str(spec.title) || levelName,
+        lastIssueAt: Date.now(),
+      };
       pushEvent(s, `进入副本「${str(params?.title) || str(spec.title) || key}」`);
       void persistSys(context, s).catch(() => {});   // ★ 落库移出临界区
       return okResp(`已进入「${str(params?.title) || str(spec.title) || key}」`);
@@ -14402,7 +14508,7 @@ async function handle_action_inner(
           ? (s as any).dungeonOpened
           : ((s as any).dungeonOpened = {});
         if (openedMap[dcKey + "|" + name]) return okResp(`「${name}」已经被翻空了。`);
-        if (checkDungeonRule(s, "loot", `你打开了「${name}」`)) return okResp("副本失败：违反了这里的规矩");
+        if (checkDungeonRule(s, "loot", `你打开了「${name}」`, { point: name })) return okResp("副本失败：违反了这里的规矩");
         const _cRule = dungeonRules(s).find((r) => normalizeRuleForbid(r).forbid === "count");
         const _cLimit = _cRule ? normalizeRuleForbid(_cRule).limit || num(_cRule.limit, 0) : 0;
         if (_cRule && _cLimit > 0 && num((s as any).dungeonProgress?.chests, 0) + 1 > _cLimit) {
@@ -14461,6 +14567,8 @@ async function handle_action_inner(
         }
         floater(s, `${_verb}：${name}`, _peLoot?.x ?? 0, (_peLoot?.y ?? 0) - 1.5);
         pushEvent(s, `${_verb === "拾取" ? "拾取了" : "打开了"}「${name}」（获得 ${_drop}×${_dropQty}）`);
+        // ★ 2026-12-21：拾取型交互 → 推进无坐标的 explore 目标（「拾取一杯咖啡」之类）
+        bumpExploreTargetsByInteract(s, name, "loot");
         void persistSys(context, s).catch(() => {});
         return okResp(`你${_verb === "拾取" ? "拾取" : "打开"}了「${name}」（获得 ${_drop}×${_dropQty}）`);
       }
@@ -14531,6 +14639,8 @@ async function handle_action_inner(
           : ((s as any).dungeonExplored = {});
         const _dfirst = !_dex[_dk + "|" + name];
         _dex[_dk + "|" + name] = true;
+        // ★ 2026-12-21：对话型交互 → 推进无坐标的 explore 目标（「与店员和顾客交谈」）
+        bumpExploreTargetsByInteract(s, name, "dialog");
         const _line = _say || str(params?.desc) || `「${name}」没什么特别的。`;
         if (_dfirst) {
           pushEvent(s, `${name}：${_line}`);
@@ -14554,6 +14664,8 @@ async function handle_action_inner(
         addBagItemToCard(s, clue, 1);
         floater(s, `探查：${name}`, playerEntity(s)?.x ?? 0, (playerEntity(s)?.y ?? 0) - 1.5);
         pushEvent(s, `探查了「${name}」${str(params?.desc) ? "：" + str(params?.desc).slice(0, 40) : ""}（获得 ${clue}×1）`);
+        // ★ 2026-12-21：普通探查交互 → 也推进无坐标的 explore 目标（按描述词命中）
+        bumpExploreTargetsByInteract(s, name, "explore");
         void persistSys(context, s).catch(() => {});
         return okResp(`「${name}」：${str(params?.desc) || "没什么特别的。"}（获得 ${clue}×1）`);
       }

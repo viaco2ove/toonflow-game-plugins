@@ -7800,10 +7800,40 @@ function injectMapNpcsToState(s: GameState | null | undefined, cfg: MapConfig | 
  * ★ 关卡切换（Rotten-Soup changeLevels 等价）：
  *   加载目标地图 → 重建 chunk 索引 → 玩家挪到新图中心
  */
+/**
+ * ★ 2026-12-21：切图阶段看门狗 + 留痕。
+ *   - 每个 await 阶段最多等 SWITCH_STAGE_TIMEOUT_MS；超时抛错带阶段名（不会把 levelSwitching 永久卡死）。
+ *   - 卡死/失败时把原因写进 state.events + console + toast（此前「switchLevel 被跳过」完全静默——
+ *     实测进副本后前端永远停在旧路段图，日志/界面都无任何痕迹）。
+ */
+const SWITCH_STAGE_TIMEOUT_MS = 15000;
+let switchStage = "idle";
+function switchStageTimeout<T>(p: Promise<T>, stage: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = window.setTimeout(
+      () => reject(new Error(`切图阶段超时：${stage}（${SWITCH_STAGE_TIMEOUT_MS}ms）`)),
+      SWITCH_STAGE_TIMEOUT_MS,
+    );
+    p.then(
+      (v) => { window.clearTimeout(t); resolve(v); },
+      (e) => { window.clearTimeout(t); reject(e); },
+    );
+  });
+}
+
 async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }): Promise<boolean> {
-  if (levelSwitching.value) return false;
+  if (levelSwitching.value) {
+    // ★ 2026-12-21：静默跳过是「进副本不切图」排障盲区（无任何提示/日志）→ 必须留痕
+    console.warn("[field-survival] switchLevel 被跳过：上一次切图尚未结束", levelName, "stage=", switchStage);
+    try {
+      const ev = (state.value as any)?.events;
+      if (Array.isArray(ev)) ev.push(`[切图跳过] 上一次切图尚未结束（${switchStage}）：${levelName}`);
+    } catch { /* ignore */ }
+    return false;
+  }
   levelSwitching.value = true;
   switchingLevel.value = true;
+  switchStage = "begin";
   // ★ 向后穿门标记（2026-12-10）：落点用——往回走出现在上一段的右端（对应门位置），
   //   而不是瞬移到它的左端出生点（空间断裂，见下方落点代码注释）。
   //   仅真实向后穿门（目标段号 < 当前段号）才置位；刷新恢复（skipImageGate）落出生点。
@@ -7835,13 +7865,15 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
         showToast("路段生成中，请稍后再通过");
         return false;
       }
-      const seg = await prepareConvoySegment(levelName, () => state.value);
+      switchStage = "prepareConvoySegment";
+      const seg = await switchStageTimeout(prepareConvoySegment(levelName, () => state.value), "prepareConvoySegment");
       if (!seg) {
         showToast("⚠ 路段数据未就绪，请稍后重试");
         return false;
       }
     }
-    const next = await loadLevelByName(levelName);
+    switchStage = "loadLevelByName";
+    const next = await switchStageTimeout(loadLevelByName(levelName), "loadLevelByName");
     if (!next) {
       console.warn("[field-survival] 关卡不存在：", levelName);
       // ★ 不能静默失败：跨图寻路 / 地图面板传送都靠这里落地。失败时玩家只会看到
@@ -7862,7 +7894,8 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
     mapCfg.value = next;
     currentLevelName.value = levelName;
     // ★ 重建碰撞网格（必须在 mapCfg.value 落地之后：尺寸守卫要用当前关卡尺寸）
-    await rebuildWalkGrid(levelName);
+    switchStage = "rebuildWalkGrid";
+    await switchStageTimeout(rebuildWalkGrid(levelName), "rebuildWalkGrid");
     // 重建装饰 chunk 索引
     decorationsByChunk.clear();
     for (const d of next.decorations as Decoration[]) {
@@ -7943,7 +7976,8 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
     //   ⚠️ 但护送货物（questcargo_*）必须**跟着玩家跨图** —— 它也是 side:"ally"，
     //      一起清掉就变成「一传送货物就丢失」（任务板显示 货物：已丢失）。
     //      获取 start_map 时用 DEFAULT_START_LEVEL 兜底（永不抛错）。
-    const startMap = (await import("./mapConfig")).DEFAULT_START_LEVEL;
+    switchStage = "import mapConfig";
+    const startMap = (await switchStageTimeout(import("./mapConfig"), "import mapConfig")).DEFAULT_START_LEVEL;
     if (s && levelName !== startMap && !isSegmentLevel(levelName)) {
       // ★ 车队路段：队友（车队成员）必须跟着玩家跨段，不清 allies
       const before = s.entities.length;
@@ -8061,11 +8095,17 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
     }
     return true;
   } catch (e) {
-    console.error("[field-survival] 切图异常：", levelName, e);
+    const why = (e as any)?.message ? String((e as any).message) : String(e);
+    console.error("[field-survival] 切图异常：", levelName, "stage=", switchStage, e);
     if (pendingQuestWalk && sameLevel(pendingQuestWalk.map, levelName)) pendingQuestWalk = null;
-    showToast(`⚠ 切换到「${levelName}」失败`);
+    try {
+      const ev = (state.value as any)?.events;
+      if (Array.isArray(ev)) ev.push(`[切图失败] ${levelName}（${switchStage}）：${why}`);
+    } catch { /* ignore */ }
+    showToast(`⚠ 切换到「${levelName}」失败（${switchStage}）：${why}`);
     return false;
   } finally {
+    switchStage = "idle";
     levelSwitching.value = false;
     switchingLevel.value = false;
   }

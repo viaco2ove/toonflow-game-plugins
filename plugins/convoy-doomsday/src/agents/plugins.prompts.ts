@@ -631,7 +631,7 @@ export const PROMPT_CONVOY_DUNGEON_LITE = `你是「末日车队副本设计师 
  "enemies":[{"arch":"<arch 里的 id>","count":1-4}],
  "chests":[{"tier":1-3}],
  "rules":[{"text":"≤12字规矩","forbid":"noise|loot|touch|back","point":"≤6字（可选，这条规矩针对哪个物件/交互点）"}],
- "objectives":[{"type":"kill|loot|explore","count":1-3,"desc":"≤12字"}],
+ "objectives":[{"type":"kill|loot|explore","count":1-3,"desc":"≤12字","interact":"≤6字（explore 目标：对应 interact 的 kind，可选；无 at/zone 的 explore 目标靠它推进）"}],
  "rewards":[{"name":"<loot 里的名字>","count":1-3}],
  "interact":[{"kind":"≤6字物件名","type":"dialog|loot","desc":"≤20字","say":"≤40字（type=dialog 时玩家读到/听到的内容）","items":[{"name":"<loot 里的名字>","qty":1-2}]}],
  "weird":{"setting":{"origin":"≤25字诡异来源","heart":"≤15字心结","truth":["≤15字"]},
@@ -644,6 +644,11 @@ export const PROMPT_CONVOY_DUNGEON_LITE = `你是「末日车队副本设计师 
 - 诡异副本（type=weird）必须给 weird 块；其它类型可省略。
 - ★ 2026-12-18 rules 的 point：规矩针对**某个具体物件**时必须给 point（如「别掀报纸看日期」→ point=报纸）；
   针对全局的规矩不给 point。
+- ★ 2026-12-21 规则冲突约束：rules 的 point **不得指向 type=loot 的互动点**（能被拾取的东西不能又写成「别碰/别拿」的违规物件）；
+  point 文案必须与对应 interact 的 kind **完全一致**（规则按 point 精确匹配物件）。
+- ★ 2026-12-21 互动点必须覆盖玩家要求：brief.prompt 里玩家点名要存在的对象（如「有店员、有顾客、有买咖啡的吧台」）→
+  每个都要在 interact 里给出对应互动点（kind 用玩家说法），**不能只写在 objectives 里**。
+- ★ 2026-12-21 explore 目标关联：每条 explore 目标都写 interact = 对应 interact 的 kind（同名），玩家和它交互即计入完成。
 - **不要输出 story / 结局矩阵 / 阶段**——程序会用 setting.origin/heart 按副本题面拼装
   （输出越短越不容易超限，这是本设计单唯一的硬约束）。
 - 字段名只能用上面列出的。`;
