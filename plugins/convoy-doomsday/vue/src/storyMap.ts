@@ -141,11 +141,27 @@ export function envInfo(): EnvInfo {
   };
 }
 
+/**
+ * 已安装地图包里的**程序化路段数**（convoy/pack.json 的 templates 数量）。
+ *
+ * ★ 2026-12-21：末日车道的地图是程序化路段 —— map_visual 包里没有 maps/*.json 关卡图，
+ *   真正的内容规模在 convoy/pack.json 的路段模板（每个模板是一条可生成的路段）。
+ *   之前只数 mapFiles（maps/*.json）→ 永远是 0 → 环境条显示「已安装（0 关）」，
+ *   属于口径误导，让人误以为地图没装。
+ */
+function countPackSegments(): number {
+  const files = bundle?.files as Record<string, any> | undefined;
+  const pack = files?.["convoy/pack.json"];
+  const templates = pack?.maps?.templates;
+  return Array.isArray(templates) ? templates.length : 0;
+}
+
 /** 当前地图包安装状态（选人页 / 加载遮罩 / 日志都能引用） */
-export function mapPackState(): { phase: MapPackPhase; levelCount: number; reason: string } {
+export function mapPackState(): { phase: MapPackPhase; levelCount: number; segmentCount: number; reason: string } {
   return {
     phase: _packPhase,
     levelCount: bundle ? Object.keys(bundle.mapFiles || {}).length : 0,
+    segmentCount: countPackSegments(),
     reason: _packReason,
   };
 }

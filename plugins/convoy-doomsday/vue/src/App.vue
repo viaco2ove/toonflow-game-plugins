@@ -255,7 +255,7 @@ import { buildFullCast } from "./convoy/segCast";
 import { runFreshChain, watchFreshSprite, FRESH_ROLL_P } from "./convoy/freshStore";
 // ★ NPC 面板（2026-12-12 npc面板.md）：普通/扩充/入侵种三档管理
 import { ensureNpcStore, requestNpcSprite, updateNpc, watchNpcSprite, freshOfSeg, loadEntityRoster, type NpcEntry } from "./convoy/npcStore";
-import { loadConvoyPack } from "./convoy/tbgPack";
+import { loadConvoyPack, convoyPackSnapshot } from "./convoy/tbgPack";
 // ★ 任务栏（2026-12-08 任务栏.md）：进段刷任务板 + 任务目标当场生成
 import {
   rollSegmentBoard, spawnSegmentBoard, segmentHasBoard, forceSpawnBoard,
@@ -5920,7 +5920,20 @@ const starting = ref(false);
    mapPack 是个浅响应式快照（phase/levelCount/reason），由 pollMapPack 定期同步。
    ============================================================ */
 const env = reactive(envInfo());
-const mapPack = reactive({ phase: "idle" as string, levelCount: 0, reason: "" });
+const mapPack = reactive({ phase: "idle" as string, levelCount: 0, segmentCount: 0, reason: "" });
+/**
+ * 地图集「规模」展示文案。
+ *
+ * ★ 2026-12-21：之前只看 map_visual 包里的 Tiled 关卡图（maps/*.json），
+ *   而本故事是**程序化路段**（关卡图为 0 张，内容在 convoy/pack.json 的路段模板里），
+ *   于是环境条永远显示「已安装（0 关）」——口径误导，让人以为地图没装。
+ *   现在：有 Tiled 关卡图就报关卡数，没有就报程序化路段数。
+ */
+const mapPackCountText = computed(() => {
+  if (mapPack.levelCount > 0) return `${mapPack.levelCount} 关`;
+  if (mapPack.segmentCount > 0) return `${mapPack.segmentCount} 路段`;
+  return "程序化路段";
+});
 /** 同步一次环境/安装态到响应式对象（故事名就绪后会变，故每次都重读） */
 function pollMapPack(): void {
   const e = envInfo();
@@ -5931,6 +5944,8 @@ function pollMapPack(): void {
   const st = mapPackState();
   mapPack.phase = st.phase;
   mapPack.levelCount = st.levelCount;
+  // 路段数：已安装包里的 convoy/pack.json 为准；本地 dev 场景再并上已加载的设定包
+  mapPack.segmentCount = Math.max(st.segmentCount, convoyPackSnapshot().segmentCount);
   mapPack.reason = st.reason;
 }
 /** 状态轮询定时器（地图集 17MB，预取可能几秒；选人页每 1s 刷一次安装态） */
@@ -14493,6 +14508,26 @@ function localReviveIfStillOver() {
 
 /* ---------------- 生命周期 ---------------- */
 let stopHost: (() => void) | null = null;
+/**
+ * ★ 2026-12-21（③）宿主状态消费的「就绪门」。
+ *
+ * 监听现在**第一时间注册**（早于任何 await），启动期宿主推来的状态先缓存到这里，
+ * 等 bootPlugin 走到原来的注册点再按原顺序消费 —— 既不丢启动期状态，
+ * 也不打乱「地图/装饰都就绪后才处理宿主状态」的既有执行顺序。
+ */
+let hostStateReady = false;
+/** 启动期缓存的最新一条宿主状态（只留最新一条，旧的已被覆盖）。 */
+let pendingHostState: any = null;
+/** 真正的状态处理实现（bootPlugin 内赋值）；未就绪前不会被调用。 */
+let applyHostState: (d: any) => void = () => { /* 尚未就绪 */ };
+/** 放行缓存状态：初始化就绪（或初始化失败）时调用。 */
+function flushPendingHostState(): void {
+  hostStateReady = true;
+  if (!pendingHostState) return;
+  const p = pendingHostState;
+  pendingHostState = null;
+  try { applyHostState(p); } catch (e) { console.error("[convoy] 处理缓存宿主状态异常：", e); }
+}
 /** ★ 网络延迟订阅的清理函数（血条旁的 RTT 显示用） */
 let stopNetLatency: (() => void) | null = null;
 /** ★ 网络延迟 ping 定时器（每 2 秒一次） */
@@ -14535,8 +14570,40 @@ watch(
   },
 );
 
-/** 应用启动：加载地图 → 初始化 chunk / 装饰 → 开启渲染循环 */
+/**
+ * ★ 2026-12-21（③）启动时序加固。
+ *
+ * 原来 onMounted 是一个近千行的 async 函数体，有两个致命结构问题：
+ *   1. 宿主状态监听注册在**函数体末尾**（往上约 600 行、期间有多个 await）
+ *      → 启动期宿主推来的状态被整段丢掉；
+ *   2. 函数体中任何一句抛错 → 监听与 notifyLoaded 都不执行
+ *      → 插件永久收不到状态（错误只出现在 iframe 自己的 console 里，宿主完全看不见）。
+ *
+ * 现在拆成「薄壳 + bootPlugin」：
+ *   - 薄壳：**第一时间**注册宿主状态监听（启动期消息先缓存），bootPlugin 失败也不丢状态；
+ *   - bootPlugin：承接原有全部初始化逻辑（逻辑与顺序完全不变）；
+ *   - finally：无论如何都 notifyLoaded()，宿主一定收到握手并推状态。
+ */
 onMounted(async () => {
+  // ★ 宿主状态监听：先注册、先缓存（bootPlugin 未就绪前只缓存不消费）
+  stopHost = onHostState((d) => {
+    if (!hostStateReady) { pendingHostState = d; return; }
+    applyHostState(d);
+  });
+  try {
+    await bootPlugin();
+  } catch (e) {
+    console.error("[convoy] onMounted 初始化异常（插件功能可能不完整）：", e);
+    ready.value = true;   // 别白屏：至少把选人页亮出来
+  } finally {
+    // 无论成功失败：放行缓存状态 + 通知宿主「插件已就绪」，宿主才会推状态
+    flushPendingHostState();
+    notifyLoaded();
+  }
+});
+
+/** 应用启动：加载地图 → 初始化 chunk / 装饰 → 开启渲染循环 */
+async function bootPlugin() {
   // ★ 网络延迟（血条旁显示）：订阅 bridge 的 RTT 变化（专用 ping 一发一收 → 真实往返时延）
   stopNetLatency = onNetLatency((v) => { netLatency.value = v; });
   // ★ 动作积压指标（waitMs 排队等待 / execMs 执行 / depth 队列深度）
@@ -14794,6 +14861,10 @@ onMounted(async () => {
   // ★ 启动环境/安装态监视（选人页状态条每 1s 刷新；进 playing 后状态条随 section 隐藏，
   //   轮询器开销极小，不专门停）。
   startMapPackWatch();
+  // ★ 2026-12-21：提前拉 convoy 设定包（十几 KB），让环境条能显示真实路段数。
+  //   本故事是程序化路段（map_visual 包里没有 maps/*.json 关卡图），
+  //   路段数来自 convoy/pack.json 的模板数组 —— 不预拉就只剩「程序化路段」这种模糊说法。
+  void loadConvoyPack().then(() => pollMapPack());
   // ★ 图集来源（2026-10-22）：
   //   dev → 已在 assets.ts 里指向本地地图集 URL（workshops 最新），这里不动；
   //   生产（已安装插件）→ 数据库 map_visual 包内的 images/compiled_tileset_32x32.png 是权威图集，
@@ -14914,7 +14985,7 @@ onMounted(async () => {
     }
   });
 
-  stopHost = onHostState((d) => {
+  applyHostState = (d) => {
     // 收到宿主回包说明链路恢复（后端指针自愈 / 用户重进游戏）→ 解除 halt
     if (tickHalted.value) tickHalted.value = false;
     const prevPhase = state.value?.phase;
@@ -15510,7 +15581,9 @@ onMounted(async () => {
         })
         .catch(() => { /* 宿主未接入 /plugin/data 时静默 */ });
     }
-  });
+  };
+  // ★ 初始化到此已就绪 → 放行启动期缓存的宿主状态（与原「此处开始消费」等价）
+  flushPendingHostState();
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
   // ★ 通信(短信)：页面隐藏时强制落库
@@ -15526,10 +15599,11 @@ onMounted(async () => {
   // ★ NPC 面板（2026-12-12）：形象回包消费 + 库读档（普通/扩充会话维度、入侵种按路段）
   watchNpcSprite();
   void ensureNpcStore();
-  notifyLoaded();
   // 兜底：宿主未推送状态时也要显示，避免白屏
   setTimeout(() => { if (!state.value) ready.value = true; }, 1200);
-});
+  // 注：notifyLoaded() 已上移到 onMounted 薄壳的 finally —— 初始化失败也必须握手，
+  //     否则宿主不会推状态，插件就永久失聪。
+}
 
 onBeforeUnmount(() => {
   stopHost?.();
@@ -15707,7 +15781,7 @@ watch(() => state.value?.phase, (p) => {
           </span>
           <span class="env-bar__item">
             <b>地图集</b>
-            <i v-if="mapPack.phase === 'ready'">{{ env.runtime === 'host' ? '已安装（' + mapPack.levelCount + ' 关）' : '本地 workshops（' + mapPack.levelCount + ' 关）' }}</i>
+            <i v-if="mapPack.phase === 'ready'">{{ env.runtime === 'host' ? '已安装（' + mapPackCountText + '）' : '本地 workshops（' + mapPackCountText + '）' }}</i>
             <i v-else-if="mapPack.phase === 'loading'">加载中…</i>
             <i v-else-if="mapPack.phase === 'miss'">{{ env.runtime === 'host' ? '未安装' : '未打包（.tbg 缺失）' }}</i>
             <i v-else-if="mapPack.phase === 'fail'">读取失败</i>
@@ -16209,7 +16283,7 @@ watch(() => state.value?.phase, (p) => {
              loading=还在拉 17MB 包；miss=确诊未装（提示兜底）；fail=传输故障重试中 -->
       <div v-if="mapLoadingVisible" class="map-loading" aria-live="polite">
         <span class="map-loading__spinner"></span>
-        <span v-if="mapPack.phase === 'ready'" class="map-loading__text">地图加载中…（已安装地图集 · {{ mapPack.levelCount }} 关）</span>
+        <span v-if="mapPack.phase === 'ready'" class="map-loading__text">地图加载中…（已安装地图集 · {{ mapPackCountText }}）</span>
         <span v-else-if="mapPack.phase === 'loading'" class="map-loading__text">地图加载中…（正在拉取已安装的地图集）</span>
         <span v-else-if="mapPack.phase === 'miss'" class="map-loading__text">地图加载中…（该故事未安装地图集，使用默认地图）</span>
         <span v-else-if="mapPack.phase === 'fail'" class="map-loading__text">地图加载中…（地图集读取失败，重试中）</span>

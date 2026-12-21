@@ -66,3 +66,17 @@ export function packToBackendParams(pack: ConvoyPack | null): Record<string, any
     vehicles: pack.vehicles || undefined,
   };
 }
+
+/**
+ * 已加载的 convoy 设定包快照（只读缓存，不发网络请求）。
+ *
+ * ★ 2026-12-21：环境条要显示「装了多少内容」。
+ *   本故事的地图是**程序化路段**——map_visual 包里 maps/*.json 关卡图 0 张，
+ *   真正的内容规模是 convoy/pack.json 里的路段模板数（每个模板是一条可生成的路段）。
+ *   之前环境条只数 mapFiles → 永远显示「已安装（0 关）」，属于口径误导。
+ */
+export function convoyPackSnapshot(): { loaded: boolean; segmentCount: number } {
+  const pack = cache ?? null;
+  const templates = pack && Array.isArray(pack.maps?.templates) ? pack.maps.templates : [];
+  return { loaded: !!pack, segmentCount: templates.length };
+}
