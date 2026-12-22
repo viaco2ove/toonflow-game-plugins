@@ -875,6 +875,28 @@ export function setSegmentBgMode(m: SegmentBgMode): void {
   void patchSettings({ bgMode: m });
 }
 
+// ---------- ★ 路段出生点安全区开关（2026-12-21 用户定：默认无安全区，设置里勾选才开）----------
+// 开启后：路段出生点（PLAYER/SPAWN_POINT）周围 SEG_SPAWN_SAFE_R_M 米为安全区——
+// 玩家在圈内野怪不追不攻、圈内的怪被推出、刷怪点被推离。App.activeSafeZones /
+// publishSafeZones / localEnemiesPayload（宿主 entry.js AI）三处共用此开关。
+
+let segSafeZoneCache: boolean | null = null;
+
+export async function loadSegmentSafeZone(): Promise<boolean> {
+  if (segSafeZoneCache != null) return segSafeZoneCache;
+  try {
+    const v = await toonflowJsApi?.pluginData?.get?.(SAMPLE_RATE_KEY);
+    segSafeZoneCache = (v as any)?.segSafeZone === true;
+  } catch { /* 静默用默认（无安全区） */ }
+  return segSafeZoneCache;
+}
+export function getSegmentSafeZone(): boolean { return segSafeZoneCache === true; }
+export function setSegmentSafeZone(on: boolean): void {
+  segSafeZoneCache = on === true;
+  segSourceRev.value++;         // ★ 面板开关即时反映（与 mapMode/bgMode 同一刷新钩子）
+  void patchSettings({ segSafeZone: on === true });
+}
+
 /** segKey → 该段**实际**用的路段图来源（样例/agent/agent图/兜底/默认设计单…），面板显示用 */
 const segSourceByKey = new Map<string, string>();
 /**

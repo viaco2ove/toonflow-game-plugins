@@ -31,6 +31,8 @@ import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, reques
   // ★ 路段生成模式 / 背景模式（2026-12-12 路段.生成模式.md）
   loadSegmentMapMode, getSegmentMapMode, setSegmentMapMode,
   loadSegmentBgMode, getSegmentBgMode, setSegmentBgMode,
+  // ★ 路段出生点安全区开关（2026-12-21）：默认关，设置-路段生成里勾选开启
+  loadSegmentSafeZone, getSegmentSafeZone, setSegmentSafeZone,
   segmentSourceInfo, segSourceRev,
   // ★ 路段地图生成状态（2026-12-12）：失败必须有可见提示，不能静默
   segGenStateRev, getSegGenState,
@@ -1090,6 +1092,17 @@ function onSysSegBgMode(m: string): void {
   }
   showToast(`路段背景模式：${sysSegmentBgMode.value === "auto" ? "概率（默认）" : sysSegmentBgMode.value === "fallback" ? "兜底（预置天空图）" : sysSegmentBgMode.value}`);
 }
+// ★ 路段出生点安全区开关（2026-12-21）：默认关。开启后出生点周围生成安全区
+//   （野怪不追不攻、怪被推出、刷怪被推离）。切换立即生效：
+//   - publishSafeZones 重发 __mapSafeZones（mockHost standalone 路径）；
+//   - 宿主路径由 localEnemiesPayload 每 tick 带 safeZones（entry.js AI 即时感知）。
+const sysSegmentSafeZone = ref(getSegmentSafeZone());
+function onSysSegSafeZone(on: boolean): void {
+  setSegmentSafeZone(on === true);
+  sysSegmentSafeZone.value = getSegmentSafeZone();
+  publishSafeZones(mapCfg.value);
+  showToast(`出生点安全区：${sysSegmentSafeZone.value ? "已开启（野怪不进圈追击）" : "已关闭（默认，无安全区）"}`);
+}
 // ★ minimap 路段进度条：本段总长 / 已走比例 / 剩余米数（X 从出生端 -半宽 → 出口端 +半宽）
 // ★ 向后进入的段（2026-12-10）：落点在右端、目标是走回左端——进度/剩余按「距左端」算，
 //   否则刚进门显示「剩7m」往左走反而越走越大（用户实测「哪里来的剩100m」）。
@@ -1191,6 +1204,7 @@ void loadSegCacheMax().then((v) => { sysSegCacheMax.value = v; });
 // ★ 路段模式 / 背景模式：库值异步回填（未读到前 UI 显示默认「概率」）
 void loadSegmentMapMode().then((m) => { sysSegmentMapMode.value = m; });
 void loadSegmentBgMode().then((m) => { sysSegmentBgMode.value = m; });
+void loadSegmentSafeZone().then((on) => { sysSegmentSafeZone.value = on; });
 
 function onSysForkRegen(i: number): void {
   const lv = currentLevelName.value;
@@ -7435,8 +7449,41 @@ function resolvedZones(): Array<any> {
   return raw.map((z) => (z?.kind === "safe" ? { ...z, name: mapLabel } : z));
 }
 
+/** ★ 路段出生点安全区半径（米）：圈内玩家受保护（野怪不追击/不攻击），刷怪点被推离 */
+const SEG_SPAWN_SAFE_R_M = 12;
+
+/**
+ * ★ 路段模式出生点安全区（2026-12-21 修「出生点旁刷 BOSS 贴脸杀 → 死亡循环」）。
+ *   受设置开关控制（系统面板-路段-「出生点安全区」，默认关——用户定：
+ *   「默认无安全区，不打勾」）。开启后以路段地图的 PLAYER/SPAWN_POINT
+ *   （mapCfg.playerSpawn，与 switchLevel 落点同源）为圆心生成圆形安全区，
+ *   语义与城镇 safe 区一致：
+ *   - mockHost（standalone）：玩家在圈内 → 野怪不追击、不攻击，区内的怪被推出；
+ *   - App 兜底刷怪落点被 pushOutsideSafeZones 推出圈外（出生点旁不再刷怪）；
+ *   - 宿主 entry.js（--conn/dev-host AI 权威）：localEnemiesPayload 每 tick 上报
+ *     safeZones，宿主 AI 同口径不追不攻+推出。
+ *   非路段模式 / 开关关闭时返回 []（城镇/森林沿用地图自带 zones，互不影响）。
+ */
+function segmentSpawnSafeZones(): Array<any> {
+  if (!isSegmentLevel(currentLevelName.value)) return [];
+  if (!getSegmentSafeZone()) return [];   // ★ 设置开关（默认关）：不打勾 = 无安全区
+  const sp = mapCfg.value?.playerSpawn as { x?: number; y?: number } | undefined;
+  if (!sp || !Number.isFinite(Number(sp.x)) || !Number.isFinite(Number(sp.y))) return [];
+  return [{
+    name: "出生点",
+    x: Number(sp.x),
+    y: Number(sp.y),
+    r: SEG_SPAWN_SAFE_R_M,
+    kind: "safe",
+    refresh_rate: 0,
+  }];
+}
+
 /** 当前关卡的 safe zone（无则空数组） */
 function activeSafeZones(): Array<any> {
+  // ★ 路段模式：安全区 = 出生点圈（mapConfig 的 playerSpawn）；残留 fs 图 zone 不参与
+  const seg = segmentSpawnSafeZones();
+  if (seg.length) return seg;
   return resolvedZones().filter((z) => z?.kind === "safe");
 }
 
@@ -7447,10 +7494,12 @@ function activeSafeZones(): Array<any> {
  */
 function publishSafeZones(cfg: { zones?: any[] } | null | undefined): void {
   try {
-    // ★ 路段模式：程序生成路段无安全区概念，残留的 fs 图 zone（如「城镇」）
-    //   一律不发——否则 mockHost 会拿旧图安全区做刷怪推离/追击判定（2026-12-05）。
+    // ★ 路段模式：只发布"出生点安全区"（segmentSpawnSafeZones）——残留的 fs 图 zone
+    //   （如「城镇」）依然一律不发（2026-12-05 防护保留）。spawn 区让 mockHost 判定
+    //   "玩家在出生点旁 → 野怪不追不攻、区内的怪被推出"（2026-12-21 修出生点旁
+    //   BOSS 贴脸杀 → 死亡循环）。
     const zones = isSegmentLevel(currentLevelName.value)
-      ? []
+      ? segmentSpawnSafeZones()
       : (((cfg?.zones || []) as Array<any>).filter((z) => z?.kind === "safe"));
     (window as any).__mapSafeZones = zones;
   } catch { /* ignore */ }
@@ -7500,7 +7549,7 @@ function publishLocalMapMobs(): void {
  *   bounds 用于让宿主把野怪 AI 的移动/归位/游荡夹进本图范围（森林只有 ±29 m），
  *   否则宿主的 MOB_WANDER_R_M=8 / MOB_DISENGAGE_M=12 会把怪推出玩家可走区域。
  */
-function localEnemiesPayload(): { epoch: number; bounds: { lx: number; ly: number }; list: any[] } {
+function localEnemiesPayload(): { epoch: number; bounds: { lx: number; ly: number }; safeZones: any[]; list: any[] } {
   // ★ 每帧都发（宿主按 epoch 变化才重建敌怪表，不会重复刷）。
   //   即使本帧 mapmob 数量为 0（城镇）也发空清单，dev-host 必须收到才清空 server 侧残留。
   // ★ fix⑧：mapmob_ 只认本图世代（isCurrentMapMob）——切图瞬间后端在途的旧图怪
@@ -7574,6 +7623,12 @@ function localEnemiesPayload(): { epoch: number; bounds: { lx: number; ly: numbe
       lx: Math.max(1, (__size[0] ?? 3000) / 2 - 1),
       ly: Math.max(1, (__size[1] ?? 3000) / 2 - 1),
     },
+    // ★ 2026-12-21 路段出生点安全区：随清单每 tick 上报当前生效的安全区
+    //   （路段模式且设置开关开启时为出生点圈，否则空数组）。
+    //   宿主 entry.js 的 AI 据此实现「玩家在圈内 → 野怪不追不攻、圈内的怪被推出」——
+    //   宿主侧此前完全没有安全区概念，出生点旁刷出的 boss 会直接贴脸追杀。
+    //   空数组也要发：宿主据此清除上一关卡残留的安全区。
+    safeZones: toCloneable(segmentSpawnSafeZones()) as any[],
     // ★ 致命修复（同类）：state.entities 是 Vue 响应式对象，`{...e}` 只浅拷贝 ——
     //   实体上的嵌套字段（bounty / _aiBag / buffs）读出来仍是 Proxy，而 Proxy 不能
     //   postMessage（DataCloneError）→ 整个 tick 被静默丢弃 → 宿主 AI/特效全停
@@ -16702,6 +16757,7 @@ watch(() => state.value?.phase, (p) => {
         :cache-max="sysSegCacheMax"
         :segment-map-mode="sysSegmentMapMode"
         :segment-bg-mode="sysSegmentBgMode"
+        :segment-safe-zone="sysSegmentSafeZone"
         :segment-source-info="sysSegmentSourceInfo"
         :segment-gen-state="sysSegGenState"
         :veh-vehicles="sysVehicles"
@@ -16811,6 +16867,7 @@ watch(() => state.value?.phase, (p) => {
         @seg-cache-max="onSysSegCacheMax"
         @seg-map-mode="onSysSegMapMode"
         @seg-bg-mode="onSysSegBgMode"
+        @seg-safe-zone="onSysSegSafeZone"
         @npc-gen-sprite="onSysNpcGenSprite"
         @npc-del="onSysNpcDel"
         @veh-enter-space="onSysVehEnterSpace"

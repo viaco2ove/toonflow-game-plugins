@@ -133,6 +133,8 @@ const props = defineProps<{
   segmentMapMode?: string;
   /** ★ 路段背景模式：auto 概率 / agent / fallback 兜底（用已生成的背景图） */
   segmentBgMode?: string;
+  /** ★ 路段出生点安全区开关（2026-12-21）：默认关（无安全区） */
+  segmentSafeZone?: boolean;
   /** ★ 当前路段来源信息（地形类型 / 路段图名称 / 路段模式 / 路段背景模式） */
   segmentSourceInfo?: {
     terrainId: string; terrainName: string;
@@ -382,6 +384,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         :cache-max="cacheMax ?? 10"
         :map-mode="segmentMapMode || 'auto'"
         :bg-mode="segmentBgMode || 'auto'"
+        :safe-zone="segmentSafeZone === true"
         :source-info="segmentSourceInfo || null"
         :gen-state="segmentGenState || null"
         @regen="() => emit('seg-regen')"
@@ -391,6 +394,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
         @set-cache-max="(n: number) => emit('seg-cache-max', n)"
         @set-map-mode="(m: string) => emit('seg-map-mode', m)"
         @set-bg-mode="(m: string) => emit('seg-bg-mode', m)"
+        @set-safe-zone="(on: boolean) => emit('seg-safe-zone', on)"
       />
       <DungeonPanel
         v-else-if="activeTab === 'dungeon'"
@@ -548,6 +552,20 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
             ③都未命中调 convoy-doomsday-terrain 设计单现场生成（约 30~120 秒）。默认 40/30/30。
             任一路径失败自动静默回落下一档，玩法零阻断。
           </p>
+          <!-- ★ 出生点安全区开关（2026-12-22 用户指定放设置-路段生成页）：默认不打勾（无安全区）。
+               勾选后本段出生点周围 SEG_SPAWN_SAFE_R_M 米内野怪不追击/不攻击（圈内怪被推出、刷怪点被推离），
+               与「路段」页签的同名开关同一状态源（convoy_settings.segSafeZone），切哪个都当拍生效。 -->
+          <div class="sp-convoy__row">
+            <span class="sp-convoy__label">安全区</span>
+            <label class="sp-convoy__safe" title="开启后路段出生点周围为安全区：野怪不追击/不攻击圈内玩家（默认关闭）">
+              <input
+                type="checkbox"
+                :checked="segmentSafeZone === true"
+                @change="emit('seg-safe-zone', ($event.target as HTMLInputElement).checked)"
+              />
+              <span>出生点安全区{{ segmentSafeZone === true ? "（已开启）" : "（默认关）" }}</span>
+            </label>
+          </div>
         </div>
       </div>
     </div>
@@ -607,6 +625,9 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
 .sp-convoy__row input[type="range"] { flex: 1; accent-color: #5a9bff; }
 .sp-convoy__val { font-size: 12px; color: #5a9bff; width: 42px; text-align: right; flex-shrink: 0; }
 .sp-convoy__hint { font-size: 11px; color: #8b95a5; line-height: 1.7; margin: 0; }
+/* ★ 安全区开关行（设置-路段生成页，2026-12-22）：与「路段」页签 .segp__safe 同款观感 */
+.sp-convoy__safe { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; color: #cfd8e3; }
+.sp-convoy__safe input[type="checkbox"] { accent-color: #5a9bff; cursor: pointer; }
 /* ★ 通信 tab：短信面板自己管滚动 → 关掉外层滚动，避免双滚动条 */
 .sp-body--flush { overflow: hidden; padding: 6px; }
 .sp-foot { padding: 6px 10px; border-top: 1px solid rgba(255, 255, 255, 0.08); color: #93a2b3; font-size: 11px; min-height: 24px; }

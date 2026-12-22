@@ -29,6 +29,8 @@ const props = defineProps<{
   mapMode?: string;
   /** ★ 路段背景模式：auto 概率 / agent / fallback 兜底（用已生成的背景图） */
   bgMode?: string;
+  /** ★ 路段出生点安全区开关（2026-12-21）：默认关（无安全区），勾选后出生点周围野怪不追不攻 */
+  safeZone?: boolean;
   /** ★ 当前路段来源信息：地形类型 / 路段图名称 / 路段模式 / 路段背景模式 */
   sourceInfo?: {
     terrainId: string; terrainName: string;
@@ -47,6 +49,7 @@ const emit = defineEmits<{
   (e: "set-cache-max", n: number): void;
   (e: "set-map-mode", m: string): void;
   (e: "set-bg-mode", m: string): void;
+  (e: "set-safe-zone", on: boolean): void;
 }>();
 
 const statusText = computed(() => {
@@ -266,6 +269,20 @@ const genStateColor = computed(() => {
         <span class="segp__k"></span>
         <span class="segp__v segp__v--tip">{{ bgModeTip }}</span>
       </div>
+      <!-- ★ 出生点安全区开关（2026-12-21）：默认不打勾（无安全区）。勾选后本段出生点
+           周围 SEG_SPAWN_SAFE_R_M 米内野怪不追击/不攻击（圈内怪被推出、刷怪点被推离），
+           对所有新路段与已生成路段立即生效（开关随 tick 下发宿主 AI）。 -->
+      <div class="segp__row">
+        <span class="segp__k">安全区</span>
+        <label class="segp__safe" title="开启后路段出生点周围为安全区：野怪不追击/不攻击圈内玩家（默认关闭）">
+          <input
+            type="checkbox"
+            :checked="safeZone === true"
+            @change="emit('set-safe-zone', ($event.target as HTMLInputElement).checked)"
+          />
+          <span>出生点安全区{{ safeZone === true ? "（已开启）" : "（默认关）" }}</span>
+        </label>
+      </div>
       <div class="segp__btns">
         <button class="segp__regen" @click="emit('regen')">🔄 重新生成背景图</button>
         <button class="segp__regen" @click="emit('regen-map')">🗺 重新生成路段地图</button>
@@ -396,6 +413,8 @@ const genStateColor = computed(() => {
 .segp__v--tip { color: #7d8b9b; font-size: 11px; }
 .segp__v--sub { color: #7d8b9b; font-size: 11px; margin-left: 4px; }
 .segp__modes { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.segp__safe { display: inline-flex; align-items: center; gap: 6px; color: #c8d4e0; font-size: 12px; cursor: pointer; user-select: none; }
+.segp__safe input { accent-color: #5a9bff; cursor: pointer; }
 .segp__mode { padding: 2px 9px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.05); color: #c8d4e0; font-size: 12px; cursor: pointer; }
 .segp__mode:hover { background: rgba(255,255,255,0.12); }
 .segp__mode--on { background: rgba(90,155,255,0.32); border-color: #5a9bff; color: #eaf3ff; }

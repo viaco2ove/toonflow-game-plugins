@@ -2739,6 +2739,10 @@ export interface FieldSurvivalState {
   town?: TownData | null;
   /** ★ fix⑤：前端 localEnemies 上报的当前关卡边界（半宽/半高，米）；有值时野怪生成与 AI 均夹进该范围 */
   mapBounds?: { lx: number; ly: number } | null;
+  /** ★ 2026-12-21 路段出生点安全区：前端随 localEnemies 每 tick 上报（App.segmentSpawnSafeZones）。
+   *  有值时野怪 AI 同口径受限：玩家在圈内 → 不追击/不攻击，圈内的怪被推出
+   *  （此前宿主完全没有安全区概念，出生点旁掷骰刷出的 boss 直接贴脸追杀玩家）。 */
+  safeZones?: Array<{ name?: string; x: number; y: number; r?: number; rx?: number; ry?: number }> | null;
   /** ★ fix⑤：前端 localEnemies 世代号（同世代重复上报视为宿主状态回推，直接忽略） */
   localMobsEpoch?: number;
   /** ★ 2026-12-12「杀不死的野怪」：本局已被击杀过的本地敌怪 id。
@@ -4389,6 +4393,52 @@ function clampToBound(s: FieldSurvivalState, x: number, y: number): { x: number;
   return { x: clamp(x, -b.lx, b.lx), y: clamp(y, -b.ly, b.ly) };
 }
 
+/** ★ 判断坐标是否在当前生效安全区内（矩形 rx/ry 或圆形 r；与 App/mockHost 判定同口径） */
+function inSafeZone(s: FieldSurvivalState, x: number, y: number): boolean {
+  const zs = s.safeZones;
+  if (!Array.isArray(zs) || !zs.length) return false;
+  for (const z of zs) {
+    if (!z || !Number.isFinite(Number(z.x)) || !Number.isFinite(Number(z.y))) continue;
+    if (z.rx != null && z.ry != null) {
+      if (Math.abs(Number(z.x) - x) <= Number(z.rx) && Math.abs(Number(z.y) - y) <= Number(z.ry)) return true;
+    } else {
+      const r = Number(z.r);
+      if (Number.isFinite(r) && r > 0 && Math.hypot(Number(z.x) - x, Number(z.y) - y) <= r) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * ★ 把坐标推出所有安全区（圆形按半径 r+2 推、矩形按边长+2 推）——
+ * 口径对齐 App.pushOutsideSafeZones / mockHost.pushOutOfSafeZones（三处同语义）。
+ * 仅当实体站在安全区内时被调用；已在区外是 no-op。
+ */
+function pushOutOfSafeZones(s: FieldSurvivalState, x: number, y: number): { x: number; y: number } {
+  let px = x, py = y;
+  const zs = s.safeZones;
+  if (!Array.isArray(zs)) return { x: px, y: py };
+  for (const z of zs) {
+    if (!z || !Number.isFinite(Number(z.x)) || !Number.isFinite(Number(z.y))) continue;
+    if (z.rx != null && z.ry != null) {
+      const rx = Number(z.rx), ry = Number(z.ry);
+      if (Math.abs(Number(z.x) - px) > rx || Math.abs(Number(z.y) - py) > ry) continue;
+      const dx = px - Number(z.x), dy = py - Number(z.y);
+      if (rx + 2 - Math.abs(dx) < ry + 2 - Math.abs(dy)) px = Number(z.x) + Math.sign(dx || 1) * (rx + 2);
+      else py = Number(z.y) + Math.sign(dy || 1) * (ry + 2);
+    } else {
+      const r = (Number(z.r) || 30) + 2;
+      const dd = Math.hypot(px - Number(z.x), py - Number(z.y));
+      if (dd <= r) {
+        const k = (r + 0.01) / (dd || 0.01);
+        px = Number(z.x) + (px - Number(z.x)) * k;
+        py = Number(z.y) + (py - Number(z.y)) * k;
+      }
+    }
+  }
+  return { x: px, y: py };
+}
+
 /**
  * ★ 默认落点（库里没有该角色位置信息时才用）：在第一张图的可活动区域按索引均分分散，
  *   不再围着玩家出生点扎堆。只保证落在地图边界内；
@@ -5310,6 +5360,26 @@ function step(s: FieldSurvivalState, input: any, poseHint?: any) {
   }
   enemies.forEach((e) => {
     const ex = e as any;
+    // ★ 2026-12-21 路段出生点安全区（宿主侧 AI）：玩家在安全区内 → 本怪本拍冻结
+    //   （不追击、不攻击、不逼近；托管/意图/逼近/内置 FSM 全部被挡在这道闸后面）。
+    //   怪自己站在安全区内 → 立即推出圈外（含巢点，否则归位分支又把它拉回来）。
+    //   与 mockHost allowedSafeZones 判定链同语义；玩家出圈后怪按原状态继续行动
+    //   （不改 aiState：chase 中的怪出圈即恢复追击，行为连续）。
+    if (player && player.alive !== false && inSafeZone(s, player.x, player.y)) {
+      if (inSafeZone(s, e.x, e.y)) {
+        const out = pushOutOfSafeZones(s, e.x, e.y);
+        e.x = out.x;
+        e.y = out.y;
+        const hx = Number(ex.homeX), hy = Number(ex.homeY);
+        if (Number.isFinite(hx) && Number.isFinite(hy) && inSafeZone(s, hx, hy)) {
+          const h = pushOutOfSafeZones(s, hx, hy);
+          ex.homeX = h.x;
+          ex.homeY = h.y;
+        }
+      }
+      e.vx = 0; e.vy = 0;
+      return;
+    }
     // ★ 2026-12-13 敌对角色 AI 托管（敌方指挥官）：被托管的敌人**不再走默认追击 AI**
     //   （否则默认 AI 与 LLM 两套决策打架），改由托管动作驱动：
     //   移动 = _aiMoveTo；攻击 = _aiAttackTarget（AI 指定的敌人，通常是玩家）。
@@ -11243,6 +11313,23 @@ async function handle_action_inner(
       //     前端永远收不到 → 跨图传送失效。详见 issueTeleport 处注释。）
       clearExpiredTeleport(s);
       s.tick += 1;
+      // ★ 2026-12-21 路段出生点安全区：随 localEnemies 每 tick 上报（App.segmentSpawnSafeZones）。
+      //   放在 applyLocalEnemies 之前独立读取——applyLocalEnemies 有 epoch 幂等门控
+      //   （世代未变直接早退），而安全区随设置开关即时变化（勾选/取消必须当拍生效）。
+      //   空数组照收（清上一关卡残留）；载荷不带该字段（旧前端）则保持原值。
+      const __szPayload = (params as any)?.localEnemies?.safeZones;
+      if (Array.isArray(__szPayload)) {
+        s.safeZones = (__szPayload as any[])
+          .filter((z: any) => z && Number.isFinite(Number(z.x)) && Number.isFinite(Number(z.y)))
+          .map((z: any) => ({
+            name: str(z.name, ""),
+            x: Number(z.x),
+            y: Number(z.y),
+            r: z.r != null && Number.isFinite(Number(z.r)) ? Number(z.r) : undefined,
+            rx: z.rx != null && Number.isFinite(Number(z.rx)) ? Number(z.rx) : undefined,
+            ry: z.ry != null && Number.isFinite(Number(z.ry)) ? Number(z.ry) : undefined,
+          }));
+      }
       // ★ fix⑤（缺口①）：前端上报 localEnemies（{epoch,bounds,list}）时，先据此重建当前关卡敌怪表
       const localBuilt = applyLocalEnemies(s, (params as any)?.localEnemies);
       // ★ 诡异副本立绘保活（2026-12-16）：state 往返剥掉的 customSprite 按 dungeonWeird 补回
