@@ -10391,6 +10391,49 @@ function drawVfxLayer(
      2) A* 路径：从玩家到目标点的虚线（帮助确认寻路真的绕开了墙）
      3) 目标标记：脉冲圆环 + 中心十字，移动中一直显示
    ============================================================ */
+/** ★ 路段出生点安全区可视化（2026-12-22）：绿色等轴测椭圆（同 quest 判定圈画法），
+ *  虚线边 + 淡填充 + 「🛡 安全区」标签；玩家在圈内 → 描边变亮实线、填充加深。
+ *  数据源 segmentSpawnSafeZones() 自带门控（非路段 / 开关关 → 空 = 不画）。
+ *  与宿主守卫同口径：这圈就是「野怪不追不攻」的实际范围，所见即所得。 */
+function drawSafeZoneLayer(
+  ctx: CanvasRenderingContext2D,
+  wx2px: (mx: number) => number,
+  wz2py: (mz: number) => number,
+  m2px: (m: number) => number,
+): void {
+  const zones = segmentSpawnSafeZones();
+  if (!zones.length) return;
+  const me = (state.value?.entities ?? []).find((e) => e.side === "player");
+  for (const z of zones) {
+    const px = wx2px(Number(z.x));
+    const py = wz2py(Number(z.y));
+    const rPx = Math.max(8, m2px(Number(z.r) || SEG_SPAWN_SAFE_R_M));
+    const near = me ? Math.hypot(Number(z.x) - me.x, Number(z.y) - me.y) <= Number(z.r) : false;
+    ctx.save();
+    // 圈内淡填充（在圈内更明显：安全感的"泡"）
+    ctx.globalAlpha = near ? 0.14 : 0.07;
+    ctx.fillStyle = "#5fd68a";
+    ctx.beginPath();
+    ctx.ellipse(px, py, rPx, rPx * 0.55, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // 虚线描边（在圈内=实线亮绿，提示"现在受保护"）
+    ctx.globalAlpha = near ? 0.95 : 0.5;
+    ctx.strokeStyle = near ? "#7dffb0" : "#5fd68a";
+    ctx.lineWidth = near ? 2.5 : 1.5;
+    ctx.setLineDash(near ? [] : [6, 5]);
+    ctx.beginPath();
+    ctx.ellipse(px, py, rPx, rPx * 0.55, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // 标签：圆顶上方「🛡 安全区」（r 米数），随圈缩小可读
+    ctx.globalAlpha = near ? 0.95 : 0.6;
+    ctx.fillStyle = "#7dffb0";
+    ctx.font = "bold 12px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`🛡 安全区 ${z.r}m`, px, py - rPx * 0.55 - 8);
+    ctx.restore();
+  }
+}
 /** ★ 任务目的地图标：旗帜 + 任务名 + 判定范围圈。
  *  走近（玩家进入 radius）时旗帜变金、圈变实线，提示「可以交付了」。
  *  目的地在别的图时不画（questDestinations 已过滤）。 */
@@ -11685,6 +11728,10 @@ function render() {
   // ★ 2026-12-13：本地按 expireAt 剔除已到期指示区（tick 停时也按时消失）
   drawRangeIndicatorLayer(ctx, [...aliveFx((s as any).rangeIndicators as any, Date.now()), ...localRangeInd.value], wx2px, wz2py, sx,
     (typeof performance !== "undefined" ? performance.now() : Date.now()));
+
+  // —— ★ 路段出生点安全区圈（2026-12-22）：地面投影，实体之下——
+  //   开关关 / 非路段 = 不画（segmentSpawnSafeZones 自带门控）；所见即宿主守卫的实际范围
+  drawSafeZoneLayer(ctx, wx2px, wz2py, m2px);
 
   // —— 实体（按 y 排序做前后遮挡，sprite 像素尺寸直接 draw）——
   //   ★ 血条缓冲先清空：实体绘制阶段只 recordHpBar() 记位置，

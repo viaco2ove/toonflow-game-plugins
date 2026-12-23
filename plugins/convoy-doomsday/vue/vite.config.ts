@@ -1021,6 +1021,19 @@ let entryMod = null;
 let entryCtx = null;
 let entryState = null;
 let entryBroken = false;
+/* ★ 2026-12-21 entry.js 热更新（修「重编后守卫永不上线」）：
+ *   模块一经 import 即被浏览器 module map + entryMod 双重缓存，页面不刷新就永远跑旧构建。
+ *   实锤案例：安全区守卫写进 entry.ts 并重编后，本页面全程只经历 SFC HMR（不整页刷新），
+ *   运行中的宿主一直是没有守卫的旧 entry.js → BOSS 在安全区里把玩家打死
+ *   （performance 时间线取证：页面 fetch entry.js 比重编早 36+ 分钟）。
+ *   方案：HEAD 轮询磁盘版本（ETag/Last-Modified），变化 → 带 cache-bust 参数预加载新模块，
+ *   成功后**原子替换** entryMod（失败沿用旧版，下一轮重试），并复位判死状态、重放 walkGrid。 */
+const ENTRY_HOT_POLL_MS = 3000;
+let entryHotBust = 0;                 // cache-bust 查询参数（0 = 首次加载不带）
+let entryHotLastVer = null;           // 当前已加载版本的 ETag/Last-Modified（首次轮询校准）
+let entryHotChecking = false;
+let entryHotNeedNavReplay = false;    // 热替换后新模块 enemyNav 为空 → 用暂存的 walkGrid 重放
+let lastWalkGridStash = null;         // 最近一次客户端上报的 walkGrid 载荷（切图才发一次，需暂存）
 window.__devHostPluginState = () => (entryState ? { phase: entryState.phase, tick: entryState.tick, card: entryState.playerCard, bag: (entryState.playerCard || {}).items, ring: entryState.ring, entities: (entryState.entities || []).map(e => ({ id: e.id, name: e.name, side: e.side, hasCS: !!e.customSprite, customSprite: e.customSprite || null })), spriteBinds: entryState.spriteBinds || {}, spriteGallery: entryState.spriteGallery || [], convoy: entryState.convoy || null, fleet: entryState.fleet || null, convoyDb: entryState.__convoyDb || null } : null);
 
 // 插件会话数据（模拟 t_plugin_session_data）：内存 Map + localStorage 双写，刷新不丢
@@ -1775,7 +1788,8 @@ function buildEntryCtx() {
 
 async function loadEntryModule() {
   if (entryMod) return entryMod;
-  const url = "/@fs/" + ENTRY_PATH;
+  // ★ 热更新：热替换后的兜底加载带 cache-bust 参数（绕开浏览器 module map 对同 URL 的缓存）
+  const url = "/@fs/" + ENTRY_PATH + (entryHotBust ? ("?v=" + entryHotBust) : "");
   // ★ 优先尝试 ESM 原生加载
   try {
     const mod = await import(/* @vite-ignore */ url);
@@ -1808,6 +1822,37 @@ async function loadEntryModule() {
     throw new Error("CJS-shim 加载失败：" + (e2 && e2.message ? e2.message : String(e2)));
   }
 }
+
+/* ★ entry.js 磁盘热更新轮询：HEAD 探测 ETag/Last-Modified，变化 → cache-bust 预加载新模块。
+ *   原子替换：import 成功才赋值 entryMod，失败沿用旧版（文件写一半时下一轮重试）。
+ *   副产物：entry.js 因代码 bug 判死后，修好重编即可自愈（判死状态随热更新复位）。 */
+async function pollEntryHot() {
+  if (entryHotChecking) return;
+  entryHotChecking = true;
+  try {
+    const res = await fetch("/@fs/" + ENTRY_PATH, { method: "HEAD", cache: "no-store" });
+    const ver = res.headers.get("etag") || res.headers.get("last-modified");
+    if (!ver) return;
+    if (entryHotLastVer == null) { entryHotLastVer = ver; return; }  // 首次校准
+    if (ver === entryHotLastVer) return;
+    const bust = Date.now();
+    const mod = await import(/* @vite-ignore */ "/@fs/" + ENTRY_PATH + "?v=" + bust);
+    if (!mod || typeof mod.handle_action !== "function") throw new Error("新构建未导出 handle_action");
+    entryMod = mod;
+    entryHotBust = bust;
+    entryHotLastVer = ver;
+    entryHotNeedNavReplay = true;
+    if (entryBroken) { entryBroken = false; entryFailCount = 0; }
+    log("⟳ entry.js 已热更新（检测到磁盘重编，无需刷新页面；碰撞网格下一拍自动重放）");
+  } catch (err) {
+    log("! entry.js 热更新失败（文件可能正在写入），沿用旧版：" + (err && err.message ? err.message : err));
+  } finally {
+    entryHotChecking = false;
+  }
+}
+setInterval(pollEntryHot, ENTRY_HOT_POLL_MS);
+// 手动触发口（调试用）：window.__devHostReloadEntry()
+window.__devHostReloadEntry = () => pollEntryHot();
 
 /** 从 workshops 读 levelName 对应的地图 JSON，解析 SPAWN_POINT/PLAYER 对象，
  *  把 { x, y, mapName } 写入 entryCtx.tiledSpawn（被 entry.ts 的 case "start" 读）。
@@ -1875,6 +1920,12 @@ async function tryEntryAction(action, params) {
   //   改为：连续 3 次失败才判死（偶发异常——网络抖动/竞态——下一拍自动恢复），
   //   判死时 showError 醒目提示，不再静默退化。
   if (entryBroken) return false;
+  // ★ entry.js 热替换后的第一拍：重放暂存的 walkGrid —— 新模块 enemyNav 为空，
+  //   而前端只在切图那一次发送 walkGrid（epoch 未变不再发），不重放则怪一直穿墙到下次切图。
+  if (action === "tick" && entryHotNeedNavReplay && lastWalkGridStash && !(params && params.walkGrid)) {
+    params = { ...(params || {}), walkGrid: lastWalkGridStash };
+    entryHotNeedNavReplay = false;
+  }
   try {
     const mod = await loadEntryModule();
     if (!entryCtx) buildEntryCtx();
@@ -2247,6 +2298,49 @@ const DEFAULT_SKILLS = [
   { name: "护盾", power: 0, cost: 0, cd: 60, cdLeft: 0, type: "buff", range: "melee" },
 ];
 
+/* ★ 2026-12-21 安全区判定/推出（旧桩 AI 兜底分支专用，与 entry.ts inSafeZone /
+ *   pushOutOfSafeZones / mockHost.pushOutOfSafeZones 同语义——「三处同语义」补齐第三处）：
+ *   entry.js 连续 3 次核心动作失败判死后 tick 落到本桩 AI，此前这条路径完全没有
+ *   安全区概念 → 降级期间野怪在圈内照样追杀玩家（守卫静默消失）。 */
+function __devInSafeZone(x, y) {
+  const zs = lastState && lastState.safeZones;
+  if (!Array.isArray(zs) || !zs.length) return false;
+  for (const z of zs) {
+    if (!z || !Number.isFinite(Number(z.x)) || !Number.isFinite(Number(z.y))) continue;
+    if (z.rx != null && z.ry != null) {
+      if (Math.abs(Number(z.x) - x) <= Number(z.rx) && Math.abs(Number(z.y) - y) <= Number(z.ry)) return true;
+    } else {
+      const r = Number(z.r);
+      if (Number.isFinite(r) && r > 0 && Math.hypot(Number(z.x) - x, Number(z.y) - y) <= r) return true;
+    }
+  }
+  return false;
+}
+function __devPushOutOfSafeZones(x, y) {
+  let px = x, py = y;
+  const zs = (lastState && lastState.safeZones) || [];
+  if (!Array.isArray(zs)) return { x: px, y: py };
+  for (const z of zs) {
+    if (!z || !Number.isFinite(Number(z.x)) || !Number.isFinite(Number(z.y))) continue;
+    if (z.rx != null && z.ry != null) {
+      const rx = Number(z.rx), ry = Number(z.ry);
+      if (Math.abs(Number(z.x) - px) > rx || Math.abs(Number(z.y) - py) > ry) continue;
+      const dx = px - Number(z.x), dy = py - Number(z.y);
+      if (rx + 2 - Math.abs(dx) < ry + 2 - Math.abs(dy)) px = Number(z.x) + Math.sign(dx || 1) * (rx + 2);
+      else py = Number(z.y) + Math.sign(dy || 1) * (ry + 2);
+    } else {
+      const r = (Number(z.r) || 30) + 2;
+      const dd = Math.hypot(px - Number(z.x), py - Number(z.y));
+      if (dd <= r) {
+        const k = (r + 0.01) / (dd || 0.01);
+        px = Number(z.x) + (px - Number(z.x)) * k;
+        py = Number(z.y) + (py - Number(z.y)) * k;
+      }
+    }
+  }
+  return { x: px, y: py };
+}
+
 window.addEventListener("message", async (e) => {
   const d = e?.data;
   if (!d || typeof d !== "object") return;
@@ -2289,6 +2383,11 @@ window.addEventListener("message", async (e) => {
   }
   // ★ 薄宿主：--conn 桩下所有动作优先交给真实插件 entry.js 执行（与「安装后」路径一致）
   if (d.type === "tf_plugin_tick" && typeof d.action === "string") {
+    // ★ 暂存最近的 walkGrid 载荷（前端只在切图那一次发送）：entry.js 热替换后
+    //   新模块 enemyNav 为空，tryEntryAction 会在下一拍把它重放给新模块。
+    if (d.action === "tick" && d.params && d.params.walkGrid && d.params.walkGrid.grid) {
+      lastWalkGridStash = d.params.walkGrid;
+    }
     log("[dev-host] → entry " + d.action);
     if (await queueEntryAction(d.action, d.params || {})) return;
   }
@@ -2371,6 +2470,22 @@ window.addEventListener("message", async (e) => {
         window._devHostPending = null;
         // ★ 客户端上报的当前关卡名（跨 frame 传值的唯一通道是 tick 消息）
         if (p.levelName) currentLevelName = p.levelName;
+        // ★ 安全区随 localEnemies 每 tick 上报（与 entry.ts tick case 同口径：
+        //   空数组照收清残留；载荷不带该字段则保持原值）。entry.js 判死降级到本桩 AI 时
+        //   守卫数据源不能断——否则降级期间安全区完全失效。
+        const __szArr = p.localEnemies && p.localEnemies.safeZones;
+        if (Array.isArray(__szArr)) {
+          lastState.safeZones = __szArr
+            .filter((z) => z && Number.isFinite(Number(z.x)) && Number.isFinite(Number(z.y)))
+            .map((z) => ({
+              name: z.name || "",
+              x: Number(z.x),
+              y: Number(z.y),
+              r: z.r != null && Number.isFinite(Number(z.r)) ? Number(z.r) : undefined,
+              rx: z.rx != null && Number.isFinite(Number(z.rx)) ? Number(z.rx) : undefined,
+              ry: z.ry != null && Number.isFinite(Number(z.ry)) ? Number(z.ry) : undefined,
+            }));
+        }
         // ★ 玩家已死（over）→ 结算画面，停跑战斗 AI / 刷怪（客户端 loop 也已停发）
         if (lastState.phase === "over") return;
         // ★ 自己计数 tick（p.tick 是客户端的，可能为 0）
@@ -2428,6 +2543,20 @@ window.addEventListener("message", async (e) => {
       const target = me;
       for (const e of ents) {
         if (e.side !== "enemy" || !e.alive || !target || !target.alive) { continue; }
+        // ★ 安全区守卫（与 entry.ts 敌怪 AI 同语义）：玩家在圈内 → 圈内怪立即推出 +
+        //   本拍冻结（不追不攻；巢点在圈内一并推出，防止脱战归位又把它拉回来）。
+        //   不改 aiState——出圈后按原状态恢复（与宿主守卫口径一致）。
+        if (__devInSafeZone(target.x, target.y)) {
+          if (__devInSafeZone(e.x, e.y)) {
+            const __out = __devPushOutOfSafeZones(e.x, e.y);
+            e.x = __out.x; e.y = __out.y;
+            if (e.homeX != null && e.homeY != null && __devInSafeZone(e.homeX, e.homeY)) {
+              const __h = __devPushOutOfSafeZones(e.homeX, e.homeY);
+              e.homeX = __h.x; e.homeY = __h.y;
+            }
+          }
+          continue;
+        }
         const dx = target.x - e.x;
         const dy = target.y - e.y;
         const d2 = Math.hypot(dx, dy) || 0.001;
@@ -2984,6 +3113,15 @@ export default defineConfig(({ mode }) => {
           resolve(__dirname, ".."),        // plugins/convoy-doomsday/
           resolve(__dirname, "../../.."),  // toonflow-game-plugins/
         ],
+      },
+      // ★ 2026-12-22 实机验证：entry.js 被 /@fs/ import 后进入 vite 模块图 →
+      //   esbuild 重编 entry.js 的瞬间 vite watcher 广播 full-reload →
+      //   带 @vite/client 的前端 iframe 整页重载（外层桩页无 client 不动）→
+      //   对局被清空 → 热更新「保游戏状态」的设计被 vite 自己的 reload 破坏。
+      //   这里把 entry.js 从 watcher 里排除：服务照常（import/HEAD 均走 vite），
+      //   但变更检测完全交给桩内 pollEntryHot（HEAD ETag 轮询 + cache-bust 原子替换）。
+      watch: {
+        ignored: ["**/convoy-doomsday/entry.js"],
       },
     },
     define: {

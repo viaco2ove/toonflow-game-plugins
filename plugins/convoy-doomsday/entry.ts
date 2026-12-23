@@ -15924,3 +15924,5 @@ async function handle_action_inner(
       return okResp("");
   }
 }
+
+// ★ 热更新机制验证标记 2026-12-22（纯注释，无行为变更）：本行用于验证 dev-host 桩的 entry.js 热更新轮询。
