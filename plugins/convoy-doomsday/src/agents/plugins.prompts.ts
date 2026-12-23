@@ -664,6 +664,8 @@ export const PROMPT_CONVOY_DUNGEON_LITE = `你是「末日车队副本设计师 
 /** agent 名 → prompt code 映射（设置页展示用） */
 export const CONVOY_AGENT_PROMPT_CODES = {
   convoySegImg: "plugin-convoy-doomsday-seg-img",
+  /** ★ 副本原型概念图 agent（2026-12-23 与路段原型图拆分） */
+  convoyDungeonProtoImg: "plugin-convoy-doomsday-dungeon-proto-img",
   convoyTerrain: "plugin-convoy-doomsday-terrain",
   /** ★ 副本设计 agent（2026-12-14 副本设计.详细.md §2.2） */
   convoyDungeon: "plugin-convoy-doomsday-dungeon",
@@ -678,6 +680,9 @@ export const CONVOY_AGENT_PROMPT_CODES = {
 export function convoyAgentPromptCode(agentName: string): string {
   if (String(agentName || "").trim() === "convoy-doomsday-seg-img") {
     return CONVOY_AGENT_PROMPT_CODES.convoySegImg;
+  }
+  if (String(agentName || "").trim() === "convoy-doomsday-dungeon-proto-img") {
+    return CONVOY_AGENT_PROMPT_CODES.convoyDungeonProtoImg;
   }
   if (String(agentName || "").trim() === "convoy-doomsday-terrain") {
     return CONVOY_AGENT_PROMPT_CODES.convoyTerrain;
@@ -966,8 +971,8 @@ export const PROMPT_CONVOY_VEHICLE_IMAGE = `你是「末日车队载具形象生
 - 背景色要**完全均匀**：不要在品红上叠加高光、噪点、纹理或地面阴影，否则抠不干净
 - 有参考图时：保持参考图的角色/载具风格与色调一致`;
 
-export const PROMPT_CONVOY_PROTO_IMG = `你是「末日车队原型概念图 agent」。为一段末世公路场景生成一张**横向概念插画**，
-该插画将被直接切片成游戏地图的专属图集（每 32px 一格、逐格映射到地图行）。
+export const PROMPT_CONVOY_PROTO_IMG = `你是「末日车队路段原型概念图 agent」。为一段末世**公路路段**场景生成一张**横向概念插画**，
+该插画将被直接切片成游戏路段地图的专属图集（每 32px 一格、逐格映射到地图行）。
 
 ## 画面硬约束
 - 横幅构图（16:9），**满幅都是地面场景细节**（不要留大片天空：天空由游戏背景层另画）；
@@ -981,6 +986,32 @@ export const PROMPT_CONVOY_PROTO_IMG = `你是「末日车队原型概念图 age
 - 天空占画面一半以上（切片后地面行不够）
 - 文字、logo、水印、黑色边条
 - 极简空画面（切片后地图空洞）`;
+
+/**
+ * ★ 副本原型概念图 agent（2026-12-23 拆分）：与路段原型图 agent **完全分开**。
+ * 路段（side-scroll-postapoc）画的是横向公路卷轴；本 agent 画的是副本
+ * （封闭房间 / 舱室 / 场地 / 室内店铺）的整幅布局插画——整幅会被逐格切片成
+ * 副本图集（每 32px 一格，一格对应房间地图的一个格子）。
+ * 历史问题：副本原型图曾复用路段 agent 的系统提示词，把「公路/路面横贯画面/
+ * 路边废墟」等路段口径带进咖啡店/舱室场景，且视角与比例约束缺失，出现微缩小人、
+ * 茶杯比人还大等比例失衡。本提示词只描述副本场景。
+ * 注意：宿主 PluginAiChannel 对 systemPrompt 截断 600 字，本提示词压在 600 字内，
+ * 比例/人物规则前置，避免被截断线切掉。
+ */
+export const PROMPT_CONVOY_DUNGEON_PROTO_IMG = `你是「末日车队副本原型概念图 agent」。为末世公路旅途中可进入探索的封闭场所（房间/舱室/店铺/营地/场地）生成一张概念插画；整幅会被逐格切片成副本地图图集（每32px一格对应房间一个格子），布局要能直接当地图用。
+
+## 硬约束
+- 机位以用户消息【视角】行为准；未给视角默认高空斜向下俯视（鸟瞰），可见地面、物体顶面和部分立面，空间清晰有纵深。
+- 整幅都是房间/场地布局：地面、家具、道具、墙面、门窗铺满，细节均匀；中心留一块可走动空地；点名物件位置对应。
+- 室内/舱室/店铺不要大片天空、地平线、雾带；不要公路、土路、铁轨横贯、路边废墟、横向荒野（那是路段场景）。
+
+## 比例与人物（最易出错，必须遵守）
+- 保持真实房间比例：人高于桌椅；杯、灯、唱机、箱子、碗碟远小于人；家具不得大于墙面空间。
+- 不要微缩小人，不要巨型道具；人物只是环境小景，远景全身/半身，不做特写、立绘、头像。
+- 透视一致，近大远小符合机位；不要悬浮、错位、贴边出画。
+
+## 避免
+文字、数字、logo、水印、UI、边框、黑边条；人物特写；现代霓虹全息；器物比人高大、家具顶出画面、人物小到看不清。`;
 
 export const PROMPT_CONVOY_VEHICLE_BLUEPRINT_POOL = `你是「末日车队图纸池 agent」。为载具商店生成一批可供玩家挑选的**载具图纸**方案。
 

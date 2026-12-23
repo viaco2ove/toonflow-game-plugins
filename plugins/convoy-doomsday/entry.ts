@@ -49,6 +49,7 @@ import {
   PROMPT_CONVOY_VEHICLE_CONSENT,
   PROMPT_CONVOY_VEHICLE_IMAGE,
   PROMPT_CONVOY_PROTO_IMG,
+  PROMPT_CONVOY_DUNGEON_PROTO_IMG,
   PROMPT_CONVOY_VEHICLE_BLUEPRINT_POOL,
   getAgentSystemPrompt,
 } from "./src/agents/plugins.prompts";
@@ -706,6 +707,9 @@ const SPRITE_AGENT_TIMEOUT_MS = 150000;
 /** ★ M7 路段背景生图 agent 名：整改后宿主通用通道按 channel:"image" 契约路由，
  *  零插件名硬编码；本名仅日志。人设在本插件的 PROMPT_CONVOY_SEG_IMG 里。 */
 const SEG_IMG_AGENT = "convoy-doomsday-seg-img";
+/** ★ 副本原型概念图 agent（2026-12-23 与路段拆分）：封闭房间/舱室/店铺布局口径，
+ *  人设在本插件的 PROMPT_CONVOY_DUNGEON_PROTO_IMG 里；本名仅日志标识。 */
+const DUNGEON_PROTO_IMG_AGENT = "convoy-doomsday-dungeon-proto-img";
 
 /** ★ 路段地形生成 agent（真 LLM 文本）：路段生成（convoy_drive meta）→ maps/terrain/terrain-list.json
  *  挑参考地形 → 本 agent 结合参考地形+meta 生成 Tiled 图块层 → 前端合并对象层后覆盖注册。
@@ -2326,10 +2330,22 @@ async function generateSegmentImageAI(
 }
 
 // ── V2（2026-12-08）原型概念图（先原型后切图路径的生图环节） ──────────────
-/** 调宿主 image 通道生成 16:9 原型概念插画（前端切片成专属图集）；失败 ok:false 静默回落 */
+/** 原型图生图通道参数：路段 / 副本两条链路各自带人设在下面传入（2026-12-23 拆分） */
+interface ProtoImageOpts {
+  /** 仅日志标识；宿主按 channel:"image" 契约路由，不按名字分发 */
+  agentName: string;
+  /** 系统提示词（人设 / 构图 / 比例约束） */
+  systemPrompt: string;
+  /** 风格前缀（路段卷轴 / 副本室内俯视） */
+  style: string;
+  aspectRatio?: string;
+}
+
+/** 调宿主 image 通道生成原型概念插画（前端切片成专属图集）；失败 ok:false 静默回落 */
 async function generateProtoImageAI(
   context: PluginGameContext | undefined,
   prompt: string,
+  opts: ProtoImageOpts,
 ): Promise<{ ok: boolean; image?: string; error?: string }> {
   const run = context?.tsApi?.agent?.run;
   if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
@@ -2337,14 +2353,14 @@ async function generateProtoImageAI(
     prompt: prompt.slice(0, 1000),
     channel: "image",
     refImages: [],
-    style: "side-scroll-postapoc",
+    style: opts.style,
     size: "1K",
-    aspectRatio: "16:9",
-    systemPrompt: PROMPT_CONVOY_PROTO_IMG,
+    aspectRatio: opts.aspectRatio || "16:9",
+    systemPrompt: opts.systemPrompt,
   };
   try {
     const r = await withTimeout(
-      run(SEG_IMG_AGENT, input),
+      run(opts.agentName, input),
       SPRITE_AGENT_TIMEOUT_MS,
       `原型生图超时（>${Math.round(SPRITE_AGENT_TIMEOUT_MS / 1000)}s）`,
     );
@@ -10907,7 +10923,11 @@ async function handle_action_inner(
       void (async () => {
         try {
           const prompt = `${String(tRef?.desc || spec?.type || "末世公路场景")}｜${String(spec?.weather || "")}｜${String(spec?.time || "")}。${String(spec?.narration || tRef?.desc || "")}`;
-          const img = await generateProtoImageAI(context, prompt);
+          const img = await generateProtoImageAI(context, prompt, {
+            agentName: SEG_IMG_AGENT,
+            systemPrompt: PROMPT_CONVOY_PROTO_IMG,
+            style: "side-scroll-postapoc",
+          });
           if (!img.ok || !img.image) throw new Error(img.error || "原型生图失败");
           const refKey = `convoy_proto_img:${segKey}`;
           await context?.tsApi?.pluginData?.set?.(refKey, img.image);
@@ -14643,6 +14663,11 @@ async function handle_action_inner(
         // ★ 副本提示词（2026-12-16）：核心创意优先级最高
         (brief as any).prompt ? `【核心提示词】${(brief as any).prompt}` : "",
         `天气${brief.weather}，时段${brief.time}，危险度${brief.risk === "danger" ? "高" : "低"}，强度${brief.dangerLv}。`,
+        // ★ 布局口径（2026-12-23）：整幅即房间地面布局，会被逐格切片成副本地图，
+        //   与路段卷轴场景区分开；物件位置要和点名的物件对应，中心留可走动空地。
+        "【布局】整幅画面是这个房间 / 场地的地面布局，将被逐格切片成副本地图图集；地面、家具、道具、墙面铺满画面，细节密度均匀；画面中心留出一块玩家可走动的空地；点名出现的物件都要落在画面里、位置对应。",
+        // ★ 比例口径（2026-12-23）：修「茶杯比人还大 / 人物微缩小人」这类比例失衡
+        "【比例】人物与家具、器物保持真实房间比例：人高于桌椅，杯、灯、碗碟、箱子等器物远小于人；不要微缩小人，不要巨型道具；人物只是环境小景，不做特写、不做立绘。",
         // ★ 诡异副本的构图约束（2026-12-15，诡异副本.增强.v2.详细.md §4.5）
         ...(brief.subtype === "weird" ? [
           "",
@@ -14664,7 +14689,13 @@ async function handle_action_inner(
           ? "末世废土风格，16:9 横向概念插画，用于切成图块地图。"
           : "末世废土风格，16:9 横向概念插画，俯视偏横版的室内/场地场景，用于切成图块地图。",
       ].join("\n");
-      const img = await generateProtoImageAI(context, prompt);
+      // ★ 副本原型图走专属 agent（2026-12-23 与路段拆分）：人设/风格都是室内场所口径，
+      //   不再复用路段 side-scroll-postapoc 的公路卷轴提示词。
+      const img = await generateProtoImageAI(context, prompt, {
+        agentName: DUNGEON_PROTO_IMG_AGENT,
+        systemPrompt: PROMPT_CONVOY_DUNGEON_PROTO_IMG,
+        style: "2.5d-topdown-pixel",
+      });
       if (!img.ok || !img.image) {
         // ★ 2026-12-16：失败 throw 带原因（生图欠费/报错要说清，前端 toast 后回落兜底）
         throw new Error(`原型插画生成失败（${String((img as any)?.error || "未知原因").slice(0, 60)}）`);
