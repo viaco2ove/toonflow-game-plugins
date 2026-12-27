@@ -16,7 +16,7 @@
 import { reactive, ref } from "vue";
 import { toonflowJsApi } from "../toonflowJsApi";
 import { onHostState, sendTick } from "../bridge";
-import { loadSpriteAssetData, invalidateSpriteAssetCache } from "../assets";
+import { loadSpriteAssetData, invalidateSpriteAssetCache, bumpSpriteAssetRev } from "../assets";
 import { keyOutMagenta, keyOutSolidBg } from "./freshStore";
 
 /** 实体类型（设计原文「实体类型：野怪/中立npc/boss」） */
@@ -367,6 +367,30 @@ export async function repairGalleryMagenta(entries: any[]): Promise<string[]> {
     } catch { /* 单张失败不阻断其余 */ }
   }
   return fixed;
+}
+
+/** ★ 副本形象抠图（2026-12-27 用户要求「抠图模式下拉」配套）：AI 生成 done 后对图库新条目抠图。
+ *  副本面板此前没有任何抠图触发器（repairGalleryMagenta 只有 NPC 面板调），
+ *  选「纯色键抠图」时宿主不抠图，落库的是品红底原图 → 图库/预览全是粉红背景。
+ *  做法（照 vehicleStore.cutVehicleSpriteMagenta 先例）：
+ *  asset: 引用 → 拉原图（done 回包与资产落库有竞态，重试 3 次×400ms）→
+ *  hasMagenta 内容门控（已透明/无品红直接跳过，重复触发幂等）→
+ *  keyOutMagenta(raw, true) 保分辨率色键（不用 keyOutCornerColor——它写死 128px 压缩会损画质）→
+ *  覆盖同名资产 sprite_asset:<id> + invalidateSpriteAssetCache，图库条目与已绑定实体全部引用处一起透明。
+ *  ★ 2026-12-27 链路改造（真因定位）：
+ *    前端**读**后端写的 sprite 资产要走宿主 pluginData 代理（postMessage tf_plugin_data），
+ *    在 dev-host 桩下不回执/超时（实测 9~15s 超时、读不到）→ 「前端自己拉原图再抠」不可靠。
+ *    现在改为**后端把原图随 tick 的 response 回传**（该通道每拍必达）→ 前端色键 →
+ *    再用 sendTick("sys_sprite_asset_replace") 把抠好的图回传，后端 putSpriteAsset 覆盖同名资产。
+ *    本函数只做**纯图像处理**（不碰网络）：有品红 → 抠透明并保分辨率；无品红 → 返回空串。
+ *  返回：抠好的 dataURL；没得抠（无品红/失败）→ ""。 */
+export async function cutMagentaDataUrl(raw: string): Promise<string> {
+  const dataUrl = String(raw || "");
+  if (!dataUrl.startsWith("data:")) return "";
+  if (!(await hasMagenta(dataUrl))) return "";   // 内容门控：宿主已抠干净/无品红 → 不动
+  const cut = await keyOutMagenta(dataUrl, true);
+  if (!cut.startsWith("data:") || cut === dataUrl) return "";
+  return cut;
 }
 
 /** 回包统一处理（state 镜像与 pluginData 轮询共用）：done → 拉资产写回条目；failed → 记原因 */

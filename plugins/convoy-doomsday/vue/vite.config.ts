@@ -360,6 +360,32 @@ function devHostPlugin(conn: string, story: string): Plugin {
       //   桩只负责「网络代理 + 传参 + 回推 state」，游戏/系统面板全部逻辑走 entry.js，
       //   保证 --conn 调试链路与「插件安装后」链路行为一致。
       const ENTRY_PATH = resolve(__dirname, "../entry.js");
+      /* ★★ 2026-12-27 端点 /dev-entry.js：**直读磁盘**返回 entry.js 源码（不走 vite 的 transform）。
+       *   为什么必须有这个端点（真因，踩坑实测）：
+       *   vite 对 /@fs/*.js 的 transform 结果按**文件路径**缓存，而 server.watch.ignored
+       *   忽略了 entry.js → 这份缓存**永不失效** → 页面无论怎么加 ?v= 参数重新 import，
+       *   拿到的都是**首次 transform 的旧内容** → 「重编 entry.ts 后改了不生效」，
+       *   且热更新日志会打印「已热更新」但行为没变（假成功）。
+       *   这里绕开 vite 的模块图：中间件每次请求都读磁盘原文 → 永远是最新构建。
+       *   不影响 vite 的 watcher / full-reload 行为（entry.js 仍被 server.watch.ignored 忽略，
+       *   保持「重编不杀对局」这条承重不变量）。
+       *   桩页面改用它：import("/dev-entry.js?v=" + bust)。 */
+      server.middlewares.use("/dev-entry.js", (_req, res) => {
+        try {
+          const code = readFileSync(ENTRY_PATH, "utf8");
+          res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+          res.setHeader("Cache-Control", "no-store");
+          // ETag：桩的热更新轮询靠 HEAD 比对版本（mtime+size），变了就换新模块
+          try {
+            const st = statSync(ENTRY_PATH);
+            res.setHeader("ETag", '"' + String(st.mtimeMs) + "-" + String(st.size) + '"');
+          } catch { /* stat 失败就不给 ETag（轮询会跳过） */ }
+          res.end(code);
+        } catch (e: any) {
+          res.statusCode = 500;
+          res.end("// dev-entry.js 读取失败: " + String(e?.message || e));
+        }
+      });
       // ★ 一致性保证（2026-10-08 优化方案）：vite 启动时调后端 /plugin/rebuild
       //   触发 esbuild 现编 entry.ts → 清 entryModuleCache。
       //   失败仅 log，不阻塞 vite 启动。
@@ -1788,14 +1814,27 @@ function buildEntryCtx() {
 
 async function loadEntryModule() {
   if (entryMod) return entryMod;
-  // ★ 热更新：热替换后的兜底加载带 cache-bust 参数（绕开浏览器 module map 对同 URL 的缓存）
-  const url = "/@fs/" + ENTRY_PATH + (entryHotBust ? ("?v=" + entryHotBust) : "");
+  /* ★ 热更新：走 /dev-entry.js 端点（直读磁盘，绕开 vite transform 缓存）+ cache-bust 参数。
+   *   两层缓存都要破：
+   *   ① 浏览器 module map（同 URL 不重新取）→ 用 ?v=<时间戳> 破；
+   *   ② vite 对 /@fs/*.js 的 transform 缓存（按文件路径、watch.ignored 致永不失效）
+   *      → 换用 dev-host 中间件 /dev-entry.js，每次请求都读磁盘原文。
+   *   否则「重编 entry.ts → 改了不生效」（实测：热更新日志显示成功但行为没变）。 */
+  const url = "/dev-entry.js?v=" + (entryHotBust || ("boot" + Date.now()));
   // ★ 优先尝试 ESM 原生加载
   try {
     const mod = await import(/* @vite-ignore */ url);
     if (mod && typeof mod.handle_action === "function") {
       entryMod = mod;
-      log("✓ 已加载真实插件入口 entry.js（ESM 原生路径）");
+      // ★ 版本标记（2026-12-27）：把实际加载到的源码特征打进日志 —— 用来判定
+      //   「运行时跑的是不是磁盘最新构建」（此前热更新日志显示成功但行为没变，
+      //   根因是 vite 的 transform 缓存 + watch.ignored）。
+      try {
+        const src = await fetch(url).then((r) => r.text());
+        const tag = src.includes("pendingCut") ? "含 pendingCut(新)" : "旧版(无 pendingCut)";
+        window.__entryVerTag = tag;
+        log("✓ 已加载真实插件入口 entry.js（ESM 原生路径）· 版本标记:" + tag);
+      } catch { window.__entryVerTag = "未知"; log("✓ 已加载真实插件入口 entry.js（ESM 原生路径）"); }
       return mod;
     }
     throw new Error("entry.js 未导出 handle_action");
@@ -1830,20 +1869,29 @@ async function pollEntryHot() {
   if (entryHotChecking) return;
   entryHotChecking = true;
   try {
-    const res = await fetch("/@fs/" + ENTRY_PATH, { method: "HEAD", cache: "no-store" });
+    const res = await fetch("/dev-entry.js", { method: "HEAD", cache: "no-store" });
     const ver = res.headers.get("etag") || res.headers.get("last-modified");
     if (!ver) return;
-    if (entryHotLastVer == null) { entryHotLastVer = ver; return; }  // 首次校准
-    if (ver === entryHotLastVer) return;
+    // ★ 2026-12-27 修「重编后不生效」的第二个形态：
+    //   页面首载用的是**不带 ?v 的 URL** → vite 会命中它对 entry.js 的 transform 缓存
+    //   （server.watch.ignored 让这份缓存不失效）→ 页面可能实际加载了**磁盘重编前的旧内容**；
+    //   而首次校准又把「磁盘当前 ETag」记成基线 → 之后磁盘再不变就**永远不替换**（本次实测踩中：
+    //   重编→开页面→生成仍走旧逻辑，直到再重编一次才热更新）。
+    //   对策：首次校准**强制走一次 cache-bust 预加载 + 原子替换**（幂等、无副作用），
+    //   保证 entryMod 一定等于磁盘最新版本；之后仍按 ETag 变化做增量替换。
+    const isFirstCalib = entryHotLastVer == null;
+    if (!isFirstCalib && ver === entryHotLastVer) return;
     const bust = Date.now();
-    const mod = await import(/* @vite-ignore */ "/@fs/" + ENTRY_PATH + "?v=" + bust);
+    const mod = await import(/* @vite-ignore */ "/dev-entry.js?v=" + bust);
     if (!mod || typeof mod.handle_action !== "function") throw new Error("新构建未导出 handle_action");
     entryMod = mod;
     entryHotBust = bust;
     entryHotLastVer = ver;
     entryHotNeedNavReplay = true;
     if (entryBroken) { entryBroken = false; entryFailCount = 0; }
-    log("⟳ entry.js 已热更新（检测到磁盘重编，无需刷新页面；碰撞网格下一拍自动重放）");
+    log(isFirstCalib
+      ? "⟳ entry.js 已对齐磁盘版本（首次校准强制 cache-bust 替换，避免 vite transform 缓存导致旧版常驻）"
+      : "⟳ entry.js 已热更新（检测到磁盘重编，无需刷新页面；碰撞网格下一拍自动重放）");
   } catch (err) {
     log("! entry.js 热更新失败（文件可能正在写入），沿用旧版：" + (err && err.message ? err.message : err));
   } finally {

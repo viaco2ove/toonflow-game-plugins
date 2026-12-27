@@ -12,7 +12,8 @@
  */
 import { computed, ref, watch } from "vue";
 import { SPRITE_PRESETS } from "../spritePresets";
-import { resolveAssetPath, loadSpriteAssetData, isSpriteAssetRef } from "../assets";
+import { resolveAssetPath, loadSpriteAssetData, isSpriteAssetRef, spriteAssetRev } from "../assets";
+import { cutMagentaDataUrl } from "../convoy/npcStore";
 
 interface Target {
   id: string;
@@ -53,7 +54,7 @@ const emit = defineEmits<{
   /** 绑定：image 是 data:URL / 插件内相对路径 / asset: 引用；spriteId 传图库条目 id（后端优先用它解析引用）；source/prompt 透传给后端 */
   (e: "bind", target: string, image: string, meta?: { source?: string; prompt?: string; createdAt?: number; spriteId?: string }): void;
   (e: "unbind", target: string): void;
-  (e: "generate", prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string; kind?: "" | "bio" | "nonbio"; use?: string }): void;
+  (e: "generate", prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string; kind?: "" | "bio" | "nonbio"; use?: string; mattingMode?: string }): void;
   (e: "delete", id: string): void;
   /** 左右翻转图库形象：id = 图库条目，dataUrl = 前端 canvas 翻转后的新图 */
   (e: "flip", id: string, dataUrl: string): void;
@@ -84,6 +85,14 @@ const kindExample: Record<string, string> = {
 function onKindChange(): void {
   if (kind.value) prompt.value = kindExample[kind.value] || prompt.value;
 }
+/** ★ 抠图方式（2026-12-27 用户要求，仅副本实例显示——pickMode 门控；照载具弹窗先例）：
+ *   backend = 走宿主背景分离模型（默认；人像分离模型，对角色准，对物件/静物这类非人物目标不准）
+ *   chroma  = 不走分离模型，靠提示词里的纯品红底 + 前端色键抠图（对物件更干净） */
+const mattingMode = ref<"backend" | "chroma">("backend");
+const MATTING_MODES = [
+  { v: "backend", label: "后端抠图", tip: "用宿主的背景分离模型（人像分离，角色准、物件一般）" },
+  { v: "chroma", label: "纯色键抠图", tip: "不让宿主抠图，靠纯品红底 + 色键抠（对物件更干净）" },
+] as const;
 /** 参考图：preset = 内置形象路径；upload = 已压成 data:URL 的上传图；avatar = 角色头像 */
 const refs = ref<Array<{ key: string; url: string; kind: "preset" | "upload" | "avatar" }>>([]);
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -122,6 +131,52 @@ const extraRefs = computed(() => refs.value.filter((r) => r.kind !== "preset"));
 /** sprite 资产引用（asset:<id>）→ dataURL 解析缓存；未就绪返回 ""（img 空占位，
  *  数据到位后 assetUrls 更新触发重渲染）。loadSpriteAssetData 内部有并发去重。 */
 const assetUrls = ref<Record<string, string>>({});
+/** ★ 2026-12-27：资产内容被替换（抠图覆盖）后清掉本地缓存 → 重新拉取新内容。
+ *  不清的话缩略图/预览仍显示旧的品红底（用户看不到抠图效果）。 */
+watch(spriteAssetRev, () => {
+  assetUrls.value = {};
+});
+/** ★ 2026-12-28 图库条目图片：**显示时色键兜底**（不依赖「覆盖资产」那条落库链路）。
+ *  为什么：用户实测「生成了纯色背景但是没有扣掉」——抠图结果回写资产这一环可能失败
+ *   （宿主拒收 / 通道截断 / 时序被覆盖），一旦失败图库里就永远挂着品红底。
+ *   所以这里不赌落库：条目是「纯色键抠图」模式且图里确实有品红底时，
+ *   **取到原图后当场色键再显示**（幂等、无品红则原样显示）。
+ *   落库链路仍然保留（下次打开/别的设备能直接读到透明图），两条路互为兜底。 */
+const galleryCutBusy = new Set<string>();
+async function resolveGalleryItem(g: any): Promise<void> {
+  const p = String(g?.image || "");
+  if (!isSpriteAssetRef(p)) return;
+  const id = p.slice("asset:".length);
+  if (assetUrls.value[id] || galleryCutBusy.has(id)) return;
+  galleryCutBusy.add(id);
+  try {
+    const d = await loadSpriteAssetData(id);
+    if (!d) return;
+    let out = d;
+    if (String(g?.mattingMode || "") === "chroma") {
+      try {
+        const cut = await cutMagentaDataUrl(d);   // 无品红 → 返回 ""（原样显示）
+        if (cut) out = cut;
+      } catch { /* 色键失败 → 原样显示 */ }
+    }
+    assetUrls.value = { ...assetUrls.value, [id]: out };
+  } finally {
+    galleryCutBusy.delete(id);
+  }
+}
+/** 图库条目图片地址：命中缓存直接给；否则发起解析（数据到位后重渲染） */
+function gallerySrc(g: any): string {
+  const p = String(g?.image || "");
+  if (!isSpriteAssetRef(p)) return imgSrc(p);
+  const id = p.slice("asset:".length);
+  if (!assetUrls.value[id]) void resolveGalleryItem(g);
+  return assetUrls.value[id] || "";
+}
+watch(
+  () => (Array.isArray(props.gallery) ? props.gallery : []),
+  (gal) => { for (const g of gal as any[]) void resolveGalleryItem(g); },
+  { immediate: true }
+);
 function imgSrc(p: string): string {
   if (!p) return "";
   if (isSpriteAssetRef(p)) {
@@ -263,7 +318,8 @@ async function onGenerate(opts?: { programmatic?: boolean }): Promise<void> {
     // ★ 带上分区（2026-12-19）：生成结果要落进**本面板能看见**的那个图库分区
     //   ★ 带上类型（2026-12-19）：生物 / 非生物 → 宿主换系统提示词（物件通道明确「没有头身脚」）
     //   ★ 带上用途（v0.7.29）：实体侧再按 dungeon/npc/invasion 细分，「我的生成」各看各的
-    emit("generate", text, list, { ...(opts || {}), source: props.genSource || "", kind: kind.value, use: props.genUse || "" });
+    //   ★ 带上抠图方式（2026-12-27）：副本实例选 chroma 时宿主不抠图、提示词追加纯品红底，前端色键抠
+    emit("generate", text, list, { ...(opts || {}), source: props.genSource || "", kind: kind.value, use: props.genUse || "", mattingMode: mattingMode.value });
   } finally {
     preparing.value = false;
   }
@@ -437,6 +493,17 @@ watch(
               >用角色头像作参考</button>
               <button class="apm-btn apm-btn--ghost" :disabled="refs.length >= MAX_REFS" @click="pickFile">上传参考图</button>
               <span class="apm-count">{{ refs.length }}/{{ MAX_REFS }}</span>
+              <!-- ★ 抠图模式下拉（2026-12-27，仅副本实体弹窗显示；角色面板共用本组件但零变化） -->
+              <select
+                v-if="pickMode"
+                class="apm-modesel"
+                :value="mattingMode"
+                :disabled="genBusy || preparing"
+                :title="MATTING_MODES.find((m) => m.v === mattingMode)?.tip || ''"
+                @change="mattingMode = ($event.target as HTMLSelectElement).value as 'backend' | 'chroma'"
+              >
+                <option v-for="m in MATTING_MODES" :key="m.v" :value="m.v">{{ m.label }}</option>
+              </select>
               <button
                 class="apm-btn apm-btn--go"
                 :disabled="genBusy || preparing || !prompt.trim()"
@@ -471,7 +538,7 @@ watch(
             <div v-if="!gallery.length" class="apm-empty">还没有生成过形象。切到「AI 生成」试试。</div>
             <div v-else class="apm-grid">
               <div v-for="g in gallery" :key="g.id" class="apm-gitem">
-                <img :src="imgSrc(g.image)" alt="" />
+                <img :src="gallerySrc(g)" alt="" />
                 <div class="apm-gitem__ops">
                   <button
                     class="apm-btn apm-btn--mini"
@@ -667,6 +734,17 @@ watch(
 }
 .apm-ai-ops { display: flex; align-items: center; gap: 8px; }
 .apm-count { font-size: 11px; color: #93a2b3; margin-right: auto; }
+/* ★ 抠图模式下拉（仅副本实体弹窗；样式照载具弹窗 vam-modesel） */
+.apm-modesel {
+  background: #1d2733;
+  color: #e8eef5;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  padding: 3px 5px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.apm-modesel:disabled { opacity: 0.55; cursor: not-allowed; }
 .apm-btn {
   padding: 4px 10px;
   border-radius: 6px;

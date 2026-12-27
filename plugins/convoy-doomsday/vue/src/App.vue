@@ -256,7 +256,7 @@ import { runPlotChain, continuePlotChat, PLOT_ROLL_P, plotBox, plotLog, plotRev,
 import { buildFullCast } from "./convoy/segCast";
 import { runFreshChain, watchFreshSprite, FRESH_ROLL_P } from "./convoy/freshStore";
 // ★ NPC 面板（2026-12-12 npc面板.md）：普通/扩充/入侵种三档管理
-import { ensureNpcStore, requestNpcSprite, updateNpc, watchNpcSprite, freshOfSeg, loadEntityRoster, type NpcEntry } from "./convoy/npcStore";
+import { ensureNpcStore, requestNpcSprite, updateNpc, watchNpcSprite, freshOfSeg, loadEntityRoster, cutMagentaDataUrl, type NpcEntry } from "./convoy/npcStore";
 import { loadConvoyPack, convoyPackSnapshot } from "./convoy/tbgPack";
 // ★ 任务栏（2026-12-08 任务栏.md）：进段刷任务板 + 任务目标当场生成
 import {
@@ -416,6 +416,7 @@ import {
   spriteTileId, walkTileId, resolveAssetPath,
   isSpriteAssetRef, loadSpriteAssetData,
   resolveLocalTilesetFallbackUrls,
+  setSpriteAssetCache, bumpSpriteAssetRev,
 } from "./assets";
 import {
   TerrainScaleConfig, DEFAULT_SCALE,
@@ -4781,7 +4782,8 @@ function sendSysCmdAwait(action: string, params: Record<string, any> = {}, timeo
 watch(
   () => String(((state.value as any)?.response) || ""),
   (resp) => {
-    if (!resp || !pendingSys.value) return;
+    if (!resp) return;
+    if (!pendingSys.value) return;
     const act = pendingSys.value;
     pendingSys.value = "";
     // ★ sys_chat 已由 triggerChatSpeak() 直接调 agent 处理，此处不再响应
@@ -5032,6 +5034,148 @@ const vehSpriteGallery = computed(() => {
 });
 const appearanceBinds = computed<Record<string, { image: string; prompt?: string; source?: string; createdAt?: number }>>(() => { const b = (state.value as any)?.spriteBinds; return (b && typeof b === "object") ? b : {}; });
 const appearanceGen = computed(() => (state.value as any)?.spriteGen || null);
+/** ★ 2026-12-27 副本形象「纯色键抠图」的落库链路（最终版；通道全部走每拍必达的 state/tick）：
+ *  真因（逐层实测定位，四个坑叠在一起）：
+ *   ① 前端**读**后端写的 sprite 资产要走宿主 pluginData 代理（postMessage tf_plugin_data），
+ *      在 dev-host 桩下不回执/超时 → 前端自己拉原图再抠，永远读不到；
+ *   ② 前端**直写** pluginData（载具链 cutVehicleSpriteMagenta 的做法）同样写不回去；
+ *   ③ sys_sprite_generate 是**受理型**（两段式）：真结果落 pendingOps[opId]，
+ *      而 opId 由宿主生成、**不沿用前端带的** → 前端按自己的 opId 等不到；
+ *      顶层 response 在受理型下只有一句「已受理」，带不动原图；
+ *      pendingOps 长期驻留 state，60KB 级 base64 放进去会每拍拖垮推送。
+ *  现在的链路（稳定）：
+ *   ① 后端生成（chroma 模式）把品红底原图挂到图库条目的 pendingCut 字段 → 随 state 推送；
+ *   ② 前端看到条目有 pendingCut → 色键（keyOutMagenta 保分辨率）→ 回传 sys_sprite_asset_replace，
+ *      后端 putSpriteAsset 覆盖同名资产（图库条目与所有引用处一起透明）；
+ *   ③ 前端再发 sys_sprite_pending_cut_clear 把一次性原图抹掉（state 不再每拍带大图）；
+ *   ④ 前端把抠后图塞进本地缓存 + bump 刷新信号 → 面板立刻显示抠后版本。
+ *  去重：同一条目只处理一次（state 每拍都会重复推同一个条目）。 */
+const lastCutDungeonSpriteId = ref("");
+/** 看门狗：条目上的 pendingCut 若迟迟没人消费（前端异常/旧版本），兜底请求后端清掉，
+ *  免得 state 每拍背着 60KB base64 拖慢整个对局。 */
+function armPendingCutWatchdog(): void {
+  window.setTimeout(() => {
+    const gal = Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : [];
+    for (const g of gal as any[]) {
+      if ((g as any)?.pendingCut && String((g as any).id || "") !== lastCutDungeonSpriteId.value) {
+        sendTick("sys_sprite_pending_cut_clear", { id: String((g as any).id || "") });
+      }
+    }
+  }, 120000);
+}
+/** 处理带 pendingCut 的图库条目：色键 → 回传覆盖资产 → 清一次性原图 → 刷新显示 */
+async function handlePendingCutEntry(entry: any): Promise<void> {
+  const aid = String(entry?.id || "");
+  const raw = String(entry?.pendingCut || "");
+  if (!aid || !raw.startsWith("data:")) return;
+  if (aid === lastCutDungeonSpriteId.value) return;
+  lastCutDungeonSpriteId.value = aid;
+  try {
+    const cut = await cutMagentaDataUrl(raw);
+    if (!cut) {
+      showToast("⚠ 纯色键抠图未生效：这张图里检不到品红底（模型没按要求画纯品红底）。可重试，或改用「后端抠图」。", 6000);
+      sendTick("sys_sprite_pending_cut_clear", { id: aid });
+      return;
+    }
+    // 回传后端覆盖同名资产（持久化；前端直写 pluginData 通道不可靠）
+    sendTick("sys_sprite_asset_replace", { id: aid, image: cut });
+    // 抹掉一次性原图（state 不再每拍背大图）
+    sendTick("sys_sprite_pending_cut_clear", { id: aid });
+    // 本地缓存 + 刷新信号 → 面板立刻显示抠后版本
+    setSpriteAssetCache(aid, cut);
+    bumpSpriteAssetRev();
+  } catch { /* 抠图失败不阻断：图库里保留原图 */ }
+}
+/** ★ 取回一张 sprite 资产的 dataURL（后端读，可靠通道）。
+ *  不用 runSysCmdWithReply：它的判据是「回执序号前进」，而 ping 回执（pong:）也占序号，
+ *  容易抓到 ping 文本而不是图片 → 这里直接订阅 response，等「以 data: 开头」的那一条。 */
+function fetchSpriteAssetData(id: string, timeoutMs = 15000): Promise<string> {
+  return new Promise((resolve) => {
+    let done = false;
+    let un: (() => void) | null = null;
+    const finish = (v: string) => {
+      if (done) return;
+      done = true;
+      try { un?.(); } catch { /* ignore */ }
+      window.clearTimeout(timer);
+      resolve(v);
+    };
+    const timer = window.setTimeout(() => finish(""), timeoutMs);
+    un = onHostState((d: any) => {
+      const r = String(d?.response || "");
+      if (r.startsWith("data:")) finish(r);
+    });
+    sendTick("sys_sprite_asset_fetch", { id });
+  });
+}
+/** 图库变化 → 找带 pendingCut 的条目做色键抠图（chroma 模式） */
+watch(
+  () => (Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : []),
+  (gal) => {
+    for (const g of gal as any[]) {
+      if (g?.pendingCut) { void handlePendingCutEntry(g); }
+    }
+  }
+);
+armPendingCutWatchdog();
+
+/** ★ 2026-12-27 副本图库「品红底补抠」：弹窗打开时扫一遍图库，把**含品红底**的条目抠透明。
+ *  为什么需要（用户实测反馈「生成了纯色背景但是没有扣掉」）：
+ *   ① 历史条目生成于旧运行时（没有自动抠图链路）→ 永远带着品红底；
+ *   ② 新链路的任一环失败（模型没画品红 / 回传被拒）→ 也不会有兜底。
+ *  做法：后端取资产（sys_sprite_asset_fetch，后端 pluginData 通道可靠）→ 本地色键
+ *   （cutMagentaDataUrl 自带「有没有品红」的内容门控，没有品红就返回空、不动图）
+ *   → 回传 sys_sprite_asset_replace 覆盖同名资产（图库条目与所有已绑定实体一起透明）
+ *   → 本地缓存 + 刷新信号 → 面板立刻显示抠后版本。
+ *  限制：一次最多处理 4 条（每条 1MB 级资产，取图+色键要时间），串行避免回执互相干扰。 */
+const galleryRepairBusy = ref(false);
+const repairedGalleryIds = new Set<string>();
+async function repairDungeonGalleryMagenta(): Promise<void> {
+  if (galleryRepairBusy.value) return;
+  galleryRepairBusy.value = true;
+  try {
+    const gal = Array.isArray((state.value as any)?.spriteGallery) ? (state.value as any).spriteGallery : [];
+    const targets = (gal as any[])
+      .filter((g) => isNpcSideSprite(g) && spriteUseOf(g) === "dungeon")
+      .slice(0, 4);
+    for (const g of targets) {
+      const aid = String(g?.id || "");
+      const ref = String(g?.image || "");
+      if (!aid || !ref.startsWith("asset:")) continue;
+      if (repairedGalleryIds.has(aid)) continue;
+      repairedGalleryIds.add(aid);
+      try {
+        const raw = String((await fetchSpriteAssetData(aid)) || "");
+        if (!raw.startsWith("data:")) continue;
+        const cut = await cutMagentaDataUrl(raw);   // 无品红 → 返回 ""（不动图）
+        if (!cut) continue;
+        sendTick("sys_sprite_asset_replace", { id: aid, image: cut });
+        setSpriteAssetCache(aid, cut);
+        bumpSpriteAssetRev();
+      } catch { /* 单条失败不阻断其余 */ }
+    }
+  } finally {
+    galleryRepairBusy.value = false;
+  }
+}
+/** 副本实体形象弹窗打开 → 触发一次图库品红底补抠 */
+watch(dungeonAppearanceOpen, (open) => {
+  if (open) window.setTimeout(() => { void repairDungeonGalleryMagenta(); }, 400);
+});
+// ★ 调试入口：控制台可手动触发一次图库品红底补抠（window.__repairDungeonGallery()）
+(window as any).__repairDungeonGallery = () => { void repairDungeonGalleryMagenta(); };
+/** ★ 抠图覆盖结果播报（后端写在 state.spriteCutNote）：失败时**明确告诉用户**，
+ *  不再出现「生成了纯色背景但是没有扣掉」却毫无提示的情况。 */
+watch(
+  () => (state.value as any)?.spriteCutNote || null,
+  (note: any) => {
+    if (!note || note.ok) return;
+    if (note.__seen) return;
+    note.__seen = true;
+    showToast("⚠ 抠图结果没能写回：" + String(note.msg || "覆盖失败") + "。可重试，或改用「后端抠图」。", 6000);
+  },
+  { deep: true }
+);
 
 function onOpenAppearance(c: any) {
   const id = c && c.id ? c.id : "PLAYER";
@@ -5058,7 +5202,7 @@ function onAppearanceUnbind(target: string) {
   sysNotice.value = "正在恢复原始形象…";
   runSysCmd("sys_sprite_unbind", { target });
 }
-function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string; kind?: "" | "bio" | "nonbio"; use?: string }) {
+function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programmatic?: boolean; source?: string; kind?: "" | "bio" | "nonbio"; use?: string; mattingMode?: string }) {
   // ★ 2026-12-19：按面板用途把生成结果落进**对应分区的图库**
   //   （角色侧 ai / 实体侧 npc_ai / 载具侧 veh_ai）—— 否则副本物件的面板生成的图
   //   落进角色侧图库，副本面板的「我的生成」根本看不见（用户选了半截发现没法选）。
@@ -5069,13 +5213,19 @@ function onAppearanceGenerate(prompt: string, refs: string[], opts?: { programma
   const kd = String(opts?.kind || "");
   // ★ v0.7.29：实体侧用途（dungeon/npc/invasion）随生成落库，「我的生成」按用途分区
   const use = String(opts?.use || "");
+  // ★ 2026-12-27：抠图方式（backend=宿主分离模型 / chroma=纯品红底+前端色键），仅副本实例传
+  const mm = String(opts?.mattingMode || "");
   if (opts && opts.programmatic) {
     sysNotice.value = "正在程序生成形象…";
     runSysCmd("sys_sprite_generate", { prompt, refImages: refs, programmatic: true, source: src, kind: kd, use });
     return;
   }
   sysNotice.value = "正在生成形象…";
-  runSysCmd("sys_sprite_generate", { prompt, refImages: refs, source: src, kind: kd, use });
+  // ★ 2026-12-27：抠图方式随生成下发；宿主侧 chroma → 不做背景分离（matting:false），
+  //   改由提示词要求纯品红底 + 前端色键（前端链路见 handlePendingCutEntry）。
+  //   注意：sys_sprite_generate 是受理型（两段式），结果走 state.pendingOps —— 前端不自己等 opId
+  //   （宿主生成的 opId 不沿用前端带的），而是等图库条目上的 pendingCut 字段。
+  runSysCmd("sys_sprite_generate", { prompt, refImages: refs, source: src, kind: kd, use, mattingMode: mm });
 }
 /** ★ 2026-12-12 按用途分区删除/清空：角色侧只碰 source=ai/upload 的条目，
  *  绝不误删 NPC 实体形象（npc_ai/npc_program）或载具形象（veh_ai）。

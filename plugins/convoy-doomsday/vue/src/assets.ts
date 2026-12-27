@@ -13,6 +13,7 @@ import playerUrl from "./assets/images/player_sprites/4334.png?url";
 import allyUrl from "./assets/images/player_sprites/3858.png?url";
 import enemyUrl from "./assets/images/player_sprites/4213.png?url";
 import { toonflowJsApi } from "./toonflowJsApi";
+import { ref } from "vue";
 import { TILE_ANIM_ID } from "./assets/tilesetAnim";
 
 /**
@@ -324,6 +325,50 @@ export function isSpriteAssetRef(s: unknown): boolean {
 
 /** 同步取 sprite 资产 dataURL：命中缓存立即返回；否则发起（去重的）异步拉取并返回 ""，
  *  数据到位后由调用方按各自刷新机制重绘（ensureCustomSprite 的 ready 模式 / 弹窗 watch）。 */
+/** ★ 2026-12-28 品红底兜底：读到的 sprite 资产若含品红底，**在本地缓存里就抠掉**。
+ *  为什么放在读取层（用户实测「生成了纯色背景但是没有扣掉」）：
+ *   · 抠图结果「回写覆盖资产」那条落库链路可能失败（宿主拒收 / 通道截断 / 被后续写入盖回），
+ *     一旦失败，图库缩略图、实体立绘、预览**全部**都是品红底；
+ *   · 这里不赌落库：**每次读资产都兜底色键**，所有消费方（图库 / 实体 / 预览 / 绑定）拿到的
+ *     都是透明图。落库链路保留（下次/别的设备能直接读到），两条路互为兜底。
+ *  只改**本地缓存**，不动后端存储；无品红的图原样返回（幂等、不会重复处理）。
+ *  程序生成的小图不走资产外置（<4KB 留在条目里），不会被这里误伤。 */
+function hasMagentaPixels(dataUrl: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = im.naturalWidth || 1;
+        c.height = im.naturalHeight || 1;
+        const ctx = c.getContext("2d");
+        if (!ctx) return resolve(false);
+        ctx.drawImage(im, 0, 0);
+        const px = ctx.getImageData(0, 0, c.width, c.height).data;
+        let cnt = 0;
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i], g = px[i + 1], b = px[i + 2];
+          if (r > 150 && b > 150 && g < 130 && Math.abs(r - b) < 90) cnt++;
+        }
+        resolve(cnt > Math.max(30, (px.length / 4) * 0.002));
+      } catch { resolve(false); }
+    };
+    im.onerror = () => resolve(false);
+    im.src = dataUrl;
+  });
+}
+async function cutMagentaFallback(dataUrl: string): Promise<string> {
+  const src = String(dataUrl || "");
+  if (!src.startsWith("data:")) return src;
+  try {
+    if (!(await hasMagentaPixels(src))) return src;   // 没有品红底 → 原样
+    // 动态 import 打破静态循环依赖（freshStore → … → assets）
+    const { keyOutMagenta } = await import("./convoy/freshStore");
+    const cut = await keyOutMagenta(src, true);        // keepSize：保原分辨率
+    return cut && cut.startsWith("data:") && cut !== src ? cut : src;
+  } catch { return src; }
+}
+
 export function ensureSpriteAssetData(assetId: string): string {
   const cached = spriteAssetCache.get(assetId);
   if (cached) return cached;
@@ -337,8 +382,9 @@ export function ensureSpriteAssetData(assetId: string): string {
       const p = (async () => {
         try {
           const v = await toonflowJsApi.pluginData.get(`sprite_asset:${assetId}`);
-          const dataUrl =
+          const raw =
             v && typeof v === "object" ? String(v.dataUrl || "") : typeof v === "string" ? v : "";
+          const dataUrl = raw ? await cutMagentaFallback(raw) : "";
           if (dataUrl) spriteAssetCache.set(assetId, dataUrl);
           return dataUrl || null;
         } catch {
@@ -367,7 +413,8 @@ export function ensureSpriteAssetData(assetId: string): string {
         const j: any = await resp.json().catch(() => null);
         const data = j?.data;
         const v = (data && typeof data === "object" && "value" in data) ? data.value : data;
-        const dataUrl = (v && typeof v === "object") ? String(v.dataUrl || "") : (typeof v === "string" ? v : "");
+        const raw = (v && typeof v === "object") ? String(v.dataUrl || "") : (typeof v === "string" ? v : "");
+        const dataUrl = raw ? await cutMagentaFallback(raw) : "";
         if (dataUrl) spriteAssetCache.set(assetId, dataUrl);
         return dataUrl || null;
       } catch { return null; }
@@ -385,6 +432,25 @@ export function ensureSpriteAssetData(assetId: string): string {
 export function invalidateSpriteAssetCache(assetId: string): void {
   spriteAssetCache.delete(String(assetId || ""));
   spriteAssetPending.delete(String(assetId || ""));
+}
+
+/** ★ 2026-12-27：资产**内容被替换**后的全局刷新信号。
+ *  背景：抠图覆盖资产后，组件里按 assetId 缓存的 assetUrls（弹窗预览 / 图库缩略图）
+ *   仍持旧图（品红底）→ 用户看到的还是没抠过的图。
+ *   覆盖方 bump 这个 ref，各面板 watch 它 → 清掉自己的 assetUrls → 重新拉取新内容。 */
+export const spriteAssetRev = ref(0);
+export function bumpSpriteAssetRev(): void {
+  spriteAssetRev.value = spriteAssetRev.value + 1;
+}
+
+/** ★ 2026-12-27：把**已抠好**的图直接塞进本地缓存 → 面板立刻显示抠后版本。
+ *  真因：后端覆盖资产后，iframe 读资产的通道（宿主 pluginData 代理）在 dev-host 下读不到，
+ *  面板若只靠「重新拉取」会一直显示旧品红底；这里先把抠好的图放缓存，保证 UI 立刻正确。 */
+export function setSpriteAssetCache(assetId: string, dataUrl: string): void {
+  const id = String(assetId || "");
+  const url = String(dataUrl || "");
+  if (!id || !url.startsWith("data:")) return;
+  spriteAssetCache.set(id, url);
 }
 
 export function loadSpriteAssetData(assetId: string): Promise<string | null> {

@@ -34,6 +34,8 @@ import {
   PROMPT_FIELD_SURVIVAL_SHOP_GENER,
   PROMPT_FIELD_SURVIVAL_SPRITE_GENER,
   PROMPT_FIELD_SURVIVAL_PROP_GENER,
+  PROMPT_SPRITE_CHROMA_BG,
+  PROMPT_SPRITE_CHROMA_PROMPT,
   inferSpriteKind,
   PROMPT_FIELD_SURVIVAL_TRADE_GIFT_IN,
   PROMPT_FIELD_SURVIVAL_TRADE_GIFT_OUT,
@@ -692,6 +694,18 @@ interface SpriteEntry {
   createdAt: number;
   /** 背景分离结果（仅 ai）：厂商名 = 已透明化；skipped = 未配置/未分离；空 = 旧数据 */
   matting?: string;
+  /** ★ 2026-12-27 抠图方式（副本实体弹窗「AI 生成」新增下拉）：backend=宿主分离模型｜chroma=纯品红底+前端色键。
+   *  仅 AI 链记录（程序生成是本地像素画法，固定 undefined）；前端生成 done 后按内容门控抠图，此字段是生成时口径的元数据。 */
+  mattingMode?: string;
+  /** ★ 2026-12-27 chroma 模式的**一次性原图**：宿主不抠图时，把品红底原图挂在这里，
+   *  前端消费后色键 → 回传 sys_sprite_asset_replace 覆盖同名资产 → 再发 clear 请求把本字段抹掉。
+   *  为什么走条目而不是 response/pendingOps：
+   *   · sys_sprite_generate 是受理型（两段式），真结果落 pendingOps[opId]，而 opId 由宿主生成、
+   *     **不沿用前端带的** → 前端按自己的 opId 等不到；
+   *   · 顶层 response 在受理型下只有一句「已受理」，带不动原图；
+   *   · pendingOps 是长期驻留 state 的，60KB 级 base64 放进去会每拍拖垮推送。
+   *  走条目 = 随 state 推送（每拍一次），前端消费后立刻请求清空 → 只多带一两拍。 */
+  pendingCut?: string;
   /** ★ 2026-12-20 实体侧再按**用途**细分：dungeon=副本物件｜npc=NPC 面板｜invasion=入侵种
    *  （空 = legacy，前端按 id 前缀兜底：sp_fresh_* → invasion，其余 → npc）。
    *  设计依据：实体形象弹窗.md「不同的实体用途显示各自的『我的生成』」。 */
@@ -9140,6 +9154,7 @@ async function generateSpriteByAI(
   prompt: string,
   refImages: string[],
   kind: "bio" | "nonbio" = "bio",
+  mattingMode: "backend" | "chroma" = "backend",
 ): Promise<{ ok: boolean; image?: string; error?: string; matting?: string; note?: string }> {
   const run = context?.tsApi?.agent?.run;
   if (!run) return { ok: false, error: "宿主未接入 AI（agent 通道不可用）" };
@@ -9152,16 +9167,22 @@ async function generateSpriteByAI(
   // ★ v0.7.26：生物 / 非生物两条通道 —— 非生物走**物件版**系统提示词
   //   （原来的通道写死「角色形象 / 全身照有头身脚」→ 给「广告贴纸」生成贴纸会**画出一个人**）
   const isProp = kind === "nonbio";
+  // ★ 2026-12-27：抠图方式 —— chroma = 宿主**不做**背景分离（input.matting=false），
+  //   提示词追加「纯品红 #FF00FF 单色底」要求，生成后前端色键抠透明（npcStore.cutDungeonSpriteIfMagenta）；
+  //   backend = 宿主照旧做背景分离（默认，与旧行为一致）。
+  const chroma = mattingMode === "chroma";
   const input = {
-    prompt: prompt.slice(0, 800),
+    prompt: (prompt.slice(0, 800) + (chroma ? PROMPT_SPRITE_CHROMA_PROMPT : "")),
     refImages: refs,
     style: "2.5d-topdown-pixel",
     size: "1K",
     aspectRatio: "1:1",
     playerName: str(card.name, ""),
     level: Math.round(num(card.level, 1)),
-    /** 系统提示词由插件自带传入（宿主不再持有插件提示词） */
-    systemPrompt: isProp ? PROMPT_FIELD_SURVIVAL_PROP_GENER : PROMPT_FIELD_SURVIVAL_SPRITE_GENER,
+    /** 系统提示词由插件自带传入（宿主不再持有插件提示词）；chroma 模式追加品红底要求句 */
+    systemPrompt: (isProp ? PROMPT_FIELD_SURVIVAL_PROP_GENER : PROMPT_FIELD_SURVIVAL_SPRITE_GENER) + (chroma ? PROMPT_SPRITE_CHROMA_BG : ""),
+    /** 抠图方式透传给宿主 agent 分支（pluginAgentClient：backend→matting:true；chroma→matting:false） */
+    mattingMode,
   };
   try {
     const r = await withTimeout(
@@ -10799,6 +10820,16 @@ export async function handle_action(
   };
 }
 
+/** ★ 2026-12-27 抠图覆盖结果播报（写进 state → 前端每拍都能看到）。
+ *  为什么要播报：覆盖失败（宿主拒收大 payload / 资产被截断）此前是**静默**的 ——
+ *  用户只看到「生成了纯色背景但是没有扣掉」，没有任何提示。
+ *  现在成功/失败都留痕：前端 watch 到 ok=false 就给明确提示（可重试 / 改用后端抠图）。 */
+async function noteSpriteCut(s: FieldSurvivalState, context: PluginGameContext | undefined, id: string, ok: boolean, msg: string): Promise<void> {
+  (s as any).spriteCutNote = { id, ok, msg: msg || "", at: Date.now() };
+  s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
+  await persistSys(context, s);
+}
+
 async function handle_action_inner(
   action: string,
   params: Record<string, any>,
@@ -12261,6 +12292,10 @@ async function handle_action_inner(
       //     生成贴纸会**画出一个人**。
       const _kindRaw = str(params?.kind);
       const genKind: "bio" | "nonbio" = _kindRaw === "nonbio" ? "nonbio" : _kindRaw === "bio" ? "bio" : inferSpriteKind(prompt);
+      // ★ 2026-12-27 抠图方式（副本实体弹窗「AI 生成」下拉）：backend=宿主分离模型（默认）｜chroma=纯品红底+前端色键。
+      //   仅 AI 链消费；程序生成是本地像素画法，不读该参数（matting 固定 "local"）。
+      const _mmRaw = str(params?.mattingMode);
+      const genMattingMode: "backend" | "chroma" = _mmRaw === "chroma" ? "chroma" : "backend";
       // 防重入：上一次还在生成时直接拒绝（避免连点烧额度）
       if (s.spriteGen?.status === "running") return okResp("上一张形象还在生成中，请稍候…");
       s.spriteGen = { status: "running", message: "", at: Date.now() };
@@ -12276,7 +12311,7 @@ async function handle_action_inner(
           r = { ok: false, error: "程序生成失败：" + String(e?.message || e) };
         }
       } else {
-        r = await generateSpriteByAI(s, context, prompt, refs, genKind);
+        r = await generateSpriteByAI(s, context, prompt, refs, genKind, genMattingMode);
       }
       if (!r.ok || !r.image) {
         s.spriteGen = { status: "error", message: r.error || "生成失败", at: Date.now() };
@@ -12291,6 +12326,9 @@ async function handle_action_inner(
         source: genSource,
         createdAt: Date.now(),
         matting: r.matting,
+        mattingMode: programmatic ? undefined : genMattingMode,
+        // ★ chroma 模式：宿主不抠图 → 把品红底原图挂到条目上给前端色键（消费后由前端请求清空）
+        pendingCut: (!programmatic && genMattingMode === "chroma" && r.image.startsWith("data:")) ? r.image : undefined,
         use: genUse || undefined,
       };
       // ★ 资产外置：大 dataURL 不进 state，落独立 key，条目只存引用。
@@ -12330,7 +12368,103 @@ async function handle_action_inner(
       s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
       await persistSys(context, s);
       pushEvent(s, `${programmatic ? "程序生成" : "生成"}实体形象：${prompt.slice(0, 16)}`);
-      return okResp(programmatic ? "程序形象已生成，可在「我的生成」里选用或删除" : "形象已生成，可在「我的生成」里选用或删除");
+      // ★ 2026-12-27 把**形象元数据**随 response 回传前端（纯色键抠图需要原图）：
+      //   注意 sys_sprite_generate 是**受理型**（两段式）→ 真结果落在 state.pendingOps[opId].response，
+      //   而 pendingOps 是**长期驻留 state** 的 → 绝不能把 60KB 级 base64 原图放进去（每拍推送会拖垮驱动）。
+      //   这里只回传小元数据；原图由前端再用 sys_sprite_asset_fetch **一次性**取（顶层 response，下一拍即清）。
+      const spriteAssetPayload = {
+        spriteAsset: {
+          id: entry.id,
+          matting: String(r.matting || ""),
+          mattingMode: programmatic ? "programmatic" : genMattingMode,
+          use: genUse || "",
+          source: genSource,
+        },
+      };
+      return {
+        code: 0,
+        message: "ok",
+        state: s,
+        response: JSON.stringify(spriteAssetPayload),
+      };
+    }
+
+    case "sys_sprite_pending_cut_clear": {
+      /* ★ 2026-12-27 清掉图库条目上的一次性原图（pendingCut）：
+       *   前端消费完（色键 + 回传覆盖资产）后请求抹掉 → state 不再每拍带 60KB base64。 */
+      const gid = str(params?.id).trim();
+      if (!gid) return okResp("");
+      const gal = Array.isArray(s.spriteGallery) ? s.spriteGallery : [];
+      let touched = false;
+      for (const g of gal) {
+        if (String((g as any)?.id || "") === gid && (g as any).pendingCut) {
+          delete (g as any).pendingCut;
+          touched = true;
+        }
+      }
+      if (touched) {
+        s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
+        await persistSys(context, s);
+      }
+      return okResp(touched ? "已清理" : "无需清理");
+    }
+
+    case "sys_sprite_asset_fetch": {
+      /* ★ 2026-12-27 一次性取图通道（前端色键抠图用）：
+       *   前端读 sprite 资产要走宿主 pluginData 代理（postMessage tf_plugin_data），
+       *   在 dev-host 桩下不回执/超时 → 前端自己拉原图不可靠。
+       *   这里由后端读资产并把 dataURL 放在**顶层 response**（下一拍就被清空，不驻留 state），
+       *   前端 awaitOpResult/回执序号拿到后做色键，再回传 sys_sprite_asset_replace 覆盖同名资产。 */
+      const aid = str(params?.id).trim();
+      if (!aid) return okResp("");
+      const api = context?.tsApi?.pluginData;
+      try {
+        const cur: any = await api?.get?.(spriteAssetKey(aid));
+        const dataUrl = (cur && typeof cur === "object") ? String(cur.dataUrl || "") : (typeof cur === "string" ? cur : "");
+        return okResp(dataUrl);
+      } catch { return okResp(""); }
+    }
+
+    case "sys_sprite_asset_replace": {
+      /* ★ 2026-12-27 前端色键抠图的**落库通道**（副本实体「纯色键抠图」模式）。
+       *   真因：iframe（前端）直写 pluginData 走宿主代理（postMessage tf_plugin_data），
+       *   在 dev-host 桩下**不回执/超时** → 抠好的图写不回去，图库里仍是品红底（实测）。
+       *   后端 putSpriteAsset 走宿主 pluginData（可靠）→ 由前端把抠好的图回传、后端覆盖同名资产。
+       *   覆盖的是同一个 dataKey（sprite_asset:<id>），图库条目与所有引用处一起变透明。
+       *   安全边界：只允许覆盖**已存在**的 sprite 资产 id（防止凭空造 key 占库）。 */
+      const aid = str(params?.id).trim();
+      const image = str(params?.image);
+      if (!aid || !image.startsWith("data:")) return okResp("缺少资产 id 或图片数据");
+      const api = context?.tsApi?.pluginData;
+      let existed = false;
+      try {
+        const cur: any = await api?.get?.(spriteAssetKey(aid));
+        existed = !!(cur && (typeof cur === "object" ? (cur.dataUrl || cur.value) : cur));
+      } catch { existed = false; }
+      if (!existed) return okResp("资产不存在或已过期，请重新生成");
+      const okPut = await putSpriteAsset(api, aid, image, { source: "npc_cut", createdAt: Date.now() });
+      if (!okPut) {
+        await noteSpriteCut(s, context, aid, false, "资产覆盖失败（宿主拒收）");
+        return okResp("资产覆盖失败，请重试");
+      }
+      // ★ 2026-12-27 写后**读回校验**：大 dataURL（抠后 1024px PNG 可达 400KB+）有可能被
+      //   宿主/代理截断 → 存进去的是坏图 → 用户看到的还是品红底（且毫无提示）。
+      //   这里读回来比对长度，不一致就判失败并把提示写进 state（前端能看到）。
+      let verified = false;
+      try {
+        const back: any = await api?.get?.(spriteAssetKey(aid));
+        const backUrl = (back && typeof back === "object") ? String(back.dataUrl || "") : (typeof back === "string" ? back : "");
+        verified = backUrl.length === image.length && backUrl.length > 0;
+      } catch { verified = false; }
+      if (!verified) {
+        await noteSpriteCut(s, context, aid, false, "抠图结果回写不完整（图片过大可能被截断），可重试或改用后端抠图");
+        return okResp("抠图结果回写不完整");
+      }
+      await noteSpriteCut(s, context, aid, true, `saved:${image.slice(0, 22)}|len=${image.length}`);
+      // 条目内容不变（还是 asset: 引用），但资产本体换了 → bump 一下让前端缓存失效后重拉
+      s.spriteRevision = Math.round(num(s.spriteRevision, 0)) + 1;
+      await persistSys(context, s);
+      return okResp("抠图结果已保存");
     }
 
     case "sys_sprite_bind": {
