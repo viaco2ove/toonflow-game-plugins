@@ -2353,8 +2353,8 @@ function onDungeonInviteDrag(e: PointerEvent): void {
   const W = window.innerWidth;
   const H = window.innerHeight;
   dungeonInvitePos.value = {
-    x: Math.max(0, Math.min(W - 190, dungeonInviteDrag.px + dx)),
-    y: Math.max(0, Math.min(H - 160, dungeonInviteDrag.py + dy)),
+    x: Math.max(0, Math.min(W - 10, dungeonInviteDrag.px + dx)),
+    y: Math.max(0, Math.min(H - 10, dungeonInviteDrag.py + dy)),
   };
 }
 function onDungeonInviteDragEnd(): void {
