@@ -45,12 +45,21 @@ const props = defineProps<{
   regenBusy?: boolean;
   /** ★ 可绑定的载具（2026-12-17）：车库全部载具（含其他角色的车） */
   vehicleOptions?: Array<{ id: string; name: string; ownerName?: string }>;
+  /** ★ 编辑模式：这个副本**实际是怎么生成的**（2026-12-28）：
+   *   preset / agent / mixed / sample / fallback。
+   *   spec.genMode 是「下次重新生成时用的方式」（可改可存），不代表当前来源 ——
+   *   要判断「能不能只重新切图」必须看这个实际来源。 */
+  actualSource?: string;
 }>();
 
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "generate", form: DungeonGenForm): void;
   (e: "open-npc"): void;
+  /** ★ 2026-12-28 编辑模式：**整张重新生成**这个副本（按上面选的生成方式重做，覆盖当前地图）。
+   *  与「重新生成并切图」的区别：那个只能换图（要求副本本来就是 AI 原型图产出的）；
+   *  这个是推倒重来，任何来源的副本都能用 —— 预制副本要换成 AI 原型图就走这条。 */
+  (e: "regen-whole", form: DungeonGenForm): void;
 }>();
 
 const form = ref<DungeonGenForm>({ ...DEFAULT_GEN_FORM, ...(props.form || {}) });
@@ -90,6 +99,8 @@ const curKind = computed(() => DUNGEON_KINDS.find((k) => k.id === form.value.kin
 const curMode = computed(() => DUNGEON_GEN_MODES.find((m) => m.id === form.value.genMode) || DUNGEON_GEN_MODES[0]);
 
 function pickKind(id: string): void {
+  // ★ 编辑模式禁止改类型（按钮已 disabled，这里是事件兜底：防键盘/脚本绕过）
+  if (props.editMode) return;
   form.value.kind = id;
   const k = DUNGEON_KINDS.find((x) => x.id === id);
   if (k && !k.subtypes.some((s) => s.id === form.value.subtype)) {
@@ -98,6 +109,7 @@ function pickKind(id: string): void {
   }
 }
 function pickSubtype(id: string): void {
+  if (props.editMode) return;
   form.value.subtype = id;
   if (!form.value.title || form.value.title === defaultTitleFor(form.value.kind, "")) {
     form.value.title = defaultTitleFor(form.value.kind, id);
@@ -110,7 +122,40 @@ function pickMode(id: string): void {
 const titlePlaceholder = computed(() => defaultTitleFor(form.value.kind, form.value.subtype));
 
 /* ---------- ★ 诡异设定区（2026-12-15，诡异副本专用） ---------- */
+/** ★ 2026-12-28 编辑模式下「副本类型 / 子类型」**不可切换**的说明（实测调研结论）：
+ *  这两个字段决定的东西远不止一个标签 ——
+ *   · kind：储存位名额（空间副本不占位）、索引条目分类、载具绑定与空间映射表、生成时的危险度基准；
+ *   · subtype：诡异副本要整套 spec.weird（设定/真相/boss/怪/规则/结局/剧情），生成时的提示词与构图约束。
+ *  而「保存修改」只改信息、**不动地图本体**（地图/实体/互动点是按生成时的类型产出的）。
+ *  改类型会让副本内容与类型对不上：story→space 变成不占名额却没有空间映射与载具绑定；
+ *  quest→weird 变成诡异却没有诡异设定与结算数据 → 进去就是残缺副本。
+ *  所以编辑模式一律禁用并**明确告知**，不再出现「点了保存、再进去没变化」的静默失败。
+ *  要换类型 → 重新生成一个副本。 */
+const LOCKED_KIND_HINT = "🔒 生成后不可切换（地图内容按生成时的类型产出，改了会副本残缺）。要换类型请重新生成副本。";
+/** ★ 2026-12-28 编辑模式下的生成方式说明：genMode 是「下次重新生成时用」，不是「当前副本已是这个模式」。
+ *  用户实测踩坑：把预制副本的生成方式存成「AI 原型图」→ 以为副本变成 AI 原型图了 →
+ *  点「重新生成并切图」报错（那个副本根本没有设计单与原型图）。这里把语义讲清。 */
+const genModeHint = computed(() =>
+  props.editMode
+    ? `下次【重新生成】时使用 · 保存后不会改动当前地图（当前副本是「${actualSourceLabel.value}」生成的）`
+    : curMode.value.hint
+);
 const isWeird = computed(() => form.value.subtype === "weird");
+/** ★ 2026-12-28 实际来源的可读名 + 「重新生成并切图」能不能用。
+ *  只有「AI 原型图」产出的副本才有设计单 + 原型图可以**只换图**；
+ *  预制/样例/兜底/AI 现场生成的副本点这个按钮，后端只会报「没有保存设计单」——
+ *  用户实测踩到（把预制副本的生成方式存成「AI 原型图」后点按钮报错）。
+ *  这里提前禁用并说清该走哪个入口，不再让用户点了才知道不行。 */
+const SOURCE_LABEL: Record<string, string> = {
+  preset: "预制", sample: "样例图", agent: "AI 生成", mixed: "混合", fallback: "兜底",
+};
+const actualSourceLabel = computed(() => SOURCE_LABEL[String(props.actualSource || "")] || "未知");
+/** 能否只换图：有原型图 = 这副本确实是 AI 原型图产出的（原型图读不到也按不可用处理，避免点了才报错） */
+const canRegenProto = computed(() => !!props.protoImage);
+const regenProtoBlockHint = computed(() =>
+  `这个副本是「${actualSourceLabel.value}」生成的，没有 AI 设计单与原型插画，不能只换图。` +
+  `要换成 AI 原型图：点旁边的【🔁 重新生成副本】（按上面选的生成方式整张重做）。`
+);
 /** ★ 绑定载具名（摘要用） */
 const boundVehicleName = computed(() => {
   const v = (props.vehicleOptions || []).find((x: any) => String(x?.id) === String(form.value.boundVehicleId || ""));
@@ -164,6 +209,24 @@ async function runRegenProto(): Promise<void> {
   if (typeof props.onRegenProto !== "function") return;
   // ★ 出错不关弹窗（2026-12-17）：保留上下文，让 toast 的原因看得见
   await props.onRegenProto();
+}
+
+/** ★ 整张重新生成（2026-12-28 用户要求：「你倒是提供重新生成的按钮啊」）：
+ *  破坏性操作（覆盖当前地图与内容）→ 按钮内二次确认：第一次点只变文案，再点一次才发事件。
+ *  不用 window.confirm（弹窗里会被 iframe 吞掉/风格不统一）。 */
+const regenWholeArmed = ref(false);
+let regenWholeTimer = 0;
+function runRegenWhole(): void {
+  if (!regenWholeArmed.value) {
+    regenWholeArmed.value = true;
+    window.clearTimeout(regenWholeTimer);
+    regenWholeTimer = window.setTimeout(() => { regenWholeArmed.value = false; }, 4000);
+    return;
+  }
+  regenWholeArmed.value = false;
+  window.clearTimeout(regenWholeTimer);
+  const t = String(form.value.title || "").trim() || titlePlaceholder.value;
+  emit("regen-whole", { ...form.value, title: t });
 }
 
 /** ★ 重新生成地图 json（编辑模式） */
@@ -222,21 +285,38 @@ function submit(): void {
       <div class="dgm__row">
         <span class="dgm__k">副本类型</span>
         <span class="dgm__opts">
-          <button v-for="k in DUNGEON_KINDS" :key="k.id" class="dgm__opt" :class="{ 'dgm__opt--on': form.kind === k.id }" @click="pickKind(k.id)">
+          <button
+            v-for="k in DUNGEON_KINDS"
+            :key="k.id"
+            class="dgm__opt"
+            :class="{ 'dgm__opt--on': form.kind === k.id, 'dgm__opt--locked': editMode }"
+            :disabled="editMode"
+            :title="editMode ? LOCKED_KIND_HINT : ''"
+            @click="pickKind(k.id)"
+          >
             {{ k.label }}
           </button>
         </span>
-        <span class="dgm__hint">{{ curKind.hint }}</span>
+        <span class="dgm__hint">{{ editMode ? LOCKED_KIND_HINT : curKind.hint }}</span>
       </div>
 
       <!-- ② 子类型 -->
       <div class="dgm__row">
         <span class="dgm__k">子类型</span>
         <span class="dgm__opts dgm__opts--wrap">
-          <button v-for="s in curKind.subtypes" :key="s.id" class="dgm__opt dgm__opt--sm" :class="{ 'dgm__opt--on': form.subtype === s.id }" @click="pickSubtype(s.id)">
+          <button
+            v-for="s in curKind.subtypes"
+            :key="s.id"
+            class="dgm__opt dgm__opt--sm"
+            :class="{ 'dgm__opt--on': form.subtype === s.id, 'dgm__opt--locked': editMode }"
+            :disabled="editMode"
+            :title="editMode ? LOCKED_KIND_HINT : ''"
+            @click="pickSubtype(s.id)"
+          >
             {{ s.label }}
           </button>
         </span>
+        <span v-if="editMode" class="dgm__hint dgm__hint--warn">{{ LOCKED_KIND_HINT }}</span>
       </div>
 
       <!-- ③ 生成方式 -->
@@ -247,7 +327,7 @@ function submit(): void {
             {{ m.label }}<i v-if="m.cost === 'image'" class="dgm__cost">图</i><i v-else-if="m.cost === 'llm'" class="dgm__cost dgm__cost--llm">AI</i>
           </button>
         </span>
-        <span class="dgm__hint">{{ curMode.hint }}</span>
+        <span class="dgm__hint">{{ genModeHint }}</span>
       </div>
 
       <!-- ④ 副本信息 -->
@@ -335,10 +415,24 @@ function submit(): void {
           <div class="dgm__proto-info">
             <div class="dgm__proto-t">原型插画（16:9）</div>
             <div class="dgm__proto-hint">
-              {{ protoImage ? "重新生成会换一张原型插画 → 重新切图 → 整张地图外观更新" : "没读到原型插画（不是「AI 原型图」模式，或原图读取超时）" }}
+              {{ protoImage ? "重新生成会换一张原型插画 → 重新切图 → 整张地图外观更新" : regenProtoBlockHint }}
             </div>
-            <button class="dgm__btn" :disabled="regenBusy" @click="runRegenProto">
+            <button
+              class="dgm__btn"
+              :disabled="regenBusy || !canRegenProto"
+              :title="canRegenProto ? '' : regenProtoBlockHint"
+              @click="runRegenProto"
+            >
               {{ regenBusy ? "生成中…" : "🎨 重新生成并切图" }}
+            </button>
+            <!-- ★ 2026-12-28：整张重新生成（任何来源都能用；破坏性 → 按钮内二次确认） -->
+            <button
+              class="dgm__btn dgm__btn--main"
+              :disabled="regenBusy"
+              :title="`按上面选的生成方式整张重做这个副本，覆盖当前地图与内容`"
+              @click="runRegenWhole"
+            >
+              {{ regenWholeArmed ? "⚠ 再点一次确认（覆盖当前地图）" : "🔁 重新生成副本" }}
             </button>
           </div>
         </div>
@@ -512,6 +606,10 @@ function submit(): void {
 }
 .dgm__opt--sm { padding: 4px 9px; font-size: 11px; }
 .dgm__opt--on { background: rgba(255, 215, 106, 0.22); border-color: rgba(255, 215, 106, 0.5); color: #ffe6a8; }
+/* ★ 编辑模式下类型/子类型被锁：禁用态要看得出「不可点」（不是坏掉，是有意锁） */
+.dgm__opt--locked { cursor: not-allowed; opacity: 0.55; }
+.dgm__opt--locked.dgm__opt--on { opacity: 0.9; }
+.dgm__hint--warn { color: #ffb37a; }
 .dgm__cost { font-style: normal; font-size: 9px; margin-left: 4px; color: #7ed07e; }
 .dgm__cost--llm { color: #9fc4ff; }
 .dgm__hint { font-size: 11px; color: #7d8b99; line-height: 1.5; }

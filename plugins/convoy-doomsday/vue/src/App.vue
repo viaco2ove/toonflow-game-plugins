@@ -1353,6 +1353,10 @@ async function onSysDungeonEdit(entry: any): Promise<void> {
     subtype: String(loaded.save.subtype || ""),
     title: String(loaded.save.title || ""),
     spec,
+    // ★ 2026-12-28：这个副本**实际是怎么生成的**（preset / agent / mixed / sample / fallback）。
+    //   spec.genMode 现在是「下次重新生成时用的方式」（可改可存），不再是「当前实际来源」——
+    //   弹窗要靠它区分「已是 AI 原型图副本（可重新切图）」和「不是（只能整张重新生成）」。
+    source: String((loaded.save as any).source || ""),
   };
   // ★ 原型图（AI 原型图模式）：读宿主存的原图引用 → 修改面板显示
   dungeonProtoImage.value = "";
@@ -1424,6 +1428,11 @@ async function onSysDungeonSaveEdit(form: DungeonGenForm): Promise<void> {
     time: form.time,
     risk: form.risk,
     dangerLv: form.dangerLv,
+    // ★ 生成方式（2026-12-28 修「切换生成方式 → 保存 → 再进去没变化」）：
+    //   回显读的是 spec.genMode（见 onSysDungeonEdit），而这里此前**漏写**该字段
+    //   → 保存后 spec.genMode 仍是旧值 → 再打开还是原来的生成方式。
+    //   与 viewType 同口径：它也是「下次重新生成时用的方式」，只改信息不动地图本体。
+    genMode: form.genMode,
     // ★ 背景图视角类型（2026-12-22）：落进 spec → 「重新生成并切图」按新视角出图
     viewType: form.viewType,
   };
@@ -1565,6 +1574,69 @@ async function onSysDungeonRegen(entry: any): Promise<void> {
   const key = String(entry.key || "");
   if (key) await dungeonStore.deleteDungeon(key);
   await onSysDungeonGenerate(p as DungeonGenForm);
+}
+
+/** ★ 整张重新生成（2026-12-28 用户要求：修改弹窗里给「重新生成副本」按钮）。
+ *  与「重新生成并切图」的区别：那个只能**换图**（要求副本本来就是 AI 原型图产出的）；
+ *  这个是**推倒重来**——按弹窗里选的生成方式整张重做，任何来源的副本都能用
+ *  （预制副本要换成 AI 原型图就走这条）。
+ *  用**原 key** 生成 → 落档命中已有条目（convoyDungeon.saveDungeon）→ 编号 / 锁定 / 访问次数都保留，
+ *  不新占储存位名额。生成是长任务（AI 原型图要几分钟）→ 关弹窗 + 状态写回条目，列表上能看进度。 */
+async function onSysDungeonRegenWhole(form: DungeonGenForm): Promise<void> {
+  const key = String(dungeonEditing.value?.key || "");
+  if (!key) { showToast("⚠ 没有副本 key，无法重新生成"); return; }
+  if (dungeonGenBusy.value) { showToast("⚠ 已有副本正在生成，请等它结束"); return; }
+  dungeonGenBusy.value = true;
+  dungeonGenBusyText.value = "正在重新生成副本…";
+  dungeonGenOpen.value = false;
+  dungeonEditing.value = null;
+  try {
+    void dungeonStore.markGenState(key, "generating", "", "重新生成中…").catch(() => {});
+    void onSysDungeonLoadList();
+    const r = await generateDungeon({
+      key,
+      kind: form.kind,
+      subtype: form.subtype,
+      genMode: form.genMode,
+      title: form.title,
+      desc: form.desc,
+      props: form.props,
+      events: form.events,
+      prompt: form.prompt,
+      boundVehicleId: form.boundVehicleId,
+      weather: form.weather,
+      time: form.time,
+      risk: form.risk,
+      dangerLv: form.dangerLv,
+      viewType: form.viewType,
+      weirdOrigin: form.weirdOrigin,
+      weirdHeart: form.weirdHeart,
+      weirdTruthCount: form.weirdTruthCount,
+      weirdRuleCount: form.weirdRuleCount,
+      weirdHasBoss: form.weirdHasBoss,
+      weirdMobCount: form.weirdMobCount,
+      weirdNpcCount: form.weirdNpcCount,
+      weirdSurviveSec: form.weirdSurviveSec,
+      onProgress: (t: string) => {
+        dungeonGenBusyText.value = t;
+        void dungeonStore.markGenState(key, "generating", "", t).catch(() => {});
+      },
+    });
+    if (!r.ok) {
+      await dungeonStore.markGenState(key, "failed", r.msg.replace(/^无法进入：/, ""));
+      showToast(`⚠ ${r.msg}`);
+    } else {
+      await dungeonStore.markGenState(key, "ok");
+      showToast(r.degraded ? `⚠ ${r.msg}` : `已按新方式重新生成：${r.msg}`, r.degraded ? 5000 : 2600);
+    }
+  } catch (e: any) {
+    await dungeonStore.markGenState(key, "failed", String(e?.message || e).slice(0, 60));
+    showToast(`⚠ 重新生成异常：${String(e?.message || e).slice(0, 60)}`);
+  } finally {
+    dungeonGenBusy.value = false;
+    dungeonGenBusyText.value = "";
+    void onSysDungeonLoadList();
+  }
 }
 
 /** ★ 副本内容统计（2026-12-18 用户实测：「写着无 boss 但是有」）：
@@ -16853,6 +16925,7 @@ watch(() => state.value?.phase, (p) => {
         v-if="dungeonGenOpen"
         :form="dungeonEditing ? dungeonGenFormPrefill : DEFAULT_GEN_FORM"
         :edit-mode="!!dungeonEditing"
+        :actual-source="String((dungeonEditing as any)?.source || '')"
         :dice-fn="onSysDungeonDice"
         :proto-image="dungeonProtoImage"
         :npc-rows="dungeonNpcRows"
@@ -16862,6 +16935,7 @@ watch(() => state.value?.phase, (p) => {
         :on-regen-proto="onSysDungeonRegenProto"
         :on-regen-map="onSysDungeonRegenMap"
         @open-npc="onSysDungeonOpenNpc"
+        @regen-whole="onSysDungeonRegenWhole"
         :busy="dungeonGenBusy"
         :busy-text="dungeonGenBusyText"
         @close="dungeonGenOpen = false; dungeonEditing = null"
@@ -18921,7 +18995,7 @@ body {
   border-radius: 0;
   cursor: pointer;
   border: 2px solid #4f4f4f;
-  background: #2a2b2b;
+  background: #2a2b2b3b;
   color: #ececec;
   font-size: 9px;
   display: flex;

@@ -62,16 +62,43 @@ export function keyOutMagenta(dataUrl: string, keepSize = false): Promise<string
         ctx.drawImage(im, 0, 0);
         const data = ctx.getImageData(0, 0, c.width, c.height);
         const px = data.data;
-        let minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+        const W = c.width, H = c.height;
+        /* ★ 2026-12-28 用**四角实测背景色**做基准（用户实测踩坑：模型画的品红偏暗偏紫 #D700BE，
+         *   b 通道只有 190 → 旧判据 `r>200 && b>200 && g<90` 不成立 → 背景全落进「半透明羽化」档
+         *   alpha=90 → 叠在深色面板上就是一片深紫红，看起来像「没抠掉」）。
+         *   现在：先采四角 + 四边中点求背景基准色，四角一致（确认是纯色背景）就按
+         *   「与背景色的距离」分档——背景全透明、过渡带羽化、主体保留；
+         *   四角不一致（主体占满画面）→ 退回原品红判据，避免误抠主体。 */
+        const pts: Array<[number, number]> = [
+          [2, 2], [W - 3, 2], [2, H - 3], [W - 3, H - 3],
+          [W >> 1, 2], [W >> 1, H - 3], [2, H >> 1], [W - 3, H >> 1],
+        ];
+        const samples: Array<[number, number, number]> = [];
+        for (const [X, Y] of pts) {
+          const idx = (Math.max(0, Math.min(H - 1, Y)) * W + Math.max(0, Math.min(W - 1, X))) * 4;
+          samples.push([px[idx], px[idx + 1], px[idx + 2]]);
+        }
+        const median = (v: number[]): number => { const s = v.slice().sort((a, b) => a - b); return s[s.length >> 1]; };
+        const bg = [median(samples.map((s) => s[0])), median(samples.map((s) => s[1])), median(samples.map((s) => s[2]))];
+        let spread = 0;
+        for (const s of samples) {
+          spread = Math.max(spread, Math.abs(s[0] - bg[0]) + Math.abs(s[1] - bg[1]) + Math.abs(s[2] - bg[2]));
+        }
+        const useBgKey = spread < 60;   // 八个采样点一致 → 确认是纯色背景
+        let minX = W, minY = H, maxX = -1, maxY = -1;
         for (let i = 0; i < px.length; i += 4) {
           const r = px[i], g = px[i + 1], b = px[i + 2];
-          // 品红判定（高红高蓝低绿）；边缘容差带半透明羽化
-          if (r > 150 && b > 150 && g < 130 && Math.abs(r - b) < 90) {
+          if (useBgKey) {
+            const d = Math.abs(r - bg[0]) + Math.abs(g - bg[1]) + Math.abs(b - bg[2]);
+            if (d < 50) px[i + 3] = 0;            // 背景 → 全透明
+            else if (d < 120) px[i + 3] = 90;     // 主体边缘过渡带 → 羽化
+          } else if (r > 150 && b > 150 && g < 130 && Math.abs(r - b) < 90) {
+            // 四角不是纯色背景 → 退回原品红判据（高红高蓝低绿）；边缘容差带半透明羽化
             px[i + 3] = r > 200 && b > 200 && g < 90 ? 0 : 90;
           }
           if (px[i + 3] > 40) {
             const p = i / 4;
-            const x = p % c.width, y = Math.floor(p / c.width);
+            const x = p % W, y = Math.floor(p / W);
             if (x < minX) minX = x; if (x > maxX) maxX = x;
             if (y < minY) minY = y; if (y > maxY) maxY = y;
           }

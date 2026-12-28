@@ -12363,7 +12363,7 @@ body {
   border-radius: 0;
   cursor: pointer;
   border: 2px solid #4f4f4f;
-  background: #2a2b2b;
+  background: #2a2b2b3b;
   color: #ececec;
   font-size: 9px;
   display: flex;
