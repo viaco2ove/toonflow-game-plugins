@@ -2665,11 +2665,11 @@ async function migrateSpriteAssetsInline(api: any, s: FieldSurvivalState): Promi
   //    npcCards/parked 仍是迁移前 ensureNpcCards 用旧 binds 建出的 dataURL 版
   //    （persistSys 调用点在帧内位于 ensureNpcCards 之后），要再等 20 拍才更新。
   if (changed) {
-    (s.entities || []).forEach((e) => { if (e) applySpriteBindToEntities(s, String(e.id)); });
+    (s.entities || []).forEach((e) => { if (e) applySpriteBindToEntities(s, spriteBindKeyOf(e)); });
     const pk: any = (s as any).parked || {};
     Object.keys(pk).forEach((k) => {
       (Array.isArray(pk[k]) ? pk[k] : []).forEach((pe: any) => {
-        if (pe) applySpriteBindToEntities(s, String(pe.id));
+        if (pe) applySpriteBindToEntities(s, spriteBindKeyOf(pe));
       });
     });
     ensureNpcCards(s, s.levelName || "");
@@ -9204,10 +9204,24 @@ async function generateSpriteByAI(
 }
 
 /** ★ 实体形象：把绑定应用到实体（含 parked）——绑定/解绑后立即生效，不用等下一次 ensureNpcCards */
+/** 实体的形象键：被邀请进空间副本的客人实体（spaceguest_<角色id>_<ts>）id ≠ 角色 id，
+ *  形象绑定按**来源角色 id**（originRoleId）查；普通实体就是自己的 id。 */
+function spriteBindKeyOf(e: any): string {
+  return String((e as any)?.originRoleId || e?.id || "");
+}
+
 function applySpriteBindToEntities(s: FieldSurvivalState, target: string): void {
-  const ov = spriteOverrideFor(s, target);
+  const t = String(target ?? "");
+  const hit = (e: any) => !!e && (String(e.id) === t || spriteBindKeyOf(e) === t);
   const setOn = (e: any) => {
     if (!e) return;
+    // ★ 2026-12-29 修「副本里邀请来的角色换形象没变化」：按**该实体自己的形象键**查绑定，
+    //   而不是按调用方传来的 target ——
+    //   · 之前只认 id === target：spaceguest_npc_1_xxx 永远匹配不上 binds["npc_1"] →
+    //     用户点「选用」回执成功、binds 也更新了，场上那个角色纹丝不动；
+    //   · 更隐蔽的是 ensureNpcCards 每轮按**实体 id**（spaceguest_…）调本函数 → binds 查不到
+    //     → 走解绑分支把刚贴上的形象 delete 掉。改成按实体形象键查后两个问题一起消。
+    const ov = spriteOverrideFor(s, spriteBindKeyOf(e));
     if (ov) {
       // ★ 写入 entity.customSprite 通道：渲染层优先于 tileset，画 canvas 上的整张图
       (e as any).customSprite = {
@@ -9226,11 +9240,11 @@ function applySpriteBindToEntities(s: FieldSurvivalState, target: string): void 
       if (_src !== "dungeon" && _src !== "dungeon_weird") delete (e as any).customSprite;
     }
   };
-  (s.entities || []).forEach((e) => { if (String(e.id) === target) setOn(e); });
+  (s.entities || []).forEach((e) => { if (hit(e)) setOn(e); });
   const parkedObj: any = (s as any).parked || {};
   Object.keys(parkedObj).forEach((k) => {
     (Array.isArray(parkedObj[k]) ? parkedObj[k] : []).forEach((pe: any) => {
-      if (String(pe?.id) === target) setOn(pe);
+      if (hit(pe)) setOn(pe);
     });
   });
 }
@@ -9242,11 +9256,11 @@ function ensureNpcCards(s: FieldSurvivalState, levelName: string): void {
   // ★ 优先按当前 binds 把 entity.avatarPath 同步到「应显示的图」
   //   （删除/解绑后 entity 还没被外部改，prev 里的 avatarPath 是上次的绑定值，
   //    直接用作 buildCard 兜底会回弹；先让 entity 与 binds 对齐再走 buildCard）
-  (s.entities || []).forEach((e) => { if (e) applySpriteBindToEntities(s, String(e.id)); });
+  (s.entities || []).forEach((e) => { if (e) applySpriteBindToEntities(s, spriteBindKeyOf(e)); });
   const parkedObjPre: any = (s as any).parked || {};
   Object.keys(parkedObjPre).forEach((k) => {
     (Array.isArray(parkedObjPre[k]) ? parkedObjPre[k] : []).forEach((pe: any) => {
-      if (pe) applySpriteBindToEntities(s, String(pe.id));
+      if (pe) applySpriteBindToEntities(s, spriteBindKeyOf(pe));
     });
   });
   const party = s.partyIds || [];
@@ -9363,12 +9377,12 @@ function ensureNpcCards(s: FieldSurvivalState, levelName: string): void {
   // ★ 实体形象：应用 binds → 写 entity.customSprite（applySpriteBindToEntities）
   //   不再写 entity.avatarPath（那是头像小图通道，customSprite 走 canvas 立绘通道）
   (s.entities || []).forEach((e) => {
-    if (e) applySpriteBindToEntities(s, String(e.id));
+    if (e) applySpriteBindToEntities(s, spriteBindKeyOf(e));
   });
   const parkedSprite: any = (s as any).parked || {};
   Object.keys(parkedSprite).forEach((k) => {
     (Array.isArray(parkedSprite[k]) ? parkedSprite[k] : []).forEach((pe: any) => {
-      if (pe) applySpriteBindToEntities(s, String(pe.id));
+      if (pe) applySpriteBindToEntities(s, spriteBindKeyOf(pe));
     });
   });
 }
@@ -11323,7 +11337,9 @@ async function handle_action_inner(
           gent.dungeonKey = dkey;
           gent.isLocal = true;
           (gent as any).originRoleId = gid;
+          // ★ 2026-12-29：客人实体形象跟**来源角色**的绑定走（落地时就贴，不等下一次 apply）
           s.entities.push(gent);
+          applySpriteBindToEntities(s, gid);
         }
         // 玩家落回副本入口
         const dent = (dspec.entrance || {}) as Record<string, any>;
@@ -14078,6 +14094,22 @@ async function handle_action_inner(
           ? { x: num(params.player.x, 0), y: num(params.player.y, 0) }
           : null;
         tpAllyNear(s, e, _refPos);
+        // ★ 2026-12-29 修「召唤出来的队友不显示自定义形象」（用户报「没有变化」）：
+        //   玩家在实体形象弹窗给队友【选用】形象 → sys_sprite_bind 只把它记进
+        //   spriteBinds[角色id]（绑定那一刻她不在场上，applySpriteBindToEntities
+        //   找不到目标实体，只写绑定表）。之后召唤 → spawnRoleEntity/parked 接回
+        //   **新生成的实体不查 spriteBinds** → 场上队友不显示自定义形象。
+        //   修法：召唤/接回就位后，按角色 id 查绑定并贴到实体上（与
+        //   applySpriteBindToEntities 同款字段；roleType npc/other 的绑定键=target=角色id）。
+        const _bind = (s as any).spriteBinds?.[rid] || (s as any).spriteBinds?.[e.id];
+        if (_bind && str(_bind.image)) {
+          e.customSprite = {
+            image: str(_bind.image),
+            source: str(_bind.source, ""),
+            prompt: str(_bind.prompt, ""),
+            createdAt: Math.round(num(_bind.createdAt, 0)),
+          };
+        }
       }
 
       // ★ 2026-12-02 修正：召唤 = 只把角色叫到身边，**不改阵营**（用户澄清：
@@ -14226,6 +14258,33 @@ async function handle_action_inner(
       ent.mapName = s.levelName || "";
       ent.dungeonKey = String(dc.key);
       ent.isLocal = true;
+      // ★ 2026-12-29 修「邀请也出现问题」：**场上已有该角色的实体（玩家召唤进来的
+      //   ally，或上一位客人）→ 复用它，不再生成第二份**。
+      //   用户实测：副本里召唤孙茜茜（sys_party 生成 ally npc_3）→ 再邀请 →
+      //   又生成 spaceguest → **同一角色两份实体并存**（一个跟随交互、一个站桩，
+      //   用户看到「两个孙茜茜」）。
+      //   复用语义：应答台词 / 好感度 / 客人台词记录照走；实体就用场上那份
+      //   （她在副本里 = 已经「接受邀请进场」，无需再落一个客人）。
+      {
+        const _rid = String(c.id || roleId);
+        const _exist = s.entities.find((x: any) => x.alive !== false
+          && (String(x.id) === _rid
+            || String((x as any).originRoleId || "") === _rid
+            || String((x as any).name || "") === String(c.name || "")));
+        if (_exist) {
+          // 好感度 + 台词记录照走（实体复用，不落新客人）
+          const aff2 = await changeAffinity(context, s, _rid, 5, "接受空间邀请");
+          pushEvent(s, `${c.name} 接受了邀请：${doc.reply}（好感度 ${aff2.value}·${aff2.tier}${aff2.tierChanged ? " ↑" : ""}）`);
+          const _lines2: Record<string, any[]> = ((s as any).dungeonGuestLines && typeof (s as any).dungeonGuestLines === "object")
+            ? (s as any).dungeonGuestLines
+            : ((s as any).dungeonGuestLines = {});
+          const _lk2 = String(dc.key || "");
+          const _arr2 = Array.isArray(_lines2[_lk2]) ? _lines2[_lk2] : (_lines2[_lk2] = []);
+          _arr2.push({ who: String(c.name || roleId), roleId: _rid, text: String(doc.reply || "").slice(0, 120), at: Date.now() });
+          if (_arr2.length > 8) _arr2.splice(0, _arr2.length - 8);
+          return { code: 0, message: "ok", state: s, response: `${c.name}：「${doc.reply}」（好感度 ${aff2.value}·${aff2.tier}${aff2.tierChanged ? "，关系提升！" : ""}）` };
+        }
+      }
       // ★ 2026-12-17：记下来源角色 id —— 托管名单按**角色 id** 匹配，
       //   临时实体 id 是 spaceguest_<roleId>_<ts> → 不记的话被邀请的角色永远不被 AI 托管。
       (ent as any).originRoleId = String(c.id || roleId);
@@ -14240,6 +14299,7 @@ async function handle_action_inner(
         }
       }
       s.entities.push(ent);
+      applySpriteBindToEntities(s, ent.originRoleId);
       // ★ 2026-12-21：客人名单存进副本上下文 → 玩家在副本里刷新页面后，
       //   宿主的 start 能把这个旁观者实体复原出来（否则客人凭空消失，AI 托管也没人可驱）。
       {
@@ -14322,7 +14382,9 @@ async function handle_action_inner(
         gent.dungeonKey = key;
         gent.isLocal = true;
         (gent as any).originRoleId = gid;
+        // ★ 2026-12-29：客人实体形象跟**来源角色**的绑定走（落地时就贴，不等下一次 apply）
         s.entities.push(gent);
+        applySpriteBindToEntities(s, gid);
       }
       // 关卡与落点归位（副本入口）
       const dent = ((dc.spec as any)?.entrance || {}) as Record<string, any>;

@@ -5734,7 +5734,14 @@ function getEntityAvatar(e: Entity): HTMLImageElement | undefined {
   // 优先用 entity 上的 avatarPath
   if (e.avatarPath) return loadAvatar(e.avatarPath);
   // 否则从 roles 里找
-  const role = roles.value.find((r) => r.id === e.id);
+  let role = roles.value.find((r) => r.id === e.id);
+  // ★ 2026-12-29：与 entityAvatarPath 对齐——被邀请进空间副本的客人实体 id =
+  //   spaceguest_<roleId>_<ts>，按 id 找不到角色。此前只这里漏了 originRoleId 回找：
+  //   entityAvatarPath 判「有头像」→ 走 drawImage 分支，但本函数返回 undefined
+  //   → 头顶圆圈画不出正确头像（渲染用的是这个函数的返回值）。
+  if (!role?.avatarPath && (e as any).originRoleId) {
+    role = roles.value.find((r) => r.id === (e as any).originRoleId);
+  }
   if (role?.avatarPath) return loadAvatar(role.avatarPath);
   return undefined;
 }
@@ -15651,22 +15658,22 @@ async function bootPlugin() {
       //   规则：客户端权威（mapnpc_* 与 mapmob_ 训练假人）**覆盖** incoming 的同 id 实体——
       //   事件脚本会改它们的 side/hp（假人开战），mock/宿主侧的副本是旧快照，
       //   以宿主为准会把脚本改的状态每 tick 回滚（实测：side=enemy 1s 内被打回 neutral）。
+      /* ★ 2026-12-29 修「召唤不出来」死循环（重大）：这里原来扫的是 **incoming**——
+       *   凡 npc_ 前缀 ally/spectator 一律从 incoming 剔除、再从上一帧账本（localNpcs）
+       *   回补。但账本源 prevEntities = 上一帧**合并后**的 entities：
+       *   新召唤的队友**首次出现**就被剔除 → 账本里永远没有它 → 回补永远空 →
+       *   **永远显示不出来**（实测：召唤回执成功、实体 50ms~3s 六个采样点从未出现）。
+       *   开局选为友方的队友同理（第一帧就被这条规则杀掉）。
+       *   修法：**只剔「账本里已有的 id」**（防叠加的目的只是别让客户端份与宿主份重复）；
+       *   账本里没有的 = 首次出现 → **保留 incoming**（宿主新建的权威实体直接上屏，
+       *   下一帧自然进 prevEntities 账本，之后按防叠加逻辑工作）。
+       *   mapnpc_* 与训练假人的「客户端覆盖」语义不变（它们本来就靠账本回补脚本状态）。 */
       const incomingClientIds = new Set(
-        incoming.entities
+        localNpcs
           .filter((e: any) => {
             if (typeof e?.id !== "string") return false;
             if (e.id.startsWith("mapnpc_")) return true;
             if (e.id.startsWith("mapmob_") && (e as any).trainingDummy === true) return true;
-            // ★ 载具 veh_* **不走**「客户端覆盖」——车是宿主 handleConvoyMock 建的
-            //   （convoy_vehicle_summon → s.entities.push），宿主那份才是权威。
-            //   2026-12-12 实测：把 veh_ 放进这里 → 宿主推回的 veh_ 被剔除，而客户端
-            //   prevEntities 里从来没有这辆车（宿主新建的）→ 保护集没得回补 → 车消失
-            //   （hostVeh=1 / frameStateVeh=0，用户报「载具未出现在场上」）。
-            //   所以 veh_ 保持 incoming 原样（宿主权威），不进 incomingClientIds。
-            // ★ 2026-12-08 队友实体（npc_ 前缀 ally/spectator，进保护集的 V13 修复）同款：
-            //   同 id 的宿主副本必须剔除后再由客户端保护集回补一份——否则 incoming 的
-            //   队友 + 回补的队友每拍叠加，5 名队友每 tick 净 +5（实测半小时堆到 300 个，
-            //   编排名册跟着爆炸 → 弹幕/剧情链全灭）。
             return e.id.startsWith("npc_") &&
               ((e as any)?.side === "ally" || (e as any)?.side === "spectator");
           })
@@ -15718,10 +15725,19 @@ async function bootPlugin() {
           if (typeof e?.id === "string" && e.id.startsWith("npc_")) {
             const hostA = hostAllyStates.get(e.id);
             if (!hostA) return e;
+            // ★ 2026-12-29 修「选用新形象后场上队友不换」（用户实测）：customSprite
+            //   的更新发生在**宿主侧**（sys_sprite_bind → applySpriteBindToEntities），
+            //   回补时必须一并带回——上一版只回填 hp/x/y 等，customSprite 一直用
+            //   客户端旧快照 → 选用新形象后场上队友永远显示旧形象。
+            //   宿主份没有 customSprite（恢复默认/解绑，宿主已 delete）→ 置 undefined
+            //   同步清掉客户端残留（恢复默认才真正生效）。
+            //   exSprite：宿主生成普通队友不带 → 宿主有值才覆盖（不洗 npc_ex 兜底）。
             return {
               ...e,
               hp: hostA.hp, maxHp: hostA.maxHp, alive: hostA.alive, deathMs: hostA.deathMs,
               x: hostA.x, y: hostA.y, facing: hostA.facing,
+              customSprite: (hostA as any).customSprite,
+              ...((hostA as any).exSprite ? { exSprite: (hostA as any).exSprite } : {}),
             };
           }
           // ★ 2026-12-11 面板召唤的敌对怪（mapnpc_pfresh_*）：宿主收编后由宿主 AI 驱动，
