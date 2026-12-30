@@ -20,6 +20,14 @@
  *   · 每条规则必须有**真实存在的载体**（carrier），否则它在运行时永不触发（假诡异）。
  */
 
+/** ★ 2026-12-30：模板规则**按主题 keys 取组**，不再写死 WEIRD_THEME_RULES 下标——
+ *  2026-12-17 往数组最前面插入「树木组」后，后面所有组整体 +1，写死的下标全部错位：
+ *  喜鹊楼（红衣新娘）拿到「别折柳枝/别踩树根」、停运医院拿到婚礼组、断电水厂拿到学校组。 */
+function themeRulesOf(keys: string[]): WeirdRuleSpec[] {
+  const g = WEIRD_THEME_RULES.find((x) => x.keys.some((k) => keys.includes(k)));
+  return (g ? g.rules : WEIRD_FALLBACK_RULES).map((r) => ({ ...r }));
+}
+
 /* ============================================================
    一、数据结构
    ============================================================ */
@@ -641,7 +649,7 @@ export function weirdTemplates(): WeirdTemplate[] {
         { id: "matchmaker", name: "媒婆", desc: "「穿上的都回不来，你要当第三个？」", at: { x: -2, y: 2 } },
       ],
       areas: [{ id: "bride_room", name: "婚房", x: 10, y: -3, w: 8, h: 7 }],
-      rules: WEIRD_THEME_RULES[0].rules,
+      rules: themeRulesOf(["喜", "婚", "嫁", "新娘", "喜铺"]),   // ★ 婚礼组（此前下标 [0] 错位成树木组）
       interact: [
         { kind: "轿子", desc: "空轿子，轿杆是热的", action: "story" },
         { kind: "纸人堆", desc: "纸人嘴上贴着「噤声」纸条", action: "explore" },
@@ -689,7 +697,7 @@ export function weirdTemplates(): WeirdTemplate[] {
       ],
       npcs: [{ id: "patient", name: "病人", desc: "他一直盯着天花板", at: { x: -6, y: 5 } }],
       areas: [{ id: "ward404", name: "404 病房", x: 8, y: -4, w: 7, h: 6 }],
-      rules: WEIRD_THEME_RULES[1].rules,
+      rules: themeRulesOf(["医院", "住院", "病", "医护", "停电"]),   // ★ 医院组（此前下标 [1] 错位成婚礼组）
       interact: [
         { kind: "值班室", desc: "桌上的茶还冒着热气", action: "story" },
         { kind: "心电监护仪", desc: "屏幕上的波形一直很平", action: "explore" },
@@ -736,7 +744,7 @@ export function weirdTemplates(): WeirdTemplate[] {
       ],
       npcs: [{ id: "watcher", name: "值守员", desc: "他看着水位，一句话不说", at: { x: -7, y: 3 } }],
       areas: [{ id: "flooded", name: "淹掉的配电间", x: 9, y: -5, w: 8, h: 6 }],
-      rules: WEIRD_THEME_RULES[3].rules,
+      rules: themeRulesOf(["矿", "巷", "矿井", "岔口", "水厂", "泵"]),   // ★ 矿/水厂组（此前下标 [3] 错位成学校组）
       interact: [
         { kind: "泵房", desc: "泵还在响，只是没在抽水", action: "story" },
         { kind: "水位标尺", desc: "水痕一年比一年高", action: "explore" },
@@ -829,7 +837,11 @@ export function validateWeirdDesign(design: any, opts?: WeirdValidateOpts): Weir
   const o = opts || {};
   const seed = Math.abs(Math.round(Number(o.seed ?? 0))) || 1;
   const tpls = weirdTemplates();
-  const tpl = tpls[seed % tpls.length];
+  // ★ 2026-12-30：兜底模板**优先按 origin 主题匹配**——此前 seed%3 随机抽，
+  //   抽中别的主题时「同名真相借坐标」借不到 → 真相 at 全 null（热点乱落位）。
+  const _origin0 = String((design?.weird?.setting?.origin) || o.origin || "");
+  const tpl = tpls.find((t) => _origin0.includes(t.origin.title) || t.origin.keywords.some((k) => _origin0.includes(k)))
+    || tpls[seed % tpls.length];
 
   const src = (design?.weird && typeof design.weird === "object") ? design.weird : ({} as any);
   const st = (src.setting && typeof src.setting === "object") ? src.setting : ({} as any);

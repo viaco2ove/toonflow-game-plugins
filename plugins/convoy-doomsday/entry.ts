@@ -10153,6 +10153,31 @@ function reattachDungeonWeirdSprites(s: FieldSurvivalState, force: boolean = fal
   }
 }
 
+/**
+ * ★ 2026-12-30：诡异副本实体（boss / 野怪 / NPC）在「重新落地」路径里的复原。
+ *   根因：诡异实体只在 sys_dungeon_enter 里由 spawnDungeonWeirdEntities 落地一次，
+ *   而之后两条路径都是 clearDungeonEntities 后**只按 spawns 重放**（spawns 从不含诡异实体）：
+ *     ① sys_dungeon_reattach —— 前端 watch(dungeonContext.key) 在**每次进入**时都会
+ *        误判成「刷新恢复」发一次（宿主先推 dungeonContext、此刻前端还没切图）；
+ *     ② start 的刷新复原分支。
+ *   → boss/野怪/NPC 进副本的瞬间就被清空，诡异副本（AI 生成的和地图集预制的）一直是空房
+ *   （实测红衣新娘：进入后实体表只剩玩家；boss 永远上不了实体表）。
+ *   修法：两条路径重放 spawns 之后，按 spec.weird 把诡异实体再落一遍。
+ *   boss 已经被杀死（dungeonBossKilled）就不复活；立绘按 dungeonWeird 补回。
+ */
+function relandDungeonWeirdEntities(s: FieldSurvivalState, dungeonKey: string, spec: any): number {
+  const raw = dungeonWeirdOf(spec);
+  if (!raw) return 0;
+  const w = normalizeDungeonWeird(raw, num(spec?.dangerLv, 2));
+  if (!w) return 0;
+  // 运行时不往 dungeonWeird 里写进度字段，整块替换是安全的（与进副本同一口径）
+  (s as any).dungeonWeird = w;
+  const killed = (s as any).dungeonBossKilled === true;
+  const n = spawnDungeonWeirdEntities(s, dungeonKey, killed ? { ...w, boss: null } : w, spec);
+  reattachDungeonWeirdSprites(s);
+  return n;
+}
+
 /** 组队角色随击杀获得经验并升级 */
 /**
  * ★ 2026-12-02 队友经济共享 v2：
@@ -10783,7 +10808,15 @@ export async function handle_action(
 ): Promise<{ code: number; message: string; state: FieldSurvivalState; response?: string; actions?: string[]; data?: Record<string, any> }> {
   // 非受理型 action → 原样同步执行（保持既有语义）
   if (!ASYNC_ACTION_NAMES.has(action)) {
-    return handle_action_inner(action, params, state, context);
+    const r = await handle_action_inner(action, params, state, context);
+    // ★ 2026-12-30 回执归属：请求自带 opId 时，把它随回执写进 state（__respOpId 与 response
+    //   在同一次推送里到达）。前端 sendSysCmdAwait 此前只看「回执序号前进」就认账——
+    //   HUD 每 2s 的延迟 ping（还插队）/ 敌方托管的 mob_intent 等并发回执会被当成
+    //   「本次命令的结果」（实测副本里点「探查（喜帖）」弹的是「pong:pmy9wn…」、
+    //   点「交谈（守夜人）」弹的是「mob_intent: 纸扎童 → flank」）。
+    //   没带 opId 的动作写空串 → 不残留上一个动作的 opId。老前端不读这个字段，无影响。
+    try { if (r && r.state) (r.state as any).__respOpId = String((params && (params as any).opId) || ""); } catch { /* ignore */ }
+    return r;
   }
 
   const s = resolveGameState(state, context);
@@ -10825,6 +10858,7 @@ export async function handle_action(
     }
   })();
 
+  (s as any).__respOpId = opId;          // ★ 2026-12-30 回执归属（见上方非受理型分支的说明）
   return {
     code: 0,
     message: "ok",
@@ -11319,6 +11353,8 @@ async function handle_action_inner(
         const dspawns = Array.isArray((dcRestore as any).spawns) ? ((dcRestore as any).spawns as any[]) : [];
         const dguests = Array.isArray((dcRestore as any).guests) ? ((dcRestore as any).guests as any[]) : [];
         spawnDungeonEntities(s, dkey, dspawns);
+        // ★ 2026-12-30：诡异实体（_w_：boss/野怪/NPC）不在 spawns 里 → 按 spec.weird 再落一遍
+        relandDungeonWeirdEntities(s, dkey, dspec);
         // 客人复原（被邀请进空间副本的旁观者）
         const dplayer = s.entities.find((e) => e.side === "player");
         for (const g of dguests) {
@@ -14364,6 +14400,10 @@ async function handle_action_inner(
       // 重新落地副本实体（同 key 的旧实体先清）
       clearDungeonEntities(s, key);
       spawnDungeonEntities(s, key, spawns);
+      // ★ 2026-12-30：诡异实体（_w_：boss/野怪/NPC）不在 spawns 里 → 按 spec.weird 再落一遍。
+      //   这个动作在**每次进入副本**时都会被前端发一次（watch(dungeonContext.key) 误判成
+      //   刷新恢复）——不补这一句，进副本瞬间放下的 boss/野怪就被上面的 clearDungeonEntities 清空。
+      relandDungeonWeirdEntities(s, key, dc.spec);
       // 客人（被邀请进空间副本的旁观者）
       const player0 = s.entities.find((e) => e.side === "player");
       for (const g of guests) {

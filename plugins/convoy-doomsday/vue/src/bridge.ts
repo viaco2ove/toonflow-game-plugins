@@ -288,6 +288,26 @@ export function getLastHostResponse(): string {
 }
 
 /**
+ * ★ 2026-12-30 回执归属：宿主每条回执都带请求自带的 opId（写在下发 state.__respOpId，
+ * 与 response 在同一次推送里到达）。这里按到达顺序记一条短流水，等待方按自己的 opId 取回执——
+ * 「下一条回执」不一定是自己的（HUD 延迟 ping 每 2s 一条且插队、敌方托管的 mob_intent 等）。
+ */
+const hostResponseLog: Array<{ op: string; text: string }> = [];
+const HOST_RESPONSE_LOG_MAX = 12;
+let sawRespOp = false;
+/** 取指定 opId 的回执文本（流水里没有 → null） */
+export function findHostResponse(opId: string): string | null {
+  for (let i = hostResponseLog.length - 1; i >= 0; i--) {
+    if (hostResponseLog[i].op === opId) return hostResponseLog[i].text;
+  }
+  return null;
+}
+/** 宿主是否已经按 opId 回执过（= 支持归属；老宿主/桩不带 → 调用方沿用老口径） */
+export function hostEchoesRespOp(): boolean {
+  return sawRespOp;
+}
+
+/**
  * ★ 2026-12-08：groupResult 回包归档（reqId → 结果）。
  *   宿主的 state.groupResult 只有**一个槽位**，弹幕/剧情/fresh 三条链并发时
  *   互相覆盖 → 等待方按 reqId 匹配不上 → 链静默失败（用户看到「弹幕时有时无」）。
@@ -355,6 +375,11 @@ export function onHostState(handler: (data: HostState) => void): () => void {
       if (typeof d.response === "string" && d.response) {
         hostResponseSeq++;
         lastHostResponse = d.response;
+        // ★ 2026-12-30 回执归属流水：这条回执是哪个 opId 的（宿主不带 → 空串）
+        const rop = String((d.state as any)?.__respOpId || (d as any).__respOpId || "");
+        if (rop) sawRespOp = true;
+        hostResponseLog.push({ op: rop, text: d.response });
+        if (hostResponseLog.length > HOST_RESPONSE_LOG_MAX) hostResponseLog.shift();
       }
       // ★★ 2026-12-21：插件处理宿主态时抛异常不能让整条消息"静默蒸发"——
       //   异常会中断后续监听器（宿主推的下一帧状态也就丢了），且控制台看不到堆栈。

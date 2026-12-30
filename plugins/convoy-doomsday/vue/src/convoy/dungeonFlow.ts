@@ -273,6 +273,29 @@ export function alignPresetSpec(save: DungeonSave, preset: PresetDungeon): void 
 }
 
 /**
+ * ★ 2026-12-30：清掉调试期误写进预制副本档的「编译 spawns」（见 resolvePresetDungeonEx ①）。
+ *   只在档里确实有这类条目时才改；返回是否改动过（调用方据此回写档——
+ *   reattachDungeonMap 是直接读档发给宿主的，不回写的话下次复原又把这批放出来）。
+ */
+function dropDebugCompiledSpawns(save: DungeonSave, preset: PresetDungeon): boolean {
+  const w: any = preset.weird;
+  if (!w || typeof w !== "object" || !Array.isArray(save.spawns) || !save.spawns.length) return false;
+  const nm = (v: any) => String(v ?? "").trim();
+  const dup = new Set<string>();
+  if (nm(w.boss?.name)) dup.add(nm(w.boss.name));
+  for (const m of (Array.isArray(w.mobs) ? w.mobs : [])) if (nm(m?.name)) dup.add(nm(m.name));
+  for (const n of (Array.isArray(w.npcs) ? w.npcs : [])) if (nm(n?.name)) dup.add(nm(n.name));
+  const kept = save.spawns.filter((x: any) => {
+    const id = String(x?.id ?? "");
+    if (id.startsWith("t_") || id.startsWith("boss_")) return false;   // 调试期的 id 形态
+    return !dup.has(nm(x?.name));
+  });
+  if (kept.length === save.spawns.length) return false;
+  save.spawns = kept;
+  return true;
+}
+
+/**
  * 解析一个预制副本（带失败原因版）：有档读档，没档就用地图集里的图生成一档并落库。
  * fail 是给人看的「为何进不去」（空串 = 成功）；2026-12-15 用户反馈失败提示要说明原因。
  */
@@ -303,6 +326,15 @@ export async function resolvePresetDungeonEx(presetId: string): Promise<{ save: 
           loaded.save.tiled = fresh;
         }
       } catch { /* 图读不到 → 用旧档图 */ }
+    }
+    // ★ 2026-12-30：诡异副本的 boss/野怪/NPC **只由宿主按 spec.weird 落地**（_w_ 实体，
+    //   预制与 AI 生成同一条路），spawns 里不该再有它们的份。调试期曾把诡异块/交互物件
+    //   编译进 spawns 落档 → 与宿主 _w_ 实体重复（双份守夜人/媒婆、物件上叠方块）。
+    //   这里把那批误写进档的条目剔掉（只认诡异块同名 + 调试期的 id 形态，不碰玩家的物件实体 it_N）。
+    //   命中就**等回写完成**再往下走：随后 reattachDungeonMap 会直接读档发给宿主，
+    //   不回写（或回写没落盘）这一次进入就会把那批旧条目再放出来一遍。
+    if (dropDebugCompiledSpawns(loaded.save, preset)) {
+      await dungeonStore.saveDungeon(loaded.save).catch(() => { });
     }
     registerStoryMapFile(key, loaded.save.tiled);
     return { save: loaded.save, fail: "" };
@@ -638,7 +670,9 @@ function fallbackDesign(title: string, kind: string, subtype: string, dangerLv: 
       rules: tpl.rules.map((r) => ({ ...r })),
       weird: {
         setting: { origin: tpl.origin.origin, heart: tpl.origin.heart, truth: tpl.origin.truth.slice() },
-        truths: tpl.truths.map((t) => ({ id: t.id, name: t.name, desc: t.desc })),
+        // ★ 2026-12-30：真相碎片**带上模板 at**——此前只拷 id/name/desc，
+        //   落档后 at 全 null → 热点靠哈希乱落位（旧喜帖/铜镜堆在错误坐标，真相点找不齐）
+        truths: tpl.truths.map((t) => ({ id: t.id, name: t.name, desc: t.desc, at: t.at ? { ...t.at } : undefined })),
         boss: { ...tpl.boss },
         mobs: tpl.mobs.map((m) => ({ ...m })),
         npcs: tpl.npcs.map((n) => ({ ...n })),

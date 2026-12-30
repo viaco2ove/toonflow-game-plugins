@@ -18,7 +18,7 @@ declare global {
  *   - zoom ∈ [10, 30]：zoom 越大 → 视野越小（放大看脚下）
  */
 import { ref, shallowRef, reactive, computed, onMounted, onBeforeUnmount, onUnmounted, watch } from "vue";
-import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased, getHostResponseSeq, getLastHostResponse, getNetLatencyMs, onNetLatency, sendNetPing, onRtMetrics, type RtMetrics } from "./bridge";
+import { onHostState, sendToHost, sendTick, notifyLoaded, sendChat, toCloneable, isTurnBased, getHostResponseSeq, getLastHostResponse, findHostResponse, hostEchoesRespOp, getNetLatencyMs, onNetLatency, sendNetPing, onRtMetrics, type RtMetrics } from "./bridge";
 // ★ 末日车队（fs 横板化）：路段重定向 / 路段地图生成 / 路段背景 / 预生成与就绪闸门
 import { convoyRedirectLevel, prepareConvoySegment, getSegmentBackground, requestSegmentBackground, isSegmentLevel, getBuiltSegment,
   ensureBackPortalDoor,
@@ -4822,6 +4822,28 @@ function sendSysCmdAwait(action: string, params: Record<string, any> = {}, timeo
       return true;
     };
     const timer = window.setInterval(() => {
+      // ★ 2026-12-30 回执归属：先按自己的 opId 取（bridge 流水，不怕被后面的回执盖掉、
+      //   也不怕那瞬间的值已被下一个 tick 清空）。此前只看「回执序号前进」就认账 →
+      //   HUD 每 2s 的延迟 ping（还插队）/ 敌方托管的 mob_intent 等并发回执被当成
+      //   「本次命令的结果」：实测副本里点「探查（喜帖）」弹窗显示「pong:pmy9wn…」、
+      //   点「交谈（守夜人）」显示「mob_intent: 纸扎童 → flank」，真正的描述/对话被顶掉。
+      const mine = findHostResponse(opId);
+      if (mine != null) {
+        if (!switchToOpWait(mine)) {
+          window.clearInterval(timer);
+          resolve(mine);
+        }
+        return;
+      }
+      if (hostEchoesRespOp()) {
+        // 宿主已按 opId 回执 → 别的动作的回执不认，只等自己的那条（超时兜底）
+        if (Date.now() - t0 > timeoutMs) {
+          window.clearInterval(timer);
+          resolve("");
+        }
+        return;
+      }
+      // ↓ 老宿主 / 桩（回执不带 opId）才走的老口径
       // ★ 主判据：回执序号前进（可靠，不依赖文案/瞬时值）
       if (getHostResponseSeq() > seqAt) {
         const resp = getLastHostResponse() || String((state.value as any)?.response || "") || before;
@@ -10175,8 +10197,8 @@ function drawEntity(ctx: CanvasRenderingContext2D, e: Entity, avatarImg?: HTMLIm
   if (hasAvatar) {
     applyPixelPerfect(ctx);
     ctx.save();
-    // 头像底色（遮住背后内容）
-    ctx.fillStyle = "#1e1f1f";
+    // 头像底色（★ 2026-12-29 用户要求：黑底改半透明——背后内容隐约可见，不再是一块实心黑）
+    ctx.fillStyle = "rgba(30, 31, 31, 0.5)";
     ctx.beginPath();
     ctx.arc(px, avatarY + avatarSize / 2, avatarSize / 2 + 1, 0, Math.PI * 2);
     ctx.fill();

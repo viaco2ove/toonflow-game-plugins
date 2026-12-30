@@ -31,3 +31,9 @@ https://github.com/op7418/guizang-game-skill
 https://github.com/jbang2004/long-wind
 
 https://github.com/flowith-ai/OpenShanshui
+
+
+## 纸牌类游戏
+- 狼人杀
+https://www.wolf-cha.com/zh
+https://github.com/oil-oil/wolfcha
