@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Player } from "../types";
-import { avatarUrl } from "../types";
+import { faceOf } from "../types";
 
 const props = defineProps<{
   players: Player[];
@@ -34,7 +34,7 @@ function classes(p: Player): Record<string, boolean> {
   <div class="rail" :class="side === 'left' ? 'l' : 'r'">
     <button v-for="p in half()" :key="p.seat" :class="classes(p)" @click="emit('seat', p.seat)">
       <div class="tf">
-        <img :src="avatarUrl(p.art)" alt="" />
+        <img :src="faceOf(p)" alt="" :class="{ st: p.origin === 'story' && !!p.avatar }" />
         <div v-if="!p.alive" class="x">✕</div>
         <div v-if="p.claim" class="tag">{{ p.claim }}</div>
         <div v-else-if="p.voteLost" class="tag">禁票</div>

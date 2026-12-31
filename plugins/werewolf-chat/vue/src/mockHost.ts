@@ -13,12 +13,25 @@ function players(): Player[] {
     seat: i,
     name,
     art: i + 1,
+    // 前三个演示「故事角色用宿主立绘」，其余是插件内置牌面
+    avatar: i < 3 ? `./assets/portraits/${String(i + 1).padStart(2, "0")}.jpg` : "",
+    avatarBg: "",
+    origin: i < 3 ? "story" : "builtin",
     alive: i !== 4 && i !== 8,
     isHuman: i === 6,
     claim: i === 0 ? "预言家" : "",
     voteLost: false,
   }));
 }
+
+/** 演示用「故事角色池」：只用来看选人面板版式 */
+const DEMO_ROSTER = NAMES.slice(0, 8).map((name, i) => ({
+  id: `s${i}`,
+  name,
+  job: i === 6 ? "player" : "npc",
+  desc: "故事里的在场角色",
+  av: `./assets/avatars/${String(i + 1).padStart(2, "0")}.jpg`,
+}));
 
 export function buildMockState(kind: MockKind): GameState {
   const base: GameState = {
@@ -50,6 +63,8 @@ export function buildMockState(kind: MockKind): GameState {
     replayId: null,
     notice: "",
     presence: { deadSeats: [4, 8], aliveCount: 8 },
+    roster: DEMO_ROSTER as any,
+    mapset: { name: "末世牌桌（演示）", theme: "night", events: [] },
   };
 
   if (kind === "table") {

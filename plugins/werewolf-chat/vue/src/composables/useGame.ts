@@ -1,12 +1,22 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import type { Beat, GameState, UiOptions } from "../types";
-import { initBridge, onHostState, requestExit, sendAction } from "../bridge";
+import type { Beat, GameState, StoryRole, UiOptions } from "../types";
+import { initBridge, onHostState, pluginDataGet, pluginDataTemplate, requestExit, sendAction } from "../bridge";
+import { applyTheme, loadMapset, type LoadedMapset } from "../mapset";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** 板子人数（选人时的上限） */
+const BOARD_SEATS: Record<string, number> = { "8p": 8, "9p": 9, "10p": 10, "11p": 11, "12p": 12 };
 
 export function useGame() {
   const state = ref<GameState | null>(null);
   const options = reactive<UiOptions>({ board: "10p", aiMode: "scripted", pace: "balanced" });
+
+  /** 选人：故事角色按点击顺序进座位，剩下的座位由引擎补兜底角色 */
+  const castSel = ref<StoryRole[]>([]);
+  /** 地图集（读不到就是内置默认） */
+  const mapset = ref<LoadedMapset | null>(null);
+  let mapsetTried = false;
 
   const busy = ref(false);      // 请求在途（等宿主回状态）
   const playing = ref(false);   // 台词播放中
@@ -40,6 +50,29 @@ export function useGame() {
   });
 
   const activePlayer = computed(() => players.value.find((p) => p.seat === activeSeat.value) || null);
+
+  /** 宿主故事角色池（选人面板用；同一故事里增删角色，下一拍就跟着变） */
+  const roster = computed<StoryRole[]>(() => state.value?.roster || []);
+  const seatsNeed = computed(() => BOARD_SEATS[options.board] || 10);
+  const castFull = computed(() => castSel.value.length >= seatsNeed.value);
+
+  function toggleRole(role: StoryRole) {
+    const i = castSel.value.findIndex((x) => x.id === role.id);
+    if (i >= 0) {
+      castSel.value.splice(i, 1);
+      return;
+    }
+    if (castSel.value.length >= seatsNeed.value) return;
+    castSel.value.push(role);
+  }
+
+  function isPicked(id: string): boolean {
+    return castSel.value.some((x) => x.id === id);
+  }
+
+  function clearCast() {
+    castSel.value = [];
+  }
 
   /** 哪些座位此刻可以被点（pendingAsk 里出现过的数字选项） */
   const pickable = computed<Set<number>>(() => {
@@ -119,6 +152,21 @@ export function useGame() {
     typed.value = text;
   }
 
+  /** 地图集只读一次：拿到故事名（宿主 ctx.worldName 回填到 state.world）后去拉 tbg 包 */
+  async function tryLoadMapset(s: GameState) {
+    if (mapsetTried) return;
+    mapsetTried = true;
+    const qs = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
+    const story = s.world?.name || qs?.get("story") || "";
+    try {
+      const loaded = await loadMapset(story, pluginDataGet, pluginDataTemplate);
+      mapset.value = loaded;
+      applyTheme(loaded);
+    } catch (err) {
+      console.warn("[werewolf] 地图集加载失败，用内置默认", err);
+    }
+  }
+
   function applyState(s: GameState) {
     const prevPhase = state.value?.phase;
     state.value = s;
@@ -126,6 +174,7 @@ export function useGame() {
     options.aiMode = s.aiMode || options.aiMode;
     options.pace = (s.pace as UiOptions["pace"]) || options.pace;
     busy.value = false;
+    void tryLoadMapset(s);
 
     const q = s.queue || [];
     const sig = `${s.phase}|${q.map((b) => `${b.kind}:${b.t || ""}`).join("~")}`;
@@ -151,11 +200,34 @@ export function useGame() {
     history.value = [];
     current.value = null;
     typed.value = "";
-    sendAction("start", { board: options.board, aiMode: options.aiMode, pace: options.pace });
+    // ★ 选人结果按座位落位：点得早的坐前排；没点满的座位由引擎补兜底角色
+    const seats = seatsNeed.value;
+    const cast: any[] = [];
+    for (let i = 0; i < seats; i++) {
+      const r = castSel.value[i];
+      cast.push(r ? { id: r.id, name: r.name, job: r.job, av: r.av, avbg: r.avbg } : null);
+    }
+    sendAction("start", {
+      board: options.board,
+      aiMode: options.aiMode,
+      pace: options.pace,
+      cast,
+      castPick: castSel.value.map((r) => r.id),
+      mapset: mapset.value
+        ? {
+          name: mapset.value.mapset.name,
+          theme: mapset.value.mapset.theme,
+          rules: mapset.value.mapset.rules,
+          events: mapset.value.mapset.events,
+        }
+        : undefined,
+    });
   }
 
   function setOption(patch: Partial<UiOptions>) {
     Object.assign(options, patch);
+    // 板子变小 → 多选的角色从尾部退回去
+    if (castSel.value.length > seatsNeed.value) castSel.value = castSel.value.slice(0, seatsNeed.value);
     if (state.value?.phase === "LOBBY") sendAction("set_options", { ...options });
   }
 
@@ -237,6 +309,7 @@ export function useGame() {
     state, options, busy, playing, typed, current, history, narr, sel, curSeat, elapsed,
     phase, isNight, isWolfWin, players, aliveCount, activeSeat, activePlayer, pickable,
     sheet, chipText, canAdvance, showReplay,
+    roster, castSel, seatsNeed, castFull, toggleRole, isPicked, clearCast, mapset,
     boot, start, setOption, advance, pick, selectSeat, speak, chooseBadgeSignup, revealAck, leave, again, replay,
   };
 }

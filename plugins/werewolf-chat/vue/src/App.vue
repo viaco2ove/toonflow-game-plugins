@@ -41,9 +41,12 @@ const speakerLabel = computed(() => {
 
 const humanArt = computed(() => g.players.value.find((p) => p.isHuman)?.art || 1);
 
-const stageArt = computed(() => g.activePlayer.value?.art || humanArt.value);
+const stagePlayer = computed(() => g.activePlayer.value || g.players.value.find((p) => p.isHuman) || null);
 const stageDead = computed(() => g.activePlayer.value ? !g.activePlayer.value.alive : false);
 const stageWolf = computed(() => g.isNight.value && !stageDead.value);
+
+const pickedIds = computed(() => g.castSel.value.map((r) => r.id));
+const mapsetName = computed(() => g.mapset.value?.mapset?.name || "");
 
 const askable = computed(() => !!g.state.value?.pendingAsk && !g.sheet.value.lobby);
 
@@ -59,6 +62,8 @@ onBeforeUnmount(() => { if (off) off(); });
 
 <template>
   <div class="frame" :class="{ night: g.isNight.value }">
+    <!-- 地图集背景画（tbg 包里的 images/bg*.jpg），没有地图集时这块透明 -->
+    <div id="mapset-bg" class="mapset-bg" aria-hidden="true"></div>
     <SceneLayer :night="g.isNight.value" :blood="g.isWolfWin.value" />
 
     <TopBar
@@ -92,7 +97,13 @@ onBeforeUnmount(() => { if (off) off(); });
         @seat="g.selectSeat"
       />
 
-      <PortraitStage v-if="!g.sheet.value.lobby" :art="stageArt" :dead="stageDead" :wolf="stageWolf" />
+      <PortraitStage
+        v-if="!g.sheet.value.lobby"
+        :player="stagePlayer"
+        :art="humanArt"
+        :dead="stageDead"
+        :wolf="stageWolf"
+      />
 
       <SubtitleBar
         v-if="!g.sheet.value.lobby"
@@ -122,7 +133,13 @@ onBeforeUnmount(() => { if (off) off(); });
       :options="g.options"
       :busy="g.busy.value"
       :has-replay="!!g.state.value?.replayId"
+      :roster="g.roster.value"
+      :picked="pickedIds"
+      :seats-need="g.seatsNeed.value"
+      :mapset-name="mapsetName"
       @set="g.setOption"
+      @toggle="g.toggleRole"
+      @clear="g.clearCast"
       @start="g.start()"
       @replay="g.replay()"
     />

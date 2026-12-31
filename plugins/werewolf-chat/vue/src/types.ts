@@ -1,4 +1,5 @@
 /** 与 entry.ts 的 state 一一对应（只声明前端用到的字段，其余宽松处理） */
+import { resolveAssetPath } from "./hostAssets";
 
 export type Phase =
   | "LOBBY" | "SETUP" | "NIGHT_START" | "NIGHT_GUARD_ACTION" | "NIGHT_WOLF_ACTION"
@@ -12,6 +13,12 @@ export interface Player {
   name: string;
   job?: string;
   art: number;
+  /** 宿主立绘（avatarPath，已解析不了的会回落 art 图） */
+  avatar?: string;
+  /** 宿主角色背景图（avatarBgPath） */
+  avatarBg?: string;
+  /** story = 用了故事角色；builtin = 插件内置兜底角色 */
+  origin?: "story" | "builtin";
   alive: boolean;
   isHuman?: boolean;
   claim?: string;
@@ -21,6 +28,26 @@ export interface Player {
   deathReason?: string;
   voteLost?: boolean;
   idiotRevealed?: boolean;
+}
+
+/** 宿主注入的故事角色（选人池） */
+export interface StoryRole {
+  id: string;
+  name: string;
+  job?: string;
+  desc?: string;
+  /** 立绘（宿主 avatarPath 原值，展示时再解析） */
+  av?: string;
+  avbg?: string;
+}
+
+/** 地图集（tbg 包内的 mapset.json） */
+export interface MapSet {
+  name?: string;
+  theme?: string;
+  background?: string;
+  rules?: { allowBadge?: boolean; witchSelfSave?: boolean; maxDays?: number };
+  events?: string[];
 }
 
 export interface AskOption {
@@ -100,6 +127,12 @@ export interface GameState {
   replayId: string | null;
   notice: string;
   presence?: { deadSeats: number[]; aliveCount: number };
+  /** ★ 0.4.0：宿主故事角色（选人池，立绘来自 ctx.roles） */
+  roster?: StoryRole[];
+  /** 本局用的是哪套地图集 */
+  mapset?: { name?: string; theme?: string; events?: string[] };
+  rules?: { allowBadge?: boolean; witchSelfSave?: boolean; maxDays?: number };
+  world?: { name: string; id: string };
 }
 
 export interface UiOptions {
@@ -142,4 +175,23 @@ export function portraitUrl(art: number): string {
 
 export function avatarUrl(art: number): string {
   return `./assets/avatars/${String(art).padStart(2, "0")}.jpg`;
+}
+
+/* ── 立绘解析：故事角色优先用宿主图，取不到回落内置 01..10.jpg ── */
+
+/** 大立绘（舞台 / 角色卡）：宿主 avatarPath → 内置 portrait */
+export function portraitOf(p?: Player | null): string {
+  const hostUrl = resolveAssetPath(p?.avatar);
+  return hostUrl || portraitUrl(p?.art || 1);
+}
+
+/** 小头像（座位轨 / 名单）：故事角色没有单独头像，用同一张立绘靠 CSS 裁脸部 */
+export function faceOf(p?: Player | null): string {
+  const hostUrl = resolveAssetPath(p?.avatar);
+  return hostUrl || avatarUrl(p?.art || 1);
+}
+
+/** 角色背景图（舞台背后的那张画）；没有就空串 */
+export function backdropOf(p?: Player | null): string {
+  return resolveAssetPath(p?.avatarBg);
 }

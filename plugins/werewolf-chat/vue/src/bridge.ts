@@ -84,6 +84,42 @@ export function echoToChat(speaker: string, text: string, avatar?: string): void
   postSafely({ type: "tf_plugin_chat", speaker, text, avatar });
 }
 
+/* ───────────── 插件会话数据（t_plugin_session_data） ─────────────
+ * 地图集存在这里（map_visual:<故事>）。宿主代发 /plugin/data：
+ *   iframe → {type:"tf_plugin_data", reqId, op, dataKey, scope}
+ *   宿主   → {type:"tf_plugin_data_result", reqId, ok, value}
+ * 本地引擎 / demo 模式没有宿主 → 回落到 localStorage（放一份 mapset json 就能预览画风）。
+ */
+let reqSeq = 0;
+const pendingData = new Map<string, { resolve: (v: any) => void; timer: number }>();
+
+function readLocal(key: string): any {
+  try {
+    const raw = localStorage.getItem(`wf_mapset:${key}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function pluginDataGet(dataKey: string, scope?: string): Promise<any> {
+  if (!inHost) return Promise.resolve(readLocal(dataKey));
+  const reqId = `ww_${Date.now()}_${++reqSeq}`;
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      pendingData.delete(reqId);
+      resolve(null);
+    }, 6000);
+    pendingData.set(reqId, { resolve, timer });
+    postSafely({ type: "tf_plugin_data", reqId, op: "get", dataKey, sessionId: scope });
+  });
+}
+
+/** 读跨会话模板（CLI -u 上传的地图集写在 sessionId="all"） */
+export function pluginDataTemplate(dataKey: string): Promise<any> {
+  return pluginDataGet(dataKey, "all");
+}
+
 export function initBridge(): () => void {
   if (inHost) {
     const onMessage = (e: MessageEvent) => {
@@ -91,6 +127,13 @@ export function initBridge(): () => void {
       if (!d || typeof d !== "object") return;
       if (d.type === "tf_plugin_state" && d.state) {
         broadcast(d.state);
+      } else if (d.type === "tf_plugin_data_result") {
+        const p = pendingData.get(String(d.reqId || ""));
+        if (p) {
+          pendingData.delete(String(d.reqId));
+          window.clearTimeout(p.timer);
+          p.resolve(d.ok ? (d.value ?? null) : null);
+        }
       } else if (d.type === "tf_plugin_tick_halted") {
         console.warn("[werewolf] tick 已停止：", d.reason);
       }
