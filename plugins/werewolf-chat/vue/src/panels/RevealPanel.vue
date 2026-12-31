@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import PanelShell from "./PanelShell.vue";
-import type { MeView } from "../types";
-import { portraitUrl } from "../types";
+import type { MeView, Player } from "../types";
+import { portraitOf } from "../types";
 
-const props = defineProps<{ open: boolean; me: MeView | null; busy: boolean; art?: number }>();
+const props = defineProps<{ open: boolean; me: MeView | null; busy: boolean; art?: number; player?: Player | null }>();
 const emit = defineEmits<{ (e: "ack"): void }>();
 
 const ROLE_DESC: Record<string, string> = {
@@ -22,7 +22,7 @@ const ROLE_DESC: Record<string, string> = {
   <PanelShell :open="open" kicker="入夜之前 · 只有你知道" title="你的身份">
     <div v-if="props.me" style="display: flex; gap: 16px; align-items: center; justify-content: center; flex-wrap: wrap">
       <div class="rv" style="width: clamp(96px, 12vw, 132px)">
-        <img :src="portraitUrl(props.art || 1)" alt="" style="aspect-ratio: 3/4" />
+        <img :src="portraitOf(props.player || ({ art: props.art || 1 } as Player))" alt="" style="aspect-ratio: 3/4" />
         <div class="cap">{{ props.me.name }}</div>
       </div>
       <div style="max-width: 420px; text-align: left">

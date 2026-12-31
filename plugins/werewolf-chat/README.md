@@ -111,6 +111,26 @@ action：
 
 `state.pendingAsk` 出现时前端弹面板，`await` 为 `continue / input / end` 决定行动条状态。
 
+## 选人：用故事里的角色 + 宿主立绘
+
+- 后端把宿主注入的 `ctx.roles`（故事运行时玩家 + 在场 NPC）转成 `state.roster`，
+  每个角色带 `avatarPath`（宿主立绘）与 `avatarBgPath`（角色画布图）。
+- 开局面板「上场角色 · 从故事里点人」里点谁，谁就按点击顺序落座；
+  没点满的座位由插件内置 10 人（`vue/public/assets/portraits/01..10.jpg`）补位。
+- 立绘解析在 `vue/src/hostAssets.ts`：
+  `avatarPath` 是站内绝对路径（`/1/game/…`）→ 直取宿主 origin；
+  插件相对路径 → `/plugin/getAsset?token=…`；都取不到 → 回落内置图。
+  所以**同一套 UI 既能在宿主里用宿主的立绘，也能裸跑**。
+- 座位轨的小头像用同一张立绘靠 `object-position` 裁脸部，不需要另生成头像。
+
+## 地图集（tbg）：ui / 规则 / 事件
+
+- 一个故事一套，装法见 [`md/curr_design/werewolf-chat/地图集安装.md`](../../md/curr_design/werewolf-chat/地图集安装.md)。
+- 读 `map_visual:<故事名>`（`sessionId="all"` 模板），用浏览器原生 `DecompressionStream("deflate-raw")` 解 zip，零依赖。
+- 能改的东西：`background`（牌桌背景画）、`palette`（金/血主题色）、
+  `rules.allowBadge`（关掉警徽竞选）、`events`（每天天亮插一条叙事事件）。
+- 三级兜底：故事包 → `mapset:<故事>` 临时覆盖 → 内置「暗夜牌桌」。
+
 ## 规则范围
 
 - 角色 8 种：村民 / 狼人 / 白狼王 / 预言家 / 女巫 / 猎人 / 守卫 / 白痴，演员表 10 人（11~12 人局按座位复用立绘）

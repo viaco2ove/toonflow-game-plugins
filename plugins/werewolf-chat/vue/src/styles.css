@@ -275,3 +275,74 @@ table.tally td b{color:#f4dcaa;font-weight:400}
 /* 故事角色立绘通常是人像整幅 → 舞台主体再放大一点、贴底 */
 .portrait.story .pmain{height:124%;bottom:-10%}
 @media (max-width:600px){ .portrait.story .pmain{height:108%;bottom:-8%} }
+
+/* 有地图集背景画时，把 CSS 手绘的窗/柱/烛压暗，让背景画当主视觉（手绘光柱保留一点） */
+.frame.has-mapset .scene .win{opacity:.22}
+.frame.has-mapset .scene svg.tracery{opacity:.16}
+.frame.has-mapset .scene .pillar{opacity:.5}
+.frame.has-mapset .scene .floor{opacity:.55}
+.frame.has-mapset .scene .cand .halo{opacity:.5}
+
+/* ───────── ① 环境条（模式 / 故事 / 地图集） ───────── */
+.env-bar{display:flex;flex-wrap:wrap;gap:clamp(6px,1vw,10px);margin:0 0 clamp(8px,1.4vh,14px)}
+.env-bar__item{display:inline-flex;align-items:center;gap:8px;max-width:100%;
+  padding:clamp(4px,.8vh,6px) clamp(8px,1.2vw,12px);border-radius:999px;
+  border:1px solid rgba(216,176,106,.22);background:rgba(10,12,18,.55);font-size:var(--fs-sm)}
+.env-bar__item b{font-weight:600;letter-spacing:.06em;color:var(--gold-hi);white-space:nowrap;
+  font-size:calc(var(--fs-sm) - .5px)}
+.env-bar__item b::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;
+  margin-right:6px;vertical-align:1px;background:var(--gold);box-shadow:0 0 8px var(--gold)}
+.env-bar__item i{font-style:normal;color:var(--text2);opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(46vw,420px)}
+.env-bar--ready .env-bar__item{border-color:rgba(216,176,106,.34)}
+
+/* ───────── ② 角色（多选）chips：chip 里是宿主立绘 ───────── */
+.select__group{margin:0 0 clamp(6px,1.2vh,12px)}
+.select__group h3{display:flex;align-items:center;gap:10px;justify-content:space-between;
+  font-size:var(--fs-sm);font-weight:600;letter-spacing:.2em;color:var(--gold);margin:0 0 clamp(6px,1vw,10px)}
+.chips{display:flex;flex-wrap:wrap;gap:clamp(6px,.9vw,10px);max-height:min(26vh,190px);overflow-y:auto;
+  padding:2px 2px 4px;scrollbar-width:thin;scrollbar-color:rgba(216,176,106,.4) transparent}
+.chip{position:relative;display:inline-flex;align-items:center;gap:7px;height:clamp(30px,4.6vh,36px);
+  padding:0 clamp(9px,1.1vw,13px) 0 3px;border-radius:999px;cursor:pointer;
+  border:1px solid rgba(216,176,106,.24);background:rgba(9,11,17,.62);color:var(--text);
+  transition:border-color .16s,box-shadow .16s,background .16s,transform .16s;max-width:min(220px,42vw)}
+.chip:hover{border-color:rgba(216,176,106,.5);transform:translateY(-1px)}
+.chip.on{border-color:var(--gold-hi);background:rgba(216,176,106,.10);
+  box-shadow:0 0 0 1px rgba(244,220,170,.35),0 6px 16px rgba(0,0,0,.5)}
+.chip img{width:clamp(22px,3.4vh,28px);height:clamp(22px,3.4vh,28px);border-radius:50%;object-fit:cover;
+  object-position:50% 12%;flex:none;background:#0a0c12;border:1px solid rgba(216,176,106,.25)}
+.chip.on img{border-color:var(--gold-hi)}
+.chip__ini{width:clamp(22px,3.4vh,28px);height:clamp(22px,3.4vh,28px);border-radius:50%;flex:none;
+  display:inline-flex;align-items:center;justify-content:center;font-style:normal;font-size:11px;
+  color:var(--gold);background:rgba(216,176,106,.12);border:1px solid rgba(216,176,106,.25)}
+.chip span{font-size:var(--fs-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip__no{position:absolute;top:-4px;right:-4px;min-width:14px;height:14px;display:flex;align-items:center;
+  justify-content:center;font-size:9.5px;font-weight:700;color:#231708;border-radius:999px;
+  background:linear-gradient(180deg,var(--gold-hi),var(--gold));box-shadow:0 1px 4px rgba(0,0,0,.55)}
+.chip__empty{font-size:var(--fs-sm);color:var(--muted);padding:6px 2px}
+
+/* ───────── ③ 上传地图集（tbg） ───────── */
+.map_upload{display:flex;align-items:center;gap:clamp(8px,1.2vw,12px);width:100%;margin:clamp(8px,1.4vh,14px) 0 0;
+  padding:clamp(8px,1.4vh,12px) clamp(10px,1.6vw,16px);border-radius:6px;cursor:pointer;text-align:left;
+  border:1px dashed rgba(216,176,106,.38);background:rgba(216,176,106,.04);color:var(--text);
+  transition:border-color .18s,background .18s,box-shadow .18s}
+.map_upload:hover{border-color:var(--gold);background:rgba(216,176,106,.09);box-shadow:0 8px 22px rgba(0,0,0,.45)}
+.map_upload:disabled{opacity:.6;cursor:progress}
+.map_upload.ok{border-color:rgba(120,196,140,.6);background:rgba(90,170,120,.10)}
+.map_upload.err{border-color:rgba(226,104,94,.65);background:rgba(185,58,48,.12)}
+.map_upload__icon{font-size:clamp(16px,2.4vw,20px);filter:grayscale(.2) brightness(1.1);flex:none}
+.map_upload__text{flex:1 1 auto;min-width:0}
+.map_upload__idle strong{display:block;font-weight:600;font-size:var(--fs);letter-spacing:.04em;color:var(--gold-hi)}
+.map_upload__idle small{display:block;font-size:calc(var(--fs-sm) - .5px);color:var(--muted);margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.map_upload__state{flex:none;font-size:var(--fs-sm);color:var(--gold);letter-spacing:.06em}
+@media (max-width:600px){
+  .map_upload__idle small{display:none}
+  .env-bar__item i{max-width:52vw}
+}
+
+/* 面板内容区独立滚动，操作按钮常驻底部（地图集/选人把内容撑高后必须这样） */
+.card{overflow:hidden}
+.card__body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
+  display:flex;flex-direction:column;gap:clamp(7px,1.4vh,13px);padding-right:2px;
+  scrollbar-width:thin;scrollbar-color:rgba(216,176,106,.4) transparent}
+.card > .row{flex:none}

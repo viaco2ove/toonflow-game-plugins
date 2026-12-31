@@ -17,7 +17,7 @@
  *   exit                     退出（前端已 abort，这里只清 await）
  */
 
-const ENGINE_VERSION = "0.3.0";
+const ENGINE_VERSION = "0.4.0";
 
 type Any = any;
 
@@ -320,7 +320,10 @@ function buildGame(base: Any, ctx: Any): Any {
   while (pool.length < cfg.seats) pool.push("villager");
   const roles = shuffle(pool.slice(0, cfg.seats), rnd);
 
-  s.humanSeat = Math.floor(rnd() * cfg.seats);
+  // ★ 选人里带了故事「玩家角色」（roleType=player）就让他本人当这家牌桌的自己人，
+  //   这样舞台上的立绘、身份牌上的名字都是故事里的那个人；没带就随机落座。
+  const selfIdx = castIn.findIndex((c: Any) => str(c && c.job, "").toLowerCase() === "player");
+  s.humanSeat = selfIdx >= 0 && selfIdx < cfg.seats ? selfIdx : Math.floor(rnd() * cfg.seats);
   s.players = roles.map((role, seat) => {
     const pick = castIn[seat];
     const fallback = CAST[seat % CAST.length];

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import PanelShell from "./PanelShell.vue";
 import { BOARD_LABEL, BOARD_SUB, PACE_LABEL, PACE_SUB } from "../types";
 import type { StoryRole, UiOptions } from "../types";
@@ -14,6 +14,11 @@ const props = defineProps<{
   picked: string[];
   seatsNeed: number;
   mapsetName: string;
+  mapsetFrom: string;
+  envMode: string;
+  story: string;
+  uploadState: "idle" | "busy" | "ok" | "err";
+  uploadMsg: string;
 }>();
 
 const emit = defineEmits<{
@@ -22,10 +27,12 @@ const emit = defineEmits<{
   (e: "clear"): void;
   (e: "start"): void;
   (e: "replay"): void;
+  (e: "upload", file: File): void;
 }>();
 
 const BOARDS = ["8p", "9p", "10p", "11p", "12p"];
 const PACES = ["fast", "balanced", "cinema"];
+const fileEl = ref<HTMLInputElement | null>(null);
 
 /** 故事角色的立绘（宿主 avatarPath → 可用 URL）；取不到就显示姓氏首字 */
 function img(r: StoryRole): string {
@@ -36,18 +43,47 @@ function seatNo(r: StoryRole): number {
   return props.picked.indexOf(r.id) + 1;
 }
 
+function pickFile() {
+  fileEl.value?.click();
+}
+
+function onFile(e: Event) {
+  const f = (e.target as HTMLInputElement).files?.[0];
+  if (f) emit("upload", f);
+  if (fileEl.value) fileEl.value.value = "";
+}
+
 const fillNote = computed(() => {
   const n = props.picked.length;
   if (!props.roster.length) return "没有读到故事角色，开局会全部用插件内置的 10 张牌面。";
-  if (n === 0) return `点角色把故事里的人搬上牌桌；不选满的座位由插件内置角色补位。`;
+  if (n === 0) return "点角色把故事里的人搬上牌桌；不选满的座位由插件内置角色补位。";
   if (n < props.seatsNeed) return `已选 ${n}/${props.seatsNeed}，剩下 ${props.seatsNeed - n} 个座位由内置角色补位。`;
   return `已选 ${n}/${props.seatsNeed}，刚好坐满。`;
+});
+
+const uploadText = computed(() => {
+  if (props.uploadState === "busy") return "上传中…";
+  if (props.uploadState === "ok") return "已写入会话数据";
+  if (props.uploadState === "err") return "写入失败";
+  return "";
 });
 </script>
 
 <template>
   <PanelShell :open="open" kicker="暗夜牌桌 · 开庭前" title="暗夜狼人杀">
     <p class="lead">十个人围着一盏烛台。有人会说真话，有人会把真话说到一半。你要在灯灭之前，听出谁在撒谎。</p>
+
+    <!-- ① 环境条：跑在哪种模式 / 哪个故事 / 哪套地图集 -->
+    <div class="env-bar env-bar--ready">
+      <span class="env-bar__item">
+        <b>{{ props.envMode }}</b>
+        <i>{{ props.story || "未带故事参数" }}</i>
+      </span>
+      <span class="env-bar__item">
+        <b>地图集</b>
+        <i>{{ props.mapsetName }} · {{ props.mapsetFrom }}</i>
+      </span>
+    </div>
 
     <div class="kicker" style="text-align: left; letter-spacing: 0.2em">板子</div>
     <div class="opts">
@@ -63,28 +99,30 @@ const fillNote = computed(() => {
       </button>
     </div>
 
-    <div class="kicker poolhead" style="text-align: left; letter-spacing: 0.2em">
-      <span>上场角色 · 从故事里点人</span>
-      <span v-if="props.picked.length" class="poolclear" @click="emit('clear')">清空</span>
-    </div>
-    <div v-if="props.roster.length" class="pool">
-      <button
-        v-for="r in props.roster"
-        :key="r.id"
-        class="poolite"
-        :class="{ on: seatNo(r) > 0 }"
-        :title="r.desc || r.name"
-        @click="emit('toggle', r)"
-      >
-        <div class="pimg">
+    <!-- ② 角色（多选）：故事角色，chip 里就是宿主立绘 -->
+    <div class="select__group">
+      <h3>
+        角色（多选）
+        <span v-if="props.picked.length" class="poolclear" @click="emit('clear')">清空</span>
+      </h3>
+      <div class="chips">
+        <button
+          v-for="r in props.roster"
+          :key="r.id"
+          class="chip"
+          :class="{ on: seatNo(r) > 0 }"
+          :title="r.desc || r.name"
+          @click="emit('toggle', r)"
+        >
           <img v-if="img(r)" :src="img(r)" alt="" />
-          <span v-else class="pini">{{ r.name.slice(0, 1) }}</span>
-        </div>
-        <div class="pname">{{ r.name }}<small>{{ r.job }}</small></div>
-        <div v-if="seatNo(r) > 0" class="pno">{{ seatNo(r) }}</div>
-      </button>
+          <i v-else class="chip__ini">{{ r.name.slice(0, 1) }}</i>
+          <span>{{ r.name }}</span>
+          <b v-if="seatNo(r) > 0" class="chip__no">{{ seatNo(r) }}</b>
+        </button>
+        <p v-if="!props.roster.length" class="chip__empty">这个故事的在场角色还没读到（宿主要先建好故事角色与立绘）。</p>
+      </div>
+      <p class="hint">{{ fillNote }}</p>
     </div>
-    <p class="hint">{{ fillNote }}</p>
 
     <div class="kicker" style="text-align: left; letter-spacing: 0.2em">发言引擎</div>
     <div class="opts">
@@ -114,8 +152,28 @@ const fillNote = computed(() => {
 
     <p class="hint">
       身份由系统随机发牌，故事角色只提供名字与立绘；牌桌底图 / 事件文案 / 规则来自地图集
-      <b v-if="props.mapsetName">「{{ props.mapsetName }}」</b><b v-else>（未安装 → 内置暗夜牌桌）</b>。
+      <b>「{{ props.mapsetName }}」</b>。
     </p>
+
+    <!-- ③ 上传地图集（tbg）：写 t_plugin_session_data，跨会话共享 -->
+    <input ref="fileEl" type="file" accept=".tbg,.zip,.json" style="display: none" @change="onFile" />
+    <button
+      class="map_upload"
+      :class="{ ok: props.uploadState === 'ok', err: props.uploadState === 'err' }"
+      title="选择 .tbg（zip 打包）或 mapset.json，自动写入插件会话数据"
+      :disabled="props.uploadState === 'busy'"
+      @click="pickFile"
+    >
+      <span class="map_upload__icon" aria-hidden="true">🗺</span>
+      <span class="map_upload__text">
+        <span class="map_upload__idle">
+          <strong>上传地图（tbg 格式）</strong>
+          <small>写入 t_plugin_session_data · 跨会话共享</small>
+        </span>
+      </span>
+      <span v-if="uploadText" class="map_upload__state">{{ uploadText }}</span>
+    </button>
+    <p v-if="props.uploadMsg" class="hint">{{ props.uploadMsg }}</p>
 
     <template #foot>
       <button class="btn ghost" :disabled="!props.hasReplay" @click="emit('replay')">上一局回放</button>

@@ -46,7 +46,7 @@ const stageDead = computed(() => g.activePlayer.value ? !g.activePlayer.value.al
 const stageWolf = computed(() => g.isNight.value && !stageDead.value);
 
 const pickedIds = computed(() => g.castSel.value.map((r) => r.id));
-const mapsetName = computed(() => g.mapset.value?.mapset?.name || "");
+const mapsetName = computed(() => g.mapsetLabel.value.name);
 
 const askable = computed(() => !!g.state.value?.pendingAsk && !g.sheet.value.lobby);
 
@@ -61,7 +61,7 @@ onBeforeUnmount(() => { if (off) off(); });
 </script>
 
 <template>
-  <div class="frame" :class="{ night: g.isNight.value }">
+  <div class="frame" :class="{ night: g.isNight.value }" :data-phase="g.state.value?.phase || ''" :data-sheet="Object.entries(g.sheet.value).filter(([, v]) => v).map(([k]) => k).join(',')">
     <!-- 地图集背景画（tbg 包里的 images/bg*.jpg），没有地图集时这块透明 -->
     <div id="mapset-bg" class="mapset-bg" aria-hidden="true"></div>
     <SceneLayer :night="g.isNight.value" :blood="g.isWolfWin.value" />
@@ -137,9 +137,15 @@ onBeforeUnmount(() => { if (off) off(); });
       :picked="pickedIds"
       :seats-need="g.seatsNeed.value"
       :mapset-name="mapsetName"
+      :mapset-from="g.mapsetLabel.value.from"
+      :env-mode="g.envMode"
+      :story="g.storyName.value"
+      :upload-state="g.upload.state"
+      :upload-msg="g.upload.msg"
       @set="g.setOption"
       @toggle="g.toggleRole"
       @clear="g.clearCast"
+      @upload="g.uploadMapset"
       @start="g.start()"
       @replay="g.replay()"
     />
@@ -149,6 +155,7 @@ onBeforeUnmount(() => { if (off) off(); });
       :me="g.state.value?.me || null"
       :busy="g.busy.value"
       :art="humanArt"
+      :player="g.players.value.find((p) => p.isHuman) || null"
       @ack="g.revealAck()"
     />
 
