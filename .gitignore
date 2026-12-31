@@ -126,3 +126,5 @@ plugins/convoy-doomsday/test-host/.hostmerge.mjs
 /.claude/
 /plugins/werewolf-chat/entry.js
 /plugins/werewolf-chat/ui/
+/plugins/*/entry.js
+/plugins/*/ui/
