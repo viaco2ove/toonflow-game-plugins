@@ -348,9 +348,10 @@ function devHostPlugin(conn: string, story: string): Plugin {
     configureServer(server) {
       if (!conn || conn === "0" || conn === "false") return;
       const STORY = story || "";
-      const STORY_ROOT = resolve(__dirname, "../workshops/convoy-doomsday/map_design");
+      // test_state.json 仍由 legacy field-survival 故事数据目录维护；视觉地图包 / .tbg
+      // 则由 convoy-doomsday 目录维护，二者不能共用同一个 story-data 根。
       const storyUrl = STORY
-        ? `/story-data/convoy-doomsday/map_design/${encodeURIComponent(STORY)}/test_data/test_state.json`
+        ? `/story-data/toonflow-field-survival/map_design/${encodeURIComponent(STORY)}/test_data/test_state.json`
         : "";
       // ★ 服务器代理：/toon-api/* → {SERVICE_URL}/*（避免浏览器跨域）
       //   并把 auth_token 注入到 Authorization header
