@@ -7538,6 +7538,11 @@ const decorationsByChunk = new Map<string, Decoration[]>();
  *  （缺失 / 读取失败 → 回退 DEFAULT_START_LEVEL，即 "Mulberry Town"）。
  *  关卡切换的唯一入口是场景内 portal（LEVEL_TRANSITION）；宿主 theme 不参与切图。 */
 const currentLevelName = ref(DEFAULT_START_LEVEL);
+/** ★ 2026-12-21：真正已载入 mapCfg 的关卡名（switchLevel 落地 / onMounted 起始关）。
+ *   DEFAULT_START_LEVEL 是路段占位名（convoySeg1）——「名字指向某段」不等于「该段地图已加载」：
+ *   只 prepare 不 switchLevel 时 currentLevelName 已同名，但 mapCfg 仍是兜底图 → 不能用
+ *   currentLevelName 单独判「已就位」（会让 restoreConvoySegment 误以为落地成功而跳过切段）。 */
+let loadedLevelName = "";
 /**
  * ★ 路段地图生成状态 → toast（2026-12-12 用户反馈「重新生成样例图的路段地图失败」却啥也不提示）：
  *   状态变化时把**失败原因**直接说出来。watch 源是 currentLevelName 的派生 computed，
@@ -8241,6 +8246,7 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
     }
     mapCfg.value = next;
     currentLevelName.value = levelName;
+    loadedLevelName = levelName;
     // ★ 重建碰撞网格（必须在 mapCfg.value 落地之后：尺寸守卫要用当前关卡尺寸）
     switchStage = "rebuildWalkGrid";
     await switchStageTimeout(rebuildWalkGrid(levelName), "rebuildWalkGrid");
@@ -9083,6 +9089,7 @@ watch(segmentRev, async () => {
   segFadeT0 = performance.now();
   const cfg = await loadMapConfig(lv);
   mapCfg.value = cfg;
+  loadedLevelName = lv;
   await rebuildWalkGrid(lv);
   invalidateBake();
 });
@@ -15005,11 +15012,20 @@ let convoyRestoreDone = false;
  *   switchLevel 到目标段（或确认已在目标段且已拼装）才算完成。
  */
 let convoyRestorePromise: Promise<boolean> | null = null;
+/** 真正已就位：当前关名 = 目标段 + 该段地图已载入 mapCfg + 已拼装。
+ *  （占位关 convoySeg1 同名但 mapCfg 还是兜底图 → 不算就位，必须真的切过去） */
+function isSegmentLanded(target: string): boolean {
+  return (
+    sameLevel(currentLevelName.value, target) &&
+    !!loadedLevelName && sameLevel(loadedLevelName, target) &&
+    !!getBuiltSegment(target)
+  );
+}
 async function restoreConvoySegment(target: string): Promise<boolean> {
   if (convoyRestorePromise) return convoyRestorePromise;
   convoyRestoreDone = true;
   convoyRestorePromise = (async () => {
-    const landed = () => sameLevel(currentLevelName.value, target) && !!getBuiltSegment(target);
+    const landed = () => isSegmentLanded(target);
     try {
       if (landed()) return true;
       try {
@@ -15092,10 +15108,10 @@ watch(
     //   「重新生成路段地图」报「路段尚未拼装」。名字相同还必须 built 里真有这张图才算已就位。
     const alreadyBuilt = !!getBuiltSegment(currentLevelName.value);
     probeLog(`恢复watch: target=${target} current=${currentLevelName.value} sameLevel=${sameLevel(currentLevelName.value, target)} built=${alreadyBuilt}`);
-    if (sameLevel(currentLevelName.value, target) && alreadyBuilt) { probeLog(`恢复watch: 同名且已拼装 → 提前 return target=${target}`); return; }
+    if (sameLevel(currentLevelName.value, target) && alreadyBuilt && isSegmentLanded(target)) { probeLog(`恢复watch: 同名且已就位 → 提前 return target=${target}`); return; }
     console.info("[convoy] 刷新恢复：convoy.current 就绪 → 回到上次路段", target);
     const okRestore = await restoreConvoySegment(target);
-    probeLog(`恢复watch: restoreConvoySegment(${target}) → ${okRestore} current=${currentLevelName.value} built=${!!getBuiltSegment(currentLevelName.value)} targetBuilt=${!!getBuiltSegment(target)}`);
+    probeLog(`恢复watch: restoreConvoySegment(${target}) → ${okRestore} current=${currentLevelName.value} loaded=${loadedLevelName} built=${!!getBuiltSegment(currentLevelName.value)} targetBuilt=${!!getBuiltSegment(target)}`);
   },
 );
 
@@ -15448,6 +15464,8 @@ async function bootPlugin() {
   try {
     const cfg = await loadMapConfig(startLevel);
     mapCfg.value = cfg;
+    // fallbackMapConfig（notes 含 fallback）不是真地图 → 不算已加载该关卡
+    loadedLevelName = String((cfg as any)?.notes || "").includes("fallback") ? "" : startLevel;
     // ★ 建碰撞网格（对齐 Rotten-Soup 的 Tile.blocked()：墙/水/树来自 tileset 属性）
     await rebuildWalkGrid(startLevel);
     // 初始落点安全化：复用 settleSpawn（与切图同一套规则），避免两处规则漂移。
@@ -15979,13 +15997,19 @@ async function bootPlugin() {
           // ★ 实体档案来自包内 entity_types.json → 重读包后必须重载注册表
           loadEntityRegistry(true);
           pollMapPack();
-          if (!b || Object.keys(b.files).length === 0) {
+          const hasStoryPack = !!(b && Object.keys(b.files).length > 0);
+          if (!hasStoryPack) {
             // ★ 确诊未装 / 读取失败：不静默兜底，明确告知（状态条与遮罩已显示原因）。
             //   miss → 用默认地图（本来就没装，无从选择）；fail → 下次切图会自动重试。
             console.info(
               `[field-survival] 进入 playing 仍未拿到故事视觉包（${mapPackState().phase}）：${mapPackState().reason} → 沿用默认地图`,
             );
-            return;
+            // ★ 2026-12-21：不能在这里 return —— 车队路段（convoy-doomsday）不依赖故事视觉包：
+            //   路段地图是运行时拼装注册的（prepareConvoySegment → registerStoryMapFile）。
+            //   无视觉包的故事（如「赦夜人冥夜走廊-第二季」）从这里提前返回，
+            //   恢复段/起始占位段的补拼装整段被跳过 → currentLevelName 停在占位关 convoySeg1、
+            //   built 为空 → 路段页显示「路段1 · 背景图未生成」，点「🗺 重新生成路段地图」
+            //   被守卫拒绝「路段尚未拼装，无法重新生成」。往下继续走恢复/占位补拼装分支。
           }
           let lv = currentLevelName.value;
           // ★ 刷新恢复（2026-12-10 修「刷新后回到城镇而不是上次的路段」）：
@@ -16037,12 +16061,15 @@ async function bootPlugin() {
             probeLog(`开局链: switchLevel(lv=${lv}) → ${okLv} current=${currentLevelName.value}`);
           } else if (isSegmentLevel(segNowLv)) {
             // ★ 2026-12-12 修「路段尚未拼装」：名字已指向路段但图从未拼装（起始关占位，
-            //   恢复 watch 同名提前 return 的残留态 / 新会话无 convoy 状态）→ 全量切段，
-            //   switchLevel 内部会 prepareConvoySegment（convoy_init + convoy_drive + 存档读回）。
+            //   恢复 watch 同名提前 return 的残留态 / 新会话无 convoy 状态）→ 全量切段：
+            //   switchLevel 的闸门在未就绪时只会**后台**起 prepare 并返回 false（不会自己回来切），
+            //   所以这里走 restoreConvoySegment：prepare 完成后真正 switchLevel 落地。
             probeLog(`开局链: 起始关占位未拼装 → 切段补拼装 ${segNowLv}`);
             console.info("[convoy] 起始关占位未拼装 → 切段补拼装", segNowLv);
-            const okSeg = await switchLevel(levelKeyOf(segNowLv) || segNowLv);
-            probeLog(`开局链: switchLevel(seg=${segNowLv}) → ${okSeg} current=${currentLevelName.value}`);
+            const okSeg = await restoreConvoySegment(segNowLv);
+            probeLog(`开局链: restoreConvoySegment(seg=${segNowLv}) → ${okSeg} current=${currentLevelName.value} loaded=${loadedLevelName}`);
+          } else if (!hasStoryPack) {
+            // 无视觉包 + 非路段起始关：沿用 onMounted 的默认地图，不做同名替换
           } else {
             // ★ 同名关卡"内容替换"（默认 ui/maps → 故事视觉包）：不能只换 mapCfg——
             //   渲染层有三处按关卡名/旧数据缓存的脏状态，不清掉屏幕永远显示旧图：
@@ -16059,6 +16086,7 @@ async function bootPlugin() {
               return;
             }
             mapCfg.value = cfg;
+            loadedLevelName = currentLevelName.value;
             await rebuildWalkGrid(currentLevelName.value);
             invalidateBake();
             groundTileCache.clear();
