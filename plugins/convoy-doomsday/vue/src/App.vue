@@ -8167,6 +8167,7 @@ function switchStageTimeout<T>(p: Promise<T>, stage: string): Promise<T> {
 async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }): Promise<boolean> {
   if (levelSwitching.value) {
     // ★ 2026-12-21：静默跳过是「进副本不切图」排障盲区（无任何提示/日志）→ 必须留痕
+    probeLog(`switchLevel 被跳过(levelSwitching): ${levelName} stage=${switchStage}`);
     console.warn("[field-survival] switchLevel 被跳过：上一次切图尚未结束", levelName, "stage=", switchStage);
     try {
       const ev = (state.value as any)?.events;
@@ -8184,6 +8185,7 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
   try {
     // ★ 车队模式：任何非路段关卡 → 重定向到当前路段；路段切图前先把该段地图生成并注册进地图包
     const redirect = convoyRedirectLevel(levelName, state.value);
+    probeLog(`switchLevel 进入: ${levelName} opts=${JSON.stringify(opts || null)} current=${currentLevelName.value} stateCurrent=${(state.value as any)?.convoy?.current}`);
     // ★ 2026-12-12 回退：车队模式锁段是设计口径（任务目标永远在当前路段生成，不出段做任务）；
     //   曾为跨图任务加过出段豁免，违背任务栏.md 设计原文，撤回。
     if (isSegmentLevel(levelName)) {
@@ -8204,12 +8206,14 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
       if (segBackward) segBackwardSegs.add(levelName);
       else segBackwardSegs.delete(levelName);
       if (!isSegmentReady(levelName, () => state.value, !backward)) {
+        probeLog(`switchLevel 闸门拦截: ${levelName} backward=${backward} built=${!!getBuiltSegment(levelName)} meta=${!!getSegMeta(state.value, ref.seg, ref.variant)}`);
         void prepareConvoySegment(levelName, () => state.value).then(() => requestSegmentBackground(levelName));
         showToast("路段生成中，请稍后再通过");
         return false;
       }
       switchStage = "prepareConvoySegment";
       const seg = await switchStageTimeout(prepareConvoySegment(levelName, () => state.value), "prepareConvoySegment");
+      probeLog(`switchLevel prepare 完成: ${levelName} seg=${!!seg}`);
       if (!seg) {
         showToast("⚠ 路段数据未就绪，请稍后重试");
         return false;
@@ -8217,6 +8221,7 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
     }
     switchStage = "loadLevelByName";
     const next = await switchStageTimeout(loadLevelByName(levelName), "loadLevelByName");
+    probeLog(`switchLevel loadLevelByName: ${levelName} → ${next ? "ok" : "null"}`);
     if (!next) {
       console.warn("[field-survival] 关卡不存在：", levelName);
       // ★ 不能静默失败：跨图寻路 / 地图面板传送都靠这里落地。失败时玩家只会看到
@@ -8418,6 +8423,7 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
     currentZoneName = null;
     zoneLeftTick = 0;
     zoneRespawnReady = true;
+    probeLog(`switchLevel 落地: current=${currentLevelName.value} levelName=${levelName}`);
     console.info("[field-survival] 已切换到关卡：", levelName);
     // ★ 事件系统：切图后加载新图事件 + 触发 enter_map + 注入 eventZones
     const evMapFile = levelNameToFileSafe(levelName);
@@ -8439,6 +8445,7 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
     return true;
   } catch (e) {
     const why = (e as any)?.message ? String((e as any).message) : String(e);
+    probeLog(`switchLevel 异常: ${levelName} stage=${switchStage} why=${why}`);
     console.error("[field-survival] 切图异常：", levelName, "stage=", switchStage, e);
     if (pendingQuestWalk && sameLevel(pendingQuestWalk.map, levelName)) pendingQuestWalk = null;
     try {
@@ -14986,6 +14993,52 @@ let stopRtMetrics: (() => void) | null = null;
 //   current 在 select 期就绪（值不再变）而进 playing 后 watch 永不再触发（实测
 //   两次刷新一次恢复一次落城镇）。这里双源监听 [current, phase]：任一变化都重判。
 let convoyRestoreDone = false;
+
+/**
+ * ★ 2026-12-21 修「路段尚未拼装，无法重新生成」：恢复段只 prepare 不切图 + 并发重复执行。
+ *   根因：进入 playing 的视觉包刷新链在 `restored` 分支里**自己**把 convoyRestoreDone 置真并
+ *   prepare 了恢复段（convoySeg0），紧接着的 `if (convoyRestoreDone || segReadyNow)` 又把它当成
+ *   「恢复已接管」直接跳过 switchLevel → currentLevelName 停在起始占位关（DEFAULT_START_LEVEL
+ *   = convoySeg1），而 built 里只有 convoySeg0/convoySeg-1 → 路段页显示「路段1」，点「重新生成
+ *   路段地图」被守卫拒绝：「路段尚未拼装，无法重新生成」。
+ *   收敛成一份恢复执行：恢复 watch 与开局链共用，并发只跑一次；prepare 完必须真正
+ *   switchLevel 到目标段（或确认已在目标段且已拼装）才算完成。
+ */
+let convoyRestorePromise: Promise<boolean> | null = null;
+async function restoreConvoySegment(target: string): Promise<boolean> {
+  if (convoyRestorePromise) return convoyRestorePromise;
+  convoyRestoreDone = true;
+  convoyRestorePromise = (async () => {
+    const landed = () => sameLevel(currentLevelName.value, target) && !!getBuiltSegment(target);
+    try {
+      if (landed()) return true;
+      try {
+        await prepareConvoySegment(target, () => state.value);
+      } catch (e) {
+        console.warn("[convoy] 恢复段准备异常：", target, e);
+      }
+      if (landed()) return true;
+      let ok = await switchLevel(levelKeyOf(target) || target, { skipImageGate: true });
+      if (!ok && levelSwitching.value) {
+        // 撞上其它进行中的切图（传送/副本等）→ 等它收尾后再试一次
+        const t0 = Date.now();
+        while (levelSwitching.value && Date.now() - t0 < 16000) {
+          await new Promise((r) => window.setTimeout(r, 120));
+        }
+        if (!landed()) ok = await switchLevel(levelKeyOf(target) || target, { skipImageGate: true });
+      }
+      const good = landed() || ok;
+      if (!good) console.warn("[convoy] 恢复段切图未完成：", target, "current=", currentLevelName.value);
+      return good;
+    } finally {
+      convoyRestorePromise = null;
+      // 没落到目标段 → 放开标记，允许后续状态变化时重试；成功了就保持已恢复
+      if (!landed()) convoyRestoreDone = false;
+    }
+  })();
+  return convoyRestorePromise;
+}
+
 watch(
   [
     () => (state.value as any)?.convoy?.current,
@@ -15024,11 +15077,11 @@ watch(
       }
       return;
     }
-    if (convoyRestoreDone) return;
+    if (convoyRestoreDone) { probeLog(`恢复watch 跳过: convoyRestoreDone 已置位 no=${vals?.[0]}`); return; }
     const no = Number(vals?.[0]);
-    if (!Number.isFinite(no) || no < 0) return;
+    if (!Number.isFinite(no) || no < 0) { probeLog(`恢复watch 跳过: no 非法 vals0=${vals?.[0]}`); return; }
     const visitedN = Object.keys(s.convoy?.visited || {}).length;
-    if (!(no > 0 || visitedN > 0)) return;
+    if (!(no > 0 || visitedN > 0)) { probeLog(`恢复watch 跳过: no=${no} visitedN=${visitedN}`); return; }
     convoyRestoreDone = true;
     const target = segmentLevelName(no);
     // ★ 2026-12-12 修「路段尚未拼装，无法重新生成」（无专门地图集时必现）：
@@ -15039,10 +15092,10 @@ watch(
     //   「重新生成路段地图」报「路段尚未拼装」。名字相同还必须 built 里真有这张图才算已就位。
     const alreadyBuilt = !!getBuiltSegment(currentLevelName.value);
     probeLog(`恢复watch: target=${target} current=${currentLevelName.value} sameLevel=${sameLevel(currentLevelName.value, target)} built=${alreadyBuilt}`);
-    if (sameLevel(currentLevelName.value, target) && alreadyBuilt) return;
-    try { await prepareConvoySegment(target, () => state.value); } catch (e) { probeLog(`恢复watch prepare 异常 ${String(e)}`); /* 闸门兜底 */ }
+    if (sameLevel(currentLevelName.value, target) && alreadyBuilt) { probeLog(`恢复watch: 同名且已拼装 → 提前 return target=${target}`); return; }
     console.info("[convoy] 刷新恢复：convoy.current 就绪 → 回到上次路段", target);
-    await switchLevel(levelKeyOf(target) || target, { skipImageGate: true });
+    const okRestore = await restoreConvoySegment(target);
+    probeLog(`恢复watch: restoreConvoySegment(${target}) → ${okRestore} current=${currentLevelName.value} built=${!!getBuiltSegment(currentLevelName.value)} targetBuilt=${!!getBuiltSegment(target)}`);
   },
 );
 
@@ -15948,12 +16001,7 @@ async function bootPlugin() {
           const restored = onRoad && curSegNo >= 0 ? segmentLevelName(curSegNo) : "";
           if (restored) {
             lv = restored;
-            convoyRestoreDone = true;
-            // 先备好该段（命中数据库存档则零等待），否则 switchLevel 的就绪闸门
-            // 会弹「路段生成中，请稍后再通过」直接失败。
-            try { await prepareConvoySegment(lv, () => state.value); } catch { /* 闸门兜底 */ }
-          }
-          if (!restored) {
+          } else {
             const fm = getStoryFirstMap();
             if (fm) {
               const sm = String((fm as any)?.start_map?.value ?? (fm as any)?.start_map ?? "").trim();
@@ -15967,22 +16015,34 @@ async function bootPlugin() {
           const segNowLv = String(currentLevelName.value);
           const segReadyNow = isSegmentLevel(segNowLv) && !!getBuiltSegment(segNowLv);
           probeLog(`开局链: restored=${restored || "∅"} lv=${lv} current=${segNowLv} segReadyNow=${segReadyNow} convoyRestoreDone=${convoyRestoreDone}`);
-          if (convoyRestoreDone || segReadyNow) {
+          if (restored) {
+            // ★ 2026-12-21 修「路段尚未拼装，无法重新生成」：本链自己做恢复时必须真正切到恢复段。
+            //   此前这里先 prepare 并置 convoyRestoreDone=true，随后 `if (convoyRestoreDone || segReadyNow)`
+            //   把本链自己的恢复当成「watch 已接管」跳过 switchLevel → currentLevelName 停在占位关
+            //   convoySeg1，built 里却只有 convoySeg0/-1 → 路段页显示「路段1」，点「重新生成路段地图」
+            //   被守卫拒绝：「路段尚未拼装，无法重新生成」。
+            //   与恢复 watch 共用 restoreConvoySegment（并发去重 + prepare 后必须真正切段）。
+            const okR = await restoreConvoySegment(restored);
+            probeLog(`开局链: restoreConvoySegment(${restored}) → ${okR} current=${currentLevelName.value} built=${!!getBuiltSegment(currentLevelName.value)}`);
+          } else if (convoyRestoreDone || segReadyNow) {
             // ★ 恢复竞态防护（2026-12-10）：恢复 watch 已接管（本链开始时 convoy 未就绪
             //   走了首图决策，之后 watch 命中存档零等待切段完成）——此刻再按旧 lv（城镇）
             //   switchLevel 会把刚恢复的段图切回城镇（实测 mapCfg 被盖回幸存者营地），
             //   整段跳过，图交由恢复链负责。
+            probeLog(`开局链: 走「跳过首图切换」分支 → current=${currentLevelName.value} currentBuilt=${!!getBuiltSegment(currentLevelName.value)} lv=${lv}`);
             console.info("[convoy] 跳过首图切换（恢复已接管/路段已拼装：", currentLevelName.value, "）");
           } else if (lv && !sameLevel(lv, currentLevelName.value)) {
             // ★ 恢复段放宽背景图闸门（存档图可直接玩，程序化天空兜底；见 switchLevel 注释）
-            await switchLevel(levelKeyOf(lv) || lv, restored ? { skipImageGate: true } : undefined);
+            const okLv = await switchLevel(levelKeyOf(lv) || lv);
+            probeLog(`开局链: switchLevel(lv=${lv}) → ${okLv} current=${currentLevelName.value}`);
           } else if (isSegmentLevel(segNowLv)) {
             // ★ 2026-12-12 修「路段尚未拼装」：名字已指向路段但图从未拼装（起始关占位，
             //   恢复 watch 同名提前 return 的残留态 / 新会话无 convoy 状态）→ 全量切段，
             //   switchLevel 内部会 prepareConvoySegment（convoy_init + convoy_drive + 存档读回）。
             probeLog(`开局链: 起始关占位未拼装 → 切段补拼装 ${segNowLv}`);
             console.info("[convoy] 起始关占位未拼装 → 切段补拼装", segNowLv);
-            await switchLevel(levelKeyOf(segNowLv) || segNowLv, restored ? { skipImageGate: true } : undefined);
+            const okSeg = await switchLevel(levelKeyOf(segNowLv) || segNowLv);
+            probeLog(`开局链: switchLevel(seg=${segNowLv}) → ${okSeg} current=${currentLevelName.value}`);
           } else {
             // ★ 同名关卡"内容替换"（默认 ui/maps → 故事视觉包）：不能只换 mapCfg——
             //   渲染层有三处按关卡名/旧数据缓存的脏状态，不清掉屏幕永远显示旧图：

@@ -554,6 +554,8 @@ async function loadStoryMapBundleInner(force = false): Promise<StoryMapBundle | 
   }
 
   if (bundle) {
+    // ★ 2026-12-21：故事包重读会整体换掉 bundle → 把运行时注册的路段/副本地图重新贴回去
+    attachRuntimeMapFiles(bundle);
     // 关键统计：关卡 JSON 数（maps/*.json）+ 资源 entries 总数（tileset/images/story.json 等）
     const mapKeys = Object.keys(bundle.mapFiles || {});
     const totalEntries = Object.keys(bundle.files).length;
@@ -590,6 +592,8 @@ async function loadStoryMapBundleInner(force = false): Promise<StoryMapBundle | 
     //    切图 / 后续流程可自动重试——修复旧实现「一次超时 → loaded=true → 整局锁死默认图」。
     loaded = lastMiss;
     bundle = null;
+    // ★ 2026-12-21：只丢故事视觉包，运行时注册的路段/副本地图必须保留（否则切段 loadLevelByName 找不到关卡）
+    bundle = runtimeOnlyBundle();
     // ★ 状态机收口：miss = 确诊未安装；fail = 传输故障（允许后续重试）
     if (lastMiss) {
       _packPhase = "miss";
@@ -623,8 +627,29 @@ export function getStoryMapBundle(): StoryMapBundle | null {
  *   之后 loadMapConfig / loadLevelByName 走 getStoryMapRaw(file) 即可像普通关卡一样加载、
  *   listLevelNames 也会把它算作合法关卡（levelKeyOf 不再做前缀误匹配）。
  */
+/** ★ 2026-12-21：运行时生成并注册的关卡（路段/副本）单独记一份 ——
+ *   loadStoryMapBundleInner 确诊 miss（无视觉包的故事）时会把 bundle 置 null，
+ *   旧逻辑连同之前 registerStoryMapFile 注册的路段图一起丢掉 → 之后切段/寻路
+ *   loadLevelByName 找不到关卡 → 「关卡加载失败（地图文件缺失）」。 */
+const runtimeMapFiles = new Map<string, any>();
+function attachRuntimeMapFiles(b: StoryMapBundle): void {
+  if (!b.mapFiles) b.mapFiles = {};
+  if (!b.files) b.files = {};
+  for (const [k, v] of runtimeMapFiles) {
+    b.mapFiles[k] = v;
+    b.files[`maps/${k}.json`] = v;
+  }
+}
+function runtimeOnlyBundle(): StoryMapBundle | null {
+  if (!runtimeMapFiles.size) return null;
+  const b: StoryMapBundle = { files: {}, mapFiles: {}, first: null, story: null, entityTypes: null, tileset: null };
+  attachRuntimeMapFiles(b);
+  return b;
+}
+
 export function registerStoryMapFile(file: string, json: any): void {
   if (!file || !json) return;
+  runtimeMapFiles.set(file, json);
   if (!bundle) bundle = { files: {}, mapFiles: {}, first: null, story: null, entityTypes: null, tileset: null };
   bundle.mapFiles = bundle.mapFiles || {};
   bundle.files = bundle.files || {};

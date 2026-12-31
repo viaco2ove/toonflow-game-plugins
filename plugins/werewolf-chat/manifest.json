@@ -1,0 +1,35 @@
+{
+  "specVersion": "1.0",
+  "id": "com.toonflow.minigame-werewolf-chat",
+  "name": "暗夜狼人杀",
+  "version": "0.2.0",
+  "author": "Toonflow Team",
+  "description": "暗夜电影风语音狼人杀：立绘舞台 + 单人单调发言 + 警徽/夜间技能完整规则，默认脚本 AI 无模型可跑完整一局。",
+  "main": "entry.js",
+  "entry": "entry.js",
+  "minAppVersion": "0.6.0",
+  "cover": "ui/assets/portraits/03.jpg",
+  "permissions": [],
+  "contributes": {
+    "minigame": {
+      "type": "werewolf_chat",
+      "title": "暗夜狼人杀",
+      "width": 1180,
+      "height": 720,
+      "entry": "ui/game.html",
+      "interaction": "turn-based",
+      "fullscreen": true,
+      "protocol": {
+        "immediateActions": ["open", "tick", "set_options", "reveal_ack", "player_action", "player_speech", "exit"],
+        "slowActions": ["start", "advance", "advance_ai", "replay_generate"]
+      }
+    },
+    "sidebar": [
+      {
+        "id": "werewolf-chat-cmd",
+        "label": "暗夜狼人杀",
+        "command": "#暗夜狼人杀"
+      }
+    ]
+  }
+}
