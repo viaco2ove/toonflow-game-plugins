@@ -1,0 +1,14 @@
+<!doctype html><meta charset=utf-8><style>
+body{margin:0;background:#04050a;display:flex;width:1180px;height:720px}
+.cell{width:295px;height:720px;position:relative;overflow:hidden;background:#04050a}
+.cell .lab{position:absolute;top:6px;left:6px;color:#fff;font:12px monospace;z-index:9}
+img{position:absolute;left:50%;bottom:-5%;transform:translateX(-50%);height:108%;width:auto}
+.m1 img{mask-image:radial-gradient(ellipse 52% 58% at 50% 42%,#000 32%,rgba(0,0,0,.9) 50%,rgba(0,0,0,.42) 72%,transparent 89%)}
+.m2 img{mask-image:radial-gradient(ellipse 52% 58% at 50% 42%,#000 32%,rgba(0,0,0,.9) 50%,rgba(0,0,0,.42) 72%,transparent 89%);filter:contrast(1.07) saturate(1.05) brightness(.97)}
+.m3 img{filter:contrast(1.07) saturate(1.05) brightness(.97) drop-shadow(0 12px 34px rgba(0,0,0,.65))}
+.m4 img{mask-image:radial-gradient(ellipse 52% 58% at 50% 42%,#000 32%,rgba(0,0,0,.9) 50%,rgba(0,0,0,.42) 72%,transparent 89%);filter:contrast(1.07) saturate(1.05) brightness(.97) drop-shadow(0 12px 34px rgba(0,0,0,.65))}
+</style>
+<div class="cell m1"><div class="lab">1 mask</div><img src="file:///D:/Users/viaco/tools/Toonflow-game/toonflow-game-plugins/md/curr_design/werewolf-chat/prototype/prototype-diagram/portraits/05-%E6%B8%A9%E4%BB%A5%E5%AE%81.png"></div>
+<div class="cell m2"><div class="lab">2 mask+filter</div><img src="file:///D:/Users/viaco/tools/Toonflow-game/toonflow-game-plugins/md/curr_design/werewolf-chat/prototype/prototype-diagram/portraits/05-%E6%B8%A9%E4%BB%A5%E5%AE%81.png"></div>
+<div class="cell m3"><div class="lab">3 filter+shadow</div><img src="file:///D:/Users/viaco/tools/Toonflow-game/toonflow-game-plugins/md/curr_design/werewolf-chat/prototype/prototype-diagram/portraits/05-%E6%B8%A9%E4%BB%A5%E5%AE%81.png"></div>
+<div class="cell m4"><div class="lab">4 mask+filter+shadow</div><img src="file:///D:/Users/viaco/tools/Toonflow-game/toonflow-game-plugins/md/curr_design/werewolf-chat/prototype/prototype-diagram/portraits/05-%E6%B8%A9%E4%BB%A5%E5%AE%81.png"></div>
