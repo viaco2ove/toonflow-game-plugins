@@ -8,6 +8,15 @@
 > - 行数现状：`entry.ts` 8160 行 → `entry.js` 6588 行
 >
 > **一句话铁律**：只改 `entry.ts`，**永不手改 `entry.js`**。
+>
+> **★ 2026-12-31 补订（以 convoy-doomsday v0.7.42 为准）**：
+> 1. §现状「两条链路是独立的」**只对产物成立，对源码不成立**：`entry.ts` 现在 import `src/agents/*`（提示词 / agent 客户端 / 编排器）
+>    和 `vue/src/convoy/*`（`terrainCompose` / `terrainMaterials` / `convoyMock` 等与前端共用的纯逻辑）。
+>    → **esbuild 必须 `--bundle`**（宿主统一 `--bundle=true --format=esm --target=es2020`）；漏了就残留相对 import，
+>    后端 `ERR_MODULE_NOT_FOUND` → 「entry 模块加载失败」→ 开局永远超时。
+> 2. **改共享模块要两条链路都重建**（vite build + esbuild + cp 安装副本），否则前后端算法不一致。
+> 3. 规模现状：convoy `entry.ts` 15627 行 / 905KB → `entry.js` 722KB；`ui/game.html` 5.2MB。
+> 4. `plugins/convoy-doomsday/entry.js.md` 与 `req.md` 已在插件内重申该铁律（entry.js 是产物、不入 git、禁止手改）。
 
 ## 设计初衷（参考插件设计.md）
 
