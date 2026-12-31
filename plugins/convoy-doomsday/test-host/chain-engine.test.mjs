@@ -368,8 +368,9 @@ section("12. 主线节点寻路（nodeHasDest / questGoToDest 数据契约）");
       (o.kind === "arrive" || o.kind === "explore") && typeof o.x === "number" && typeof o.y === "number");
   };
   eq(n3.questId, "MCQ103", "节点带 questId（chain-go 的 emit 参数）");
-  eq(n3.destX, 16, "MC1_3 destX = 16");
-  eq(n3.destY, 24, "MC1_3 destY = 24");
+  // ★ 2026-12-11 起 arrive 坐标按米下发（tile − 地图中心偏移，米=tile−(w/2,h/2)）
+  eq(n3.destX, -5.5, "MC1_3 destX = -5.5（tile 16 换算米）");
+  eq(n3.destY, -4, "MC1_3 destY = -4（tile 24 换算米）");
   ok(!!n3.destMapRaw, `MC1_3 destMapRaw 非空（${n3.destMapRaw}）`);
   eq(hasDest(n3), true, "带 arrive 坐标的节点 → 显示「🧭 寻路」");
   eq(hasDest(n1), false, "纯 talk 节点 → 不显示「🧭 寻路」");
@@ -377,7 +378,7 @@ section("12. 主线节点寻路（nodeHasDest / questGoToDest 数据契约）");
   const qv = (await call("sys_quest_board", {}, st)).state.questView;
   const row = (qv.active || []).find((q) => String(q.id) === "MCQ103");
   ok(!!row, "MCQ103 在委托视图「进行中」页（questGoToDest 可查）");
-  ok((row?.objectives || []).some((o) => o.kind === "arrive" && o.x === 16 && o.y === 24), "委托行透传 arrive 坐标");
+  ok((row?.objectives || []).some((o) => o.kind === "arrive" && o.x === -5.5 && o.y === -4), "委托行透传 arrive 坐标（米）");
   eq(row?.isChain, true, "该行同样带主线标识");
 }
 

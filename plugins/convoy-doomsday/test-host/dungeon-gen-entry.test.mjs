@@ -289,7 +289,9 @@ section("⑤d 副本实体形象写回（applyDungeonEntitySprite 纯函数）")
   ok(flow.applyDungeonEntitySprite(spec, "npc", "n1", "asset:sp_2") === true, "写回 NPC 形象");
   ok(spec.weird.npcs[0].sprite === "asset:sp_2", "npcs[0].sprite 已写");
   ok(flow.applyDungeonEntitySprite(spec, "mob", "不存在", "x") === false, "不存在的实体 → 不命中（不误写）");
-  ok(flow.applyDungeonEntitySprite(spec, "boss", "b1", "") === false, "空图片 → 不写");
+  // ★ 2026-12-20 语义：image 空串 = 清除形象（clearDungeonEntitySprite 走同一函数），命中实体返回 true
+  ok(flow.applyDungeonEntitySprite(spec, "boss", "b1", "") === true, "空图片 → 清除形象（返回 true）");
+  ok(spec.weird.boss.sprite === "", "空图片 → boss.sprite 已清空");
 }
 
 section("⑤b 防嵌套预检（在副本里点进入 → 明确提示先离开）");

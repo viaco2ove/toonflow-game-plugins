@@ -318,12 +318,19 @@ export async function resolvePresetDungeonEx(presetId: string): Promise<{ save: 
     await restoreDungeonAtlas(loaded.save.tiled);   // ★ 外置图集还原（2026-12-17）
     // ★ 地图对齐（2026-12-15）：预制图是静态资源，清单升级（补吊灯/守卫等对象层）后
     //   旧档的 tiled 固化着旧图 → 重进还是旧图。读档时以地图集源图为准对齐一次
-    //   （运行时生效；「修改副本」不改地图的原则不受影响——那是用户编辑语义）。
+    //   （「修改副本」不改地图的原则不受影响——那是用户编辑语义）。
+    let resave = false;
     if (String(loaded.save.presetId || "") === String(preset.id)) {
       try {
         const fresh = await readDungeonFile(preset.file);
         if (fresh && typeof fresh === "object" && JSON.stringify(fresh) !== JSON.stringify(loaded.save.tiled)) {
           loaded.save.tiled = fresh;
+          await restoreDungeonAtlas(loaded.save.tiled);
+          // ★ 2026-12-30：对齐结果要**回写进档**。此前只改内存 → 储存位里永远是旧图；
+          //   而 reattachDungeonMap（每次进入都会被前端发一次）是直接读档再注册地图
+          //   → 刚对齐好的新图立刻被旧图顶掉。实测：狩猎委托的旧档固化着没加守卫的
+          //   旧版 Tiled → 目标「清掉这里的守卫 ×3」永远达不成（图里一个敌人都没有）。
+          resave = true;
         }
       } catch { /* 图读不到 → 用旧档图 */ }
     }
@@ -333,9 +340,8 @@ export async function resolvePresetDungeonEx(presetId: string): Promise<{ save: 
     //   这里把那批误写进档的条目剔掉（只认诡异块同名 + 调试期的 id 形态，不碰玩家的物件实体 it_N）。
     //   命中就**等回写完成**再往下走：随后 reattachDungeonMap 会直接读档发给宿主，
     //   不回写（或回写没落盘）这一次进入就会把那批旧条目再放出来一遍。
-    if (dropDebugCompiledSpawns(loaded.save, preset)) {
-      await dungeonStore.saveDungeon(loaded.save).catch(() => { });
-    }
+    if (dropDebugCompiledSpawns(loaded.save, preset)) resave = true;
+    if (resave) await dungeonStore.saveDungeon(loaded.save).catch(() => { });
     registerStoryMapFile(key, loaded.save.tiled);
     return { save: loaded.save, fail: "" };
   }
@@ -720,6 +726,10 @@ export async function generateDungeon(opts?: {
   kind?: string;
   subtype?: string;
   genMode?: DungeonGenMode;
+  /** ★ 生成方式=preset 时选中的地图集预制副本 id（2026-12-30；空 = 按类型随机挑） */
+  presetId?: string;
+  /** ★ 已经落在储存位里的预制副本 id（随机挑时优先避开，别每次都返回同一份已有档） */
+  archivedPresetIds?: string[];
   title?: string;
   desc?: string;
   /** ★ 里面有什么物件 */
@@ -773,14 +783,30 @@ export async function generateDungeon(opts?: {
   const enterHint = "已落档，可在储存位点「进入」";
 
   // ① preset：地图集预制副本（零生成）
+  //   ★ 2026-12-30：可指定 presetId（弹窗里选的）；没指定 → 按 类型+子类型 挑一个**还没落档**的
+  //   （此前固定取「类型匹配的第一个」→ 诡异副本永远落档诡夜回廊，表单里填什么都不算）。
   if (mode === "preset") {
-    const preset = (await listPresetDungeons()).find((p) => p.kind === kind && p.type === subtype)
-      || (await listPresetDungeons()).find((p) => p.kind === kind)
-      || (await listPresetDungeons())[0];
+    const all = await listPresetDungeons();
+    const archived = new Set<string>((opts?.archivedPresetIds || []).map(String));
+    const pickPool = (list: typeof all) => {
+      const exact = list.filter((p) => p.kind === kind && p.type === subtype);
+      const same = list.filter((p) => p.kind === kind);
+      return exact.length ? exact : same.length ? same : list;
+    };
+    let preset = opts?.presetId ? all.find((p) => p.id === String(opts.presetId)) : undefined;
+    if (!preset) {
+      const pool = pickPool(all);
+      preset = pool.find((p) => !archived.has(String(p.id))) || pool[0];
+    }
     if (!preset) return { ok: false, msg: "地图集里还没有预制副本（maps/dungeon/index.json）" };
+    const already = archived.has(String(preset.id));
     const save = await resolvePresetDungeon(preset.id);
     if (!save) return { ok: false, msg: "预制副本读取失败" };
-    return { ok: true, msg: `预制副本「${save.title}」${enterHint}`, key: save.key };
+    return {
+      ok: true,
+      msg: already ? `预制副本「${save.title}」已在储存位，直接点「进入」即可` : `预制副本「${save.title}」${enterHint}`,
+      key: save.key,
+    };
   }
 
   // ② sample：插件自带样例副本图

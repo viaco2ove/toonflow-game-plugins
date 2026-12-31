@@ -1247,6 +1247,8 @@ async function onSysSegLoadList(): Promise<void> {
    数据层在 convoyDungeon.ts（前端储存位），进/出副本在 dungeonFlow.ts。
    ════════════════════════════════════════════════════════════════ */
 const sysDungeonList = ref<any[]>([]);
+/** ★ 已落在储存位里的预制副本 id（2026-12-30：生成弹窗「只用预制副本」的选择行据此标「已落档」、随机挑时避开） */
+const archivedPresetIds = computed<string[]>(() => sysDungeonList.value.map((e: any) => String(e?.presetId || "")).filter(Boolean));
 const sysDungeonSpaces = ref<any[]>([]);
 /** ★ 已发现的地点（宿主 state.dungeonPlaces，2026-12-15 补传递：漏传时 place 副本永不显示） */
 const sysDungeonPlaces = ref<string[]>([]);
@@ -1378,6 +1380,8 @@ async function onSysDungeonEdit(entry: any): Promise<void> {
     // ★ 生成方式：回显当初用的那一种（2026-12-17）——之前写死 preset，
     //   用户看到的与自己选的不一致。存档没有就退回 preset。
     genMode: (String(spec.genMode || "preset") as any),
+    // ★ 选中的预制副本（2026-12-30）：预选回这个副本自己的那一个（「重新生成」换预制时有默认项）
+    presetId: String(loaded.save.presetId || (spec.presetId as string) || ""),
     title: String(loaded.save.title || ""),
     desc: String(spec.desc || ""),
     props: String(spec.props || ""),
@@ -1433,6 +1437,8 @@ async function onSysDungeonSaveEdit(form: DungeonGenForm): Promise<void> {
     //   → 保存后 spec.genMode 仍是旧值 → 再打开还是原来的生成方式。
     //   与 viewType 同口径：它也是「下次重新生成时用的方式」，只改信息不动地图本体。
     genMode: form.genMode,
+    // ★ 选中的预制副本（2026-12-30）：与 genMode 同口径，下次「重新生成」才知道用哪个
+    presetId: form.presetId ?? (save.spec as any)?.presetId,
     // ★ 背景图视角类型（2026-12-22）：落进 spec → 「重新生成并切图」按新视角出图
     viewType: form.viewType,
   };
@@ -1527,6 +1533,8 @@ async function onSysDungeonGenerate(form: DungeonGenForm): Promise<void> {
       dangerLv: form.dangerLv,
       // ★ 背景图视角类型（2026-12-22 副本背景图.设计.md）：AI 原型插画按它定机位
       viewType: form.viewType,
+      presetId: form.presetId,
+      archivedPresetIds: archivedPresetIds.value,
       // ★ 诡异副本的诡异设定（2026-12-15）
       weirdOrigin: form.weirdOrigin,
       weirdHeart: form.weirdHeart,
@@ -1609,6 +1617,8 @@ async function onSysDungeonRegenWhole(form: DungeonGenForm): Promise<void> {
       risk: form.risk,
       dangerLv: form.dangerLv,
       viewType: form.viewType,
+      presetId: form.presetId,
+      archivedPresetIds: archivedPresetIds.value,
       weirdOrigin: form.weirdOrigin,
       weirdHeart: form.weirdHeart,
       weirdTruthCount: form.weirdTruthCount,
@@ -2426,7 +2436,7 @@ async function onSysDungeonLock(key: string, locked: boolean): Promise<void> {
 async function onSysDungeonDelete(key: string): Promise<void> {
   const entry = (sysDungeonList.value || []).find((e: any) => e.key === key);
   const name = String(entry?.title || key);
-  const okGo = await evConfirmOpen("删除副本？", `将永久删除「${name}」的地图与档案，此操作不可恢复。`, { confirmText: "删除" });
+  const okGo = await evConfirmOpen({ title: "删除副本？", detail: `将永久删除「${name}」的地图与档案，此操作不可恢复。`, confirmText: "删除" });
   if (!okGo) return;
   await dungeonStore.deleteDungeon(key);
   showToast(`已删除「${name}」`);
@@ -2829,7 +2839,7 @@ async function onSysVehSell(id: string): Promise<void> {
   const c = getVehicle(id);
   if (!c) return;
   const price = vehicleSellPrice(c);
-  const ok = await evConfirmOpen(`卖出「${c.name}」？`, `售价 ${price} 金${rideState.vehicleId === id ? "（乘坐中，卖出会下车）" : ""}`);
+  const ok = await evConfirmOpen({ title: `卖出「${c.name}」？`, detail: `售价 ${price} 金${rideState.vehicleId === id ? "（乘坐中，卖出会下车）" : ""}` });
   if (!ok) return;
   if (!(await gainGold(price, null))) return;
   if (rideState.vehicleId === id) { sendTick("convoy_vehicle_board", { op: "off" }); exitRide(); }
@@ -16522,18 +16532,6 @@ watch(() => state.value?.phase, (p) => {
         <span class="dungeon-bubble__text">{{ dungeonBubble.text }}</span>
       </div>
 
-      <!-- ★ 事件系统确认对话框（采集/交互确认） -->
-      <div v-if="evConfirm" class="ev-confirm-overlay" @click.self="evConfirmClose(false)">
-        <div class="ev-confirm">
-          <div class="ev-confirm__title">{{ evConfirm.title }}</div>
-          <div v-if="evConfirm.detail" class="ev-confirm__detail">{{ evConfirm.detail }}</div>
-          <div class="ev-confirm__btns">
-            <button class="ev-confirm__cancel" @click="evConfirmClose(false)">{{ evConfirm.cancelText }}</button>
-            <button class="ev-confirm__ok" @click="evConfirmClose(true)">{{ evConfirm.confirmText }}</button>
-          </div>
-        </div>
-      </div>
-
       <!-- ★ 事件系统多选面板（锻造/炼丹的功能菜单） -->
       <div v-if="evSelect" class="ev-confirm-overlay" @click.self="evSelectClose(null)">
         <div class="ev-confirm ev-confirm--wide">
@@ -16964,6 +16962,8 @@ watch(() => state.value?.phase, (p) => {
         :form="dungeonEditing ? dungeonGenFormPrefill : DEFAULT_GEN_FORM"
         :edit-mode="!!dungeonEditing"
         :actual-source="String((dungeonEditing as any)?.source || '')"
+        :presets="sysDungeonPresets"
+        :archived-preset-ids="archivedPresetIds"
         :dice-fn="onSysDungeonDice"
         :proto-image="dungeonProtoImage"
         :npc-rows="dungeonNpcRows"
@@ -17293,6 +17293,18 @@ watch(() => state.value?.phase, (p) => {
       :npc-options="sysSmsContacts"
       @close="showBehaviorChain = false"
     />
+
+    <!-- ★ 事件系统确认对话框（2026-12-30 挂到模板根：原来在 playing 分支里，选人/结算阶段触发确认（删副本/卖车）会「置了状态却无框」并静默拒绝后续确认） -->
+    <div v-if="evConfirm" class="ev-confirm-overlay" @click.self="evConfirmClose(false)">
+      <div class="ev-confirm">
+        <div class="ev-confirm__title">{{ evConfirm.title }}</div>
+        <div v-if="evConfirm.detail" class="ev-confirm__detail">{{ evConfirm.detail }}</div>
+        <div class="ev-confirm__btns">
+          <button class="ev-confirm__cancel" @click="evConfirmClose(false)">{{ evConfirm.cancelText }}</button>
+          <button class="ev-confirm__ok" @click="evConfirmClose(true)">{{ evConfirm.confirmText }}</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 

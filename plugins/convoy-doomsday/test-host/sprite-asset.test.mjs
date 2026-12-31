@@ -54,6 +54,20 @@ async function call(action, params, state) {
   return { msg: r.response || "", state: r.state || state, code: r.code, data: r.data };
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** ★ 2026-12-30：sys_sprite_generate 已改两段式受理（立即回执「已受理」，真结果后台落图库/pendingOps）
+ *  调用后轮询 pendingOps 等后台段完成，再继续断言。 */
+async function callGen(st, prompt) {
+  const r = await call("sys_sprite_generate", { prompt }, st);
+  const opId = r.data && r.data.opId;
+  for (let i = 0; i < 100 && opId; i++) {
+    const rec = (st.pendingOps || {})[opId];
+    if (!rec || rec.status !== "running") break;
+    await sleep(100);
+  }
+  return r;
+}
+
 /* ── 测试素材 ─────────────────────────────────────── */
 const BIG_PNG_A = "data:image/png;base64," + "A".repeat(20000);   // ~20KB 假大图 A
 const BIG_PNG_B = "data:image/png;base64," + "B".repeat(18000);   // ~18KB 假大图 B
@@ -100,7 +114,7 @@ section("A1/A2 生成外置 + state 纯净");
 {
   pluginDataStore.clear();
   const st = newState();
-  const r = await call("sys_sprite_generate", { prompt: "银发游侠" }, st);
+  const r = await callGen(st, "银发游侠");
   const gal = r.state.spriteGallery || [];
   eq(gal.length, 1, "A1 图库条目数 1");
   ok(/^asset:sp_/.test(gal[0].image), `A1 条目 image 是 asset: 引用（实际 ${String(gal[0].image).slice(0, 30)}）`);
@@ -116,7 +130,7 @@ section("A3 绑定引用化（spriteId → binds/npcCards/entity）");
 {
   pluginDataStore.clear();
   const st = newState();
-  const g = await call("sys_sprite_generate", { prompt: "测试绑定" }, st);
+  const g = await callGen(st, "测试绑定");
   const gal = g.state.spriteGallery;
   const gid = gal[0].id;
   const ref = gal[0].image; // asset:sp_xxx
@@ -136,7 +150,7 @@ section("A4 翻转落新 assetId + binds 同步");
 {
   pluginDataStore.clear();
   const st = newState({ tick: 200 });
-  const g = await call("sys_sprite_generate", { prompt: "翻转测试" }, st);
+  const g = await callGen(st, "翻转测试");
   const gal = g.state.spriteGallery;
   const gid = gal[0].id;
   await call("sys_sprite_bind", { target: "role_npc1", spriteId: gid }, g.state);
@@ -154,7 +168,7 @@ section("A5 gallery_del 删除资产 key");
 {
   pluginDataStore.clear();
   const st = newState({ tick: 300 });
-  const g = await call("sys_sprite_generate", { prompt: "删除测试" }, st);
+  const g = await callGen(st, "删除测试");
   const gid = g.state.spriteGallery[0].id;
   const ref = g.state.spriteGallery[0].image;
   const aid = ref.slice("asset:".length);
@@ -169,7 +183,7 @@ section("A6 gallery_clear 清资产 + 允许写空");
 {
   pluginDataStore.clear();
   const st = newState({ tick: 400 });
-  const g = await call("sys_sprite_generate", { prompt: "清空测试" }, st);
+  const g = await callGen(st, "清空测试");
   const gid = g.state.spriteGallery[0].id;
   const aid = g.state.spriteGallery[0].image.slice("asset:".length);
   await call("sys_sprite_bind", { target: "role_npc1", spriteId: gid }, g.state);

@@ -50,6 +50,10 @@ const props = defineProps<{
    *   spec.genMode 是「下次重新生成时用的方式」（可改可存），不代表当前来源 ——
    *   要判断「能不能只重新切图」必须看这个实际来源。 */
   actualSource?: string;
+  /** ★ 地图集预制副本清单（2026-12-30，「只用预制副本」时 selectable） */
+  presets?: any[];
+  /** ★ 已经落在储存位里的预制副本 id（列表里带 presetId 的条目） */
+  archivedPresetIds?: string[];
 }>();
 
 const emit = defineEmits<{
@@ -114,10 +118,105 @@ function pickSubtype(id: string): void {
   if (!form.value.title || form.value.title === defaultTitleFor(form.value.kind, "")) {
     form.value.title = defaultTitleFor(form.value.kind, id);
   }
+  // ★ 2026-12-30：诡异副本的默认标题要跟默认诡异来源对上（此前标题「诡夜回廊」配的却是「喜鹊楼」的设定）
+  if (id === "weird") form.value.title = weirdTitleFor(String(form.value.weirdOrigin || ""));
 }
 function pickMode(id: string): void {
   form.value.genMode = id as any;
 }
+
+/* ---------- ★ 只用预制副本：选地图集里的哪一个（2026-12-30） ----------
+ * 此前这个模式没有任何选择入口：generateDungeon 固定取「类型匹配的第一个」
+ * （诡异 → 永远诡夜回廊），表单里填的副本名/诡异设定根本不参与 —— 实测弹窗里
+ * 副本名是「诡夜回廊」、诡异设定却是「喜鹊楼」，点生成落档的永远是诡夜回廊。 */
+/** 是否显示「预制副本」选择行（编辑模式下重新生成也能换预制） */
+const showPresetPicker = computed(() => curMode.value.id === "preset");
+/** 新建 + 只用预制副本：信息区变成所选副本的只读预览 */
+const isPresetMode = computed(() => showPresetPicker.value && !props.editMode);
+/** 当前类型/子类型可用的预制：先按 类型+子类型，没匹配退到同类型，再退到全部 */
+const presetChoices = computed<any[]>(() => {
+  const all = (props.presets || []) as any[];
+  const byKind = all.filter((p) => String(p?.kind || "story") === form.value.kind);
+  const exact = byKind.filter((p) => String(p?.type || "") === form.value.subtype);
+  return exact.length ? exact : byKind.length ? byKind : all;
+});
+const archivedSet = computed(() => new Set((props.archivedPresetIds || []).map(String)));
+/** 诡异来源 → 对应标题（WEIRD_ORIGINS 里成对；对不上就用默认标题） */
+function weirdTitleFor(origin: string): string {
+  const o = WEIRD_ORIGINS.find((x) => x.origin === origin);
+  return o ? o.title : defaultTitleFor(form.value.kind, "weird");
+}
+/** 选中预制 → 信息区按它回填（新建模式 = 只读预览；编辑模式只记选择，不动信息） */
+function fillFromPreset(p: any): void {
+  form.value.presetId = String(p?.id || "");
+  if (props.editMode) return;
+  form.value.title = String(p?.title || "").slice(0, 16);
+  form.value.desc = String(p?.desc || "").slice(0, 60);
+  if (p?.weather) form.value.weather = String(p.weather);
+  if (p?.time) form.value.time = String(p.time);
+  const ints = Array.isArray(p?.interacts) ? p.interacts : [];
+  form.value.props = ints.slice(0, 4).map((x: any) => String(x?.kind || "")).filter(Boolean).join("、").slice(0, 80);
+  const objs = Array.isArray(p?.objectives) ? p.objectives : [];
+  form.value.events = String(objs[0]?.desc || "").slice(0, 80);
+  const w = p?.weird;
+  if (w && typeof w === "object") {
+    const clamp = (v: unknown, lo: number, hi: number, dflt: number) => {
+      const n = Math.round(Number(v));
+      return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : dflt;
+    };
+    form.value.weirdOrigin = String(w.setting?.origin || "").slice(0, 60);
+    form.value.weirdHeart = String(w.setting?.heart || "").slice(0, 30);
+    form.value.weirdTruthCount = clamp((w.truths || []).length, 1, 4, 3);
+    form.value.weirdRuleCount = clamp((w.rules || []).length, 3, 6, 4);
+    form.value.weirdHasBoss = !!w.boss;
+    form.value.weirdMobCount = clamp((w.mobs || []).length, 0, 5, 2);
+    form.value.weirdNpcCount = clamp((w.npcs || []).length, 0, 3, 1);
+    const sv = Math.round(Number(w.surviveSec) || 0);
+    if (sv) form.value.weirdSurviveSec = [45, 60, 90, 120].reduce((a, b) => (Math.abs(b - sv) < Math.abs(a - sv) ? b : a), 45);
+  } else {
+    // 诡异预制但没有诡异内容块（如只有规矩的「诡夜回廊」）→ 预览里别留着「喜鹊楼」的默认设定误导人
+    const presetRules = Array.isArray(p?.rules) ? p.rules : [];
+    form.value.weirdOrigin = "";
+    form.value.weirdHeart = "";
+    form.value.weirdTruthCount = 1;
+    form.value.weirdRuleCount = Math.max(3, Math.min(6, presetRules.length || 3));
+    form.value.weirdHasBoss = false;
+    form.value.weirdMobCount = 0;
+    form.value.weirdNpcCount = 0;
+  }
+}
+function pickPreset(id: string): void {
+  const p = presetChoices.value.find((x) => String(x?.id) === String(id));
+  if (p) fillFromPreset(p);
+}
+/** 当前选中的不在可选清单里（刚切到这个模式 / 换了类型）→ 自动选：优先还没落档的 */
+function ensurePreset(): void {
+  if (curPresetIdInChoices()) return;
+  const c = presetChoices.value;
+  if (!c.length) return;
+  fillFromPreset(c.find((p) => !archivedSet.value.has(String(p.id))) || c[0]);
+}
+function curPresetIdInChoices(): boolean {
+  const id = String(form.value.presetId || "");
+  return !!id && presetChoices.value.some((p) => String(p?.id) === id);
+}
+watch([presetChoices, showPresetPicker], () => { if (showPresetPicker.value) ensurePreset(); }, { immediate: true });
+const presetHint = computed(() =>
+  props.editMode
+    ? "整张【🔁 重新生成副本】时换成这个预制副本（保存修改不会动当前地图）"
+    : "此模式不生成内容：直接把选中的预制副本落档，下面的信息是它的只读预览。标「已落档」的在储存位里已有一份，再点生成不会重复落档。",
+);
+/** 所选预制的**真实**规模（下拉框只能选 3~6 / 0~5，预制可能超出 → 这里给准数） */
+const curPresetSummary = computed(() => {
+  const p = presetChoices.value.find((x) => String(x?.id) === String(form.value.presetId || "")) as any;
+  if (!p) return "";
+  const n = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+  const w = p.weird;
+  if (w && typeof w === "object") {
+    return `BOSS：${w.boss?.name || "无"} · 野怪 ${n(w.mobs)} 组 · NPC ${n(w.npcs)} · 真相 ${n(w.truths)} · 规则 ${Math.max(n(p.rules), n(w.rules))}`;
+  }
+  return [n(p.interacts) ? `交互点 ${n(p.interacts)}` : "", n(p.rules) ? `规则 ${n(p.rules)}` : "", n(p.objectives) ? `目标 ${n(p.objectives)}` : ""].filter(Boolean).join(" · ");
+});
 
 const titlePlaceholder = computed(() => defaultTitleFor(form.value.kind, form.value.subtype));
 
@@ -169,15 +268,27 @@ function pickWeirdOrigin(id: string): void {
   if (!o) return;
   form.value.weirdOrigin = o.origin;
   form.value.weirdHeart = o.heart;
-  if (!form.value.title || form.value.title === defaultTitleFor(form.value.kind, form.value.subtype)) {
-    form.value.title = o.title;
-  }
+  // ★ 2026-12-30：标题还是「自动来的」（默认标题 / 某个来源自带的标题）→ 跟着换；
+  //   玩家自己起的名字不动
+  const autoTitle = !form.value.title
+    || form.value.title === defaultTitleFor(form.value.kind, form.value.subtype)
+    || WEIRD_ORIGINS.some((x) => x.title === form.value.title);
+  if (autoTitle) form.value.title = o.title;
 }
 
 /** ★ 骰子：AI 填表优先（2026-12-16）；失败（欠费/报错）已由调用方 toast 原因 → 本地素材池兜底 */
 const diceBusy = ref(false);
 async function onRoll(): Promise<void> {
   if (diceBusy.value) return;
+  // ★ 只用预制副本：骰子 = 在可选的预制里随机挑一个（优先还没落档的），不走 AI
+  if (isPresetMode.value) {
+    const c = presetChoices.value;
+    if (!c.length) return;
+    const fresh = c.filter((p) => !archivedSet.value.has(String(p.id)));
+    const pool = fresh.length ? fresh : c;
+    fillFromPreset(pool[Math.floor(Math.random() * pool.length)]);
+    return;
+  }
   if (typeof props.diceFn === "function") {
     diceBusy.value = true;
     try {
@@ -330,6 +441,27 @@ function submit(): void {
         <span class="dgm__hint">{{ genModeHint }}</span>
       </div>
 
+      <!-- ★ 只用预制副本：选地图集里的哪一个（2026-12-30）——此前固定取「类型匹配的第一个」，没有选择入口 -->
+      <div v-if="showPresetPicker" class="dgm__row">
+        <span class="dgm__k">预制副本</span>
+        <span class="dgm__opts dgm__opts--wrap">
+          <button
+            v-for="p in presetChoices"
+            :key="String(p?.id)"
+            class="dgm__opt dgm__opt--sm"
+            :class="{ 'dgm__opt--on': String(p?.id) === String(form.presetId || '') }"
+            :title="String(p?.desc || '')"
+            @click="pickPreset(String(p?.id))"
+          >
+            {{ p?.title }}<i v-if="archivedSet.has(String(p?.id))" class="dgm__cost">已落档</i>
+          </button>
+          <span v-if="!presetChoices.length" class="dgm__hint">地图集里没有这个类型的预制副本（maps/dungeon/index.json）</span>
+        </span>
+        <span class="dgm__hint">{{ presetHint }}<b v-if="curPresetSummary" class="dgm__sum2"> ｜ {{ curPresetSummary }}</b></span>
+      </div>
+
+      <!-- 只用预制副本（新建）：下面两项是所选副本的只读预览（fieldset[disabled] 一把全禁） -->
+      <fieldset class="dgm__fs" :disabled="isPresetMode">
       <!-- ④ 副本信息 -->
       <div class="dgm__row">
         <span class="dgm__k">副本信息</span>
@@ -515,6 +647,7 @@ function submit(): void {
         </span>
         <span class="dgm__hint">诡异副本的玩法不是清怪，是**遵守忌讳活着出去**：设定 → 规则 → 实体 → 剧情 → 结局（SSS~D）。</span>
       </div>
+      </fieldset>
 
       <!-- 摘要 -->
       <div class="dgm__sum">
@@ -661,6 +794,9 @@ function submit(): void {
 .dgm__ops { display: flex; gap: 6px; flex-wrap: wrap; }
 .dgm__btn--dice { border-color: rgba(159, 196, 255, 0.45); color: #cfe3ff; }
 .dgm__btn--dice:hover:not(:disabled) { background: rgba(90, 155, 255, 0.28); }
+/* ★ 只用预制副本时的只读预览包裹层：不参与布局（保持各行为 flex 直接子项），只负责一把禁用里面全部控件 */
+.dgm__fs { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
+.dgm__fs[disabled] .dgm__field { opacity: .78; }
 .dgm__foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .dgm__busy { font-size: 11px; color: #ffd76a; margin-right: auto; }
 .dgm__btn {

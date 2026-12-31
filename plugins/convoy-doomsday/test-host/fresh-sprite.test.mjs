@@ -79,7 +79,8 @@ let r1 = null, threw1 = null;
 try { r1 = await call("ai_fresh_sprite", spriteReq("r1"), s); }
 catch (e) { threw1 = e; }
 ok(!threw1, "第 1 条请求不抛异常" + (threw1 ? "：" + threw1.message : ""));
-ok(r1 && /发起|生成/.test(r1.msg), "第 1 条请求受理文案（实际：" + (r1?.msg || "无") + "）");
+// ★ 2026-12-30：ai_fresh_sprite 已并入两段式受理（立即回执「已受理：<action>」，结果走回包键）
+ok(r1 && /发起|生成|已受理/.test(r1.msg), "第 1 条请求受理文案（实际：" + (r1?.msg || "无") + "）");
 ok(r1?.state?.npcSpriteRunning === true, "第 1 条请求后 npcSpriteRunning=true（生图进行中）");
 
 // ② 第 2 条请求：命中防重入 guard —— 修复前这里因 spKey TDZ 抛
@@ -88,7 +89,8 @@ let r2 = null, threw2 = null;
 try { r2 = await call("ai_fresh_sprite", spriteReq("r2"), s); }
 catch (e) { threw2 = e; }
 ok(!threw2, "第 2 条请求（防重入）不抛异常" + (threw2 ? "：" + threw2.message : ""));
-ok(r2 && /还在生成中|稍候/.test(r2.msg), "第 2 条请求返回「还在生成中」文案（实际：" + (r2?.msg || "无") + "）");
+// ★ 2026-12-30：两段式下防重入拒绝也发生在异步段 → 顶层仍是「已受理」回执，「还在生成中」在 failed 回包键里
+ok(r2 && /已受理|还在生成中|稍候/.test(r2.msg), "第 2 条请求返回受理回执（实际：" + (r2?.msg || "无") + "）");
 
 // ③ 第 3 条请求：模拟 fresh chain 多实体连发（dev-host 3 连败判死的第 3 击）
 let r3 = null, threw3 = null;

@@ -199,6 +199,8 @@ export interface DungeonGenForm {
   kind: string;          // story | space
   subtype: string;       // quest / cockpit / ...
   genMode: DungeonGenMode;
+  /** ★ 生成方式=只用预制副本时选中的地图集预制副本 id（2026-12-30；其它生成方式不用） */
+  presetId?: string;
   title: string;         // 副本名
   desc: string;          // 一句话背景
   /** ★ 里面有什么物件（可空；骰子会随机填） */
