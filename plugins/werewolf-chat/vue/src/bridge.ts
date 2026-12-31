@@ -1,14 +1,17 @@
 /**
  * iframe ↔ 宿主（Toonflow-game）消息桥。
  *
- *   插件 → 宿主：tf_plugin_loaded / tf_plugin_tick / tf_plugin_state(读) / tf_plugin_action(done|abort)
+ *   插件 → 宿主：tf_plugin_loaded / tf_plugin_tick / tf_plugin_action(done|abort)
  *   宿主 → 插件：{ type:"tf_plugin_state", state, actions, response, __rt? }
  *                { type:"tf_plugin_tick_halted", reason }
  *
- * 兜底：宿主没接管时（直接打开 game.html 调试）走 mockHost，界面照样能点。
+ * 没有宿主时有两种兜底：
+ *   ?demo=lobby|table|ask|night|result  → 静态假状态，只用来对版式 / 截图
+ *   无参数                              → 直接把 entry.js 当后端跑，能真打一整局（npm run debug）
  */
 import type { GameState } from "./types";
 import { buildMockState, mockReduce, type MockKind } from "./mockHost";
+import { localBoot, localSend } from "./localEngine";
 
 const inHost = typeof window !== "undefined" && window.parent && window.parent !== window;
 
@@ -18,6 +21,16 @@ export function hasHost(): boolean {
 
 const stateListeners = new Set<(s: GameState) => void>();
 let mock: GameState | null = null;
+
+function demoKind(): MockKind | "" {
+  if (typeof location === "undefined") return "";
+  const m = location.search.match(/demo=([a-z]+)/);
+  return m ? (m[1] as MockKind) : "";
+}
+
+function broadcast(s: any): void {
+  if (s) stateListeners.forEach((cb) => cb(s as GameState));
+}
 
 export function onHostState(cb: (s: GameState) => void): () => void {
   stateListeners.add(cb);
@@ -38,11 +51,17 @@ export function notifyLoaded(): void {
   postSafely({ type: "tf_plugin_loaded" });
 }
 
-/** 发一条动作给宿主：宿主会代发 /plugin/tick 并把新状态推回来 */
+/** 发一条动作：宿主代发 /plugin/tick 并把新状态推回来；本地模式直接调引擎 */
 export function sendAction(action: string, params: Record<string, unknown> = {}): void {
   if (!inHost) {
-    mock = mockReduce(mock, action, params);
-    if (mock) stateListeners.forEach((cb) => cb(mock as GameState));
+    if (demoKind()) {
+      mock = mockReduce(mock, action, params);
+      broadcast(mock);
+      return;
+    }
+    void localSend(action, params)
+      .then((r) => broadcast(r && r.state))
+      .catch((e) => console.error("[werewolf] 本地引擎报错", e));
     return;
   }
   postSafely({ type: "tf_plugin_tick", action, params });
@@ -71,7 +90,7 @@ export function initBridge(): () => void {
       const d = e?.data;
       if (!d || typeof d !== "object") return;
       if (d.type === "tf_plugin_state" && d.state) {
-        stateListeners.forEach((cb) => cb(d.state as GameState));
+        broadcast(d.state);
       } else if (d.type === "tf_plugin_tick_halted") {
         console.warn("[werewolf] tick 已停止：", d.reason);
       }
@@ -80,9 +99,16 @@ export function initBridge(): () => void {
     notifyLoaded();
     return () => window.removeEventListener("message", onMessage);
   }
-  // 本地调试：按 ?demo=lobby|table|ask|night|result 给一份假状态
-  const kind = ((location.search.match(/demo=([a-z]+)/) || [])[1] || "lobby") as MockKind;
-  mock = buildMockState(kind);
-  setTimeout(() => stateListeners.forEach((cb) => cb(mock as GameState)), 0);
+
+  const kind = demoKind();
+  if (kind) {
+    mock = buildMockState(kind);
+    setTimeout(() => broadcast(mock), 0);
+    return () => {};
+  }
+
+  void localBoot()
+    .then((st) => broadcast(st))
+    .catch((e) => console.error("[werewolf] 本地引擎启动失败", e));
   return () => {};
 }

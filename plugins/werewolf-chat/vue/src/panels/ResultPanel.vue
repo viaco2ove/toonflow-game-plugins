@@ -28,7 +28,7 @@ const someoneLeft = computed(() => reason.value.includes("决策"));
         <img :src="portraitUrl(p.art)" alt="" />
         <div class="cap">
           {{ p.seat + 1 }} {{ p.name }}<br />
-          <b style="color: #f0867a">{{ p.roleLabel || p.role || "?" }}</b>
+          <b :style="{ color: /狼/.test(p.roleLabel || '') ? '#f0867a' : '#e6bd74' }">{{ p.roleLabel || p.role || "?" }}</b>
         </div>
       </div>
     </div>

@@ -31,6 +31,10 @@ function syncPublicToUi(): Plugin {
 export default defineConfig({
   base: "./",
   plugins: [vue(), ...(process.env.CONN || process.env.NODE_ENV === "production" ? [viteSingleFile()] : []), syncPublicToUi()],
+  // src/localEngine.ts 会 import 上一级的 entry.js（后端引擎），dev server 要放行这层目录
+  server: {
+    fs: { allow: [resolve(vueDir, ".."), resolve(vueDir, "../..")] },
+  },
   build: {
     outDir,
     emptyOutDir: false,

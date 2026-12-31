@@ -74,6 +74,7 @@ onBeforeUnmount(() => { if (off) off(); });
 
     <div class="stage-body">
       <SeatRail
+        v-if="!g.sheet.value.lobby"
         side="left"
         :players="g.players.value"
         :active-seat="g.activeSeat.value"
@@ -82,6 +83,7 @@ onBeforeUnmount(() => { if (off) off(); });
         @seat="g.selectSeat"
       />
       <SeatRail
+        v-if="!g.sheet.value.lobby"
         side="right"
         :players="g.players.value"
         :active-seat="g.activeSeat.value"
