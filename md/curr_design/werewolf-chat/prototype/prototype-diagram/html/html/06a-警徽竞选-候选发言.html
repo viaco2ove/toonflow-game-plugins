@@ -96,8 +96,8 @@ body{overflow:hidden;background:#04050a;
 
 /* 座位轨：左右各 5，头像 + 座位号条，不在图上叠字 */
 .rail{position:absolute;top:50%;transform:translateY(-50%);z-index:5;display:flex;flex-direction:column;
-  gap:clamp(4px,.9vh,7px)}
-.rail.l{left:clamp(5px,.7vw,9px)}.rail.r{right:clamp(5px,.7vw,9px)}
+  gap:clamp(4px,.9vh,7px);width:var(--rail)}
+.rail.l{left:clamp(5px,.7vw,9px)}.rail.r{right:clamp(5px,.7vw,9px);align-items:flex-end}
 .tile{width:var(--rail);display:flex;flex-direction:column;gap:3px;position:relative}
 .tf{position:relative;width:100%;height:var(--tile);border-radius:3px;overflow:hidden;background:#080a10;
   border:1px solid rgba(255,255,255,.10);box-shadow:0 10px 20px rgba(0,0,0,.55)}
@@ -420,9 +420,11 @@ body{overflow:hidden;background:#04050a;
 /* ---------------- 响应式断点：同一套风格，只改排布 ---------------- */
 /* 窄屏 / 竖屏：舞台更高、字幕更宽、按钮换行、面板整宽 */
 @media (max-aspect-ratio:1/1){
-  .frame{--rail:clamp(38px,11vw,54px);--subw:min(560px,92vw);--bottom:clamp(104px,16vh,150px);
-    --actpad:clamp(10px,4vw,40px)}
-  .portrait .pmain{height:120%;bottom:-10%}
+  .frame{--rail:clamp(38px,11vw,54px);--tile:calc(var(--rail)*.9);
+    --subw:min(560px,92vw);--bottom:clamp(104px,16vh,150px);--actpad:clamp(10px,4vw,40px)}
+  .rail{gap:2px}
+  .tb-clock{margin-left:auto}
+  .portrait .pmain{height:106%;bottom:-4%}
   .portrait .pbg{height:190%}
   .actbar{grid-template-columns:1fr;justify-items:center;gap:8px}
   .actbar .left{justify-self:center}
@@ -440,7 +442,8 @@ body{overflow:hidden;background:#04050a;
 }
 /* 超窄：缩字号、隐藏座位名、表格收列 */
 @media (max-width:600px){
-  .frame{--fs:11px;--fs-sub:14px;--fs-day:15px;--fs-pill:12.5px}
+  .frame{--fs:11px;--fs-sub:14px;--fs-day:15px;--fs-pill:12.5px;--tile:calc(var(--rail)*1.06)}
+  .portrait .pmain{height:96%;bottom:2%;width:auto}
   .tc{display:none}
   .tile .tag{font-size:5.5px}
   .col-note{display:none}
@@ -489,34 +492,34 @@ body{overflow:hidden;background:#04050a;
   <rect x="3.4" y="1" width="5.2" height="8" rx="2.6" stroke="currentColor" stroke-width="1.2"/>
   <path d="M1 7.4a5 5 0 0 0 10 0M6 12.4V14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg></span></div>
   </div><div class="stage-body"><div class="rail l"><div class="tile">
-    <div class="tf"><img class="av" style="width:64px;height:64px" src="../../avatars/01-顾行舟.png" alt=""><span class="tag">候选 · 已发言</span></div>
+    <div class="tf"><img src="../../avatars/01-顾行舟.png" alt=""><span class="tag">候选 · 已发言</span></div>
     <div class="tc"><b>01</b>顾行舟</div>
   </div><div class="tile">
-    <div class="tf"><img class="av" style="width:64px;height:64px" src="../../avatars/02-沈知白.png" alt=""></div>
+    <div class="tf"><img src="../../avatars/02-沈知白.png" alt=""></div>
     <div class="tc"><b>02</b>沈知白</div>
   </div><div class="tile">
-    <div class="tf"><img class="av" style="width:64px;height:64px" src="../../avatars/03-陆一鸣.png" alt=""><span class="tag">候选 · 已发言</span></div>
+    <div class="tf"><img src="../../avatars/03-陆一鸣.png" alt=""><span class="tag">候选 · 已发言</span></div>
     <div class="tc"><b>03</b>陆一鸣</div>
   </div><div class="tile speaking">
-    <div class="tf"><img class="av" style="width:64px;height:64px" src="../../avatars/04-姜栖.png" alt=""><span class="tag">候选 · 发言中</span></div>
+    <div class="tf"><img src="../../avatars/04-姜栖.png" alt=""><span class="tag">候选 · 发言中</span></div>
     <div class="tc"><b>04</b>姜栖</div>
   </div><div class="tile">
-    <div class="tf"><img class="av" style="width:64px;height:64px" src="../../avatars/05-温以宁.png" alt=""></div>
+    <div class="tf"><img src="../../avatars/05-温以宁.png" alt=""></div>
     <div class="tc"><b>05</b>温以宁</div>
   </div></div><div class="rail r"><div class="tile">
-    <div class="tf"><img class="av" style="width:64px;height:64px" src="../../avatars/06-裴砚.png" alt=""></div>
+    <div class="tf"><img src="../../avatars/06-裴砚.png" alt=""></div>
     <div class="tc"><b>06</b>裴砚</div>
   </div><div class="tile me">
-    <div class="tf"><img class="av" style="width:64px;height:64px" src="../../avatars/07-谢清晏.png" alt=""><span class="tag">未上警</span></div>
+    <div class="tf"><img src="../../avatars/07-谢清晏.png" alt=""><span class="tag">未上警</span></div>
     <div class="tc"><b>07</b>谢清晏</div>
   </div><div class="tile">
-    <div class="tf"><img class="av" style="width:64px;height:64px" src="../../avatars/08-宋观澜.png" alt=""></div>
+    <div class="tf"><img src="../../avatars/08-宋观澜.png" alt=""></div>
     <div class="tc"><b>08</b>宋观澜</div>
   </div><div class="tile">
-    <div class="tf"><img class="av" style="width:64px;height:64px" src="../../avatars/09-江逾白.png" alt=""></div>
+    <div class="tf"><img src="../../avatars/09-江逾白.png" alt=""></div>
     <div class="tc"><b>09</b>江逾白</div>
   </div><div class="tile">
-    <div class="tf"><img class="av" style="width:64px;height:64px" src="../../avatars/10-阮明烛.png" alt=""></div>
+    <div class="tf"><img src="../../avatars/10-阮明烛.png" alt=""></div>
     <div class="tc"><b>10</b>阮明烛</div>
   </div></div>
       <div class="portrait ">

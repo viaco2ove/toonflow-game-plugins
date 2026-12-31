@@ -96,8 +96,8 @@ body{overflow:hidden;background:#04050a;
 
 /* 座位轨：左右各 5，头像 + 座位号条，不在图上叠字 */
 .rail{position:absolute;top:50%;transform:translateY(-50%);z-index:5;display:flex;flex-direction:column;
-  gap:clamp(4px,.9vh,7px)}
-.rail.l{left:clamp(5px,.7vw,9px)}.rail.r{right:clamp(5px,.7vw,9px)}
+  gap:clamp(4px,.9vh,7px);width:var(--rail)}
+.rail.l{left:clamp(5px,.7vw,9px)}.rail.r{right:clamp(5px,.7vw,9px);align-items:flex-end}
 .tile{width:var(--rail);display:flex;flex-direction:column;gap:3px;position:relative}
 .tf{position:relative;width:100%;height:var(--tile);border-radius:3px;overflow:hidden;background:#080a10;
   border:1px solid rgba(255,255,255,.10);box-shadow:0 10px 20px rgba(0,0,0,.55)}
@@ -420,9 +420,11 @@ body{overflow:hidden;background:#04050a;
 /* ---------------- 响应式断点：同一套风格，只改排布 ---------------- */
 /* 窄屏 / 竖屏：舞台更高、字幕更宽、按钮换行、面板整宽 */
 @media (max-aspect-ratio:1/1){
-  .frame{--rail:clamp(38px,11vw,54px);--subw:min(560px,92vw);--bottom:clamp(104px,16vh,150px);
-    --actpad:clamp(10px,4vw,40px)}
-  .portrait .pmain{height:120%;bottom:-10%}
+  .frame{--rail:clamp(38px,11vw,54px);--tile:calc(var(--rail)*.9);
+    --subw:min(560px,92vw);--bottom:clamp(104px,16vh,150px);--actpad:clamp(10px,4vw,40px)}
+  .rail{gap:2px}
+  .tb-clock{margin-left:auto}
+  .portrait .pmain{height:106%;bottom:-4%}
   .portrait .pbg{height:190%}
   .actbar{grid-template-columns:1fr;justify-items:center;gap:8px}
   .actbar .left{justify-self:center}
@@ -440,7 +442,8 @@ body{overflow:hidden;background:#04050a;
 }
 /* 超窄：缩字号、隐藏座位名、表格收列 */
 @media (max-width:600px){
-  .frame{--fs:11px;--fs-sub:14px;--fs-day:15px;--fs-pill:12.5px}
+  .frame{--fs:11px;--fs-sub:14px;--fs-day:15px;--fs-pill:12.5px;--tile:calc(var(--rail)*1.06)}
+  .portrait .pmain{height:96%;bottom:2%;width:auto}
   .tc{display:none}
   .tile .tag{font-size:5.5px}
   .col-note{display:none}
