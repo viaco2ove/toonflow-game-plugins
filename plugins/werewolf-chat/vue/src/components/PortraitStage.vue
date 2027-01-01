@@ -6,16 +6,17 @@
 import { computed } from "vue";
 import type { Player } from "../types";
 import { backdropOf, portraitOf } from "../types";
+import { JUDGE_IMG } from "../scene";
 
-const props = defineProps<{ player?: Player | null; art?: number; dead?: boolean; wolf?: boolean }>();
+const props = defineProps<{ player?: Player | null; art?: number; dead?: boolean; wolf?: boolean; judge?: boolean }>();
 
-const fg = computed(() => portraitOf(props.player || ({ art: props.art || 1 } as Player)));
-const bgd = computed(() => backdropOf(props.player) || fg.value);
+const fg = computed(() => (props.judge ? JUDGE_IMG : portraitOf(props.player || ({ art: props.art || 1 } as Player))));
+const bgd = computed(() => (props.judge ? JUDGE_IMG : backdropOf(props.player) || fg.value));
 const isStory = computed(() => props.player?.origin === "story" && !!props.player?.avatar);
 </script>
 
 <template>
-  <div class="portrait" :class="{ wolf, dead, story: isStory }">
+  <div class="portrait" :class="{ wolf, dead, story: isStory, judge: props.judge }">
     <img class="pbg" :src="bgd" alt="" />
     <div class="rim"></div>
     <img class="pmain" :src="fg" alt="" />

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import PanelShell from "./PanelShell.vue";
-import { BOARD_LABEL, BOARD_SUB, PACE_LABEL, PACE_SUB } from "../types";
+import { BOARD_LABEL, BOARD_SUB, FLOW_LABEL, FLOW_SUB, PACE_LABEL, PACE_SUB } from "../types";
 import type { StoryRole, UiOptions } from "../types";
 import { resolveAssetPath } from "../hostAssets";
+import { VENUES } from "../scene";
 
 const props = defineProps<{
   open: boolean;
@@ -17,12 +18,17 @@ const props = defineProps<{
   mapsetFrom: string;
   envMode: string;
   story: string;
+  /** 故事模式的开场背景（宿主 ctx.globalBackground / 本地库 intro） */
+  intro?: string;
   uploadState: "idle" | "busy" | "ok" | "err";
   uploadMsg: string;
+  /** 上次开局的选择已回填时的提示文案 */
+  restored?: string;
 }>();
 
 const emit = defineEmits<{
   (e: "set", patch: Partial<UiOptions>): void;
+  (e: "scene", mode: "boardgame" | "story", venue?: string): void;
   (e: "toggle", role: StoryRole): void;
   (e: "clear"): void;
   (e: "start"): void;
@@ -32,6 +38,7 @@ const emit = defineEmits<{
 
 const BOARDS = ["8p", "9p", "10p", "11p", "12p"];
 const PACES = ["fast", "balanced", "cinema"];
+const FLOWS = ["standard", "immersive", "spectate", "process"];
 const fileEl = ref<HTMLInputElement | null>(null);
 
 /** 故事角色的立绘（宿主 avatarPath → 可用 URL）；取不到就显示姓氏首字 */
@@ -71,7 +78,9 @@ const uploadText = computed(() => {
 
 <template>
   <PanelShell :open="open" kicker="暗夜牌桌 · 开庭前" title="暗夜狼人杀">
-    <p class="lead">十个人围着一盏烛台。有人会说真话，有人会把真话说到一半。你要在灯灭之前，听出谁在撒谎。</p>
+    <p class="lead">
+      十个人围着一盏烛台。有人会说真话，有人会把真话说到一半。你要在灯灭之前，听出谁在撒谎。
+    </p>
 
     <!-- ① 环境条：跑在哪种模式 / 哪个故事 / 哪套地图集 -->
     <div class="env-bar env-bar--ready">
@@ -83,6 +92,41 @@ const uploadText = computed(() => {
         <b>地图集</b>
         <i>{{ props.mapsetName }} · {{ props.mapsetFrom }}</i>
       </span>
+    </div>
+
+    <!-- ② 场景：桌游模式（真实场所）/ 故事模式（故事里开桌） -->
+    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">场景</div>
+    <div class="tabs">
+      <button class="tab" :class="{ on: props.options.mode === 'boardgame' }" @click="emit('scene', 'boardgame', props.options.venue)">
+        桌游模式
+        <small>把牌桌搬到咖啡馆、烧烤摊、天台、深林</small>
+      </button>
+      <button class="tab" :class="{ on: props.options.mode === 'story' }" @click="emit('scene', 'story')">
+        故事模式
+        <small>在故事里开一桌，法官先讲背景</small>
+      </button>
+    </div>
+
+    <div v-if="props.options.mode === 'boardgame'" class="venues">
+      <button
+        v-for="v in VENUES"
+        :key="v.id"
+        class="venue-card"
+        :class="{ on: props.options.venue === v.id }"
+        :title="v.sub"
+        @click="emit('scene', 'boardgame', v.id)"
+      >
+        <img :src="v.img" alt="" />
+        <span class="venue-card__txt">
+          <b>{{ v.name }}</b>
+          <small>{{ v.sub }}</small>
+        </span>
+      </button>
+    </div>
+    <div v-else class="story-bg">
+      <b>{{ props.story || "当前故事" }}</b>
+      <p>{{ props.intro || "这个故事没写全球背景，法官会用通用开场白。" }}</p>
+      <small>底图跟着地图集「{{ props.mapsetName }}」走；没有地图集就是内置暗夜石厅。</small>
     </div>
 
     <div class="kicker" style="text-align: left; letter-spacing: 0.2em">板子</div>
@@ -99,7 +143,7 @@ const uploadText = computed(() => {
       </button>
     </div>
 
-    <!-- ② 角色（多选）：故事角色，chip 里就是宿主立绘 -->
+    <!-- ③ 角色（多选）：故事角色，chip 里就是宿主立绘 -->
     <div class="select__group">
       <h3>
         角色（多选）
@@ -119,9 +163,25 @@ const uploadText = computed(() => {
           <span>{{ r.name }}</span>
           <b v-if="seatNo(r) > 0" class="chip__no">{{ seatNo(r) }}</b>
         </button>
-        <p v-if="!props.roster.length" class="chip__empty">这个故事的在场角色还没读到（宿主要先建好故事角色与立绘）。</p>
+        <p v-if="!props.roster.length" class="chip__empty">
+          这个故事的在场角色还没读到（宿主要先建好故事角色与立绘）。
+        </p>
       </div>
       <p class="hint">{{ fillNote }}</p>
+    </div>
+
+    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">流程模式</div>
+    <div class="opts opts--flow">
+      <button
+        v-for="f in FLOWS"
+        :key="f"
+        class="opt"
+        :class="{ on: props.options.flow === f }"
+        @click="emit('set', { flow: f as UiOptions['flow'] })"
+      >
+        {{ FLOW_LABEL[f] }}
+        <small>{{ FLOW_SUB[f] }}</small>
+      </button>
     </div>
 
     <div class="kicker" style="text-align: left; letter-spacing: 0.2em">发言引擎</div>
@@ -155,7 +215,7 @@ const uploadText = computed(() => {
       <b>「{{ props.mapsetName }}」</b>。
     </p>
 
-    <!-- ③ 上传地图集（tbg）：写 t_plugin_session_data，跨会话共享 -->
+    <!-- ④ 上传地图集（tbg）：写 t_plugin_session_data，跨会话共享 -->
     <input ref="fileEl" type="file" accept=".tbg,.zip,.json" style="display: none" @change="onFile" />
     <button
       class="map_upload"
@@ -174,6 +234,7 @@ const uploadText = computed(() => {
       <span v-if="uploadText" class="map_upload__state">{{ uploadText }}</span>
     </button>
     <p v-if="props.uploadMsg" class="hint">{{ props.uploadMsg }}</p>
+    <p v-if="props.restored" class="hint restore">{{ props.restored }}</p>
 
     <template #foot>
       <button class="btn ghost" :disabled="!props.hasReplay" @click="emit('replay')">上一局回放</button>

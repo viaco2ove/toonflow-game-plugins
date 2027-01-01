@@ -62,7 +62,7 @@ button{font-family:inherit}
   linear-gradient(to bottom,rgba(28,4,4,.55),rgba(12,2,3,.72))}
 
 /* 顶栏 */
-.topbar{position:relative;z-index:6;height:var(--tb);flex:none;display:flex;align-items:center;gap:clamp(8px,1.4vw,16px);
+.topbar{position:relative;z-index:12;height:var(--tb);flex:none;display:flex;align-items:center;gap:clamp(8px,1.4vw,16px);
   padding:0 var(--pad);background:linear-gradient(to bottom,rgba(3,4,8,.88),rgba(3,4,8,.34) 62%,transparent)}
 .tb-back{display:flex;align-items:center;gap:clamp(5px,.9vw,10px);color:rgba(242,236,225,.72);cursor:pointer;background:none;border:0}
 .tb-back svg{width:clamp(14px,1.6vw,19px);height:clamp(14px,1.6vw,19px);stroke:currentColor;flex:none;fill:none}
@@ -120,6 +120,13 @@ button{font-family:inherit}
   background:radial-gradient(ellipse at 50% 34%,rgba(255,212,156,.20),transparent 62%);filter:blur(26px);mix-blend-mode:screen}
 .portrait.wolf .rim{background:radial-gradient(ellipse at 50% 34%,rgba(198,74,60,.26),transparent 62%)}
 .portrait.dead .pmain{filter:grayscale(.9) brightness(.55) contrast(1.05)}
+
+/* 法官（主持人）开口时，立绘舞台换成法官本人：黑袍 + 暗金 */
+.portrait.judge .pmain{height:104%;bottom:-4%;filter:saturate(.92) brightness(.98) sepia(.06)}
+.portrait.judge .pbg{filter:blur(46px) brightness(.28) saturate(.9) sepia(.2);opacity:.8}
+.portrait.judge .rim{background:radial-gradient(ellipse at 50% 32%,rgba(230,196,120,.26),transparent 60%);
+  animation:judgeGlow 2.6s ease-in-out infinite}
+@keyframes judgeGlow{0%,100%{opacity:.7}50%{opacity:1}}
 
 /* 字幕区 */
 .subb{position:absolute;left:50%;transform:translateX(-50%);bottom:var(--bottom);width:var(--subw);z-index:6;
@@ -270,7 +277,8 @@ table.tally td b{color:#f4dcaa;font-weight:400}
   border-radius:2px;box-shadow:0 1px 4px rgba(0,0,0,.5)}
 
 /* 故事角色：座位轨头像用宿主立绘裁脸（内置头像不动） */
-.tile .tf img.st{object-fit:cover;object-position:50% 12%;object-fit:cover}
+/* 宿主立绘常是「整幅全身像」：单纯 cover 会裁到躯干，必须再放大把头部怼进框里 */
+.tile .tf img.st{object-fit:cover;object-position:50% 6%;transform:scale(1.75);transform-origin:50% 7%}
 .tile.dead .tf img.st{filter:grayscale(1) brightness(.42) contrast(.92)}
 /* 故事角色立绘通常是人像整幅 → 舞台主体再放大一点、贴底 */
 .portrait.story .pmain{height:124%;bottom:-10%}
@@ -346,3 +354,221 @@ table.tally td b{color:#f4dcaa;font-weight:400}
   display:flex;flex-direction:column;gap:clamp(7px,1.4vh,13px);padding-right:2px;
   scrollbar-width:thin;scrollbar-color:rgba(216,176,106,.4) transparent}
 .card > .row{flex:none}
+
+/* 结算十张牌面排一排（原型 09 的版式），不让第二排被操作栏挡住 */
+.deck{gap:clamp(4px,.6vw,8px)}
+.rv{width:clamp(56px,6.2vw,80px)}
+.rv img{aspect-ratio:3/4}
+.rv .cap{font-size:clamp(7px,.58vw,9px);line-height:1.35;padding:3px 2px}
+
+
+/* ═══════════════════════════════════════════════════════════
+   0.6.0：场景（桌游模式场所 / 故事模式）、法官、倒计时、设置
+   ═══════════════════════════════════════════════════════════ */
+
+/* ── 场所底图（桌游模式） ── */
+.venue{position:absolute;inset:0;z-index:0;background-position:50% 44%;background-size:cover;background-repeat:no-repeat;
+  opacity:0;transition:opacity .9s;filter:brightness(.72) saturate(.98)}
+.venue.on{opacity:1}
+.venue:after{content:"";position:absolute;inset:0;
+  background:linear-gradient(to bottom,rgba(4,5,10,.42) 0%,rgba(4,5,10,.1) 22%,transparent 46%,rgba(3,4,8,.62) 82%,rgba(2,3,6,.9) 100%)}
+.frame.night .venue{filter:brightness(.58) saturate(.86) hue-rotate(-8deg)}
+.frame.night .venue:after{background:linear-gradient(to bottom,rgba(3,4,9,.5) 0%,rgba(3,4,9,.22) 26%,rgba(2,3,7,.52) 62%,rgba(2,3,6,.94) 100%)}
+.frame.has-venue .scene .win,.frame.has-venue .scene svg.tracery{opacity:.1}
+.frame.has-venue .scene .floor{opacity:.28}
+.frame.has-venue .scene .pillar{opacity:.42}
+/* 有场所底图时压暗收窄，否则整屏被闸成纯黑 */
+.frame.has-venue .vig{opacity:.6}
+
+/* ── 法官（主持人）字幕与声纹 ── */
+.sub-now.judge{padding-left:clamp(14px,2vw,26px);color:#f7edd6;border-left:3px solid var(--gold);
+  background:linear-gradient(180deg,rgba(24,18,9,.86),rgba(9,8,6,.93));border-top-color:rgba(244,220,170,.34)}
+.sub-now .judge-tag{display:inline-block;margin-right:8px;padding:0 7px;border-radius:3px;font-style:normal;
+  font-size:clamp(8.5px,.66vw,10.5px);letter-spacing:.18em;color:#1b1408;
+  background:linear-gradient(180deg,#f4dcaa,#c9a05c);vertical-align:1px}
+.judge-face{width:clamp(19px,2.4vw,27px);height:clamp(19px,2.4vw,27px);flex:none;border-radius:50%;
+  object-fit:cover;object-position:50% 20%;border:1px solid rgba(216,176,106,.62);background:#0a0c12}
+.wave .t.judge{color:#e9c179;letter-spacing:.16em}
+
+/* 字幕字号（设置里可选） */
+.frame.sub-s{--fs-sub:clamp(12px,.7vw + 3.4px,15px)}
+.frame.sub-l{--fs-sub:clamp(15px,.95vw + 5px,21px)}
+
+/* ── 行动条：倒计时主按钮 + 音效/设置 ── */
+.actbar .tool-grp{display:flex;align-items:center;gap:clamp(5px,.8vw,8px);flex:none}
+.ico{width:clamp(30px,3.6vh,36px);height:clamp(30px,3.6vh,36px);border-radius:50%;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;color:#e6bd74;
+  border:1px solid rgba(216,176,106,.42);background:rgba(8,10,16,.62);transition:.16s}
+.ico:hover{border-color:var(--gold-hi);box-shadow:0 0 0 1px rgba(244,220,170,.3)}
+.ico.off{color:rgba(242,236,225,.34);border-color:rgba(255,255,255,.14);background:rgba(8,10,16,.5)}
+/* 退出牌桌：挪进工具区，点了先弹确认条，选「离席」才真退 */
+.ico.armed{color:#f0867a;border-color:rgba(224,112,100,.85);background:rgba(40,10,10,.72);
+  box-shadow:0 0 0 3px rgba(224,112,100,.16)}
+.actbar .tool-grp{position:relative}
+.actbar .exit-pop{position:absolute;right:calc(100% + 10px);bottom:-6px;z-index:20;
+  display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:6px;min-width:186px;
+  border:1px solid rgba(216,176,106,.42);background:linear-gradient(180deg,rgba(26,22,18,.97),rgba(9,9,12,.98));
+  box-shadow:0 12px 30px rgba(0,0,0,.6)}
+.actbar .exit-pop b{font:600 13px/1.2 Georgia,serif;letter-spacing:.08em;color:#f0d9ab}
+.actbar .exit-pop span{font-size:var(--fs-sm);color:rgba(242,236,225,.5);letter-spacing:.04em}
+.actbar .exit-pop .row{display:flex;gap:6px;margin-top:2px}
+.actbar .btn.sm{height:30px;min-width:0;flex:1;padding:0 10px;font-size:var(--fs-sm);letter-spacing:.08em}
+.actbar .btn.danger{color:#ffd9d1;border-color:rgba(224,112,100,.65);
+  background:linear-gradient(180deg,rgba(84,22,18,.95),rgba(38,9,9,.96))}
+.actbar .btn.danger:hover{border-color:#f0937f;box-shadow:0 0 0 1px rgba(240,147,127,.4)}
+.btn.primary{gap:9px;position:relative}
+.btn.primary .ring{width:clamp(16px,2.2vh,20px);height:clamp(16px,2.2vh,20px);transform:rotate(-90deg);flex:none}
+.ring__bg{fill:none;stroke:rgba(27,20,8,.20);stroke-width:3.4}
+.ring__fg{fill:none;stroke:#1b1408;stroke-width:3.4;stroke-linecap:round;transition:stroke-dashoffset .94s linear}
+.btn.primary .auto-note{font-size:clamp(7.5px,.6vw,9px);letter-spacing:.14em;font-weight:400;opacity:.6}
+.btn.primary.counting{box-shadow:0 12px 34px rgba(216,176,106,.42),inset 0 1px 0 rgba(255,255,255,.55)}
+.tb-gear{padding:0;cursor:pointer;background:rgba(216,176,106,.10)}
+.tb-gear:hover{border-color:var(--gold-hi)}
+
+/* ── 设置面板 ── */
+.card--settings{width:min(560px,94vw)}
+.set-row{display:flex;align-items:center;gap:clamp(8px,1.4vw,14px);padding:clamp(6px,1.1vh,10px) 0;
+  border-bottom:1px solid rgba(255,255,255,.07)}
+.set-row:last-child{border-bottom:0}
+.set-row.dim{opacity:.4}
+.set-label{flex:1 1 auto;min-width:0;text-align:left}
+.set-label b{display:block;font-size:var(--fs);font-weight:600;letter-spacing:.08em;color:var(--gold-hi)}
+.set-label small{display:block;font-size:calc(var(--fs-sm) - .8px);color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sw{flex:none;width:clamp(40px,5.2vw,46px);height:clamp(22px,2.8vh,26px);border-radius:999px;cursor:pointer;position:relative;
+  border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.06);transition:.18s}
+.sw i{position:absolute;top:2px;left:2px;width:calc(100% - 20px);max-width:18px;aspect-ratio:1;border-radius:50%;
+  background:#8b8377;transition:.18s}
+.sw.on{border-color:rgba(216,176,106,.82);background:rgba(216,176,106,.24)}
+.sw.on i{left:calc(100% - 20px);background:linear-gradient(180deg,#f4dcaa,#d3a75d);box-shadow:0 1px 4px rgba(0,0,0,.5)}
+.set-row input[type=range]{flex:1 1 90px;min-width:70px;height:18px;accent-color:#d8b06a;cursor:pointer}
+.set-val{flex:none;width:clamp(34px,5vw,48px);text-align:right;font-family:Georgia,serif;
+  font-size:var(--fs-sm);color:var(--text2)}
+.pill{padding:clamp(3px,.6vh,5px) clamp(8px,1.1vw,12px);border-radius:999px;cursor:pointer;
+  border:1px solid rgba(255,255,255,.16);background:rgba(9,11,17,.72);color:#e9e1d0;font-size:var(--fs-sm);transition:.15s}
+.pill:hover{border-color:rgba(244,220,170,.6)}
+.pill.on{border-color:#f4dcaa;color:#1b1408;font-weight:700;background:linear-gradient(180deg,#f7e0b2,#d3a75d)}
+.pill[disabled]{opacity:.4;cursor:default}
+.set-row--chips{gap:clamp(5px,1vw,8px)}
+.set-row--mini{border-bottom:0;gap:10px;flex-wrap:wrap}
+.hint.diag{flex:1 1 100%;text-align:left;line-height:1.5;letter-spacing:.04em;color:rgba(242,236,225,.46)}
+.hint.diag.bad{color:#e2b76e}
+/* 开局配置回填提示 */
+.hint.restore{color:rgba(216,176,106,.72);letter-spacing:.06em}
+
+/* ── 设置面板：四路音频（0.7.0）── */
+.card--settings{width:min(600px,94vw)}
+.set-hd{margin:clamp(8px,1.4vh,14px) 0 clamp(2px,.5vh,4px);padding-top:clamp(6px,1vh,10px);
+  border-top:1px solid rgba(216,176,106,.2);text-align:left;
+  font-size:calc(var(--fs-sm) - .6px);letter-spacing:.24em;color:rgba(216,176,106,.74)}
+.card__body .set-hd:first-child{border-top:0;padding-top:0;margin-top:0}
+.set-row--c3{gap:clamp(6px,1vw,9px);border-bottom:0}
+.pill--stack{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px;
+  padding:clamp(5px,.9vh,8px) clamp(4px,.8vw,8px);border-radius:6px;line-height:1.3;text-align:center}
+.pill--stack b{font-size:var(--fs-sm);letter-spacing:.06em;font-weight:600}
+.pill--stack small{font-size:calc(var(--fs-sm) - 1.6px);color:rgba(242,236,225,.5);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.pill--stack.on small{color:rgba(27,20,8,.62)}
+.set-row--sel{border-bottom:0;gap:clamp(8px,1.4vw,14px)}
+.set-sel{flex:none;max-width:56%;padding:clamp(3px,.6vh,6px) clamp(8px,1.1vw,12px);border-radius:6px;
+  border:1px solid rgba(255,255,255,.18);background:rgba(9,11,17,.92);color:#e9e1d0;
+  font-size:var(--fs-sm);letter-spacing:.04em;cursor:pointer;outline:none}
+.set-sel:disabled{opacity:.5;cursor:default}
+.set-sel option{background:#0b0e14;color:#e9e1d0}
+
+/* ── 开局面板：场景选择 ── */
+.tabs{display:flex;gap:clamp(6px,1vw,10px);margin:0 0 clamp(7px,1.2vh,11px)}
+.tab{flex:1 1 0;min-width:0;text-align:left;cursor:pointer;padding:clamp(7px,1.2vh,10px) clamp(9px,1.3vw,14px);
+  border-radius:6px;border:1px solid rgba(255,255,255,.14);
+  background:linear-gradient(180deg,rgba(24,27,35,.9),rgba(9,11,17,.95));color:#e9e1d0;
+  font-size:var(--fs);letter-spacing:.08em;transition:.16s}
+.tab small{display:block;margin-top:2px;font-size:calc(var(--fs-sm) - .8px);color:var(--muted);letter-spacing:.02em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tab:hover{border-color:rgba(244,220,170,.5)}
+.tab.on{border-color:#f4dcaa;background:linear-gradient(180deg,rgba(56,43,20,.96),rgba(20,15,8,.97));
+  box-shadow:0 0 0 1px rgba(244,220,170,.35),0 10px 24px rgba(0,0,0,.5)}
+.tab.on small{color:rgba(244,220,170,.72)}
+.venues{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:clamp(6px,1vw,10px);
+  margin:0 0 clamp(8px,1.4vh,14px)}
+.venue-card{position:relative;padding:0;cursor:pointer;text-align:left;overflow:hidden;border-radius:6px;
+  border:1px solid rgba(216,176,106,.22);background:#0a0c12;transition:border-color .18s,box-shadow .18s,transform .18s}
+.venue-card:hover{border-color:rgba(216,176,106,.55);transform:translateY(-1px)}
+.venue-card img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;filter:brightness(.78) saturate(.95)}
+.venue-card__txt{display:block;padding:5px clamp(6px,.9vw,9px) 7px}
+.venue-card__txt b{display:block;font-size:var(--fs-sm);color:#efe7d6;letter-spacing:.04em}
+.venue-card__txt small{display:block;font-size:calc(var(--fs-sm) - 1px);color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.venue-card.on{border-color:var(--gold-hi);box-shadow:0 0 0 1px rgba(244,220,170,.5),0 10px 24px rgba(0,0,0,.55)}
+.venue-card.on img{filter:brightness(1) saturate(1.06)}
+.story-bg{margin:0 0 clamp(8px,1.4vh,14px);padding:clamp(8px,1.3vh,12px) clamp(9px,1.4vw,14px);border-radius:6px;
+  border:1px solid rgba(216,176,106,.22);background:rgba(10,12,18,.62);text-align:left}
+.story-bg b{display:block;font-size:var(--fs);color:var(--gold-hi);letter-spacing:.06em}
+.story-bg p{margin:4px 0 5px;font-size:var(--fs-sm);line-height:1.75;color:#cfc6b5;
+  max-height:9.5em;overflow:auto;scrollbar-width:thin}
+.story-bg small{font-size:calc(var(--fs-sm) - .8px);color:var(--muted)}
+
+@media (max-width:600px){
+  .actbar .tool-grp{order:1;justify-content:center}
+  .venues{grid-template-columns:repeat(2,1fr)}
+  .tab small{display:none}
+}
+/* ═══════════ v1.2：过场 / 规则卡 / 休闲 / 流程模式 ═══════════ */
+
+/* 流程模式四选一整行排开 */
+.opts--flow{grid-template-columns:repeat(4,1fr)}
+
+/* 规则卡里的条目 */
+.rules{margin:0;padding-left:1.1em;text-align:left;display:flex;flex-direction:column;gap:6px;
+  max-height:44vh;overflow:auto;scrollbar-width:thin}
+.rules li{font-size:clamp(10.5px,.86vw,12.5px);line-height:1.8;color:#d6cdbc;letter-spacing:.02em}
+.rules li::marker{color:rgba(216,176,106,.7)}
+
+/* 过场：整屏压暗 + 一行判词，散场自己淡出 */
+.cutscene{position:absolute;inset:0;z-index:24;pointer-events:none;display:flex;align-items:center;justify-content:center}
+.cutscene__vignette{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(0,0,0,.35) 0%,rgba(4,5,9,.92) 78%)}
+.cutscene__body{position:relative;max-width:min(760px,86vw);text-align:center;animation:cutIn .5s ease-out both}
+.cutscene__where{font-size:clamp(9px,.72vw,11px);letter-spacing:.44em;color:rgba(216,176,106,.72)}
+.cutscene__title{margin:clamp(8px,1.6vh,16px) 0 0;font-size:clamp(20px,3vw,34px);font-weight:400;letter-spacing:.22em;color:#f2e6cc;
+  text-shadow:0 0 30px rgba(216,176,106,.35)}
+.cutscene__line{margin:clamp(8px,1.4vh,14px) 0 0;font-size:clamp(11px,.95vw,14px);line-height:1.9;color:rgba(242,236,225,.66);letter-spacing:.06em}
+.cutscene--death .cutscene__title{color:#e9b9ac;text-shadow:0 0 34px rgba(178,54,54,.5)}
+.cutscene--night .cutscene__vignette{background:radial-gradient(ellipse at center,rgba(0,0,0,.2) 0%,rgba(2,3,7,.96) 74%)}
+.cutscene--dawn .cutscene__vignette{background:radial-gradient(ellipse at center,rgba(12,10,6,.15) 0%,rgba(3,4,8,.9) 80%)}
+@keyframes cutIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.cut-enter-active,.cut-leave-active{transition:opacity .45s ease}
+.cut-enter-from,.cut-leave-to{opacity:0}
+
+/* 休闲条：牌桌下方的暗条，几颗小按钮 */
+.leisure{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(clamp(84px,13vh,124px) + 6px);z-index:7;
+  display:flex;align-items:center;gap:6px;padding:5px 8px;border-radius:999px;
+  background:rgba(8,10,16,.78);border:1px solid rgba(216,176,106,.22);backdrop-filter:blur(6px)}
+.leisure__tip{font-size:clamp(8px,.62vw,10px);letter-spacing:.16em;color:rgba(242,236,225,.44);padding:0 4px}
+.leisure__btn{padding:3px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:transparent;
+  color:#d8cfbe;font-size:clamp(9px,.7vw,11px);letter-spacing:.06em;cursor:pointer;transition:all .18s}
+.leisure__btn:hover{border-color:rgba(216,176,106,.55);color:#f4dcaa;background:rgba(216,176,106,.08)}
+.leisure__btn:disabled{opacity:.4;cursor:default}
+
+/* ═══════════ v1.3：玩家语音输入 ═══════════ */
+.speak{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0 2px}
+.mic{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 13px;border-radius:999px;cursor:pointer;
+  border:1px solid rgba(216,176,106,.34);background:rgba(10,12,18,.7);color:#e6dbc4;
+  font-size:clamp(9.5px,.74vw,11.5px);letter-spacing:.1em;transition:all .18s}
+.mic:hover{border-color:rgba(216,176,106,.7);color:#f4dcaa;background:rgba(216,176,106,.1)}
+.mic[disabled]{opacity:.5;cursor:default}
+.mic__dot{width:7px;height:7px;border-radius:50%;background:rgba(216,176,106,.5);flex:none;transition:all .18s}
+.mic--rec{border-color:rgba(190,60,50,.75);color:#f2ada4;background:rgba(60,12,10,.6)}
+.mic--rec .mic__dot{background:#e2564a;box-shadow:0 0 0 0 rgba(226,86,74,.6);animation:micPulse 1.15s ease-out infinite}
+.mic--live{border-color:rgba(244,220,170,.8);color:#f4dcaa;background:rgba(216,176,106,.12)}
+.mic--live .mic__dot{background:var(--gold-hi);animation:micPulse 1.6s ease-out infinite}
+.mic--work{border-color:rgba(216,176,106,.5);color:rgba(244,220,170,.8)}
+.mic--work .mic__dot{background:var(--gold);animation:micPulse 1s ease-out infinite}
+@keyframes micPulse{0%{box-shadow:0 0 0 0 rgba(226,86,74,.55)}70%{box-shadow:0 0 0 7px rgba(226,86,74,0)}100%{box-shadow:0 0 0 0 rgba(226,86,74,0)}}
+.speak__hint{font-size:clamp(8.5px,.66vw,10.5px);letter-spacing:.06em;color:rgba(242,236,225,.4)}
+.speak__hint--err{color:#e79a90}
+
+/* ═══════════ v1.3.1：台词走哪条路，一眼看见 ═══════════ */
+.voice-path{margin:6px 0 2px;padding:6px 9px;border-radius:4px;text-align:left;
+  border:1px solid rgba(216,176,106,.2);background:rgba(10,12,18,.6);
+  font-size:clamp(9px,.7vw,11px);line-height:1.6;letter-spacing:.04em;color:rgba(242,236,225,.62)}
+.voice-path.bad{border-color:rgba(190,60,50,.5);background:rgba(60,12,10,.4);color:#e8ada2}
+/* 无宿主时不往按钮里塞第三行（会压住 small），提示统一走下面那条 .voice-path */

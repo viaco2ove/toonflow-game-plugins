@@ -38,7 +38,7 @@ const ROLE_DESC: Record<string, string> = {
     </div>
 
     <template #foot>
-      <button class="btn gold" :disabled="props.busy" @click="emit('ack')">记住了，天黑请闭眼</button>
+      <button class="btn gold" :disabled="props.busy" @click="emit('ack')">记住了，把牌合上</button>
     </template>
   </PanelShell>
 </template>

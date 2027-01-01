@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>假宿主 · 插件自测台</title>
+    <style>
+      html,body{margin:0;height:100%;background:#07080c;color:#cfc6b5;font:12px/1.6 ui-monospace,Menlo,Consolas,monospace}
+      iframe{border:0;width:100vw;height:100vh;display:block}
+      #log{position:fixed;left:8px;bottom:8px;z-index:9;max-width:46vw;max-height:38vh;overflow:auto;
+        background:rgba(0,0,0,.72);border:1px solid #2b3346;border-radius:6px;padding:6px 8px;white-space:pre-wrap}
+      #log b{color:#7ee787}
+      #bar{position:fixed;right:8px;top:8px;z-index:9;display:flex;gap:6px}
+      #bar input{width:280px;background:#0d1118;border:1px solid #2b3346;color:#e6dbc4;border-radius:4px;padding:4px 6px}
+    </style>
+  </head>
+  <body>
+    <!--
+      假宿主自测台（只在 dev 里存在，不参与插件打包）：
+      ① 用 /src/localEngine.ts 当后端，把状态 postMessage 推给 iframe（模拟 5175 宿主）
+      ② 应答 iframe 的 tf_plugin_tts / tf_plugin_asr，用来验「后端语音」「语音输入」两条通道
+      ③ 把 iframe 的 getUserMedia 换成静音音轨，自动化里也能走完录音链路
+
+      打开：http://localhost:5284/__host-harness.html?story=xxx
+    -->
+    <iframe id="stage"></iframe>
+    <div id="bar"><input id="asrText" value="我怀疑三号，他昨晚一直在盯着谁起身。" /></div>
+    <pre id="log"></pre>
+    <script type="module">
+      import { localBoot, localSend } from "/src/localEngine.ts";
+
+      const frame = document.getElementById("stage");
+      const logEl = document.getElementById("log");
+      const asrInput = document.getElementById("asrText");
+      const log = (m) => (logEl.innerHTML += `${m}\n`);
+
+      const story = new URLSearchParams(location.search).get("story") || "";
+      frame.src = `/${story ? "?story=" + encodeURIComponent(story) : ""}`;
+
+      // 假宿主合成出来的“音频”：400ms 静音 PCM WAV 的 data URL
+      const txDelay = Number(new URLSearchParams(location.search).get("ttsDelay") || 0);
+      const ttsDelay = Number.isFinite(txDelay) ? txDelay : 0;
+      let wavUrl = "";
+      function silentWav(ms = 400) {
+        if (wavUrl) return wavUrl;
+        const rate = 8000, n = Math.floor((rate * ms) / 1000);
+        const buf = new ArrayBuffer(44 + n * 2);
+        const dv = new DataView(buf);
+        const str = (off, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
+        str(0, "RIFF"); dv.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt ");
+        dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+        dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+        str(36, "data"); dv.setUint32(40, n * 2, true);
+        let bin = "";
+        const bytes = new Uint8Array(buf);
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        wavUrl = `data:audio/wav;base64,${btoa(bin)}`;
+        return wavUrl;
+      }
+
+      const push = (state) => {
+        try {
+          frame.contentWindow.postMessage({ type: "tf_plugin_state", state }, "*");
+        } catch (err) {
+          log(`push 失败 ${err}`);
+        }
+      };
+
+      window.addEventListener("message", async (e) => {
+        const d = e?.data;
+        if (!d || typeof d !== "object") return;
+        if (d.type === "tf_plugin_loaded") {
+          log("<b>loaded</b> → 推初始状态");
+          push(await localBoot());
+          return;
+        }
+        if (d.type === "tf_plugin_tick") {
+          log(`tick ← ${d.action}`);
+          try {
+            const r = await localSend(String(d.action || "tick"), d.params || {});
+            log(`tick ${d.action} → ${r?.state?.phase || "?"}`);
+            if (r?.state) push(r.state);
+          } catch (err) {
+            log(`tick ${d.action} 报错：${err && err.stack ? err.stack.split("\n")[0] : err}`);
+          }
+          return;
+        }
+        if (d.type === "tf_plugin_data") {
+          e.source.postMessage({ type: "tf_plugin_data_result", reqId: d.reqId, ok: true, value: null }, "*");
+          return;
+        }
+        if (d.type === "tf_plugin_tts") {
+          log(`tts req "${String(d.text).slice(0, 18)}"（${ttsDelay}ms 后回音频）`);
+          setTimeout(() => e.source.postMessage({ type: "tf_plugin_tts_result", reqId: d.reqId, ok: true, audioUrl: silentWav() }, "*"), ttsDelay);
+          return;
+        }
+        if (d.type === "tf_plugin_asr") {
+          log(`<b>asr req</b> bytes=${String(d.audio || "").length} → 回文本`);
+          const text = asrInput.value;
+          setTimeout(() => e.source.postMessage({ type: "tf_plugin_asr_result", reqId: d.reqId, ok: true, text }, "*"), 500);
+          return;
+        }
+      });
+
+      frame.addEventListener("load", () => {
+        try {
+          const w = frame.contentWindow;
+          const AC = w.AudioContext || w.webkitAudioContext;
+          const ctx = new AC();
+          const dest = ctx.createMediaStreamDestination();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          gain.gain.value = 0.0001;
+          osc.connect(gain).connect(dest);
+          osc.start();
+          Object.defineProperty(w.navigator.mediaDevices, "getUserMedia", {
+            configurable: true,
+            value: async () => dest.stream,
+          });
+          log("getUserMedia 已替换为静音音轨（自动化用）");
+        } catch (err) {
+          log(`替换 getUserMedia 失败：${err}`);
+        }
+      });
+    </script>
+  </body>
+</html>

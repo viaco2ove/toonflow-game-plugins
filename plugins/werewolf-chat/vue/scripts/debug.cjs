@@ -50,6 +50,12 @@ freePort(port, (p) => {
   console.log("[debug] STORY =", story || "(空)");
   console.log("[debug] CONN  =", conn ? conn : "(空 → 不内联单文件)");
   console.log("[debug] MODE  =", demo ? `静态场景 demo=${demo}` : "本地引擎直跑（能打完整一局）");
+  if (conn && !demo) {
+    console.log("[debug] --conn 会从运行时库读故事角色（含玩家 + NPC 立绘）：");
+    console.log("[debug]   db      =", process.env.TOONFLOW_DB || "../../../../toonflow-app-run-db/db.sqlite");
+    console.log("[debug]   uploads =", process.env.TOONFLOW_UPLOADS || "../../../../toonflow-app-run-db/uploads");
+    console.log("[debug]   选人池来自 /__conn/roles?story=<STORY>；立绘来自 /__conn/asset/1/game/...");
+  }
   console.log(`[debug] 打开    http://127.0.0.1:${p}/${suffix}`);
   console.log("[debug] 启动 vite …");
 
@@ -63,3 +69,4 @@ freePort(port, (p) => {
   process.on("SIGINT", () => { try { child.kill("SIGINT"); } catch {} });
   process.on("SIGTERM", () => { try { child.kill("SIGTERM"); } catch {} });
 });
+

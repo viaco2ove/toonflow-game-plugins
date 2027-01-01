@@ -46,6 +46,8 @@ export function resolveAssetPath(p?: string): string {
   const s = String(p || "").trim();
   if (!s) return "";
   if (/^(https?:)?\/\//i.test(s) || s.startsWith("data:") || s.startsWith("blob:")) return s;
+  // --conn 调试：立绘由 dev server 自己直发（/__conn/asset/1/game/...），同源取用
+  if (s.startsWith("/__conn/")) return location.origin + s;
   if (s.startsWith("/")) {
     const host = pluginBase() ? location.origin : devHostOrigin();
     return host ? `${host}${s}` : "";

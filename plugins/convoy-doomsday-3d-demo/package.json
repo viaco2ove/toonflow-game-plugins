@@ -1,0 +1,21 @@
+{
+  "name": "convoy-doomsday-3d-demo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "convoy-doomsday 单图驱动 3D 小样：现有单图素材（贴地薄板）+ 程序化低模，零新增生成成本",
+  "scripts": {
+    "dev": "vite --port 5188",
+    "build": "vite build",
+    "preview": "vite preview --port 5188"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}

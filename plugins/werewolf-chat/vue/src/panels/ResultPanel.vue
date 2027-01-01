@@ -2,7 +2,7 @@
 import { computed } from "vue";
 import PanelShell from "./PanelShell.vue";
 import type { GameState } from "../types";
-import { portraitUrl } from "../types";
+import { portraitOf } from "../types";
 
 const props = defineProps<{ open: boolean; state: GameState | null; busy: boolean }>();
 const emit = defineEmits<{ (e: "again"): void; (e: "replay"): void; (e: "exit"): void }>();
@@ -25,7 +25,7 @@ const someoneLeft = computed(() => reason.value.includes("决策"));
 
     <div class="deck">
       <div v-for="p in props.state?.players || []" :key="p.seat" class="rv">
-        <img :src="portraitUrl(p.art)" alt="" />
+        <img :src="portraitOf(p)" alt="" />
         <div class="cap">
           {{ p.seat + 1 }} {{ p.name }}<br />
           <b :style="{ color: /狼/.test(p.roleLabel || '') ? '#f0867a' : '#e6bd74' }">{{ p.roleLabel || p.role || "?" }}</b>
@@ -48,3 +48,4 @@ const someoneLeft = computed(() => reason.value.includes("决策"));
     </template>
   </PanelShell>
 </template>
+

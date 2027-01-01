@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { JUDGE_IMG, JUDGE_NAME } from "../scene";
 
 const props = defineProps<{
   typed: string;
   history: string[];
   narr: boolean;
   playing: boolean;
+  /** 当前这句是法官（主持人）说的 */
+  judge?: boolean;
   speakerLabel: string;
   idleHint: string;
 }>();
@@ -22,6 +25,8 @@ const bars = computed(() =>
     };
   }),
 );
+
+const who = computed(() => (props.judge ? JUDGE_NAME : props.speakerLabel));
 </script>
 
 <template>
@@ -29,9 +34,13 @@ const bars = computed(() =>
     <div class="subh">
       <div v-for="(line, i) in history" :key="i" class="sub-line">{{ line }}</div>
     </div>
-    <div class="sub-now" :class="{ narr }">{{ typed || idleHint }}</div>
+    <div class="sub-now" :class="{ narr, judge: props.judge }">
+      <span v-if="props.judge" class="judge-tag">{{ JUDGE_NAME }}</span>
+      {{ typed || idleHint }}
+    </div>
     <div class="wave">
-      <div class="mic">
+      <img v-if="props.judge" class="judge-face" :src="JUDGE_IMG" alt="" />
+      <div v-else class="mic">
         <svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2">
           <rect x="9" y="3" width="6" height="11" rx="3" />
           <path d="M6 11a6 6 0 0012 0M12 17v4" />
@@ -40,7 +49,7 @@ const bars = computed(() =>
       <div class="bars" :class="{ on: playing }">
         <i v-for="(b, i) in bars" :key="i" :style="{ height: b.h + '%', animationDelay: b.delay + 's', animationDuration: b.dur + 's' }"></i>
       </div>
-      <div class="t">{{ speakerLabel }}</div>
+      <div class="t" :class="{ judge: props.judge }">{{ who }}</div>
     </div>
   </div>
 </template>

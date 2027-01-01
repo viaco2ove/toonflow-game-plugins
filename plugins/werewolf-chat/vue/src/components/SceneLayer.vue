@@ -1,6 +1,19 @@
 <script setup lang="ts">
-/** 场景层：哥特尖拱窗 + 光柱 + 石地 + 烛台 + 雾 + 暗角；夜/血两态只切一层蒙版 */
-defineProps<{ night?: boolean; blood?: boolean }>();
+/**
+ * 场景层
+ * - 桌游模式：场所底图（咖啡馆 / 烧烤摊 / 天台 / 深林）+ 手绘光柱与雾，压暗保证字幕可读
+ * - 故事模式：不铺场所图，交给地图集背景（#mapset-bg），只留哥特窗与烛台
+ */
+import { computed } from "vue";
+import { venueOf } from "../scene";
+
+const props = defineProps<{ night?: boolean; blood?: boolean; venue?: string; mode?: "boardgame" | "story" }>();
+
+const plate = computed(() => {
+  if (props.mode === "story") return "";
+  const v = venueOf(props.venue);
+  return v.img;
+});
 </script>
 
 <template>
@@ -32,6 +45,9 @@ defineProps<{ night?: boolean; blood?: boolean }>();
     <div class="fog f1"></div>
     <div class="fog f2"></div>
   </div>
+  <!-- 场所底图必须盖在 .scene 之上（同 z-index、DOM 在后），否则会被窗地与雾压成纯黑 -->
+  <div class="venue" :class="[props.venue, { on: !!plate, story: props.mode === 'story' }]"
+    :style="plate ? { backgroundImage: `url(${plate})` } : undefined" aria-hidden="true"></div>
   <div class="veil" :class="{ blood }"></div>
   <div class="vig" aria-hidden="true"></div>
 </template>

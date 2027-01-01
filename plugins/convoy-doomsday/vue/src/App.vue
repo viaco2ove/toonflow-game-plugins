@@ -6570,6 +6570,70 @@ const world = computed(() => state.value?.world || { w: canvas_direction_def.ver
  * 内部分辨率与渲染坐标永不改变，只调 CSS 大小和 transform。
  */
 
+/**
+ * 画布适配用的「视口尺寸」统一来源：
+ *   优先取 canvas 的直接容器（.stage-rotate，absolute inset:0 = 当前 iframe 的可见区），
+ *   取不到再退回 window.innerWidth/innerHeight。
+ * ★ 不再直接用 window.visualViewport —— 它会被双指缩放 / 软键盘 / 地址栏伸缩污染，
+ *   而 fitCanvas_v5 之前用 innerWidth/innerHeight 算 CSS 尺寸；两套口径混用 →
+ *   宿主改 iframe 尺寸或页面被缩放时，画布逻辑尺寸与显示尺寸对不上（画面比例错乱），
+ *   要转一次屏触发 orientationchange 重新 fit 才恢复。
+ */
+function getStageViewport(): { w: number; h: number } {
+  const wrap = canvasEl.value?.parentElement as HTMLElement | null;
+  const cw = wrap?.clientWidth || 0;
+  const ch = wrap?.clientHeight || 0;
+  if (cw > 0 && ch > 0) return { w: cw, h: ch };
+  return {
+    w: window.innerWidth || window.visualViewport?.width || 0,
+    h: window.innerHeight || window.visualViewport?.height || 0,
+  };
+}
+
+/** 合并同一帧内的多次适配请求（resize / ResizeObserver / 切图 / 进出副本 会同时触发） */
+let fitCanvasRaf = 0;
+function scheduleFitCanvas(): void {
+  if (fitCanvasRaf) cancelAnimationFrame(fitCanvasRaf);
+  fitCanvasRaf = requestAnimationFrame(() => {
+    fitCanvasRaf = 0;
+    fitCanvas();
+  });
+}
+
+let stageResizeObserver: ResizeObserver | null = null;
+let orientationFitTimer = 0;
+function onViewportResize(): void {
+  scheduleFitCanvas();
+}
+function onOrientationChange(): void {
+  // 部分 WebView 转屏瞬间 innerWidth/innerHeight 还是旧值 → 立即适配一次，稍后再兜一次
+  rotated_fun();
+  scheduleFitCanvas();
+  if (orientationFitTimer) window.clearTimeout(orientationFitTimer);
+  orientationFitTimer = window.setTimeout(() => {
+    orientationFitTimer = 0;
+    rotated_fun();
+    fitCanvas();
+  }, 260);
+}
+
+// 画布容器尺寸变化（宿主 iframe 缩放 / 转屏 / 进出副本时宿主改布局）→ 自动重算适配。
+// canvasEl 随 phase 切换挂载/卸载，所以用 watch 在元素出现时绑定 ResizeObserver。
+watch(
+  canvasEl,
+  (el) => {
+    stageResizeObserver?.disconnect();
+    stageResizeObserver = null;
+    const wrap = el?.parentElement as HTMLElement | null;
+    if (wrap && typeof ResizeObserver !== "undefined") {
+      stageResizeObserver = new ResizeObserver(() => scheduleFitCanvas());
+      stageResizeObserver.observe(wrap);
+    }
+    if (el) scheduleFitCanvas();
+  },
+  { immediate: true },
+);
+
 function fitCanvas() {
   rotated_fun();
   fitCanvas_v5();
@@ -6578,8 +6642,9 @@ function fitCanvas() {
 function fitCanvas_v5() {
   const c = canvasEl.value;
   if (!c) return;
-  const availW = window.innerWidth;
-  const availH = window.innerHeight;
+  const vp = getStageViewport();
+  const availW = vp.w;
+  const availH = vp.h;
   if (availW <= 0 || availH <= 0) return;
 
   const BUF_H = canvas_h;
@@ -6617,35 +6682,39 @@ function fitCanvas_v5() {
  * 横竖屏比例严格保持 16:10，只是宽高互换
  */
 function calcCanvasDirection() {
-  const vp = window.visualViewport ?? { width: window.innerWidth, height: window.innerHeight };
-  const screenW = vp.width;
-  const screenH = vp.height;
+  // ★ 与 fitCanvas_v5 用同一个视口来源（getStageViewport），不再用会被缩放/键盘污染的 visualViewport
+  const vp = getStageViewport();
+  const screenW = vp.w;
+  const screenH = vp.h;
+  if (screenW <= 0 || screenH <= 0) {
+    return { screen: { canvas_w, canvas_h } };
+  }
 
   const aspect = DESIGN_W / DESIGN_H; // 1.6
 
   // ★ bug 修复（10-08）：原代码算出 hW/hH（横屏）和 vW/vH（竖屏）两套尺寸，
   //   但返回时只用 hW/hH → 竖屏设备永远拿到横屏尺寸，画布跟实际屏幕比例不符。
   //   现在按实际比例 (screenW/screenH) 决定使用哪一套，aspect-ratio 接近时用横屏套。
-  let canvas_w: number, canvas_h: number;
+  let cw: number, ch: number;
   if (screenW / screenH >= aspect) {
     // 真横屏：宽>高 * 1.6
     const hH = Math.min(screenH, MAX_LONG / aspect);
-    canvas_w = Math.round(hH * aspect);
-    canvas_h = Math.round(hH);
+    cw = Math.round(hH * aspect);
+    ch = Math.round(hH);
   } else if (screenW / screenH <= 1 / aspect) {
     // 真竖屏：高>宽 * 1.6
     const vW = Math.min(screenW, MAX_LONG * (1 / aspect));
-    canvas_w = Math.round(vW);
-    canvas_h = Math.round(vW * aspect);
+    cw = Math.round(vW);
+    ch = Math.round(vW * aspect);
   } else {
     // 接近方形（介于横竖之间），用横屏套作 fallback
     const hH = Math.min(screenH, MAX_LONG / aspect);
-    canvas_w = Math.round(hH * aspect);
-    canvas_h = Math.round(hH);
+    cw = Math.round(hH * aspect);
+    ch = Math.round(hH);
   }
 
   return {
-    screen: { canvas_w, canvas_h }
+    screen: { canvas_w: cw, canvas_h: ch }
   };
 }
 
@@ -8448,6 +8517,8 @@ async function switchLevel(levelName: string, opts?: { skipImageGate?: boolean }
       // ★ 剧情·路段·发言（2026-12-07）：弹幕 50% / 剧情框 30% / boss 30% 三掷骰
       onSegmentEntered(levelName);
     }
+    // ★ 切图落地后按当前视口重算画布适配（进出副本/切段后 HUD 或宿主布局变了也不失真）
+    scheduleFitCanvas();
     return true;
   } catch (e) {
     const why = (e as any)?.message ? String((e as any).message) : String(e);
@@ -9168,6 +9239,8 @@ let spawnSafetyDone = false;
  */
 let dungeonStoryKey = "";
 watch(() => String((state.value as any)?.dungeonContext?.key || ""), (key: string) => {
+  // ★ 进/出副本：HUD 与宿主布局会变（副本按钮/规则条等）→ 重算画布适配，别等转屏才恢复
+  scheduleFitCanvas();
   if (!key) {
     // ★ 离开副本：关窗 + 清记录（key 变空只发生一次，不会反复清）
     dungeonStoryKey = "";
@@ -15518,18 +15591,13 @@ async function bootPlugin() {
     initDecorations();
   }
 
-  // ★ 画布等比缩放：窗口变化 / 旋转 / 全屏切换后重新适配
-  // window.addEventListener("resize", fitCanvas);
-  // fitCanvas();
-
-  window.addEventListener("orientationchange", ()=>{
-    rotated_fun();
-    requestAnimationFrame(fitCanvas);
-  })
-  window.visualViewport?.addEventListener("resize", ()=>{
-    rotated_fun();
-    requestAnimationFrame(fitCanvas);
-  })
+  // ★ 画布适配触发源：窗口/容器尺寸变化都要重算
+  //   （原先 window resize 监听被注释掉、只靠 orientationchange + visualViewport →
+  //     宿主 iframe 尺寸变化或页面被缩放时不会重适配，画面比例会一直错到下次转屏）
+  window.addEventListener("resize", onViewportResize);
+  window.addEventListener("orientationchange", onOrientationChange);
+  window.visualViewport?.addEventListener("resize", onViewportResize);
+  scheduleFitCanvas();
 
   /** ★ 409 连击防护：宿主通知「游戏已结束/无活跃状态」后置 true，
    *   loop() 据此停发 tick；收到任何宿主回包（tf_plugin_state）即解除。
@@ -16210,7 +16278,13 @@ onBeforeUnmount(() => {
   if (netPingTimer != null) { window.clearInterval(netPingTimer); netPingTimer = null; }
   window.removeEventListener("keydown", onKeyDown);
   window.removeEventListener("keyup", onKeyUp);
-  window.removeEventListener("resize", fitCanvas);
+  window.removeEventListener("resize", onViewportResize);
+  window.removeEventListener("orientationchange", onOrientationChange);
+  window.visualViewport?.removeEventListener("resize", onViewportResize);
+  stageResizeObserver?.disconnect();
+  stageResizeObserver = null;
+  if (fitCanvasRaf) { cancelAnimationFrame(fitCanvasRaf); fitCanvasRaf = 0; }
+  if (orientationFitTimer) { window.clearTimeout(orientationFitTimer); orientationFitTimer = 0; }
   window.removeEventListener("pagehide", onSmsPageHide);
   // ★ 通信(短信)：卸载前强制落库（防抖窗口内的消息别丢）
   void flushSmsSave();

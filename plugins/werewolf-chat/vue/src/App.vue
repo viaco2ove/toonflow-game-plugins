@@ -11,12 +11,19 @@ import RevealPanel from "./panels/RevealPanel.vue";
 import AskPanel from "./panels/AskPanel.vue";
 import ResultPanel from "./panels/ResultPanel.vue";
 import ReplayPanel from "./panels/ReplayPanel.vue";
+import SettingsPanel from "./panels/SettingsPanel.vue";
+import RulesCard from "./panels/RulesCard.vue";
+import CutsceneLayer from "./components/CutsceneLayer.vue";
+import LeisureStrip from "./components/LeisureStrip.vue";
 import { useGame } from "./composables/useGame";
+import { unlockAudio, sfx } from "./audio";
 
 const g = useGame();
 
 const IDLE_HINT: Record<string, string> = {
   SETUP: "翻开身份牌，别让人看见。",
+  INTRO: "先看看这是哪儿，桌上坐的都是什么人。",
+  RULES: "规矩过一遍，等下就不重复了。",
   NIGHT_START: "蜡烛灭了。天黑请闭眼。",
   DAY_START: "天亮了。有人在昨晚说了谎，而且不打算改。",
   GAME_END: "牌桌清空，只剩下记录。",
@@ -50,21 +57,57 @@ const mapsetName = computed(() => g.mapsetLabel.value.name);
 
 const askable = computed(() => !!g.state.value?.pendingAsk && !g.sheet.value.lobby);
 
+/** 白天能起身走动（休闲）的时候：轮到自己说话、或者七嘴八舌的间隙；旁观模式没有 */
+const leisureOpen = computed(() => {
+  const s = g.state.value;
+  if (!s || s.phase !== "DAY_SPEECH") return false;
+  if (!s.players.some((p) => p.isHuman)) return false;
+  const kind = s.pendingAsk?.kind;
+  if (kind && kind !== "speech") return false;
+  return true;
+});
+
+const storyIntro = computed(() => g.state.value?.world?.intro || "");
+
 function skip() {
+  if (g.skipPlay()) return;
   if (askable.value) g.pick("pass");
   else g.advance();
 }
 
+/** 工具区那颗喇叭：一键静音/恢复「UI 音效」（BGM/环境音/台词各有自己的开关，在设置里） */
+function toggleSfx() {
+  g.settings.uiSfx = !g.settings.uiSfx;
+  if (g.settings.uiSfx) {
+    unlockAudio();
+    sfx("knock");
+  }
+}
+
 let off: (() => void) | null = null;
-onMounted(() => { off = g.boot(); });
-onBeforeUnmount(() => { if (off) off(); });
+onMounted(() => {
+  off = g.boot();
+});
+onBeforeUnmount(() => {
+  if (off) off();
+});
 </script>
 
 <template>
-  <div class="frame" :class="{ night: g.isNight.value }" :data-phase="g.state.value?.phase || ''" :data-sheet="Object.entries(g.sheet.value).filter(([, v]) => v).map(([k]) => k).join(',')">
+  <div
+    class="frame"
+    :class="[`sub-${g.settings.subSize}`, { night: g.isNight.value, 'has-venue': g.options.mode === 'boardgame' }]"
+    :data-phase="g.state.value?.phase || ''"
+    :data-sheet="Object.entries(g.sheet.value).filter(([, v]) => v).map(([k]) => k).join(',')"
+  >
     <!-- 地图集背景画（tbg 包里的 images/bg*.jpg），没有地图集时这块透明 -->
     <div id="mapset-bg" class="mapset-bg" aria-hidden="true"></div>
-    <SceneLayer :night="g.isNight.value" :blood="g.isWolfWin.value" />
+    <SceneLayer
+      :night="g.isNight.value"
+      :blood="g.isWolfWin.value"
+      :venue="g.options.venue"
+      :mode="g.options.mode"
+    />
 
     <TopBar
       :day="g.state.value?.day || 0"
@@ -75,6 +118,7 @@ onBeforeUnmount(() => { if (off) off(); });
       :elapsed="g.elapsed.value"
       :is-lobby="g.sheet.value.lobby"
       @exit="g.leave()"
+      @settings="g.openSettings()"
     />
 
     <div class="stage-body">
@@ -103,6 +147,7 @@ onBeforeUnmount(() => { if (off) off(); });
         :art="humanArt"
         :dead="stageDead"
         :wolf="stageWolf"
+        :judge="g.isJudgeLine.value"
       />
 
       <SubtitleBar
@@ -110,6 +155,7 @@ onBeforeUnmount(() => { if (off) off(); });
         :typed="g.typed.value"
         :history="g.history.value"
         :narr="g.narr.value"
+        :judge="g.isJudgeLine.value"
         :playing="g.playing.value"
         :speaker-label="g.playing.value ? speakerLabel : '牌桌'"
         :idle-hint="idleHint"
@@ -122,9 +168,15 @@ onBeforeUnmount(() => { if (off) off(); });
         :askable="askable"
         :can-advance="g.canAdvance.value"
         :chip="g.chipText.value"
-        @advance="g.advance()"
+        :auto="g.settings.auto"
+        :remain="g.autoRemain.value"
+        :total="g.settings.autoSec"
+        :sfx-on="g.settings.uiSfx"
+        @advance="g.advanceNow()"
         @skip="skip"
         @exit="g.leave()"
+        @settings="g.openSettings()"
+        @toggle-sfx="toggleSfx"
       />
     </div>
 
@@ -140,9 +192,12 @@ onBeforeUnmount(() => { if (off) off(); });
       :mapset-from="g.mapsetLabel.value.from"
       :env-mode="g.envMode"
       :story="g.storyName.value"
+      :intro="storyIntro"
       :upload-state="g.upload.state"
       :upload-msg="g.upload.msg"
+      :restored="g.restored.value"
       @set="g.setOption"
+      @scene="g.setScene"
       @toggle="g.toggleRole"
       @clear="g.clearCast"
       @upload="g.uploadMapset"
@@ -164,7 +219,7 @@ onBeforeUnmount(() => { if (off) off(); });
       :ask="g.state.value?.pendingAsk || null"
       :busy="g.busy.value"
       @pick="g.pick"
-      @speak="g.speak"
+      @speak="g.submitSpeech"
     />
 
     <ResultPanel
@@ -183,6 +238,31 @@ onBeforeUnmount(() => { if (off) off(); });
       @close="g.showReplay.value = false"
       @replay="g.replay()"
     />
+
+    <SettingsPanel :open="g.showSettings.value" @close="g.closeSettings()" />
+
+    <!-- v1.2：过场整屏演出（天黑 / 天亮 / 有人倒下） -->
+    <CutsceneLayer :cut="g.cutscene.value" :day="g.state.value?.day || 0" :venue="g.options.venue" />
+
+    <!-- v1.2：进场 / 规则 -->
+    <RulesCard
+      :open="g.rulesOpen.value && !g.sheet.value.lobby && !g.sheet.value.reveal"
+      :lines="g.state.value?.ruleText || []"
+      :phase="g.state.value?.phase || ''"
+      :mode="g.options.mode"
+      :busy="g.busy.value"
+      @play="g.playRules()"
+      @close="g.skipAndAdvance()"
+    />
+
+    <!-- v1.2：休闲（白天起身买点吃的 / 私聊两句） -->
+    <LeisureStrip
+      :open="leisureOpen && !g.sheet.value.replay"
+      :venue="g.options.venue"
+      :mode="g.options.mode"
+      :disabled="g.busy.value"
+      @do="g.leisure"
+    />
   </div>
 </template>
 
@@ -197,3 +277,4 @@ onBeforeUnmount(() => { if (off) off(); });
   pointer-events: auto;
 }
 </style>
+

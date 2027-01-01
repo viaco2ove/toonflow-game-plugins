@@ -140,6 +140,59 @@ function seatLabel(seat: number): string {
   return `${seat + 1} 号`;
 }
 
+/* ───────────── v1.2：流程模式（标准 / 沉浸 / 旁观 / 流程） ───────────── */
+
+type FlowMode = "standard" | "immersive" | "spectate" | "process";
+
+function normFlow(v: Any): FlowMode {
+  const s = String(v || "");
+  if (s === "immersive" || s === "spectate" || s === "process") return s;
+  return "standard";
+}
+
+function flowOf(s: Any): FlowMode {
+  return normFlow(s && s.flow);
+}
+
+/** 玩家这一局到底占不占座位（旁观模式不占，全场 AI 跑） */
+function playerSeated(s: Any): boolean {
+  return flowOf(s) !== "spectate";
+}
+
+/** 过场：舞台除了字幕再给一层整屏演出（天黑 / 天亮 / 有人倒下 / 狼动手） */
+function cutscene(s: Any, tag: string, t: string): void {
+  q(s, { kind: "cutscene", tag, t });
+}
+
+/** 场所进场词（桌游模式）——「先坐下来，看看这是哪儿」 */
+const VENUE_INTRO: Record<string, string> = {
+  cafe:
+    "推门进来的时候风把门口的铜铃撞了一下。几盏灯没全开，窗玻璃上挂着雨，杯子底部留着上一轮的水印。老板把牌推过来，说这桌不拼钱，只拼谁在说谎。",
+  bbq:
+    "塑料棚底下支着两张折叠桌，炭火还没灭，油星子时不时炸一下。签子扔了一桌，啤酒瓶冰得直滴水。有人把牌压在酱碟旁边，说别讲规矩了，先讲谁先开口。",
+  rooftop:
+    "天台的风把牌吹得直抖，城市在脚底下亮成一条河。有人拿手机压住牌角，有人蹲在矮墙边抽烟。远处有飞机的灯慢慢移过去，谁都不肯先承认自己在看牌。",
+  forest:
+    "林子里只剩一盏马灯挂在树杈上，雾在脚边打圈。椅子是从车上搬下来的，坐下去会陷进土里。有人低声说别走太远，这里手机没信号——于是所有话都得当面说。",
+};
+
+/** 故事模式进场词：有故事背景就用故事的，没有就用这句 */
+const STORY_INTRO_FALLBACK =
+  "这不是一场游戏。你们已经在这个世界里住了很久，桌上这些人你都认得——有人替你挡过事，有人欠你一条命。今晚灯一灭，谁动手都不算意外。";
+
+/** 规则播报（设置里开了语音就会念出来） */
+function rulesLines(s: Any): string[] {
+  const cfg = boardOf(s);
+  const wolves = cfg.wolves + (cfg.wwk || 0);
+  const lines: string[] = [];
+  lines.push(`这一桌 ${cfg.seats} 个人，${wolves} 个是狼，藏在剩下的好人里。`);
+  lines.push("白天所有人睁眼说话、投票放逐一个人；夜里闭眼，狼人动手，神职各自行动。");
+  lines.push("好人把狼全部票出去就赢；狼把好人杀到人数持平，狼就赢。");
+  if (s.rules && s.rules.allowBadge !== false) lines.push("第一天先选警长，警徽多的那半票算数，警长倒下可以把徽移交出去。");
+  lines.push("出局的人把牌翻开，谁是什么身份当场宣读——所以别指望藏到最后。");
+  return lines;
+}
+
 /* ───────────────────────── 状态构造 ───────────────────────── */
 
 function emptyState(ctx: Any): Any {
@@ -167,12 +220,21 @@ function emptyState(ctx: Any): Any {
     await: "none",
     aiMode: "scripted",
     pace: "balanced",
+    flow: "standard",
+    ruleText: [],
     budget: { calls: 0, cap: 40 },
     result: null,
     replayId: null,
     notice: "",
     presence: { deadSeats: [], aliveCount: 0 },
-    world: { name: str(ctx && ctx.worldName, ""), id: ctx && ctx.worldId != null ? String(ctx.worldId) : "" },
+    world: {
+      name: str(ctx && ctx.worldName, ""),
+      id: ctx && ctx.worldId != null ? String(ctx.worldId) : "",
+      // ★ 0.6.0：故事模式的开场背景（宿主 ctx.globalBackground = t_storyWorld.settings.globalBackground）
+      intro: str(ctx && (ctx.globalBackground || ctx.worldIntro), "").slice(0, 400),
+    },
+    // ★ 0.6.0：这局摆在哪儿（桌游模式的场所 / 故事模式）
+    scene: { mode: "boardgame", venue: "cafe" },
     // ★ 0.4.0：故事角色选人 + 地图集
     roster: rosterFromCtx(ctx),
     castPick: [],
@@ -212,6 +274,8 @@ function humanPlayer(s: Any): Any {
   return playerAt(s, humanSeat(s));
 }
 function humanAlive(s: Any): boolean {
+  // 旁观模式玩家没上桌 → 所有「要不要上警／投谁」的抉择都交给 AI
+  if (!playerSeated(s)) return false;
   const p = humanPlayer(s);
   return !!(p && p.alive);
 }
@@ -290,6 +354,15 @@ function buildGame(base: Any, ctx: Any): Any {
   s.boardSub = cfg.sub;
   s.aiMode = base.aiMode === "llm" ? "llm" : "scripted";
   s.pace = ["fast", "balanced", "cinema"].indexOf(base.pace) >= 0 ? base.pace : "balanced";
+  // ★ v1.2：流程模式
+  s.flow = normFlow(base.flow);
+  s.ruleText = [];
+  // ★ 0.6.0：场景（桌游模式的场所 / 故事模式）——只影响演出，不影响规则
+  const sc = (base && base.scene && typeof base.scene === "object") ? base.scene : null;
+  s.scene = {
+    mode: sc && sc.mode === "story" ? "story" : "boardgame",
+    venue: sc && sc.venue ? str(sc.venue, "cafe") : "cafe",
+  };
   s.budget = { calls: 0, cap: s.pace === "fast" ? 12 : s.pace === "cinema" ? 80 : 40 };
 
   // ★ 地图集（tbg 包里的 mapset.json，由前端解包后随 start 一起传上来）：
@@ -340,7 +413,8 @@ function buildGame(base: Any, ctx: Any): Any {
       origin: picked ? "story" : "builtin",
       role,
       alive: true,
-      isHuman: seat === s.humanSeat,
+      // 旁观模式：玩家不占座位，整桌都是 AI
+      isHuman: playerSeated({ flow: s.flow }) && seat === s.humanSeat,
       claim: "",
       voteLost: false,
       idiotRevealed: false,
@@ -371,12 +445,58 @@ function buildGame(base: Any, ctx: Any): Any {
   s.phaseLabel = "身份确认";
   s.day = 0;
   clearQ(s);
-  sayBeat(s, s.humanSeat, "翻开身份牌——只看一眼。", "reveal");
-  s.await = "continue";
+  if (flowOf(s) === "spectate") {
+    // 旁观：不发牌给玩家，直接进场看戏
+    enterIntro(s, ctx);
+  } else {
+    sayBeat(s, s.humanSeat, "翻开身份牌——只看一眼。", "reveal");
+    s.await = "continue";
+  }
   pushLog(s, "day", `${cfg.label} 开局：${cfg.sub}`);
   refreshPresence(s);
   refreshMe(s);
   return s;
+}
+
+/* ───────────────────────── 进场 / 规则（v1.2） ───────────────────────── */
+
+/** 进场：先讲这是哪儿、这些人是谁，再进规则 */
+function enterIntro(s: Any, ctx: Any): void {
+  s.phase = "INTRO";
+  s.phaseLabel = "进场";
+  clearQ(s);
+  const venue = s.scene && s.scene.venue ? String(s.scene.venue) : "cafe";
+  const storyMode = s.scene && s.scene.mode === "story";
+  const story = str(s.world && s.world.intro, "");
+  const where = storyMode
+    ? (story ? story.slice(0, 160) : STORY_INTRO_FALLBACK)
+    : (VENUE_INTRO[venue] || VENUE_INTRO.cafe);
+  q(s, { kind: "judge", tag: "intro", t: where });
+  if (!storyMode && story) q(s, { kind: "narration", tag: "intro", t: `这桌上坐着的人，都来自「${str(s.world && s.world.name, "这个故事")}」。` });
+  if (flowOf(s) === "spectate") {
+    q(s, { kind: "judge", tag: "intro", t: "这局你不用坐上去。你就靠在旁边看，看谁先露出破绽。" });
+  } else {
+    const p = playerAt(s, s.humanSeat);
+    q(s, { kind: "judge", tag: "intro", t: `你坐在 ${seatLabel(num(s.humanSeat, 0))}${p ? `，牌上写着「${p.name}」` : ""}。牌别翻给旁人看。` });
+  }
+  s.ruleText = rulesLines(s);
+  q(s, { kind: "narration", tag: "intro", t: `规矩先讲一遍，等下真上桌就不重复了。` });
+  s.await = "continue";
+  pushLog(s, "intro", "进场：讲场景与来历。");
+  refreshPresence(s);
+  refreshMe(s);
+}
+
+/** 规则：逐条念完就开局（设置里开语音会一起念） */
+function enterRules(s: Any, ctx: Any): void {
+  s.phase = "RULES";
+  s.phaseLabel = "规则";
+  clearQ(s);
+  const lines = s.ruleText && s.ruleText.length ? s.ruleText : rulesLines(s);
+  q(s, { kind: "judge", tag: "rules", t: "坐下之前先把规矩过一遍，别到时候说没讲过。" });
+  q(s, { kind: "narration", tag: "rules", t: `这一桌 ${boardOf(s).seats} 个人，规矩不多，桌上那张卡片上写着；想听谁念就点「念一遍」。` });
+  s.await = "continue";
+  pushLog(s, "rules", "规则播报。");
 }
 
 /* ───────────────────────── 夜间 ───────────────────────── */
@@ -387,6 +507,7 @@ function enterNight(s: Any, ctx: Any): void {
   s.phase = "NIGHT_START";
   s.phaseLabel = "天黑请闭眼";
   clearQ(s);
+  cutscene(s, "night", `第 ${s.day} 夜 · 灯灭了`);
   narr(s, `第 ${s.day} 夜 · 天黑请闭眼。`, "night");
   s.await = "continue";
   pushLog(s, "night", `第 ${s.day} 夜开始。`);
@@ -492,6 +613,8 @@ function nightStep(s: Any, ctx: Any, step: string): boolean {
   if (step === "seer") {
     const seer = aliveSeats(s).find((p: Any) => p.role === "seer");
     if (!seer) return false;
+    // ★ v1.2 修：一晚只验一次。验完再进来直接放过，不然人类预言家会被反复问同一晚
+    if (n.seerTarget != null) return false;
     if (seer.isHuman) {
       const checked = (sec.seerChecks || []).map((c: Any) => c.seat);
       const cand = aliveSeats(s).filter((p: Any) => p.seat !== seer.seat && checked.indexOf(p.seat) < 0).map((p: Any) => ({ id: String(p.seat), label: `${seatLabel(p.seat)} ${p.name}` }));
@@ -545,6 +668,7 @@ function resolveNight(s: Any, ctx: Any): void {
   if (bits.length) narr(s, `夜里的事：${bits.join(" ")}`, "night");
 
   if (deaths.length) {
+    cutscene(s, "death", `${deaths.map((d: number) => seatLabel(d)).join("、")} 没能撑到天亮`);
     narr(s, `天亮前的牌面：${deaths.map((d: number) => `${seatLabel(d)} ${(playerAt(s, d) || {}).name || ""}`).join("、")} 出局。`, "dawn");
   } else {
     narr(s, "天亮前的牌面：平安夜，一个都没少。", "dawn");
@@ -561,6 +685,7 @@ function enterDay(s: Any, ctx: Any): void {
   s.phaseLabel = "天亮";
   clearQ(s);
   const deaths = s.secret.lastNightDeaths || [];
+  cutscene(s, "dawn", deaths.length ? "天亮了 · 有人没能起来" : "天亮了 · 桌上一个都没少");
   if (deaths.length) {
     narr(s, `第 ${s.day} 天 · 天亮了。昨晚 ${deaths.map((d: number) => seatLabel(d)).join("、")} 没能再说话。`, "day");
   } else {
@@ -669,7 +794,7 @@ function resolveBadgeVote(s: Any, ctx: Any, humanVote: number | null): void {
       if (own) t = own.seat;
       else {
         const p2 = pick1(cands, rnd);
-        t = p2 == null ? null : p2;
+        t = p2 == null ? null : Number(p2);
       }
     }
     if (t != null && cands.indexOf(t) >= 0) {
@@ -712,8 +837,9 @@ function startSpeechRound(s: Any): void {
     });
   s.secret.speechList = list;
   s.secret.speechIdx = 0;
+  s.secret.burst = 0;
   s.phase = "DAY_SPEECH";
-  s.phaseLabel = "白天发言";
+  s.phaseLabel = flowOf(s) === "immersive" ? "七嘴八舌" : "白天发言";
   refreshMe(s);
 }
 
@@ -779,14 +905,95 @@ function speechText(s: Any, seat: number, ctx: Any, brief = false): string {
   return pick1(pool, rnd) || `${tName} 有问题。`;
 }
 
+/** 沉浸模式里那些「插一句」 */
+const INTERJECT = [
+  "你先别急着给我结论，我问一句——昨晚你几点睡的？",
+  "等等，他刚才这句跟昨天说的不一样。",
+  "我插一句：别把票全扣在一个人身上。",
+  "你先讲你自己干了什么，别点评别人。",
+  "这话我不同意，你解释一下你改票的理由。",
+];
+
+/** 沉浸模式：一段「七嘴八舌」= 2~3 个人抢着说 + 偶尔插话 + 有人沉默，然后把话筒递给你 */
+function burstSpeech(s: Any, ctx: Any): void {
+  const burst = num(s.secret.burst, 0);
+  const maxBurst = 2;
+  const alive = aliveSeats(s).map((p: Any) => p.seat);
+  const rnd = mulberry32((num(s.seed, 3) + num(s.day, 1) * 197 + burst * 31) >>> 0);
+  clearQ(s);
+  // 乱够了就收票（否则七嘴八舌会一直循环下去）
+  if (burst >= maxBurst) {
+    s.phase = "DAY_VOTE";
+    s.phaseLabel = "放逐投票";
+    q(s, { kind: "judge", tag: "vote", t: "话都听够了，收票。想投谁，抬手就行。" });
+    askVote(s, ctx);
+    return;
+  }
+  if (burst === 0) {
+    q(s, { kind: "judge", tag: "burst", t: "谁先开口都行，别排队了——想说就说，说不出来就听着。" });
+  } else {
+    q(s, { kind: "judge", tag: "burst", t: (pick1(["话没说完，接着来。", "别停，桌上还有几个人一句话都没说。"], rnd) as string) });
+  }
+  const canSpeak = alive.filter((seat: number) => {
+    const p = playerAt(s, seat);
+    return p && p.alive && !(p.isHuman && playerSeated(s));
+  });
+  const count = Math.min(canSpeak.length, 2 + (rnd() < 0.45 ? 1 : 0));
+  const picked = shuffle(canSpeak, rnd).slice(0, count);
+  for (const seat of picked) {
+    const p = playerAt(s, seat);
+    if (!p || !p.alive) continue;
+    const text = AI_SPEAK(s, ctx, seat);
+    sayBeat(s, seat, text);
+    s.speeches = Array.isArray(s.speeches) ? s.speeches : [];
+    s.speeches.push({ seat, name: p.name, d: num(s.day, 1), t: text });
+    applyAccusation(s, seat, text);
+    // 有人忍不住插一句
+    if (rnd() < 0.45) {
+      const others = canSpeak.filter((x: number) => x !== seat && picked.indexOf(x) < 0);
+      const who = pick1(others, rnd);
+      if (who != null) {
+        sayBeat(s, who, pick1(INTERJECT, rnd) as string, "speech");
+        pushLog(s, "interject", `${seatLabel(who)} 插了一句。`);
+      }
+    }
+  }
+  const quiet = alive.filter((seat: number) => picked.indexOf(seat) < 0 && seat !== num(s.humanSeat, -1));
+  if (quiet.length && rnd() < 0.85) {
+    narr(s, `${quiet.slice(0, 2).map((x: number) => seatLabel(x)).join("、")} 没接话，只是把杯子转了半圈。`, "day");
+  }
+  s.secret.burst = burst + 1;
+
+  const human = playerAt(s, s.humanSeat);
+  if (playerSeated(s) && human && human.alive) {
+    s.phase = "DAY_SPEECH";
+    s.phaseLabel = "你说点什么";
+    ask(s, "speech", "你说点什么", "桌上正乱着，你要现在开口，还是先听？", [
+      { id: "pass", label: "先听，不接话" },
+    ]);
+    return;
+  }
+  s.await = "continue";
+  s.phase = "DAY_SPEECH";
+  s.phaseLabel = "七嘴八舌";
+}
+
 /** 推进一个发言位；人类轮到就停下来问 */
 function stepSpeech(s: Any, ctx: Any): void {
+  const flow = flowOf(s);
+  if (flow === "immersive") {
+    burstSpeech(s, ctx);
+    return;
+  }
   const list: number[] = s.secret.speechList || [];
   const idx = num(s.secret.speechIdx, 0);
   if (idx >= list.length) {
     s.phase = "DAY_VOTE";
     s.phaseLabel = "放逐投票";
     clearQ(s);
+    if (flow === "standard" || flow === "spectate") {
+      q(s, { kind: "judge", tag: "vote", t: "话都听完了，收票。想投谁，抬手就行。" });
+    }
     askVote(s, ctx);
     return;
   }
@@ -803,6 +1010,10 @@ function stepSpeech(s: Any, ctx: Any): void {
     return;
   }
   if (!p || !p.alive) return stepSpeech(s, ctx);
+  // 标准 / 旁观：主持人点名，把「现在轮到谁、该干什么」讲出来
+  if (flow === "standard" || flow === "spectate") {
+    q(s, { kind: "judge", tag: "turn", t: `${seatLabel(seat)}，你说。` });
+  }
   const text = AI_SPEAK(s, ctx, seat);
   sayBeat(s, seat, text);
   s.speeches = Array.isArray(s.speeches) ? s.speeches : [];
@@ -1125,6 +1336,18 @@ function step(s: Any, ctx: Any): void {
   s.await = "continue";
   const ph = String(s.phase || "LOBBY");
 
+  if (ph === "SETUP") {
+    enterIntro(s, ctx);
+    return;
+  }
+  if (ph === "INTRO") {
+    enterRules(s, ctx);
+    return;
+  }
+  if (ph === "RULES") {
+    enterNight(s, ctx);
+    return;
+  }
   if (ph === "NIGHT_START") {
     nightRun(s, ctx, "guard");
     return;
@@ -1212,8 +1435,13 @@ function applyPlayerAction(s: Any, params: Any, ctx: Any): void {
   const kind = String((params && (params.kind || "")) || (askObj && askObj.kind) || "");
   const option = (params && (params.option != null ? params.option : params.value)) != null ? String(params.option != null ? params.option : params.value) : "";
   const text = str(params && params.text, "");
-  s.pendingAsk = null;
-  s.await = "continue";
+  // ★ 休闲只是插一段气氛：正在等玩家回答（发言 / 投票 / 验人 / 警徽…）时，
+  //   不能把这条抉择顶掉——以前这里无条件清 pendingAsk，点一下「点几串」就把自己的发言轮次吞了。
+  const keepAsk = kind === "leisure" && !!askObj && askObj.kind !== "leisure";
+  if (!keepAsk) {
+    s.pendingAsk = null;
+    s.await = "continue";
+  }
 
   // 发言 / 遗言：纯文本
   if (kind === "speech" || kind === "last_words") {
@@ -1239,8 +1467,46 @@ function applyPlayerAction(s: Any, params: Any, ctx: Any): void {
       return;
     }
     s.phase = "DAY_SPEECH";
-    s.phaseLabel = "白天发言";
+    s.phaseLabel = flowOf(s) === "immersive" ? "七嘴八舌" : "白天发言";
+    // 沉浸模式：玩家这句先留在台上，不立刻接下一段乱嘴（否则台词会被清掉）
+    if (flowOf(s) === "immersive") return;
     stepSpeech(s, ctx);
+    return;
+  }
+
+  // 休闲：买点吃的、私聊、吃东西——不影响规则，只影响气氛与信息
+  if (kind === "leisure") {
+    const seat = humanSeat(s);
+    const items: Record<string, string> = {
+      coffee: "你去柜台端了杯热的回来，杯壁烫手。",
+      bbq: "你点了几串，油滴在炭上炸了一下。",
+      smoke: "你出去抽了半支，回来时有人正压低声音说话。",
+      whisper: "你把椅子往旁边挪了挪，跟邻座低声说了几句。",
+      water: "你灌了口凉水，脑子清醒了点。",
+      listen: "你没买东西，只是把椅子往后靠，听他们闲聊。",
+    };
+    const key = option || "listen";
+    narr(s, items[key] || "你起身走了一圈，又坐回来。", "leisure");
+    if (key === "whisper") {
+      const others = aliveSeats(s).filter((p: Any) => p.seat !== seat);
+      const rnd = mulberry32((num(s.seed, 5) + num(s.day, 1) * 77) >>> 0);
+      const who = pick1(others, rnd);
+      if (who) {
+        const p = playerAt(s, who.seat);
+        if (p) narr(s, `${p.name} 低声说：「${pick1(["今晚别急着表态。", "我信你一句，你别卖我。", "有人今天太安静了，你注意下。"], rnd) as string}」`, "leisure");
+      }
+    }
+    // 结算时间线里要给人看的中文动作名，别把 leisure id（coffee / bbq / …）写进去
+    const names: Record<string, string> = {
+      coffee: "买杯热的",
+      bbq: "点几串",
+      smoke: "出去抽半支",
+      water: "灌口凉水",
+      whisper: "私聊两句",
+      listen: "只是听着",
+    };
+    pushLog(s, "leisure", `休闲：${names[key] || key}`);
+    if (!keepAsk && flowOf(s) === "immersive") { s.phase = "DAY_SPEECH"; s.phaseLabel = "七嘴八舌"; }
     return;
   }
 
@@ -1443,6 +1709,15 @@ export async function handle_action(action: string, params: Any, state: Any, ctx
       if (params && params.aiMode === "llm") s.aiMode = "llm";
       if (params && params.aiMode === "scripted") s.aiMode = "scripted";
       if (params && ["fast", "balanced", "cinema"].indexOf(String(params.pace)) >= 0) s.pace = String(params.pace);
+      // ★ v1.2：流程模式也可以在开局前改
+      if (params && params.flow) s.flow = normFlow(params.flow);
+      // ★ 0.6.0：开局面板可以直接改场景（还没发牌时）
+      if (params && params.scene && typeof params.scene === "object") {
+        s.scene = {
+          mode: params.scene.mode === "story" ? "story" : "boardgame",
+          venue: params.scene.venue ? str(params.scene.venue, "cafe") : s.scene.venue,
+        };
+      }
       s.budget.cap = s.pace === "fast" ? 12 : s.pace === "cinema" ? 80 : 40;
       return reply("");
     }
@@ -1454,11 +1729,14 @@ export async function handle_action(action: string, params: Any, state: Any, ctx
         board: (params && params.board) || s.board,
         aiMode: (params && params.aiMode) || s.aiMode,
         pace: (params && params.pace) || s.pace,
+        flow: (params && params.flow) || s.flow,
         // ★ 前端在选人界面按座位顺序排好的 cast（故事角色 / 空位留 undefined → 兜底角色）
         cast: Array.isArray(params && params.cast) ? params.cast : [],
         castPick: Array.isArray(params && params.castPick) ? params.castPick : s.castPick,
         // ★ 地图集规则/事件（前端解 tbg 包后传上来）
         mapset: (params && params.mapset) || s.mapset,
+        // ★ 0.6.0：场景（桌游模式场所 / 故事模式）
+        scene: (params && params.scene) || s.scene,
       }, ctx);
       return reply("身份已发。看完就把它合上。", fresh);
     }
@@ -1466,8 +1744,8 @@ export async function handle_action(action: string, params: Any, state: Any, ctx
     case "reveal_ack": {
       if (s.phase !== "SETUP") return reply("");
       clearQ(s);
-      enterNight(s, ctx);
-      return reply("天黑请闭眼。");
+      enterIntro(s, ctx);
+      return reply("先看看这是哪儿。");
     }
 
     case "advance":

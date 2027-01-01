@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>convoy-doomsday · 单图驱动 3D demo</title>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <div id="vignette"></div>
+
+    <header class="hud panel" id="title-card">
+      <h1>convoy-doomsday <span>3D demo</span></h1>
+      <p>单图驱动：地图与实体都是<span class="hl">免费生图模型的一张图</span>，3D 场景只负责承载图片。</p>
+      <p class="dim">素材直接复用 convoy 现有 sprite / 地形图 · 没有新增任何生成模型调用</p>
+    </header>
+
+    <aside class="hud panel" id="sources">
+      <h2>输入单图 <small>（现有素材）</small></h2>
+      <div id="source-list"></div>
+    </aside>
+
+    <div class="hud panel" id="controls-bar">
+      <div class="row">
+        <span class="label">视角</span>
+        <button type="button" data-view="top">俯视</button>
+        <button type="button" data-view="default" class="active">默认</button>
+        <button type="button" data-view="low">低角</button>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="toggle-thickness" checked /> 厚度层</label>
+        <label><input type="checkbox" id="toggle-voxel" /> 体素浮雕</label>
+        <label><input type="checkbox" id="toggle-props" checked /> 低模道具</label>
+      </div>
+    </div>
+
+    <div class="hud panel" id="hint">
+      点击地面移动 · 左键拖拽旋转 · 滚轮缩放 · WASD / 方向键驾驶 · 车队自动跟随
+    </div>
+
+    <div class="hud" id="fps"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

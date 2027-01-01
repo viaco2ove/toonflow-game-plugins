@@ -2,11 +2,28 @@
 import { resolveAssetPath } from "./hostAssets";
 
 export type Phase =
-  | "LOBBY" | "SETUP" | "NIGHT_START" | "NIGHT_GUARD_ACTION" | "NIGHT_WOLF_ACTION"
+  | "LOBBY" | "SETUP" | "INTRO" | "RULES" | "NIGHT_START" | "NIGHT_GUARD_ACTION" | "NIGHT_WOLF_ACTION"
   | "NIGHT_WITCH_ACTION" | "NIGHT_SEER_ACTION" | "NIGHT_RESOLVE" | "DAY_START"
   | "DAY_BADGE_SIGNUP" | "DAY_BADGE_SPEECH" | "DAY_BADGE_ELECTION" | "DAY_PK_SPEECH"
   | "DAY_SPEECH" | "DAY_LAST_WORDS" | "DAY_VOTE" | "DAY_RESOLVE" | "BADGE_TRANSFER"
   | "HUNTER_SHOOT" | "WHITE_WOLF_KING_BOOM" | "GAME_END";
+
+/** ★ v1.2：流程模式 */
+export type FlowMode = "standard" | "immersive" | "spectate" | "process";
+
+export const FLOW_LABEL: Record<string, string> = {
+  standard: "标准模式",
+  immersive: "沉浸模式",
+  spectate: "旁观模式",
+  process: "流程模式",
+};
+
+export const FLOW_SUB: Record<string, string> = {
+  standard: "有人主持：法官安排谁说话、念环节",
+  immersive: "七嘴八舌：角色自己抢话插嘴，你随时能接",
+  spectate: "你不上桌：整桌 AI 打完，你在旁边看",
+  process: "老规矩：按座位轮流发言，不插话",
+};
 
 export interface Player {
   seat: number;
@@ -122,6 +139,9 @@ export interface GameState {
   await: "none" | "continue" | "input" | "end";
   aiMode: "scripted" | "llm";
   pace: "fast" | "balanced" | "cinema";
+  /** ★ v1.2：流程模式（标准 / 沉浸 / 旁观 / 流程） */
+  flow?: FlowMode;
+  ruleText?: string[];
   budget: { calls: number; cap: number };
   result: { winner: "wolf" | "village"; reason: string } | null;
   replayId: string | null;
@@ -132,13 +152,20 @@ export interface GameState {
   /** 本局用的是哪套地图集 */
   mapset?: { name?: string; theme?: string; events?: string[] };
   rules?: { allowBadge?: boolean; witchSelfSave?: boolean; maxDays?: number };
-  world?: { name: string; id: string };
+  world?: { name: string; id: string; intro?: string };
+  /** ★ 0.6.0：这局摆在哪儿 —— 桌游模式（场所）还是故事模式（跟着故事走） */
+  scene?: { mode: "boardgame" | "story"; venue: string };
 }
 
 export interface UiOptions {
   board: string;
   aiMode: "scripted" | "llm";
   pace: "fast" | "balanced" | "cinema";
+  /** ★ v1.2：流程模式 */
+  flow: FlowMode;
+  /** ★ 0.6.0：场景模式与场所 */
+  mode: "boardgame" | "story";
+  venue: string;
 }
 
 export const BOARD_LABEL: Record<string, string> = {
@@ -195,3 +222,4 @@ export function faceOf(p?: Player | null): string {
 export function backdropOf(p?: Player | null): string {
   return resolveAssetPath(p?.avatarBg);
 }
+
