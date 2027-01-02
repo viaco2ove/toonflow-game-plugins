@@ -16,6 +16,7 @@ const props = defineProps<{
   seatsNeed: number;
   mapsetName: string;
   mapsetTexts?: MapSet["texts"];
+  mapsetSceneImages?: Record<string, string>;
   mapsetFrom: string;
   envMode: string;
   story: string;
@@ -136,7 +137,7 @@ const uploadText = computed(() => {
         :title="sceneOverride(v.id)?.sub || v.sub"
         @click="emit('scene', 'boardgame', v.id)"
       >
-        <img :src="v.img" alt="" />
+        <img :src="props.mapsetSceneImages?.[v.id.toLowerCase()] || v.img" alt="" />
         <span class="venue-card__txt">
           <b>{{ sceneOverride(v.id)?.name || v.name }}</b>
           <small>{{ sceneOverride(v.id)?.sub || v.sub }}</small>
@@ -180,8 +181,10 @@ const uploadText = computed(() => {
         >
           <img v-if="img(r)" :src="img(r)" alt="" />
           <i v-else class="chip__ini">{{ r.name.slice(0, 1) }}</i>
-          <span class="chip__name">{{ roleOverride(r).title || r.name }}</span>
-          <small v-if="roleOverride(r).subtitle" class="chip__sub">{{ roleOverride(r).subtitle }}</small>
+          <span class="chip__txt">
+            <span class="chip__name">{{ roleOverride(r).title || r.name }}</span>
+            <small v-if="roleOverride(r).subtitle" class="chip__sub">{{ roleOverride(r).subtitle }}</small>
+          </span>
           <b v-if="seatNo(r) > 0" class="chip__no">{{ seatNo(r) }}</b>
         </button>
         <p v-if="!props.roster.length" class="chip__empty">
@@ -191,7 +194,7 @@ const uploadText = computed(() => {
       <p class="hint">{{ fillNote }}</p>
     </div>
 
-    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">流程模式</div>
+    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">{{ textOf('flowSection', '流程模式') }}</div>
     <div class="opts opts--flow">
       <button
         v-for="f in FLOWS"
@@ -205,7 +208,7 @@ const uploadText = computed(() => {
       </button>
     </div>
 
-    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">发言引擎</div>
+    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">{{ textOf('engineSection', '发言引擎') }}</div>
     <div class="opts">
       <button class="opt" :class="{ on: props.options.aiMode === 'scripted' }" @click="emit('set', { aiMode: 'scripted' })">
         脚本引擎
@@ -217,7 +220,7 @@ const uploadText = computed(() => {
       </button>
     </div>
 
-    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">节奏</div>
+    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">{{ textOf('paceSection', '节奏') }}</div>
     <div class="opts">
       <button
         v-for="p in PACES"
@@ -232,7 +235,7 @@ const uploadText = computed(() => {
     </div>
 
     <p class="hint">
-      身份由系统随机发牌，故事角色只提供名字与立绘；牌桌底图 / 事件文案 / 规则来自地图集
+      {{ textOf('uploadHint', '身份由系统随机发牌，故事角色只提供名字与立绘；牌桌底图 / 事件文案 / 规则来自地图集') }}
       <b>「{{ props.mapsetName }}」</b>。
     </p>
 
@@ -258,9 +261,9 @@ const uploadText = computed(() => {
     <p v-if="props.restored" class="hint restore">{{ props.restored }}</p>
 
     <template #foot>
-      <button class="btn ghost" :disabled="!props.hasReplay" @click="emit('replay')">上一局回放</button>
+      <button class="btn ghost" :disabled="!props.hasReplay" @click="emit('replay')">{{ textOf('replay', '上一局回放') }}</button>
       <button class="btn gold" :disabled="props.busy" @click="emit('start')">
-        {{ props.busy ? "发牌中…" : "开始发牌" }}
+        {{ props.busy ? textOf('starting', '发牌中…') : textOf('start', '开始发牌') }}
       </button>
     </template>
   </PanelShell>

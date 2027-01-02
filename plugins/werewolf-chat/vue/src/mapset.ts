@@ -149,6 +149,8 @@ export interface LoadedMapset {
   bgDay: string;
   /** 法官/主持人立绘（data URL / 宿主路径），空 = 内置 judge.jpg */
   judgeImg: string;
+  /** 地图集覆盖的场景卡图片：key=场景 id，value=data URL */
+  sceneImages: Record<string, string>;
   /** 包内自定义 CSS 文本（注入到 <style id="mapset-custom-css">），空 = 无覆盖 */
   customCss: string;
   /** 包内自定义 JS 文本（一次安装执行，生命周期回调见 installMapset），空 = 无脚本 */
@@ -174,6 +176,11 @@ async function parseTbg(b64: string, source: string): Promise<LoadedMapset | nul
       }
     }
     const judgeImg = pickImage(files, [mapset.judgeImage || "", "judge.jpg", "judge.png"]);
+    const sceneImages: Record<string, string> = {};
+    for (const [name, bytes] of files) {
+      const m = name.match(/images\/scenes\/([^/.]+)\.(?:jpe?g|png|webp)$/i);
+      if (m) sceneImages[m[1].toLowerCase()] = bytesToDataUrl(name, bytes);
+    }
     const customCss = collectText(files, mapset.customCss, /\.css$/i);
     const customJs = collectText(files, mapset.customJs, /\.js$/i);
     return {
@@ -181,6 +188,7 @@ async function parseTbg(b64: string, source: string): Promise<LoadedMapset | nul
       bgNight,
       bgDay: pickImage(files, ["bg-day.jpg", "bg-day.png"]),
       judgeImg,
+      sceneImages,
       customCss,
       customJs,
       source,
@@ -202,7 +210,7 @@ function parseJson(v: any, source: string): LoadedMapset | null {
   const judgeImg = /^data:/i.test(rawJudge) || /^https?:\/\//i.test(rawJudge) ? rawJudge : "";
   const customCss = String((v as any).customCss || mapset.customCss || "");
   const customJs = String((v as any).customJs || mapset.customJs || "");
-  return { mapset, bgNight, bgDay: String((v as any).bgDay || ""), judgeImg, customCss, customJs, source };
+  return { mapset, bgNight, bgDay: String((v as any).bgDay || ""), judgeImg, sceneImages: {}, customCss, customJs, source };
 }
 
 /**
@@ -234,7 +242,7 @@ export async function loadMapset(
       }
     }
   }
-  return { mapset: DEFAULT_MAPSET, bgNight: "", bgDay: "", judgeImg: "", customCss: "", customJs: "", source: "builtin" };
+  return { mapset: DEFAULT_MAPSET, bgNight: "", bgDay: "", judgeImg: "", sceneImages: {}, customCss: "", customJs: "", source: "builtin" };
 }
 
 /* ───────────── 应用主题 ───────────── */
