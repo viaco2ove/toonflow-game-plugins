@@ -259,6 +259,7 @@ onBeforeUnmount(() => {
       :picked="pickedIds"
       :seats-need="g.seatsNeed.value"
       :mapset-name="mapsetName"
+      :mapset-texts="g.mapset.value?.mapset.texts"
       :mapset-from="g.mapsetLabel.value.from"
       :env-mode="g.envMode"
       :story="g.storyName.value"

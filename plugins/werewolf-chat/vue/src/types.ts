@@ -123,6 +123,29 @@ export interface MapSet {
     medium?: string;
     avoid?: string;
   };
+  /** 地图集专属文案覆盖：缺省回退插件内置狼人杀文案；只改展示层，不改规则机制 */
+  texts?: {
+    lobby?: {
+      kicker?: string;
+      title?: string;
+      lead?: string;
+      modeSection?: string;
+      sceneSection?: string;
+      roleSection?: string;
+      boardSection?: string;
+      flowSection?: string;
+      engineSection?: string;
+      paceSection?: string;
+      replay?: string;
+      start?: string;
+      starting?: string;
+      uploadHint?: string;
+    };
+    modes?: Record<string, { label?: string; sub?: string }>;
+    scenes?: Array<{ id: string; name?: string; sub?: string; detail?: string }>;
+    boards?: Record<string, { label?: string; sub?: string }>;
+    roles?: Record<string, { title?: string; subtitle?: string; tag?: string }>;
+  };
 }
 
 export interface AskOption {

@@ -2,7 +2,7 @@
 import { computed, ref } from "vue";
 import PanelShell from "./PanelShell.vue";
 import { BOARD_LABEL, BOARD_SUB, FLOW_LABEL, FLOW_SUB, PACE_LABEL, PACE_SUB } from "../types";
-import type { StoryRole, UiOptions } from "../types";
+import type { MapSet, StoryRole, UiOptions } from "../types";
 import { resolveAssetPath } from "../hostAssets";
 import { VENUES } from "../scene";
 
@@ -15,6 +15,7 @@ const props = defineProps<{
   picked: string[];
   seatsNeed: number;
   mapsetName: string;
+  mapsetTexts?: MapSet["texts"];
   mapsetFrom: string;
   envMode: string;
   story: string;
@@ -69,11 +70,25 @@ const fillNote = computed(() => {
 });
 
 const isStoryMode = computed(() => props.options.mode === "story");
+
+const t = computed(() => props.mapsetTexts || {});
+const lobby = computed(() => t.value.lobby || {});
+const textOf = (key: keyof NonNullable<MapSet["texts"]>["lobby"], fallback: string) => lobby.value[key] || fallback;
+
 const leadText = computed(() =>
-  isStoryMode.value
+  textOf("lead", isStoryMode.value
     ? "黑雾压城，光幕落下。每个人都要在二选一之前，听出谁在隐藏自己的判断。"
-    : "十个人围着一盏烛台。有人会说真话，有人会把真话说到一半。你要在灯灭之前，听出谁在撒谎。"
+    : "十个人围着一盏烛台。有人会说真话，有人会把真话说到一半。你要在灯灭之前，听出谁在撒谎。")
 );
+
+const modeOverride = (id: string) => t.value.modes?.[id] || {};
+const sceneOverride = (id: string) => (t.value.scenes || []).find((s) => s.id === id);
+const boardOverride = (id: string) => t.value.boards?.[id] || {};
+const roleOverride = (role: StoryRole) => {
+  const byId = role.id ? t.value.roles?.[role.id] : undefined;
+  const byName = role.name ? t.value.roles?.[role.name] : undefined;
+  return byId || byName || {};
+};
 
 const uploadText = computed(() => {
   if (props.uploadState === "busy") return "上传中…";
@@ -84,7 +99,7 @@ const uploadText = computed(() => {
 </script>
 
 <template>
-  <PanelShell :open="open" kicker="暗夜牌桌 · 开庭前" title="暗夜狼人杀">
+  <PanelShell :open="open" :kicker="textOf('kicker', '暗夜牌桌 · 开庭前')" :title="textOf('title', '暗夜狼人杀')">
     <p class="lead">{{ leadText }}</p>
 
     <!-- ① 环境条：跑在哪种模式 / 哪个故事 / 哪套地图集 -->
@@ -99,16 +114,16 @@ const uploadText = computed(() => {
       </span>
     </div>
 
-    <!-- ② 场景：桌游模式（真实场所）/ 故事模式（故事里开桌） -->
-    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">场景</div>
+    <!-- ② 模式：地图集可把桌游/故事覆盖成剧情推演/生存对抗等专属命名 -->
+    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">{{ textOf('modeSection', '场景') }}</div>
     <div class="tabs">
       <button class="tab" :class="{ on: props.options.mode === 'boardgame' }" @click="emit('scene', 'boardgame', props.options.venue)">
-        桌游模式
-        <small>固定牌桌场景：咖啡馆、烧烤摊、天台、深林</small>
+        {{ modeOverride('boardgame').label || "桌游模式" }}
+        <small>{{ modeOverride('boardgame').sub || "固定牌桌场景：咖啡馆、烧烤摊、天台、深林" }}</small>
       </button>
       <button class="tab" :class="{ on: props.options.mode === 'story' }" @click="emit('scene', 'story')">
-        故事模式
-        <small>在故事里开一桌，法官先讲背景</small>
+        {{ modeOverride('story').label || "故事模式" }}
+        <small>{{ modeOverride('story').sub || "在故事里开一桌，法官先讲背景" }}</small>
       </button>
     </div>
 
@@ -118,13 +133,13 @@ const uploadText = computed(() => {
         :key="v.id"
         class="venue-card"
         :class="{ on: props.options.venue === v.id }"
-        :title="v.sub"
+        :title="sceneOverride(v.id)?.sub || v.sub"
         @click="emit('scene', 'boardgame', v.id)"
       >
         <img :src="v.img" alt="" />
         <span class="venue-card__txt">
-          <b>{{ v.name }}</b>
-          <small>{{ v.sub }}</small>
+          <b>{{ sceneOverride(v.id)?.name || v.name }}</b>
+          <small>{{ sceneOverride(v.id)?.sub || v.sub }}</small>
         </span>
       </button>
     </div>
@@ -134,7 +149,7 @@ const uploadText = computed(() => {
       <small>底图跟着地图集「{{ props.mapsetName }}」走；没有地图集就是内置暗夜牌桌。</small>
     </div>
 
-    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">板子</div>
+    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">{{ textOf('boardSection', '板子') }}</div>
     <div class="opts">
       <button
         v-for="b in BOARDS"
@@ -143,15 +158,15 @@ const uploadText = computed(() => {
         :class="{ on: props.options.board === b }"
         @click="emit('set', { board: b })"
       >
-        {{ BOARD_LABEL[b] }}
-        <small>{{ BOARD_SUB[b] }}</small>
+        {{ boardOverride(b).label || BOARD_LABEL[b] }}
+        <small>{{ boardOverride(b).sub || BOARD_SUB[b] }}</small>
       </button>
     </div>
 
     <!-- ③ 角色（多选）：故事角色，chip 里就是宿主立绘 -->
     <div class="select__group">
       <h3>
-        角色（多选）
+        {{ textOf('roleSection', '角色（多选）') }}
         <span v-if="props.picked.length" class="poolclear" @click="emit('clear')">清空</span>
       </h3>
       <div class="chips">
@@ -160,12 +175,13 @@ const uploadText = computed(() => {
           :key="r.id"
           class="chip"
           :class="{ on: seatNo(r) > 0 }"
-          :title="r.desc || r.name"
+          :title="roleOverride(r).subtitle || r.desc || r.name"
           @click="emit('toggle', r)"
         >
           <img v-if="img(r)" :src="img(r)" alt="" />
           <i v-else class="chip__ini">{{ r.name.slice(0, 1) }}</i>
-          <span>{{ r.name }}</span>
+          <span class="chip__name">{{ roleOverride(r).title || r.name }}</span>
+          <small v-if="roleOverride(r).subtitle" class="chip__sub">{{ roleOverride(r).subtitle }}</small>
           <b v-if="seatNo(r) > 0" class="chip__no">{{ seatNo(r) }}</b>
         </button>
         <p v-if="!props.roster.length" class="chip__empty">
