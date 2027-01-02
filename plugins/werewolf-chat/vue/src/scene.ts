@@ -5,7 +5,17 @@
  * 法官台词刻意和引擎旁白不重复：引擎说「第 1 夜 · 天黑请闭眼」，法官说的是桌上的人怎么收声怎么坐。
  */
 
+import { pluginAsset } from "./hostAssets";
+
 export type SceneMode = "boardgame" | "story";
+
+/**
+ * ★ 1.3.6：场所底图必须走 pluginAsset()。
+ *   宿主装好插件后 iframe 的 src 是 `/plugin/getAsset?pluginId=…&path=ui/game.html&token=…`，
+ *   写死的 `./assets/scenes/cafe.jpg` 会按文档 URL 解析成 `/plugin/assets/…` → 404（座位图全裂）。
+ *   pluginAsset() 在 getAsset 环境里改拼成 `?path=ui/assets/…`，dev 下仍是相对路径。
+ */
+const ASSET = (rel: string) => pluginAsset(rel);
 
 export interface Venue {
   id: string;
@@ -25,7 +35,7 @@ export const VENUES: Venue[] = [
     name: "深夜咖啡馆",
     sub: "雨敲玻璃 · 半杯冷掉的咖啡",
     detail: "杯底磕在碟子上响了一声",
-    img: "./assets/scenes/cafe.jpg",
+    img: ASSET("assets/scenes/cafe.jpg"),
     ambience: "cafe",
   },
   {
@@ -33,7 +43,7 @@ export const VENUES: Venue[] = [
     name: "街边烧烤摊",
     sub: "炭火还没灭 · 签子扔了一桌",
     detail: "铁盘上的油还在响",
-    img: "./assets/scenes/bbq.jpg",
+    img: ASSET("assets/scenes/bbq.jpg"),
     ambience: "bbq",
   },
   {
@@ -41,7 +51,7 @@ export const VENUES: Venue[] = [
     name: "楼顶天台",
     sub: "风把牌吹得直抖 · 城市在下面亮",
     detail: "风穿过晾着的布，牌角被掀起来一下",
-    img: "./assets/scenes/rooftop.jpg",
+    img: ASSET("assets/scenes/rooftop.jpg"),
     ambience: "rooftop",
   },
   {
@@ -49,7 +59,7 @@ export const VENUES: Venue[] = [
     name: "深林空地",
     sub: "马灯挂在树杈 · 雾在脚边",
     detail: "火苗被风压得歪了一下",
-    img: "./assets/scenes/forest.jpg",
+    img: ASSET("assets/scenes/forest.jpg"),
     ambience: "forest",
   },
 ];
@@ -59,7 +69,7 @@ export function venueOf(id?: string): Venue {
 }
 
 export const JUDGE_NAME = "法官";
-export const JUDGE_IMG = "./assets/judge.jpg";
+export const JUDGE_IMG = ASSET("assets/judge.jpg");
 
 export interface JudgeCue {
   t: string;
@@ -100,7 +110,7 @@ export function judgeLine(phase: string, c: JudgeCtx): JudgeCue | null {
     case "NIGHT_START":
       // 注意：引擎旁白已经说了「天黑请闭眼」，法官这句不能再重复那几个字
       return c.mode === "story"
-        ? { t: "灯灭了。从现在起，说话的人都算犯规。", tag: "night" }
+        ? { t: "幕压下来了。从现在起，说话的人都算犯规。", tag: "night" }
         : { t: `灯都灭了，这桌上只剩一盏。${v.detail}之后，就别再出声。`, tag: "night" };
     case "DAY_START":
       return { t: "睁眼吧。昨晚没撑到天亮的人，牌面摊在桌上自己看。", tag: "dawn" };

@@ -671,7 +671,7 @@ function commitRename(): void {
   overflow: hidden;
   display: flex;
   position: relative;
-  background: #1e1f1f;
+  background: var(--cd-panel);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 6px;
 }
@@ -854,8 +854,8 @@ function commitRename(): void {
 .msg-await {
   align-self: center;
   font-size: 10px;
-  color: #ffd76a;
-  border: 1px dashed rgba(255, 215, 106, 0.45);
+  color: var(--cd-gold-hi);
+  border: 1px dashed rgba(184,146,95,0.32);
   padding: 2px 9px;
   border-radius: 10px;
 }

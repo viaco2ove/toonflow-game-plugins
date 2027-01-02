@@ -595,7 +595,7 @@ watch(
   max-height: min(680px, 92vh);
   display: flex;
   flex-direction: column;
-  background: #141b24;
+  background: var(--cd-panel);
   border: 1px solid rgba(120, 170, 230, 0.35);
   border-radius: 10px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
@@ -654,7 +654,7 @@ watch(
 .apm-prev-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .apm-prev-name { font-weight: 700; }
 .apm-prev-tip { font-size: 11px; color: #93a2b3; }
-.apm-prev-busy { font-size: 11px; color: #ffd76a; }
+.apm-prev-busy { font-size: 11px; color: var(--cd-gold-hi); }
 .apm-tabs {
   display: flex;
   gap: 4px;
@@ -692,7 +692,7 @@ watch(
 }
 .apm-cell img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
 .apm-cell--on { border-color: #5a9bff; background: rgba(90, 155, 255, 0.2); box-shadow: 0 0 0 1px #5a9bff inset; }
-.apm-cell--ref.apm-cell--on { border-color: #ffd76a; box-shadow: 0 0 0 1px #ffd76a inset; }
+.apm-cell--ref.apm-cell--on { border-color: var(--cd-gold-hi); box-shadow: 0 0 0 1px var(--cd-gold-hi) inset; }
 .apm-ai { display: flex; flex-direction: column; gap: 7px; }
 /* ★ v0.7.26：形象类型（生物 / 非生物）选择行 */
 .apm-kind { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #9fb0c2; }

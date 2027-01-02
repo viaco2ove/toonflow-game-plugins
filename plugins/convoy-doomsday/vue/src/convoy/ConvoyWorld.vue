@@ -46,11 +46,11 @@ const ku = (e) => onKey(e, false);
 
 function skyColor() {
   const seg = convoy.segment;
-  if (!seg) return ["#1a1620", "#141016"];
-  if (seg.time === "夜") return ["#151326", "#0c0a14"];
-  if (seg.weather === "雨夜") return ["#1c2630", "#10151c"];
-  if (seg.weather === "沙暴") return ["#4a3a24", "#241b10"];
-  return ["#3a2a1c", "#1c1410"];
+  if (!seg) return ["#171d25", "#0d1016"];
+  if (seg.time === "夜") return ["#151a22", "#0c0f14"];
+  if (seg.weather === "雨夜") return ["#1b252d", "#10151c"];
+  if (seg.weather === "沙暴") return ["#3d3324", "#211b12"];
+  return ["#2a2620", "#171410"];
 }
 
 function draw(now) {
@@ -76,8 +76,8 @@ function draw(now) {
     }
 
     // 地面 + 公路
-    ctx.fillStyle = "#1a1a1c"; ctx.fillRect(0, groundY, w, h - groundY);
-    ctx.strokeStyle = "rgba(201,162,75,.5)"; ctx.setLineDash([18, 14]);
+    ctx.fillStyle = "#15181d"; ctx.fillRect(0, groundY, w, h - groundY);
+    ctx.strokeStyle = "rgba(184,146,95,.42)"; ctx.setLineDash([18, 14]);
     ctx.beginPath(); ctx.moveTo(0, groundY + 18); ctx.lineTo(w, groundY + 18); ctx.stroke();
     ctx.setLineDash([]);
 
@@ -87,21 +87,21 @@ function draw(now) {
     // 宝箱
     (convoy.segment?.chests || []).forEach((c, i) => {
       const cx = mx(4 + i * 6);
-      ctx.fillStyle = "#c9a24b";
+      ctx.fillStyle = "#b8925f";
       ctx.fillRect(cx - 10, groundY - 18, 20, 16);
     });
 
     // 敌人
     (convoy.segment?.enemies || []).forEach((e, i) => {
       const ex = mx(16 + i * 3);
-      ctx.fillStyle = "#9b3a3a";
+      ctx.fillStyle = "#a85149";
       ctx.beginPath(); ctx.arc(ex, groundY - 16, 10, 0, Math.PI * 2); ctx.fill();
     });
 
     // 玩家
-    ctx.fillStyle = "#5c4a3d";
+    ctx.fillStyle = "#4f4439";
     ctx.fillRect(mx(actor.x) - 14, my(actor.y) - 20, 28, 20);
-    ctx.fillStyle = "#2c3644";
+    ctx.fillStyle = "#334052";
     ctx.fillRect(mx(actor.x) - 8, my(actor.y) - 30, 16, 12);
   }
   raf = requestAnimationFrame(draw);
@@ -134,11 +134,11 @@ watch(() => convoy.segment, () => { /* 重绘由 rAF 循环兜底 */ });
 </template>
 
 <style scoped>
-.world { position: relative; flex: 1; overflow: hidden; background: #0d1016; }
+.world { position: relative; flex: 1; overflow: hidden; background: var(--cd-bg-deep); }
 canvas { width: 100%; height: 100%; display: block; }
 .narration {
   position: absolute; left: 18px; bottom: 16px; max-width: 60%;
-  font-size: 12px; color: #cfc8b6; background: rgba(10,12,18,.6);
-  padding: 8px 12px; border-radius: 8px; line-height: 1.6;
+  font-size: 12px; color: var(--cd-text-2); background: var(--cd-overlay);
+  padding: 8px 12px; border-radius: 8px; line-height: 1.6; border: 1px solid var(--cd-border-soft);
 }
 </style>

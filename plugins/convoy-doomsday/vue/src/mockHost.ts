@@ -491,7 +491,7 @@ function mockDropKillChest(state: any, enemy: any): void {
     loot: { exp, money, item },
     bornTick: Math.round(Number(state.tick) || 0),
   });
-  state.floaters.push({ id: "f" + state.tick + "_c", text: "掉落宝箱", x: cx, y: cy - 10, life: 30, kind: "drop", color: "#ffd76a" });
+  state.floaters.push({ id: "f" + state.tick + "_c", text: "掉落宝箱", x: cx, y: cy - 10, life: 30, kind: "drop", color: "var(--cd-gold-hi)" });
   state.events.push("[mock] " + enemy.name + " 掉落了一个宝箱");
 }
 
@@ -512,8 +512,8 @@ function mockTickChests(state: any, player: any): void {
     state.exp += expGain;
     state.money += moneyGain;
     state.drops.push(drop);
-    state.floaters.push({ id: "f" + state.tick + "_o", text: `宝箱 +${expGain}exp`, x: c.x, y: c.y, life: 30, kind: "drop", color: "#ffd76a" });
-    state.floaters.push({ id: "f" + state.tick + "_o2", text: `+${drop}`, x: c.x, y: c.y - 0.8, life: 30, kind: "drop", color: "#ffd76a" });
+    state.floaters.push({ id: "f" + state.tick + "_o", text: `宝箱 +${expGain}exp`, x: c.x, y: c.y, life: 30, kind: "drop", color: "var(--cd-gold-hi)" });
+    state.floaters.push({ id: "f" + state.tick + "_o2", text: `+${drop}`, x: c.x, y: c.y - 0.8, life: 30, kind: "drop", color: "var(--cd-gold-hi)" });
     state.events.push(`[mock] 打开宝箱：${drop}，+${expGain} 经验，+${moneyGain} 金钱`);
   }
 }
@@ -2678,9 +2678,12 @@ function install(): void {
         return;
       }
       if (action === "exit") {
-        state.phase = "over";
-        state.result = { reason: "exit", exp: state.exp, money: state.money, drops: state.drops, kills: state.kills, survivedTicks: state.tick };
-        state.events.push("[mock] 玩家主动退出");
+        // ★ 2027-01-02：死亡结算（over）退出同样回选人，清掉 result/玩家态。
+        state.phase = "select";
+        state.result = null;
+        const me = state.entities?.find((e: any) => e.side === "player");
+        if (me) { me.alive = true; me.hp = me.maxHp; me.vx = 0; me.vy = 0; }
+        state.events.push("[mock] 玩家退出，回到选人阶段");
         push();
         return;
       }

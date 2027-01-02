@@ -1,11 +1,11 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import type { Beat, GameState, StoryRole, UiOptions } from "../types";
 import { initBridge, onHostState, pluginDataGet, pluginDataSet, pluginDataTemplate, requestExit, sendAction } from "../bridge";
-import { applyTheme, loadMapset, type LoadedMapset } from "../mapset";
+import { applyTheme, installMapset, notifyMapsetPhase, uninstallMapset, loadMapset, type LoadedMapset } from "../mapset";
 import { settings } from "../settings";
 import { ambience, applyVolumes, audioInfo, sfx, stopAmbience, unlockAudio, type SfxName } from "../audio";
 import { bgm, setBgmVolume, stopBgm } from "../bgm";
-import { cancelVoice, primeVoices, speak, speakAll } from "../voice";
+import { cancelVoice, isReadingRules, prefetchVoice, primeVoices, speak, speakRules, warmVoiceCatalog, type SpeakOpt, type VoiceItem } from "../voice";
 import { judgeLine, type JudgeCue } from "../scene";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -98,6 +98,8 @@ export function useGame() {
   /** 地图集（读不到就是内置默认） */
   const mapset = ref<LoadedMapset | null>(null);
   let mapsetTried = false;
+  /** 根节点样式标记（btn-cut / btn-outline / has-mapset）：走 Vue 响应式绑定，避免重渲染清掉命令式类名 */
+  const frameFlags = ref({ cut: false, outline: false, hasMapset: false });
 
   const busy = ref(false);      // 请求在途（等宿主回状态）
   const playing = ref(false);   // 台词播放中
@@ -250,7 +252,7 @@ export function useGame() {
       }
       const loaded = await loadMapset(storyName.value, pluginDataGet, pluginDataTemplate);
       mapset.value = loaded;
-      applyTheme(loaded);
+      applyMapsetTheme(loaded);
       upload.state = "ok";
       upload.msg = `已写入 ${key} · ${loaded.mapset.name || file.name}`;
     } catch (err) {
@@ -300,8 +302,93 @@ export function useGame() {
   /** 当前这句是法官（主持人）说的 → 字幕条换成法官腔 */
   const isJudgeLine = computed(() => current.value?.kind === "judge");
 
+  /** ★ 1.3.5：这一句用谁的声音。
+   *   - 角色自带克隆参考音频 → 用宿主语音模型复刻他的本音
+   *   - 角色带预置音色 → 宿主音色库里的那一档
+   *   - 都没有 → 宿主默认音 + 按座位给音高偏移（别全桌一个嗓子）
+   *   - 法官 / 旁白 → 固定「讲述者」那档 */
+  function seatVoice(seat: number | null | undefined): SpeakOpt {
+    const s = seat == null ? null : Number(seat);
+    if (s == null || Number.isNaN(s)) return { judge: true };
+    const p = players.value.find((x) => x.seat === s);
+    const opt: SpeakOpt = { seat: s };
+    if (p) {
+      opt.who = p.name;
+      const ref = String(p.voiceRef || "").trim();
+      const preset = String(p.voicePreset || "").trim();
+      if (ref) opt.refPath = ref;
+      else if (preset) opt.voiceId = preset;
+      else opt.shift = 0.94 + ((s * 37) % 9) * 0.015; // 0.94~1.06
+    } else {
+      opt.shift = 0.94 + ((s * 37) % 9) * 0.015;
+    }
+    return opt;
+  }
+
+  /** 这个角色有没有自己的音色（诊断用） */
+  function voiceOfSeat(seat: number | null | undefined): string {
+    const s = seat == null ? -1 : Number(seat);
+    const p = players.value.find((x) => x.seat === s);
+    if (!p) return "宿主默认";
+    if (String(p.voiceRef || "").trim()) return "角色本音（clone）";
+    if (String(p.voicePreset || "").trim()) return `角色音色 ${p.voicePreset}`;
+    return "宿主默认（座位音高偏移）";
+  }
+
+  /** 设置面板「试听角色音」：拿 1 号（或第一个）角色的音色念一句 */
+  function testRoleVoice(): { name: string; voice: string; opt: SpeakOpt } | null {
+    const p = players.value.find((x) => x.seat === 1 && x.alive) || players.value.find((x) => x.alive) || players.value[0];
+    if (!p) return null;
+    return { name: p.name, voice: voiceOfSeat(p.seat), opt: seatVoice(p.seat) };
+  }
+
+  /** 一拍台词 → 字幕文本 + 腔调（法官 / 旁白 / 角色） */
+  function beatVoice(beat: Beat): { text: string; kind: "speech" | "narration" | "judge"; seat: number | null; opt: SpeakOpt } {
+    const prefix = beat.kind === "speech" || beat.kind === "reveal"
+      ? `${players.value.find((p) => p.seat === beat.seat)?.name || ""}：`
+      : "";
+    const kind = beat.kind === "speech" || beat.kind === "reveal"
+      ? "speech"
+      : beat.kind === "judge" ? "judge" : "narration";
+    const seat = beat.seat ?? null;
+    // ★ 1.3.5：角色台词用这个角色自己的音色（法官/旁白另算）
+    const opt: SpeakOpt = kind === "judge" ? { judge: true } : kind === "narration" ? { narr: true } : seatVoice(seat);
+    return { text: prefix + (beat.t || ""), kind, seat, opt };
+  }
+
+  /** 最短停留：长句别一闪而过（不靠语音也看得完） */
+  async function dwell(text: string, token: number) {
+    const ms = Math.min(4200, 500 + text.length * 45);
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (token !== playToken) return;
+      await sleep(120);
+    }
+  }
+
+  /** 等这句的语音播完（设置里可关；超时兜底，别把牌桌卡死） */
+  async function waitVoice(p: Promise<void>, token: number) {
+    if (!settings.voiceWait) return;
+    let done = false;
+    void p.then(() => { done = true; }, () => { done = true; });
+    const t0 = Date.now();
+    while (!done && Date.now() - t0 < 24000) {
+      if (token !== playToken) return;
+      await sleep(120);
+    }
+  }
+
+  /** 等规则「念一遍」念完再开口（规则卡念规则时，字幕队列不抢声） */
+  async function waitRules(token: number) {
+    while (isReadingRules()) {
+      if (token !== playToken) return;
+      await sleep(150);
+    }
+  }
+
   /** 播放宿主推回来的渲染队列（一段台词 / 一句旁白 / 一个结算）
-   *  ★ 0.6.0：法官先开口（只在换阶段时），判词说完再走引擎的旁白/台词。 */
+   *  ★ 0.6.0：法官先开口（只在换阶段时），判词说完再走引擎的旁白/台词。
+   *  ★ v1.3.4：整段先预合成（后端一句 5~9 秒），每句等语音播完再翻页，进场不再一闪而过。 */
   async function playQueue(beats: Beat[], cue?: JudgeCue | null) {
     const token = ++playToken;
     const list = (beats || []).filter((b) => b && (b.t || b.kind === "result"));
@@ -310,7 +397,17 @@ export function useGame() {
       return;
     }
     playing.value = true;
+    // ★ v1.3.4：整段台词先丢给宿主预合成，轮到那句时直接播
+    const warm: VoiceItem[] = [];
+    if (cue && cue.t) warm.push({ text: cue.t, opt: { judge: true } });
+    for (const b of list) {
+      if (b.kind === "cutscene") warm.push({ text: b.t || "", opt: { judge: true } });
+      else warm.push({ text: beatVoice(b).text, opt: beatVoice(b).opt });
+    }
+    prefetchVoice(warm);
     if (cue && cue.t) {
+      if (token !== playToken) return;
+      await waitRules(token);
       if (token !== playToken) return;
       // 法官开口：落槌 → 念（比角色慢一点）→ 停一拍，让桌上的人反应
       sfx("gavel");
@@ -320,57 +417,57 @@ export function useGame() {
     }
     for (const beat of list) {
       if (token !== playToken) return;
+      await waitRules(token);
+      if (token !== playToken) return;
       // 同一阶段队列变长时会重放整段：已经念过的就跳过
       const beatKey = `${beat.kind}|${beat.seat ?? ""}|${beat.t || ""}`;
       if (playedKeys.has(beatKey)) continue;
       playedKeys.add(beatKey);
       if (beat.seat != null) sel.value = null;
       curSeat.value = beat.seat ?? null;
-      const prefix = beat.kind === "speech" || beat.kind === "reveal"
-        ? `${players.value.find((p) => p.seat === beat.seat)?.name || ""}：`
-        : "";
-      const text = prefix + (beat.t || "");
       // ★ v1.2：过场整屏演出（天黑 / 天亮 / 有人倒下），法官台词单独一种腔
       if (beat.kind === "cutscene") {
         await playCutscene(beat, token);
         if (token !== playToken) return;
         continue;
       }
-      const kind = beat.kind === "speech" || beat.kind === "reveal"
-        ? "speech"
-        : beat.kind === "judge" ? "judge" : "narration";
-      await typeOut(text, kind, token, beat.seat ?? null);
+      const bv = beatVoice(beat);
+      await typeOut(bv.text, bv.kind, token, bv.seat, bv.opt);
       if (token !== playToken) return;
-      await sleep(kind === "narration" ? 260 : 180);
+      await sleep(bv.kind === "narration" ? 260 : 180);
     }
     if (token === playToken) playing.value = false;
   }
 
-  /** ★ v1.2：整屏过场（天黑 / 天亮 / 有人倒下）——亮一小会儿就散，别挡人操作 */
+  /** ★ v1.2：整屏过场（天黑 / 天亮 / 有人倒下）——亮够久、念完再散，别一闪而过 */
   async function playCutscene(beat: Beat, token: number) {
     const tag = beat.tag || "night";
-    cutscene.value = { tag, t: beat.t || "" };
+    const line = beat.t || "";
+    cutscene.value = { tag, t: line };
     if (settings.uiSfx) sfx(tag === "dawn" ? "dawn" : tag === "death" ? "death" : "bell");
-    const hold = tag === "death" ? 1700 : 1300;
-    const t0 = Date.now();
-    while (Date.now() - t0 < hold) {
-      if (token !== playToken) break;
-      await sleep(120);
-    }
-    if (cutscene.value && cutscene.value.t === (beat.t || "")) cutscene.value = null;
+    const vp = speak(line, { judge: true });
+    const hold = tag === "death" ? 3000 : 2400;
+    const holdLoop = async () => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < hold) {
+        if (token !== playToken) return;
+        await sleep(120);
+      }
+    };
+    await Promise.all([holdLoop(), waitVoice(vp, token)]);
+    if (cutscene.value && cutscene.value.t === line) cutscene.value = null;
   }
 
-  async function typeOut(text: string, kind: "speech" | "narration" | "judge", token: number, seat: number | null) {
+  async function typeOut(text: string, kind: "speech" | "narration" | "judge", token: number, seat: number | null, optIn?: SpeakOpt) {
     if (current.value?.t) history.value.push(current.value.t);
     if (history.value.length > 2) history.value.splice(0, history.value.length - 2);
     current.value = { kind: kind === "speech" ? "speech" : kind === "judge" ? "judge" : "narration", t: text };
     narr.value = kind === "narration";
     judgeCue.value = kind === "judge" ? { t: text, tag: "now" } : judgeCue.value;
     typed.value = "";
-    // 朗读：法官/旁白/角色三种声线，一条一条来（新的开口就把上一条掐掉）
-    if (kind === "judge") speak(text, { judge: true });
-    else if (kind === "narration") speak(text, { narr: true });
-    else speak(text, { seat: seat == null ? 0 : seat });
+    // 朗读：法官/旁白/角色；角色一律用他自己的音色（这句播完才算完，设置里可关）
+    const opt: SpeakOpt = optIn || (kind === "judge" ? { judge: true } : kind === "narration" ? { narr: true } : seatVoice(seat));
+    const vp = speak(text, opt);
     const step = kind === "speech" ? 1 : 2;
     const delay = kind === "speech" ? 18 : kind === "judge" ? 26 : 22;
     for (let i = 0; i <= text.length; i += step) {
@@ -379,18 +476,31 @@ export function useGame() {
       await sleep(delay);
     }
     typed.value = text;
+    // 最短停留与「等语音播完」并行等：谁长算谁，别把两句的时间叠起来
+    await Promise.all([dwell(text, token), waitVoice(vp, token)]);
+  }
+
+
+  /** 落地图集主题 + 自定义 CSS/JS；样式标记进响应式 frameFlags，交给根节点 class 绑定 */
+  function applyMapsetTheme(loaded: LoadedMapset): void {
+    const flags = applyTheme(loaded);
+    frameFlags.value = {
+      cut: flags.buttonStyle === "cut",
+      outline: flags.buttonStyle === "outline",
+      hasMapset: flags.hasMapset,
+    };
+    installMapset(loaded, () => state.value);
   }
 
   /** 地图集只读一次：拿到故事名（宿主 ctx.worldName 回填到 state.world）后去拉 tbg 包 */
-  async function tryLoadMapset(s: GameState) {
-    if (mapsetTried) return;
+  async function tryLoadMapset(s: GameState) {    if (mapsetTried) return;
     mapsetTried = true;
     const qs = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
     const story = s.world?.name || qs?.get("story") || "";
     try {
       const loaded = await loadMapset(story, pluginDataGet, pluginDataTemplate);
       mapset.value = loaded;
-      applyTheme(loaded);
+      applyMapsetTheme(loaded);
     } catch (err) {
       console.warn("[werewolf] 地图集加载失败，用内置默认", err);
     }
@@ -433,6 +543,10 @@ export function useGame() {
       if (s.phase === "GAME_END") sfx(s.result?.winner === "wolf" ? "lose" : "win");
       autoRemain.value = 0;
       applyBgm(); // ★ 换阶段顺手换 BGM（夜里切紧张版，天亮切主题）
+      // ★ v1.3.4：进规则就把 5 条规矩先丢给宿主合成，点「念一遍」时直接播
+      if (s.phase === "RULES") {
+        prefetchVoice((s.ruleText || []).map((t) => ({ text: t, opt: { judge: true } })));
+      }
     }
 
     const q = s.queue || [];
@@ -475,7 +589,7 @@ export function useGame() {
     const cast: any[] = [];
     for (let i = 0; i < seats; i++) {
       const r = castSel.value[i];
-      cast.push(r ? { id: r.id, name: r.name, job: r.job, av: r.av, avbg: r.avbg } : null);
+      cast.push(r ? { id: r.id, name: r.name, job: r.job, av: r.av, avbg: r.avbg, vm: r.vm, vref: r.vref, vpreset: r.vpreset, vtext: r.vtext } : null);
     }
     sendAction("start", {
       board: options.board,
@@ -522,6 +636,7 @@ export function useGame() {
   /** 「合上／往下走」：正在念的直接掐掉，再往前走一步（卡片按钮不能因为还在念就点不动） */
   function skipAndAdvance() {
     skipPlay();
+    cancelVoice(); // 规则正在「念一遍」也一起收掉，别把规则念到天黑去
     if (state.value?.pendingAsk) return;
     if (state.value?.await !== "continue") return;
     send("advance");
@@ -555,7 +670,8 @@ export function useGame() {
   function playRules() {
     const lines = state.value?.ruleText || [];
     if (!lines.length) return;
-    speakAll(lines, { judge: true });
+    // ★ v1.3.4：走规则专用通道——念规则时字幕队列不抢声，字幕换句也不会把规则掐掉
+    void speakRules(lines, { judge: true });
   }
 
   /** 休闲：买杯咖啡 / 私聊两句 / 只是听着（只影响气氛，不改规则） */
@@ -630,10 +746,11 @@ export function useGame() {
 
   /* ── 自动推进（不用点“继续”，倒计时到点自己走） ── */
 
-  /** 有弹层挡着（看身份/抉择/结算/回放/设置）就不许自动跳过，别把玩家的牌收走 */
+  /** 有弹层挡着（看身份/抉择/结算/回放/设置/规则卡）就不许自动跳过，别把玩家的牌收走
+   *  ★ v1.3.4：规则卡也算——规矩要玩家自己点「念一遍 / 合上，开局」，不能被倒计时直接跳过去 */
   function sheetBlocked(): boolean {
     const sh = sheet.value;
-    return sh.lobby || sh.reveal || sh.ask || sh.result || sh.replay || showSettings.value;
+    return sh.lobby || sh.reveal || sh.ask || sh.result || sh.replay || showSettings.value || rulesOpen.value;
   }
 
   function stopAuto() {
@@ -647,7 +764,9 @@ export function useGame() {
     if (!settings.auto) return;
     if (!canAdvance.value) return;
     if (sheetBlocked()) return;
-    const total = Math.max(2, Math.round(settings.autoSec));
+    // ★ v1.3.4：进场只是演出，念完就往下走，别按对局的秒数干等
+    const ph = String(state.value?.phase || "");
+    const total = ph === "INTRO" ? 2 : Math.max(2, Math.round(settings.autoSec));
     autoRemain.value = total;
     autoTimer = setInterval(() => {
       if (!canAdvance.value || !settings.auto || sheetBlocked()) {
@@ -660,7 +779,7 @@ export function useGame() {
         advance();
         return;
       }
-      if (autoRemain.value <= 3) sfx("tick");
+      if (autoRemain.value <= 3 && total >= 4) sfx("tick");
     }, 1000);
   }
 
@@ -696,6 +815,8 @@ export function useGame() {
   function boot() {
     const off = initBridge();
     const off2 = onHostState(applyState);
+    // ★ 1.3.5：开局前把宿主音色库拉回来（角色本音 / 法官讲述者音色都要它）
+    warmVoiceCatalog();
     clock = setInterval(() => {
       // 只在「真的在打」的时候走表：待开局 / 对局结束后停表（结束后时间要定格在结算那一刻）
       const ph = String(state.value?.phase || "");
@@ -736,11 +857,15 @@ export function useGame() {
     stopAmbience();
     stopBgm();
     if (clock) clearInterval(clock);
+    uninstallMapset();
   });
 
   watch(
     () => state.value?.phase,
-    () => { sel.value = null; },
+    (phase) => {
+      sel.value = null;
+      notifyMapsetPhase(String(phase || ""), state.value);
+    },
   );
 
   // 能“继续”的时候开始倒计时，进入抉择 / 播放中 / 请求中就收掉
@@ -749,9 +874,9 @@ export function useGame() {
     else stopAuto();
   });
 
-  // 弹层开合（看身份/抉择/设置/结算）也要重算一次：弹层开着不许自动跳过
+  // 弹层开合（看身份/抉择/设置/结算/规则卡）也要重算一次：弹层开着不许自动跳过
   watch(
-    () => [sheet.value.reveal, sheet.value.ask, sheet.value.result, sheet.value.replay, showSettings.value],
+    () => [sheet.value.reveal, sheet.value.ask, sheet.value.result, sheet.value.replay, showSettings.value, rulesOpen.value],
     () => {
       if (canAdvance.value && !sheetBlocked()) startAuto();
       else stopAuto();
@@ -781,11 +906,12 @@ export function useGame() {
     state, options, busy, playing, typed, current, history, narr, sel, curSeat, elapsed, skipPlay,
     phase, isNight, isWolfWin, players, aliveCount, activeSeat, activePlayer, pickable,
     sheet, chipText, canAdvance, showReplay,
-    roster, castSel, seatsNeed, castFull, toggleRole, isPicked, clearCast, restored, mapset,
+    roster, castSel, seatsNeed, castFull, toggleRole, isPicked, clearCast, restored, mapset, frameFlags,
     envMode, storyName, mapsetLabel, upload, uploadMapset,
     judgeCue, showSettings, openSettings, closeSettings, setScene,
     cutscene, rulesOpen, playRules, leisure, skipAndAdvance,
     autoRemain, advanceNow, settings, isJudgeLine,
+    seatVoice, voiceOfSeat, testRoleVoice,
     boot, start, setOption, advance, pick, selectSeat, submitSpeech, chooseBadgeSignup, revealAck, leave, again, replay,
   };
 }

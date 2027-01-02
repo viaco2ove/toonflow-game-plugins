@@ -1,4 +1,5 @@
 import { createApp } from "vue";
+import "./theme.css";
 import { startMockHostIfStandalone } from "./mockHost";
 import { notifyLoaded } from "./bridge";
 

@@ -1,7 +1,7 @@
 /**
  * 音效与环境音：全部用 WebAudio 现场合成，不打包任何音频文件。
  * - 音效（sfx）：钟声、木槌、翻牌、脚步、心跳、胜负音…
- * - 环境音（ambience）：按场所循环（咖啡馆 / 烧烤店 / 天台 / 森林 / 故事厅）
+ * - 环境音（ambience）：按场所循环（咖啡馆 / 烧烤店 / 天台 / 森林 / 故事街口）
  * 浏览器要求用户先有一次交互才能出声，所以第一次点击时会 unlockAudio()。
  */
 import { settings } from "./settings";
@@ -13,7 +13,7 @@ let ac: Ctx | null = null;
 let master: GainNode | null = null;
 /** UI 音效总线（钟声/木槌/翻牌/走针） */
 let uiBus: GainNode | null = null;
-/** 环境音总线（咖啡馆/炭火/天台/森林） */
+/** 环境音总线（咖啡馆/炭火/天台/森林/故事街口） */
 let envBus: GainNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 let amb: { stop(): void } | null = null;
@@ -171,7 +171,7 @@ export function sfx(name: SfxName): void {
   if (!c || !uiBus) return;
   applyVolumes();
   switch (name) {
-    case "bell": // 天黑：烛火收声的一杵钟
+    case "bell": // 天黑：收声的一杵钟
       tone(196, 2.4, { gain: 0.13, attack: 0.01 });
       tone(392, 2.0, { gain: 0.07, delay: 0.01 });
       tone(587.3, 1.6, { gain: 0.04, delay: 0.02 });
@@ -305,9 +305,9 @@ export function ambience(venue: string): void {
       for (let i = 0; i < 3; i++) tone(4300 + Math.random() * 400, 0.05, { gain: 0.02, type: "triangle", delay: i * 0.09, env: true });
     }, 900, 2200);
   } else {
-    // 故事厅：低鸣 + 烛火噼啪
+    // 故事/末世街口：低鸣 + 远处零星碎屑
     tone(54, 6, { gain: 0.02, type: "sine", env: true });
-    sched(() => burst(0.04, { gain: 0.03, lp: 1800, env: true }), 1800, 4200);
+    sched(() => burst(0.035, { gain: 0.024, lp: 1200, env: true }), 2400, 5200);
   }
 
   amb = {

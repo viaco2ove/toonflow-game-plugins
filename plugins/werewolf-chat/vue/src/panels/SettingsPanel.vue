@@ -6,11 +6,28 @@
 import { ref, computed, watch } from "vue";
 import { settings, resetSettings, type BgmTrack, type VoiceMode } from "../settings";
 import { audioInfo, sfx, unlockAudio, applyVolumes } from "../audio";
-import { primeVoices, speak, voiceInfo, cancelVoice, resetHostTts } from "../voice";
+import { primeVoices, speak, voiceInfo, cancelVoice, resetHostTts, testVoiceLine, warmVoiceCatalog, voiceCatalogInfo } from "../voice";
 import { bgm, bgmInfo, setBgmVolume } from "../bgm";
 
-const props = defineProps<{ open: boolean }>();
+const props = defineProps<{ open: boolean; roleTest?: () => { name: string; voice: string; opt: any } | null }>();
 const emit = defineEmits<{ (e: "close"): void }>();
+
+const roleMsg = ref("");
+const cat = ref({ count: 0, judge: "宿主默认", error: "" });
+
+/** 试听某个角色自己的音色（跟法官不是一个嗓子才算对） */
+function testRole() {
+  const t = props.roleTest ? props.roleTest() : null;
+  if (!t) {
+    roleMsg.value = "牌桌上还没有角色，先开一局再来试听";
+    return;
+  }
+  primeVoices();
+  cancelVoice();
+  testVoiceLine(`${t.name}：这桌上我先说话，你听我的声音。`, t.opt);
+  roleMsg.value = `${t.name} · ${t.voice}`;
+  setTimeout(refresh, 1800);
+}
 
 const diag = ref({ audio: "none", voice: "", zh: 0, mode: "off", source: "", error: "", mtrack: "-", host: false, latency: 0, streak: 0, broken: "", timeout: 25000 });
 
@@ -22,11 +39,11 @@ const VOICE_MODES: { id: VoiceMode; label: string; sub: string }[] = [
 
 const BGM_TRACKS: { id: BgmTrack; label: string }[] = [
   { id: "auto", label: "自动（按昼夜/场所）" },
-  { id: "theme", label: "慢板主题" },
+  { id: "theme", label: "低徊主题" },
   { id: "tension", label: "夜里的低鸣" },
-  { id: "rain", label: "雨夜钢琴" },
-  { id: "ember", label: "炭火" },
-  { id: "wind", label: "天台的风" },
+  { id: "rain", label: "夜雨残楼" },
+  { id: "ember", label: "余烬" },
+  { id: "wind", label: "街口冷风" },
   { id: "forest", label: "深林" },
 ];
 
@@ -52,6 +69,8 @@ function readDiag() {
     via: v.via,
     http: v.http,
     httpOk: v.httpOk,
+    cached: v.cached,
+    warming: v.warming,
   };
 }
 
@@ -72,8 +91,10 @@ const voicePath = computed(() => {
 /** AudioContext.resume() 是异步的，刚 unlock 就查会读成 suspended → 隔几百毫秒补读一次 */
 function refresh() {
   readDiag();
-  setTimeout(readDiag, 400);
-  setTimeout(readDiag, 1100);
+  warmVoiceCatalog();
+  cat.value = voiceCatalogInfo();
+  setTimeout(() => { readDiag(); cat.value = voiceCatalogInfo(); }, 400);
+  setTimeout(() => { readDiag(); cat.value = voiceCatalogInfo(); }, 1100);
 }
 watch(() => props.open, (o) => { if (o) setTimeout(refresh, 120); }, { immediate: true });
 
@@ -188,6 +209,22 @@ function pickSec(s: number) {
             @input="settings.voiceRate = Number(($event.target as HTMLInputElement).value) / 100" />
           <span class="set-val">{{ settings.voiceRate.toFixed(2) }}×</span>
         </div>
+        <div class="set-row" :class="{ dim: settings.voiceMode === 'off' }">
+          <div class="set-label">
+            <b>等语音播完再翻页</b>
+            <small>关掉回到快节奏，但语音会被下一句掐掉</small>
+          </div>
+          <button class="sw" :class="{ on: settings.voiceWait }" :disabled="settings.voiceMode === 'off'"
+            @click="settings.voiceWait = !settings.voiceWait"><i></i></button>
+        </div>
+        <div class="set-row">
+          <div class="set-label">
+            <b>角色各用自己的音色</b>
+            <small>有角色音色就用角色本音，没有才退到宿主默认；法官/旁白用「讲述者」那一档</small>
+          </div>
+          <button class="btn sm" :disabled="settings.voiceMode === 'off'" @click="testRole">试听角色音</button>
+        </div>
+        <p v-if="roleMsg" class="voice-path">{{ roleMsg }}</p>
 
         <!-- 背景音乐 -->
         <div class="set-hd">背景音乐</div>
@@ -217,7 +254,7 @@ function pickSec(s: number) {
         <div class="set-row">
           <div class="set-label">
             <b>场所环境音</b>
-            <small>咖啡馆雨声 · 炭火 · 天台的风 · 林间虫鸣</small>
+            <small>街口冷风 · 夜雨残楼 · 余烬 · 林间虫鸣</small>
           </div>
           <button class="sw" :class="{ on: settings.ambience }" @click="toggleAmbience"><i></i></button>
         </div>
@@ -247,7 +284,7 @@ function pickSec(s: number) {
           <button class="btn sm" @click="testSfx">试听音效</button>
           <button class="btn sm" :disabled="settings.voiceMode === 'off'" @click="testVoice">试听台词</button>
           <span class="hint diag" :class="{ bad: diag.audio !== 'running' }">
-            音频：{{ diag.audio === 'running' ? '就绪' : '被浏览器拦着，点一下屏幕即可' }} · 台词：{{ diag.source || (settings.voiceMode === 'off' ? '已关闭' : '待触发') }}{{ diag.error ? `（${diag.error}）` : '' }} · 通道：{{ diag.via || '还没合成过' }} · 宿主：{{ diag.host ? '已连接' : '无（走 /voice/preview 直连）' }}{{ diag.http ? ` · 直连报错：${diag.http}` : '' }} · 朗读音色：{{ diag.voice }}{{ diag.zh ? `（中文 ${diag.zh} 个）` : '（无中文包）' }}
+            音频：{{ diag.audio === 'running' ? '就绪' : '被浏览器拦着，点一下屏幕即可' }} · 台词：{{ diag.source || (settings.voiceMode === 'off' ? '已关闭' : '待触发') }}{{ diag.error ? `（${diag.error}）` : '' }} · 通道：{{ diag.via || '还没合成过' }} · 宿主：{{ diag.host ? '已连接' : '无（走 /voice/preview 直连）' }}{{ diag.http ? ` · 直连报错：${diag.http}` : '' }} · 已合成缓存 {{ diag.cached }} 句{{ diag.warming ? `（在途 ${diag.warming}）` : '' }} · 宿主音色库 {{ cat.count }} 档{{ cat.error ? `（${cat.error}）` : '' }} · 朗读音色：{{ diag.voice }}{{ diag.zh ? `（中文 ${diag.zh} 个）` : '（无中文包）' }}
           </span>
         </div>
 

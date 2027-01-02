@@ -408,7 +408,7 @@ function onDragEnd(): void {
   display: flex;
   flex-direction: column;
   background: #141a24;
-  border: 1px solid #d4a13e;
+  border: 1px solid var(--cd-gold-dim);
   border-radius: 10px;
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
   z-index: 4100;
@@ -435,8 +435,8 @@ function onDragEnd(): void {
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   cursor: move;
 }
-.bpm__title { flex: 1 1 auto; color: #ffe79e; font-weight: 700; font-size: 13px; }
-.bpm__gold { color: #ffd76a; font-size: 12px; }
+.bpm__title { flex: 1 1 auto; color: var(--cd-gold-hi); font-weight: 700; font-size: 13px; }
+.bpm__gold { color: var(--cd-gold-hi); font-size: 12px; }
 
 .bpm__bar { display: flex; gap: 6px; padding: 8px 10px 4px; }
 .bpm__input {
@@ -492,7 +492,7 @@ function onDragEnd(): void {
   background: #b8862c;
   color: #fff;
 }
-.bpm__badge--busy { background: #d4a13e; }
+.bpm__badge--busy { background: var(--cd-gold-dim); }
 .bpm__badge--err { background: #c0392b; }
 .bpm__badge--bought { background: #2f6fd0; }
 
@@ -502,7 +502,7 @@ function onDragEnd(): void {
 .bpm__desc { color: #93a2b3; font-size: 11px; line-height: 1.5; }
 .bpm__stats { color: #cfd8e3; font-size: 11px; line-height: 1.5; }
 .bpm__skill { color: #9fc4ff; }
-.bpm__hint { color: #ffd76a; font-size: 11px; }
+.bpm__hint { color: var(--cd-gold-hi); font-size: 11px; }
 .bpm__hint--err { color: #ff9a9a; }
 
 .bpm__acts { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; }
@@ -519,9 +519,9 @@ function onDragEnd(): void {
 }
 .bpm__btn:hover { background: rgba(47, 111, 208, 0.45); }
 .bpm__btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.bpm__btn--gen { border-color: #d4a13e; background: rgba(212, 161, 62, 0.2); color: #ffe79e; }
+.bpm__btn--gen { border-color: var(--cd-gold-dim); background: rgba(212, 161, 62, 0.2); color: var(--cd-gold-hi); }
 .bpm__btn--craft { border-color: #7ed07e; background: rgba(126, 208, 126, 0.2); color: #d6f5d6; }
-.bpm__btn--sell { border-color: #d4a13e; background: rgba(212, 161, 62, 0.18); color: #ffe79e; }
+.bpm__btn--sell { border-color: var(--cd-gold-dim); background: rgba(212, 161, 62, 0.18); color: var(--cd-gold-hi); }
 .bpm__btn--warn { border-color: #ff9a5a; background: rgba(255, 122, 58, 0.2); color: #ffd7bb; }
 .bpm__btn--img { border-color: #b06ad4; background: rgba(176, 106, 212, 0.2); color: #ecd2ff; }
 /* ★ 2026-12-12 修改图纸：详情页编辑框 */

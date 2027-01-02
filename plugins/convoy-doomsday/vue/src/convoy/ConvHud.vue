@@ -36,15 +36,15 @@ const durability = computed(() =>
 <style scoped>
 .hud {
   height: 52px; display: flex; align-items: center; gap: 18px; padding: 0 18px;
-  background: linear-gradient(#1b212d, #141821); border-bottom: 1px solid #2a3346;
+  background: var(--cd-panel); border-bottom: 1px solid var(--cd-border);
 }
-.brand { font-weight: 700; color: #c9a24b; letter-spacing: 1px; font-size: 14px; }
-.stat { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #8b93a5; }
-.stat b { color: #e8e3d6; font-weight: 600; }
-.bar { width: 90px; height: 8px; background: #0a0d12; border-radius: 5px; overflow: hidden; }
+.brand { font-weight: 600; color: var(--cd-text); letter-spacing: 1px; font-size: 14px; }
+.stat { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--cd-text-3); }
+.stat b { color: var(--cd-text); font-weight: 600; }
+.bar { width: 90px; height: 8px; background: var(--cd-inset); border-radius: 5px; overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 5px; }
-.fuel { background: #d98e3a; }
-.hp { background: #5f9e6e; }
+.fuel { background: var(--cd-warn); }
+.hp { background: var(--cd-ok); }
 .spacer { flex: 1; }
-.seg { font-size: 12px; color: #8b93a5; }
+.seg { font-size: 12px; color: var(--cd-text-3); }
 </style>

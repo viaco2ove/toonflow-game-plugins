@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import SceneLayer from "./components/SceneLayer.vue";
 import TopBar from "./components/TopBar.vue";
 import SeatRail from "./components/SeatRail.vue";
@@ -17,14 +17,70 @@ import CutsceneLayer from "./components/CutsceneLayer.vue";
 import LeisureStrip from "./components/LeisureStrip.vue";
 import { useGame } from "./composables/useGame";
 import { unlockAudio, sfx } from "./audio";
+import { hasHost, requestFullscreen } from "./bridge";
 
 const g = useGame();
+
+/* ───────── 全屏 ─────────
+ * 同 convoy-doomsday 的做法：全屏是**宿主的 CSS 全屏信令**（tf_plugin_fullscreen →
+ * .play-plugin-minigame-panel--fullscreen{position:fixed;inset:0}），不依赖浏览器
+ * Fullscreen API，所以不需要用户手势、自动化点也一样生效。
+ *   进牌桌（发牌起）自动铺满 → 回开局面板 / 退场自动收回；
+ *   顶栏那颗 ⛶ 只是手动兜底（宿主全屏时会隐藏面板头部，必须留还原入口）。
+ */
+const fullscreen = ref(false);
+
+function applyFullscreen(next: boolean): void {
+  // 宿主模式：发信令即可，宿主一定会照做
+  if (hasHost()) {
+    fullscreen.value = next;
+    requestFullscreen(next);
+    return;
+  }
+  // dev 页（无宿主）：退回浏览器 Fullscreen API，状态以 fullscreenchange 为准
+  try {
+    if (next) {
+      const p = document.documentElement.requestFullscreen?.();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    } else if (document.fullscreenElement) {
+      const p = document.exitFullscreen?.();
+      if (p && typeof p.catch === "function") p.catch(() => {});
+    }
+  } catch {
+    /* 保持原状 */
+  }
+}
+
+/** 发牌进场即铺满、退回开局面板即收回（只认相位的进出边沿，不跟用户手动切换抢） */
+watch(
+  () => g.sheet.value.lobby,
+  (isLobby, wasLobby) => {
+    if (isLobby === wasLobby) return;
+    applyFullscreen(!isLobby);
+  }
+);
+
+function toggleFullscreen(): void {
+  applyFullscreen(!fullscreen.value);
+}
+
+/** dev 页下用户按 Esc 退出浏览器全屏时，把按钮状态同步回来 */
+function onFullscreenChange(): void {
+  if (hasHost()) return;
+  fullscreen.value = !!document.fullscreenElement;
+}
+
+/** 离开牌桌：先还原全屏，再走原来的退场流程，避免面板停在整屏 */
+function leaveTable(): void {
+  if (fullscreen.value) applyFullscreen(false);
+  g.leave();
+}
 
 const IDLE_HINT: Record<string, string> = {
   SETUP: "翻开身份牌，别让人看见。",
   INTRO: "先看看这是哪儿，桌上坐的都是什么人。",
   RULES: "规矩过一遍，等下就不重复了。",
-  NIGHT_START: "蜡烛灭了。天黑请闭眼。",
+  NIGHT_START: "夜色压下来。先闭眼，别出声。",
   DAY_START: "天亮了。有人在昨晚说了谎，而且不打算改。",
   GAME_END: "牌桌清空，只剩下记录。",
 };
@@ -87,8 +143,12 @@ function toggleSfx() {
 let off: (() => void) | null = null;
 onMounted(() => {
   off = g.boot();
+  document.addEventListener("fullscreenchange", onFullscreenChange);
 });
 onBeforeUnmount(() => {
+  document.removeEventListener("fullscreenchange", onFullscreenChange);
+  // 插件被卸载（宿主切场景 / 关小游戏）时也要把宿主面板从全屏状态放回来
+  if (fullscreen.value) applyFullscreen(false);
   if (off) off();
 });
 </script>
@@ -96,7 +156,14 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="frame"
-    :class="[`sub-${g.settings.subSize}`, { night: g.isNight.value, 'has-venue': g.options.mode === 'boardgame' }]"
+    :class="[`sub-${g.settings.subSize}`, {
+      night: g.isNight.value,
+      'has-venue': g.options.mode === 'boardgame',
+      'story-mode': g.options.mode === 'story',
+      'btn-cut': g.frameFlags.value.cut,
+      'btn-outline': g.frameFlags.value.outline,
+      'has-mapset': g.frameFlags.value.hasMapset,
+    }]"
     :data-phase="g.state.value?.phase || ''"
     :data-sheet="Object.entries(g.sheet.value).filter(([, v]) => v).map(([k]) => k).join(',')"
   >
@@ -117,8 +184,10 @@ onBeforeUnmount(() => {
       :game-id="g.state.value?.gameId || ''"
       :elapsed="g.elapsed.value"
       :is-lobby="g.sheet.value.lobby"
-      @exit="g.leave()"
+      :fullscreen="fullscreen"
+      @exit="leaveTable()"
       @settings="g.openSettings()"
+      @fullscreen="toggleFullscreen()"
     />
 
     <div class="stage-body">
@@ -148,6 +217,7 @@ onBeforeUnmount(() => {
         :dead="stageDead"
         :wolf="stageWolf"
         :judge="g.isJudgeLine.value"
+        :judge-img="g.mapset.value?.judgeImg || ''"
       />
 
       <SubtitleBar
@@ -174,7 +244,7 @@ onBeforeUnmount(() => {
         :sfx-on="g.settings.uiSfx"
         @advance="g.advanceNow()"
         @skip="skip"
-        @exit="g.leave()"
+        @exit="leaveTable()"
         @settings="g.openSettings()"
         @toggle-sfx="toggleSfx"
       />
@@ -228,7 +298,7 @@ onBeforeUnmount(() => {
       :busy="g.busy.value"
       @again="g.again()"
       @replay="g.replay()"
-      @exit="g.leave()"
+      @exit="leaveTable()"
     />
 
     <ReplayPanel
@@ -239,10 +309,10 @@ onBeforeUnmount(() => {
       @replay="g.replay()"
     />
 
-    <SettingsPanel :open="g.showSettings.value" @close="g.closeSettings()" />
+    <SettingsPanel :open="g.showSettings.value" :role-test="g.testRoleVoice" @close="g.closeSettings()" />
 
     <!-- v1.2：过场整屏演出（天黑 / 天亮 / 有人倒下） -->
-    <CutsceneLayer :cut="g.cutscene.value" :day="g.state.value?.day || 0" :venue="g.options.venue" />
+    <CutsceneLayer :cut="g.cutscene.value" :day="g.state.value?.day || 0" :venue="g.options.venue" :mode="g.options.mode" />
 
     <!-- v1.2：进场 / 规则 -->
     <RulesCard

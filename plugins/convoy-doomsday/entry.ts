@@ -15716,13 +15716,15 @@ async function handle_action_inner(
 
     case "exit":
     case "quit": {
-      if (s.phase !== "playing") return okResp("");
-      s.phase = "over";
-      s.result = {
-        reason: "exit",
-        exp: s.exp, money: s.money, drops: [...s.drops], kills: s.kills, survivedTicks: s.tick,
-      };
-      pushEvent(s, "你主动结束了本次末日车队。");
+      // ★ 2027-01-02：死亡结算（phase=over）时点「退出」也要能真正回选人。
+      //   此前要求 phase==="playing"，死亡态早退 → 宿主内存仍停在 over、result 残留，
+      //   后续回推把前端又弹回结算页（闪一下选人又回到复活界面）。
+      if (s.phase !== "playing" && s.phase !== "over") return okResp("");
+      s.phase = "select";
+      s.result = null;
+      const player = s.entities.find((e: any) => e.side === "player");
+      if (player) { player.alive = true; player.hp = player.maxHp; player.vx = 0; player.vy = 0; }
+      pushEvent(s, "你主动结束了本次末日车队，回到选人阶段。");
       return { code: 0, message: "exit", state: s, response: "末日车队结束" };
     }
 

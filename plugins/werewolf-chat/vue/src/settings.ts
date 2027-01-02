@@ -17,6 +17,8 @@ export interface GameSettings {
   voiceVol: number;
   /** 语速 0.7~1.6（只影响浏览器朗读） */
   voiceRate: number;
+  /** ★ v1.3.4：等这句语音播完再翻下一句（关掉 = 回到快节奏，语音会被下一句掐掉） */
+  voiceWait: boolean;
   /** 背景音乐开关 */
   bgm: boolean;
   /** 背景音乐音量 0~1 */
@@ -45,6 +47,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   voiceMode: "host", // ★ 默认走后端语音（宿主的语音模型）
   voiceVol: 1,
   voiceRate: 1,
+  voiceWait: true, // ★ 默认念完再翻页（否则字幕 1 秒翻过去、语音还没合成回来，等于没声音）
   bgm: true,
   bgmVol: 0.45,
   bgmTrack: "auto",

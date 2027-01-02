@@ -28,7 +28,7 @@ const someoneLeft = computed(() => reason.value.includes("决策"));
         <img :src="portraitOf(p)" alt="" />
         <div class="cap">
           {{ p.seat + 1 }} {{ p.name }}<br />
-          <b :style="{ color: /狼/.test(p.roleLabel || '') ? '#f0867a' : '#e6bd74' }">{{ p.roleLabel || p.role || "?" }}</b>
+          <b :style="{ color: /狼/.test(p.roleLabel || '') ? '#f0867a' : 'var(--gold-hi)' }">{{ p.roleLabel || p.role || "?" }}</b>
         </div>
       </div>
     </div>
@@ -36,7 +36,7 @@ const someoneLeft = computed(() => reason.value.includes("决策"));
     <div class="timeline" v-if="props.state?.log?.length">
       <template v-for="(it, i) in props.state.log.slice(-14)" :key="i">
         <div class="it" :class="{ death: it.kind === 'death', day: it.kind === 'day' }">
-          <b style="color: rgba(216,176,106,.7)">D{{ it.day }}</b> {{ it.t }}
+          <b style="color: rgba(169,138,91,.55)">D{{ it.day }}</b> {{ it.t }}
         </div>
       </template>
     </div>

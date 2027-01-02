@@ -100,13 +100,13 @@ function fightHere() { engageBattle(convoy.segment || { seg: convoy.current, see
 </template>
 
 <style scoped>
-.stage { width: 100vw; height: 100vh; background: #0d1016; color: #e8e3d6; display: flex; flex-direction: column; overflow: hidden; }
+.stage { width: 100vw; height: 100vh; background: var(--cd-bg-deep); color: var(--cd-text); display: flex; flex-direction: column; overflow: hidden; }
 .main { flex: 1; display: flex; min-height: 0; }
-.actions { height: 74px; display: flex; align-items: center; gap: 10px; padding: 0 18px; background: linear-gradient(#141821, #10131a); border-top: 1px solid #2a3346; }
-.btn { padding: 11px 14px; border: 1px solid #2a3346; border-radius: 8px; background: #1f2530; color: #e8e3d6; font-size: 13px; cursor: pointer; }
-.btn .k { display: block; font-size: 10px; color: #8b93a5; }
-.btn.primary { background: #c9a24b; color: #1a1408; border-color: #c9a24b; font-weight: 700; }
-.btn.primary .k { color: #5a4618; }
-.btn.danger { border-color: #b3403a; color: #b3403a; }
-.hint { flex: 1; font-size: 11px; color: #8b93a5; line-height: 1.6; }
+.actions { height: 74px; display: flex; align-items: center; gap: 10px; padding: 0 18px; background: var(--cd-panel); border-top: 1px solid var(--cd-border); }
+.btn { padding: 11px 14px; border: 1px solid var(--cd-border); border-radius: 8px; background: var(--cd-panel-2); color: var(--cd-text); font-size: 13px; cursor: pointer; }
+.btn .k { display: block; font-size: 10px; color: var(--cd-text-3); }
+.btn.primary { background: var(--cd-panel-3); color: var(--cd-text); border-color: var(--cd-border-strong); font-weight: 600; }
+.btn.primary .k { color: var(--cd-text-3); }
+.btn.danger { border-color: var(--cd-danger); color: var(--cd-danger); }
+.hint { flex: 1; font-size: 11px; color: var(--cd-text-3); line-height: 1.6; }
 </style>

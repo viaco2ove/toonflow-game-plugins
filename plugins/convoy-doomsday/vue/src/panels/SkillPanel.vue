@@ -152,7 +152,7 @@ function onSell(s: any, i: number) {
 .skp-row--cd { opacity: 0.6; }
 .skp-info { flex: 1 1 auto; min-width: 0; }
 .skp-name { font-size: 12px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.skp-lv { font-size: 9px; color: #ffd76a; border: 1px solid rgba(255, 215, 106, 0.5); border-radius: 3px; padding: 0 3px; }
+.skp-lv { font-size: 9px; color: var(--cd-gold-hi); border: 1px solid rgba(184,146,95,0.35); border-radius: 3px; padding: 0 3px; }
 .skp-badge { font-size: 9px; border-radius: 3px; padding: 0 4px; border: 1px solid rgba(255, 255, 255, 0.2); color: #cfd8e3; }
 .skp-badge--atk { color: #ff9d7a; border-color: rgba(255, 130, 90, 0.5); }
 .skp-badge--heal { color: #7cffb2; border-color: rgba(110, 240, 170, 0.5); }

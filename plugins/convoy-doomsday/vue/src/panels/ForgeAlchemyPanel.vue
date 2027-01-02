@@ -275,7 +275,7 @@ function buy(g: any): void {
 .fap-group { margin-top: 4px; }
 .fap-group__title {
   position: sticky; top: 0; z-index: 1;
-  padding: 3px 0; font-size: 11px; color: #ffd76a;
+  padding: 3px 0; font-size: 11px; color: var(--cd-gold-hi);
   background: linear-gradient(180deg, rgba(20, 24, 32, 0.98), rgba(20, 24, 32, 0.85));
 }
 .fap-row {
@@ -290,7 +290,7 @@ function buy(g: any): void {
   font-size: 10px; color: #93a2b3;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.fap-price { color: #ffd76a; font-size: 12px; white-space: nowrap; }
+.fap-price { color: var(--cd-gold-hi); font-size: 12px; white-space: nowrap; }
 .fap-buy {
   padding: 4px 10px; border-radius: 5px; border: 1px solid #5a9bff;
   background: #2f6fd0; color: #fff; font-size: 11px; cursor: pointer; font-family: inherit;
@@ -299,12 +299,12 @@ function buy(g: any): void {
 .fap-buy:disabled { border-color: #4a5563; background: #3a434f; color: #8b98a6; cursor: not-allowed; }
 .fap-empty { color: #93a2b3; font-size: 11px; padding: 10px 0; text-align: center; }
 .fap-hint { text-align: center; }
-.fap-hint__title { font-size: 14px; color: #ffe79e; margin-bottom: 4px; }
+.fap-hint__title { font-size: 14px; color: var(--cd-gold-hi); margin-bottom: 4px; }
 .fap-hint__desc { font-size: 11px; color: #93a2b3; }
 .fap-actions { display: flex; gap: 8px; }
 .fap-act {
   padding: 8px 16px; border-radius: 6px; border: 1px solid #8a6a20;
-  background: #d4a13e; color: #1a1410; font-size: 12px; font-weight: 600;
+  background: var(--cd-gold-dim); color: #1a1410; font-size: 12px; font-weight: 600;
   cursor: pointer; font-family: inherit;
 }
 .fap-act:hover { background: #e8b95e; }

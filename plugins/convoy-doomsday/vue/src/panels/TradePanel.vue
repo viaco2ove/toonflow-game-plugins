@@ -141,7 +141,7 @@ const canSellOrGift = computed(() => playerBag.value.length > 0);
   width: 300px;
   max-height: 60vh;
   background: rgba(24, 25, 25, 0.96);
-  border: 2px solid #d4a13e;
+  border: 2px solid var(--cd-gold-dim);
   border-radius: 6px;
   z-index: 60;
   display: flex;
@@ -156,12 +156,12 @@ const canSellOrGift = computed(() => playerBag.value.length > 0);
   padding: 8px 10px;
   border-bottom: 1px solid #3d3d3d;
 }
-.trade__title { font-weight: 700; color: #ffe79e; flex: 1; }
+.trade__title { font-weight: 700; color: var(--cd-gold-hi); flex: 1; }
 .trade__money { font-variant-numeric: tabular-nums; }
 .trade__money i { color: #8a8e93; font-style: normal; margin: 0 2px 0 8px; }
 .trade__close { background: transparent; border: 0; color: #ff6b6b; cursor: pointer; font-size: 14px; }
 .trade__fs { background: transparent; border: 0; color: #9aa0a6; cursor: pointer; font-size: 14px; margin-right: 6px; }
-.trade__fs:hover { color: #ffe79e; }
+.trade__fs:hover { color: var(--cd-gold-hi); }
 /* ★ 面板自身全屏（2026-12-02）：铺满游戏视口（聊天面板全屏时 z 要在其上） */
 .trade--fullscreen {
   position: fixed;
@@ -183,16 +183,16 @@ const canSellOrGift = computed(() => playerBag.value.length > 0);
   flex: 1; background: transparent; border: 0; color: #9aa0a6;
   padding: 6px 0; cursor: pointer; font-size: 12px; font-weight: 600;
 }
-.trade__tabs button.on { color: #ffe79e; border-bottom: 2px solid #d4a13e; }
+.trade__tabs button.on { color: var(--cd-gold-hi); border-bottom: 2px solid var(--cd-gold-dim); }
 .trade__body { padding: 8px; overflow: auto; }
 .trade__row {
   display: flex; align-items: center; gap: 8px;
-  padding: 5px 6px; border-bottom: 1px dotted #2a2b2b;
+  padding: 5px 6px; border-bottom: 1px dotted var(--cd-panel-2);
 }
 .trade__name { flex: 1; }
-.trade__price { color: #d4a13e; font-variant-numeric: tabular-nums; }
+.trade__price { color: var(--cd-gold-dim); font-variant-numeric: tabular-nums; }
 .trade__btn {
-  background: #3a2f1a; color: #ffe79e; border: 1px solid #d4a13e;
+  background: #3a2f1a; color: var(--cd-gold-hi); border: 1px solid var(--cd-gold-dim);
   border-radius: 3px; padding: 3px 12px; cursor: pointer; font-size: 12px;
 }
 .trade__btn:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -202,7 +202,7 @@ const canSellOrGift = computed(() => playerBag.value.length > 0);
 .trade__npcbag { color: #b0c4d6; font-size: 11px; padding: 4px 2px; }
 .trade__msg {
   margin-top: 8px; padding: 6px 8px; background: #232424;
-  border: 1px solid #3d3d3d; border-radius: 3px; color: #ffe79e;
+  border: 1px solid #3d3d3d; border-radius: 3px; color: var(--cd-gold-hi);
   white-space: pre-wrap; word-break: break-all;
 }
 </style>

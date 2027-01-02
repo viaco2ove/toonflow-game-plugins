@@ -432,3 +432,201 @@ convoy-doomsday 不是这么干的——它**直接打宿主后端** `POST /voic
 - **后端语音能不能听见**：自动化浏览器没有用户手势，只能证明「合成成功 + 音频可取回（`/voice/audioProxy` 200 `audio/wav`）」。
 - **宿主里的语音输入**（`tf_plugin_asr`）与**大模型引擎**（dev 页 `ctx.tsApi` 为 null，只会静默回退脚本）：只能在装进 App 后验。
 - 9 / 10 / 11 人局与地图集上传未在 UI 上跑（引擎层 `sim.mjs` 已覆盖各板子）。
+
+## v1.3.4：进场不再「一闪而过」，后端语音真的播得完
+
+用户在 dev 页实测反馈「规则前的过场一闪而过」「感觉没调用宿主的大模型语音」。逐帧取证后确认：**进场是做了的，但等于没做**——
+
+### 实测到的根因（dev 页 5273，后端语音 + 自动推进 8 秒，桌游/烧烤摊/8 人局）
+
+| 现象 | 实测数据 |
+| --- | --- |
+| 进场 4 句在 ~3 秒内全部翻完 | 第一句（场所进场词）只停 2.4 秒，第二句 0.8 秒，第三句 0.8 秒 |
+| 故事模式更夸张 | 160 字的故事背景只停 2.4 秒 |
+| 之后进场阶段空挂 8 秒 | 队列播完 → 自动推进倒计时干等 → 才进规则 |
+| 开场语音基本听不到 | `/voice/preview` 每句要 **5~9 秒**才合成回来，字幕 0.7~2.4 秒就翻页 |
+| 合成出来的音频被扔掉 | `speak()` 是 fire-and-forget，下一句一开口 `cancelVoice()` 就把**在途合成**作废（token 不匹配直接 return）——花了钱、一句没播 |
+| 规则卡会被自动跳过 | `sheetBlocked()` 不含规则卡，倒计时到点直接把规则卡关掉进天黑，来不及点「念一遍」 |
+| 「念一遍」念不出声 | 规则播报与字幕台词共用一个 token：点「念一遍」后字幕下一句一开口就把规则念到一半掐掉 |
+| 过场整屏演出太短 | 天黑/天亮 1.3 秒、有人倒下 1.7 秒，且过场台词不念 |
+
+### 改了什么
+
+1. **`voice.ts` 合成不再浪费**：`synthCached()` 同一句只发一次请求（在途用 `inflight` 去重），结果**一律进缓存**；只有「播放」受 token 控制。
+2. **`speak()` 返回 Promise**（这句播完才 resolve）；播放队列可以等它。
+3. **`prefetchVoice()` 预合成**：整段台词一开始就并发 3 路丢给宿主合成，轮到那句时直接播，把 5~9 秒的合成等待摊掉。
+4. **新增设置「等语音播完再翻页」（默认开）**：关掉即回到 v1.3.3 的快节奏（语音会被下一句掐掉）。语音关闭时该项不生效。
+5. **每句有最短停留**（`500ms + 字数×45ms`，上限 4.2s），与「等语音」并行等（谁长算谁）——不靠语音也看得完。
+6. **规则卡不再被自动推进跳过**：`sheetBlocked()` 计入规则卡，必须玩家自己点「念一遍 / 合上，开局」。
+7. **规则播报独立通道**（`speakRules()` + `isReadingRules()`）：念规则期间字幕队列不开口，字幕换句也不会把规则掐掉；点「合上，开局」会把规则一起收掉。
+8. **进场念完就走**：进场阶段自动推进固定 2 秒（不再按对局秒数干等）；过场演出延长到 2.4s / 3.0s 且**过场台词也念**。
+9. 语音句长上限：后端 80 字 / 朗读 70 字（再长会把整局拖死）；`/voice/preview` 超时改按超时记账（连续 3 次才判死，不再一次就判「后端不可用」）。
+10. 设置面板诊断行新增「已合成缓存 N 句（在途 M）」。
+11. 身份确认面板不再把宿主角色的英文原始 `roleType`（如 `player`）当「身份标签」摆出来：只显示含中文的标签，其余一律不显示。
+
+### 修完实测（dev 页，后端语音 + 等语音播完 + 自动推进 8 秒）
+
+- 进场：4 句各停到语音播完（第一句 14.7 秒音频完整播完），总长 ~36 秒（原来 3 秒）；`播放=5 播完=4 被掐=0`。
+- 规则卡：出现后挂 60 秒**不会**被自动跳过；手动点「合上，开局」立刻进天黑。
+- 「念一遍」：5 条规矩全部播完（`播放=11 播完=10 被掐=0`），字幕队列在规则念完后自动接着走。
+- 引擎回归：`node test/leisure_keep_ask.mjs`（11 局 0 异常）、`node test/roles.mjs`（30 局 8p 身份与猎人开枪全部对得上）。
+- 关闭语音 + 自动推进 3 秒跑完整局：37 步走完 身份确认 → 进场 → 规则 → 三天三夜 → 对局结束，全程无卡死（`C:\wwshot2\ap_v134_full.log`）；规则阶段驱动必须手动点「合上，开局」才推进（`RULES_CLOSE` 1 次），印证规则卡不再被倒计时跳过。
+
+### 仍需真机确认
+
+- 自动化浏览器没有用户手势，**「听得到」仍需真机确认**；本轮已证明「合成成功 + 每句音频播到 `ended` + 0 次被掐」。
+- 装进 App 后的宿主桥音色（`tf_plugin_tts`）与大模型引擎仍只能在 App 里验。
+
+## v1.3.5：角色各用自己的音色 + 开牌随机落座
+
+两件事：一是「角色发言要用角色自己的音色，不要沿用法官那一个嗓子」；二是「别把玩家硬排到 1 号，座位在开牌时随机」。
+
+### 一、角色本音（为什么以前全桌一个声）
+
+插件调宿主 `/voice/preview` 时只发了 `{text, mode:"text"}`，**一个音色参数都没带**，宿主只能用会话默认的那一张嗓子——法官、旁白、8 个角色因此完全同声。
+
+而宿主故事角色身上本来挂着各自的克隆参考音频（故事 id=48「末世选择，从解析神明开始成神」：12 个 NPC + 玩家角色，全部 `voiceMode:"clone"` + 各自独立的 `voiceReferenceAudioPath`，例如林羽 `/1/voice/faf1e832-….wav`、苏晚晴 `/1/voice/877e7cfe-….wav`、老雷 `/1/voice/1c8dae79-….wav`）。
+
+改法：
+
+1. 音色跟着角色走：`vue/scripts/conn_roles.py` 的 `role_row()` 与 `entry.ts` 的 `rosterFromCtx()` / 座位生成，把 `voiceMode / voiceReferenceAudioPath / voicePresetId / voicePromptText` 一路带到 `players[]`（`voiceMode / voiceRef / voicePreset / voiceText`）。
+2. `voice.ts` 按音色组请求：角色有参考音频 → `mode:"clone"` + `referenceAudioPath` + `roleId`；只有预置音色 → `voiceId` 那一档；两者都没有 → 宿主默认音 + 按座位给音高偏移（`playbackRate` 0.94~1.06 + `preservesPitch=false`）；法官 / 旁白 → 宿主默认。
+3. 缓存键改成 `${音色}|${句子}`：同一句话不同角色各合成一份，不串音。
+4. **不再把业务预置音色 id 硬塞给法官**：`/voice/getVoices` 那 6 个 `story_*` id 在当前 TTS（`xiaomimimo / mimo-v2.5-tts`，config id=78）下会 400 `Param Incorrect`。
+5. **限流不再判死后端语音**：MiMo 限流返回的是 `400 + "Too many requests"`（不是 429）。旧逻辑一句失败就把整局退浏览器朗读。现在限流只等一会儿重试（2s / 3.5s），不计入「连续失败」；真判死后 60 秒自动复活。合成改成串行（并发 1、间隔 400ms），宁慢不哑。
+6. 设置面板新增「角色各用自己的音色」说明行 + **「试听角色音」**（拿 1 号在世角色念一句「我叫X，你听我声音」，并显示「名字 · 音色来源」），诊断行加「宿主音色库 N 档」。
+
+实测（dev 页 5273，8 人局，故事角色，后端语音）：
+
+- 8 个座位 8 份不同参考音频；探针记录请求体：旁白/法官 → `{mode:"text"}`（无 voiceId）、林羽台词 → `{mode:"clone", referenceAudioPath:"…faf1e832….wav", roleId:"林羽"}`。
+- 音频真播：`播放 7 / 播完 6`，没有再出现整句哑火。
+- 后端直连打点：默认音 2.7s、苏晚晴 clone 4.8s、老雷 clone 3.7s，三个都 200 且都出 `audioUrl` → 不同参考音频就是不同嗓子。
+
+### 二、开牌随机落座（为什么玩家总在 1 号）
+
+`buildGame()` 原来把选人列表的下标直接当座位号，玩家的座位取「故事角色里 `roleType=player` 那位在选人列表里的下标」——选人界面里玩家角色通常排第一，于是**每局都坐 1 号**；其余角色也永远按选人顺序排排坐，看起来像固定的。
+
+改法：选人先按顺序凑齐一桌（缺的位置用内置演员补），再**整桌洗牌发座**，玩家角色洗到哪个座位玩家就坐哪儿；`art`（内置立绘编号）跟着人走，不随座位变。
+
+实测（`node test/seat_random.mjs 12`，固定选人顺序、玩家排第一）：
+
+- 玩家座位分布 `{1:2, 3:2, 4:1, 5:2, 6:3, 7:2}` —— 12 局落在 6 个不同座位，不再固定 1 号；苏晚晴同样分散到 5 个座位。
+- 每局座位都是 0..7 且人员一个不少、玩家恰好 1 人。
+- UI 实测（dev 页 8 人局点「开始发牌」）：`1:赵大川 2:白术 3:老雷 4:林悦 5:裁判 6:陈阿姨 7:林羽(我) 8:苏晚晴`，右侧座位栏 7 号高亮「我」。
+- 整局回归：`node test/sim.mjs 20` 20/20 局跑到「对局结束」（平均 50 步 / 3.9 天）。
+
+### 仍需真机确认
+
+- 装进 App 后角色音色取不到：宿主 `buildMiniGameRoleOptions`（`MiniGameController.ts`）目前只转发 id/name/roleType/description/avatarPath/avatarBgPath/hp/level/skills，**不转发音色字段**；dev 页是靠 `conn_roles.py` 从库里补的。要在 App 里也生效，需要宿主补转发这三个字段。
+
+## v1.3.6：装进宿主后不再裂图（图片一律走 getAsset 通道）
+
+装进 App 后实测：开局面板的四张场所底图全是浏览器裂图图标（座位/立绘那张也一样），dev 页 5273 却正常。
+
+根因不是文件没打进包，而是**取图 URL 拼错**：宿主给插件的 iframe src 是
+`/plugin/getAsset?pluginId=…&path=ui/game.html&token=…`，`ui/game.html` 不在目录形状的 URL 上，
+所以文档里写死的 `./assets/scenes/cafe.jpg` 会被解析成 `/plugin/assets/scenes/cafe.jpg` → 404。
+插件包里 `ui/assets/**`（4 张场所图 + 10 张立绘 + 10 张头像 + 法官图）其实都在。
+
+改法（照 convoy-doomsday 的既有做法）：
+
+1. `vue/src/scene.ts`：四张场所底图与 `JUDGE_IMG` 一律 `pluginAsset("assets/…")`。
+2. `vue/src/types.ts`：内置立绘 `portraitUrl()` / 头像 `avatarUrl()` 也走 `pluginAsset`。
+3. `pluginAsset()`（`hostAssets.ts`）在 getAsset 环境里把路径改拼成 `?path=ui/assets/…`（保留 pluginId + token），
+   dev 页 / 本地引擎仍是相对路径；宿主下发的站内绝对路径（`/1/game/…`）继续走 `resolveAssetPath` 直取 origin。
+
+实测（后端 60002，用户 1）：
+
+- `GET /plugin/getAsset?pluginId=com.toonflow.minigame-werewolf-chat&path=ui/assets/scenes/cafe.jpg&token=…`
+  → `200 image/jpeg 95692`（修之前这条 URL 根本不会被请求，请求的是 `/plugin/assets/…` → 404）。
+- 安装态 UI 复测见本条下面的「安装后全流程」记录。
+
+## v1.3.8：进牌桌自动全屏（照 convoy-doomsday 的做法，不碰浏览器 Fullscreen API）
+
+v1.3.7 只给了顶栏一颗手动 ⛶，**方向错了**：convoy-doomsday 早就把这件事解决成「跟着阶段自动铺满」——
+`App.vue` 里 `newPhase === "playing" && prevPhase !== "playing"` → `toonflowJsApi.minigame.setFullscreen(true)`，
+回选人阶段 `setFullscreen(false)`（`convoy-doomsday/vue/src/App.vue:16027-16029`、`:6057`）。
+全屏是**宿主的 CSS 全屏信令**（`tf_plugin_fullscreen` → `.play-plugin-minigame-panel--fullscreen{position:fixed;inset:0}`），
+跟浏览器 Fullscreen API 无关，所以**不需要用户手势，自动化点/无手势环境一样生效**。
+
+改动（`vue/src/App.vue`）：
+
+```ts
+/** 发牌进场即铺满、退回开局面板即收回（只认相位的进出边沿，不跟用户手动切换抢） */
+watch(
+  () => g.sheet.value.lobby,
+  (isLobby, wasLobby) => {
+    if (isLobby === wasLobby) return;
+    applyFullscreen(!isLobby);
+  }
+);
+```
+
+- `applyFullscreen(true/false)` 有宿主时就是 `requestFullscreen()` → `tf_plugin_fullscreen`；
+  没有宿主（dev 页 / `npm run debug`）才退回浏览器 Fullscreen API，这条只是本地看细节的便利，不是主路径。
+- 顶栏 `tb-fs` 钮保留，但降级为**手动兜底**：宿主全屏会隐藏面板头部（标题 + ✕），插件必须自己留还原入口。
+- `leaveTable()` 仍先 `fullscreen:false` 再 `leave()`；组件卸载也补发一次，避免面板卡整屏。
+
+实测（App 5175，装的是 1.3.8 安装副本，走 `/plugin/getAsset`，**全程只用自动化点击，没有手动操作**）：
+
+| 动作 | `.play-plugin-minigame-panel` | class |
+| --- | --- | --- |
+| 回到开局面板（未开局） | 456×385 | 无 `--fullscreen` |
+| 点「开始发牌」进入身份确认 | **1384×639** | `play-plugin-minigame-panel--fullscreen` |
+| 结算页（恢复上一局 `GAME_END`） | **1384×639** | 同上 |
+| 点「退出牌桌」回开局面板 | 456×385 | 无 `--fullscreen` |
+
+也就是说：**进对局自己铺满、退出去自己收回**，按钮只是兜底，不再需要人点一下。
+（v1.3.7 里那条「dev 页要真实手势」的说法作废——那是把浏览器 API 当方案才有的限制。）
+
+
+装进 App 后实测面板的实际尺寸：`.play-plugin-minigame-panel` 456×385，里面 iframe 只有 **455×299**
+（宿主 `.play-plugin-minigame-panel__iframe{max-height:calc(100vh - 340px)}` 把 1180×720 的设计稿压到 299 高）。
+在这个高度里，开局面板的四个流程模式按钮被挤成一列窄条、标题与正文互相压住、楼顶/咖啡馆两张场所图只剩一条缝——
+不是版式坏了，而是**可视区太小**。dev 页 5273 是整窗渲染，所以一直没暴露。
+
+宿主其实早就留好了全屏通道，插件里 `bridge.requestFullscreen()` 也一直存在，只是**没有任何按钮去调它**：
+
+- 宿主：`iframe → tf_plugin_fullscreen{fullscreen}` → `ScenePlay.vue` 的 `pluginPanelFullscreen`
+  → `.play-plugin-minigame-panel--fullscreen{position:fixed;inset:0;z-index:9999}`，同时把面板头部（标题 + ✕）隐藏，
+  iframe 变成 `flex:1 / 100%`。所以**全屏后必须由插件自己给出还原入口**。
+
+改动：
+
+1. `vue/src/components/TopBar.vue`：`tb-right` 里、齿轮左边加一颗圆钮 `tb-fs`，
+   图标按状态切换（未全屏＝四角向外「⛶」，已全屏＝四角向内「⤡」），`title` 也跟着换
+   （「全屏铺开牌桌（面板太窄时看细节）」/「退出全屏，回到聊天面板」）。
+2. `vue/src/App.vue`：`fullscreen` 状态 + `applyFullscreen()`
+   —— 有宿主时发 `tf_plugin_fullscreen`；跑在 dev 页（无宿主）时退回浏览器 Fullscreen API
+   （并监听 `fullscreenchange`，用户按 Esc 退出时按钮状态跟着回正）。
+3. 收尾：`leaveTable()` 先还原全屏再 `g.leave()`（顶栏返回、行动条「离开牌桌」、结算「退出牌桌」三处都走它），
+   组件卸载时也补发一次 `fullscreen:false`，避免面板卡在整屏。
+4. `vue/src/styles.css`：`.tb-fs` 与 `.tb-gear` 同款圆钮样式，全屏态用金色底 + `aria-pressed="true"` 高亮。
+
+实测（App 5175，装的是 1.3.7 安装副本 `ui/game.html` 259091B，走 `/plugin/getAsset`）：
+
+- 点顶栏全屏钮后，面板与 iframe 的几何量测从 `panel 456×385 / iframe 455×299` 变成 **`panel 1384×639 / iframe 1384×639`**（`inset:0` 生效）；
+  截图为整窗牌桌：双列座位轨、大幅立绘、字幕条、`发言中／跳过这段` 都在正确位置。
+- 再点一次 → 面板回到 456×385、iframe 回 455×299，聊天输入框恢复可点。
+- 全屏态截到的对局仍在正常推进（第 2 天「天亮了」→ 白天发言 → 第 3 天），说明全屏只改版式，不影响 tick/postMessage 链路。
+- 结算页在全屏下也完整：`对局结束 / 狼人阵营获胜 / 10 张身份卡（含白狼王、女巫、守卫、猎人、预言家）+ 逐日复盘 + 退出牌桌·看这局回放·再来一局` 一屏放得下；
+  点「退出牌桌」后宿主面板消失（`panel:null`）、回到主线并提示「你已强制退出 插件小游戏」，**全屏状态同时被还原**（`leaveTable()` 先发 `fullscreen:false` 再退场）。
+- ~~已知限制：dev 页那一路走浏览器 Fullscreen API，自动化点击不是真实用户手势会被 Chrome 拒绝~~
+  → **v1.3.8 作废**：全屏改成跟着阶段自动发宿主信令，不需要手势（见上一节）。
+
+## 安装后全流程实测（v1.3.7，装的是安装副本，走 `/plugin/getAsset`）
+
+同一条链路从开局跑到结算，全部在 App 5175 的宿主面板里点的（不是 dev 页）：
+
+1. `#暗夜狼人杀` 拉起面板 → 开局面板：四张场所缩略图**全部正常显示**（v1.3.6 的裂图修复在安装态生效），座位/板子/引擎/节奏/流程/场景/角色设置都在。
+2. 开始发牌 → 身份卡（立绘 + 身份 + 阵营 + 「身份标签」）→ `记住了，把牌合上`。
+3. 进场：法官讲场景 + 念开场语音（波形 + 「跳过这段」）→ 规则卡（念一遍 / 合上，开局）→ 开局。
+4. 第 1 天夜里 → 天亮了 → 警徽竞选（上警抢徽章 / 留在警下 / 什么都不做）→ 白天发言：轮到我时是**文字输入框 + 麦克风 + 不发言 / 把这段话讲出去**，
+   打了一段话发出去，角色接话正常。
+5. 票型/放逐（`D2 放逐 4 号（5 票）`）、夜里出局（8 号预言家、7 号我）、猎人开枪带走 2 号、守卫/女巫生效——
+   第 2~5 天自动推进（auto 3s + 跳过语音）直到 `对局结束 · 狼人阵营获胜`。
+6. 结算页：10 张身份卡全翻 + 逐日复盘（D2/D3/D4…）+ 三个操作；`退出牌桌` 干净回到主线。
+
+全程没有出现裂图、白屏、卡死或 postMessage 报错；面板宽度不够导致的可读性问题由全屏按钮解决。
+
+

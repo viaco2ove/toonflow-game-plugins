@@ -391,7 +391,7 @@ function onKeydown(e: KeyboardEvent): void {
   display: flex;
   flex-direction: column;
   background: rgba(14, 16, 22, 0.9);
-  border: 1px solid rgba(255, 231, 158, 0.35);
+  border: 1px solid rgba(184,146,95,0.25);
   border-radius: 10px;
   z-index: 10020;
   pointer-events: auto;
@@ -413,21 +413,21 @@ function onKeydown(e: KeyboardEvent): void {
 .pcb--dragging { opacity: 0.94; }
 .pcb__head { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid rgba(255,255,255,0.08); cursor: grab; }
 .pcb--dragging .pcb__head { cursor: grabbing; }
-.pcb__title { color: #ffe79e; font-size: 12px; font-weight: 700; flex: 0 0 auto; }
+.pcb__title { color: var(--cd-gold-hi); font-size: 12px; font-weight: 700; flex: 0 0 auto; }
 .pcb__line { color: #93a2b3; font-size: 10px; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pcb__btn { border: none; background: none; color: #93a2b3; cursor: pointer; font-size: 12px; padding: 0 2px; }
-.pcb__btn:hover { color: #ffe79e; }
-.pcb__btn--on { color: #ffe79e; background: rgba(255, 231, 158, 0.16); border-radius: 4px; }
+.pcb__btn:hover { color: var(--cd-gold-hi); }
+.pcb__btn--on { color: var(--cd-gold-hi); background: rgba(184,146,95,0.12); border-radius: 4px; }
 /* ★ 在场成员卡行（短信群聊同款） */
 .pcb__roster { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 5px; border-bottom: 1px dashed rgba(255,255,255,0.1); }
 .pcb__rcard { display: flex; flex-direction: column; align-items: center; gap: 2px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09); border-radius: 6px; padding: 3px 5px; cursor: pointer; flex: 0 0 auto; }
-.pcb__rcard:hover { border-color: rgba(255, 231, 158, 0.5); background: rgba(255, 231, 158, 0.08); }
-.pcb__ravatar { width: 26px; height: 26px; border-radius: 50%; overflow: hidden; background: rgba(255,255,255,0.08); color: #ffe79e; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
+.pcb__rcard:hover { border-color: rgba(184,146,95,0.35); background: rgba(184,146,95,0.08); }
+.pcb__ravatar { width: 26px; height: 26px; border-radius: 50%; overflow: hidden; background: rgba(255,255,255,0.08); color: var(--cd-gold-hi); font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
 .pcb__ravatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pcb__rname { font-size: 9px; color: #9fb0c2; max-width: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* ★ 聊天记录抽屉 */
 /* ★ 瀑布式历史（2026-12-12）：顶部加载提示 / 历史行 / 与实时消息的分隔 */
-.pcb__hmore { font-size: 11px; color: #ffe79e; text-align: center; padding: 5px 0; cursor: pointer; opacity: 0.75; }
+.pcb__hmore { font-size: 11px; color: var(--cd-gold-hi); text-align: center; padding: 5px 0; cursor: pointer; opacity: 0.75; }
 .pcb__hmore:hover { opacity: 1; }
 .pcb__hdiv { font-size: 10px; color: #8b98a8; text-align: center; margin: 6px 0 4px; position: relative; }
 .pcb__hdiv::before, .pcb__hdiv::after { content: ""; position: absolute; top: 50%; width: 28%; height: 1px; background: rgba(255,255,255,0.12); }
@@ -445,7 +445,7 @@ function onKeydown(e: KeyboardEvent): void {
 .pcb__avatar-img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pcb__avatar--sys { opacity: 0.75; }
 .pcb__name { color: #9fc4ff; font-size: 10px; }
-.pcb__msg--nar .pcb__name { color: #ffd76a; }
+.pcb__msg--nar .pcb__name { color: var(--cd-gold-hi); }
 .pcb__msg--me .pcb__name { color: #7ed07e; }
 .pcb__text { color: #e8eef5; font-size: 12px; line-height: 1.55; white-space: pre-line; }
 .pcb__msg--nar .pcb__text { color: #d8c9a3; font-style: italic; }
@@ -460,7 +460,7 @@ function onKeydown(e: KeyboardEvent): void {
 }
 .pcb__text--silent { color: #7d8794; font-size: 11px; flex: 1 1 auto; min-width: 120px; }
 .pcb__text--thinking { color: #8fa3b8; font-size: 11px; font-style: italic; }
-.pcb__cursor { color: #ffe79e; animation: pcb-blink 0.8s steps(1) infinite; }
+.pcb__cursor { color: var(--cd-gold-hi); animation: pcb-blink 0.8s steps(1) infinite; }
 .pcb__empty { color: #93a2b3; font-size: 11px; }
 .pcb__foot { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid rgba(255,255,255,0.08); position: relative; }
 .pcb__input { flex: 1 1 auto; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #e8eef5; font-size: 12px; padding: 4px 8px; resize: none; font-family: inherit; line-height: 1.5; min-height: 43px; max-height: 72px; }
@@ -474,7 +474,7 @@ function onKeydown(e: KeyboardEvent): void {
   max-height: 168px;
   overflow-y: auto;
   background: #1c1e24;
-  border: 1px solid rgba(255, 231, 158, 0.28);
+  border: 1px solid rgba(184,146,95,0.2);
   border-radius: 6px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
   padding: 4px;
@@ -483,7 +483,7 @@ function onKeydown(e: KeyboardEvent): void {
 .mention-pop__hint { font-size: 10px; color: #8d97a3; padding: 3px 8px 5px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 3px; }
 .mention-item { width: 100%; display: flex; align-items: center; gap: 7px; background: transparent; border: none; color: #d6dee8; font-size: 12px; padding: 5px 8px; border-radius: 4px; cursor: pointer; text-align: left; }
 .mention-item.active { background: rgba(47, 111, 208, 0.35); }
-.mention-item__avatar { width: 20px; height: 20px; border-radius: 4px; background: rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; font-size: 11px; color: #ffe79e; flex: 0 0 auto; }
+.mention-item__avatar { width: 20px; height: 20px; border-radius: 4px; background: rgba(255,255,255,0.1); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--cd-gold-hi); flex: 0 0 auto; }
 .mention-item__name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @keyframes pcb-blink { 50% { opacity: 0; } }
 </style>

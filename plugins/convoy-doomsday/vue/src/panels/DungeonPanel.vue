@@ -340,25 +340,25 @@ function timeText(ts: number): string {
 .dgp { display: flex; flex-direction: column; gap: 10px; }
 .dgp__card { background: rgba(20, 22, 28, 0.72); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 10px 12px; }
 .dgp__card--cur { border-color: rgba(126, 208, 126, 0.45); }
-.dgp__k { font-size: 13px; color: #ffd76a; margin-bottom: 6px; font-weight: 600; }
+.dgp__k { font-size: 13px; color: var(--cd-gold-hi); margin-bottom: 6px; font-weight: 600; }
 .dgp__k2 { font-size: 12px; color: #9fb4c8; display: inline-block; min-width: 96px; }
 .dgp__hint { font-size: 11px; color: #7d8b99; line-height: 1.6; margin-bottom: 6px; }
 .dgp__dim { font-size: 11px; color: #7d8b99; margin-left: 6px; }
 .dgp__row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
 .dgp__v { font-size: 12px; color: #dfe8f0; }
 .dgp__row-item { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px dashed rgba(255, 255, 255, 0.06); flex-wrap: wrap; }
-.dgp__slot { font-size: 12px; color: #ffd76a; min-width: 46px; }
+.dgp__slot { font-size: 12px; color: var(--cd-gold-hi); min-width: 46px; }
 .dgp__slot__no { font-size: 10px; color: #7d8b99; margin-left: 4px; }
 .dgp__name { font-size: 12px; color: #dfe8f0; min-width: 110px; }
 .dgp__tag { font-size: 11px; color: #9fb4c8; }
 .dgp__tag--dim { color: #6f7d8b; }
-.dgp__tag--gen { color: #ffd76a; }
+.dgp__tag--gen { color: var(--cd-gold-hi); }
 .dgp__tag--fail { color: #ff9a8a; }
 .dgp__ops { margin-left: auto; display: flex; gap: 4px; }
 .dgp__btn { font-size: 11px; padding: 3px 8px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.06); color: #dfe8f0; cursor: pointer; }
 .dgp__btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
 .dgp__btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.dgp__btn--on { background: rgba(255, 215, 106, 0.22); border-color: rgba(255, 215, 106, 0.5); color: #ffe6a8; }
+.dgp__btn--on { background: rgba(184,146,95,0.16); border-color: rgba(184,146,95,0.35); color: var(--cd-gold-hi); }
 .dgp__btn--main { background: rgba(126, 208, 126, 0.2); border-color: rgba(126, 208, 126, 0.45); color: #c8f0c8; }
 .dgp__btn--danger:hover:not(:disabled) { background: rgba(255, 120, 100, 0.24); border-color: rgba(255, 120, 100, 0.5); }
 .dgp__num { width: 52px; font-size: 12px; padding: 2px 4px; background: rgba(0, 0, 0, 0.35); color: #dfe8f0; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; }

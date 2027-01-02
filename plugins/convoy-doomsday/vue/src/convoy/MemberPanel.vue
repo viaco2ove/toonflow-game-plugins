@@ -41,12 +41,12 @@ const encounters = computed(() => {
 </template>
 
 <style scoped>
-.side { width: 190px; background: #171c26; border-left: 1px solid #2a3346; padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
-h3 { font-size: 12px; color: #c9a24b; letter-spacing: 1px; }
-.member { display: flex; gap: 10px; align-items: center; padding: 8px; background: #1f2530; border-radius: 8px; }
-.avatar { width: 36px; height: 36px; border-radius: 50%; background: #333c50; flex: none; display: flex; align-items: center; justify-content: center; font-size: 16px; }
+.side { width: 190px; background: var(--cd-panel); border-left: 1px solid var(--cd-border); padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+h3 { font-size: 12px; color: var(--cd-text-2); letter-spacing: 1px; }
+.member { display: flex; gap: 10px; align-items: center; padding: 8px; background: var(--cd-panel-2); border-radius: 8px; }
+.avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--cd-panel-3); flex: none; display: flex; align-items: center; justify-content: center; font-size: 16px; }
 .info { flex: 1; min-width: 0; }
 .nm { font-size: 12px; font-weight: 600; }
-.sub { font-size: 10px; color: #8b93a5; }
-.empty { font-size: 11px; color: #5c6478; padding: 4px 2px; }
+.sub { font-size: 10px; color: var(--cd-text-3); }
+.empty { font-size: 11px; color: var(--cd-text-muted); padding: 4px 2px; }
 </style>

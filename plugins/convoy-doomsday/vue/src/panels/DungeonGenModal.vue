@@ -709,7 +709,7 @@ function submit(): void {
   user-select: none;
 }
 .dgm__head:active { cursor: grabbing; }
-.dgm__title { font-size: 13px; color: #ffd76a; font-weight: 600; }
+.dgm__title { font-size: 13px; color: var(--cd-gold-hi); font-weight: 600; }
 .dgm__drag { font-size: 12px; color: #5c6a78; }
 .dgm__x {
   margin-left: auto;
@@ -738,7 +738,7 @@ function submit(): void {
   cursor: pointer;
 }
 .dgm__opt--sm { padding: 4px 9px; font-size: 11px; }
-.dgm__opt--on { background: rgba(255, 215, 106, 0.22); border-color: rgba(255, 215, 106, 0.5); color: #ffe6a8; }
+.dgm__opt--on { background: rgba(184,146,95,0.16); border-color: rgba(184,146,95,0.35); color: var(--cd-gold-hi); }
 /* ★ 编辑模式下类型/子类型被锁：禁用态要看得出「不可点」（不是坏掉，是有意锁） */
 .dgm__opt--locked { cursor: not-allowed; opacity: 0.55; }
 .dgm__opt--locked.dgm__opt--on { opacity: 0.9; }
@@ -787,7 +787,7 @@ function submit(): void {
 .dgm__proto-img { width: 180px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.14); background: #000; }
 .dgm__proto-img--none { height: 100px; display: flex; align-items: center; justify-content: center; color: #6f7d8b; font-size: 11px; }
 .dgm__proto-info { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
-.dgm__proto-t { color: #ffd76a; font-weight: 600; }
+.dgm__proto-t { color: var(--cd-gold-hi); font-weight: 600; }
 .dgm__proto-hint { color: #8fa0b0; font-size: 11px; max-width: 260px; }
 .dgm__stat { display: flex; gap: 12px; flex-wrap: wrap; }
 .dgm__stat-i { color: #cfe3ff; font-size: 12px; }
@@ -798,7 +798,7 @@ function submit(): void {
 .dgm__fs { display: contents; border: 0; margin: 0; padding: 0; min-width: 0; }
 .dgm__fs[disabled] .dgm__field { opacity: .78; }
 .dgm__foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
-.dgm__busy { font-size: 11px; color: #ffd76a; margin-right: auto; }
+.dgm__busy { font-size: 11px; color: var(--cd-gold-hi); margin-right: auto; }
 .dgm__btn {
   font-size: 12px;
   padding: 5px 14px;
@@ -808,6 +808,6 @@ function submit(): void {
   color: #dfe8f0;
   cursor: pointer;
 }
-.dgm__btn--main { background: rgba(255, 215, 106, 0.22); border-color: rgba(255, 215, 106, 0.5); color: #ffe6a8; }
+.dgm__btn--main { background: rgba(184,146,95,0.16); border-color: rgba(184,146,95,0.35); color: var(--cd-gold-hi); }
 .dgm__btn:disabled { opacity: 0.5; cursor: not-allowed; }
 </style>

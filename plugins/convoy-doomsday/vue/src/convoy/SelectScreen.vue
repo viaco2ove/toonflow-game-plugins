@@ -292,24 +292,23 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* 复刻 field-survival App.vue 选人阶段样式（2026-12-04） */
+/* 复刻 field-survival App.vue 选人阶段样式（2026-12-04），统一到暗夜末世主题 */
 .select {
   height: 100%;
   overflow: auto;
   padding: 18px 20px;
-  background: #1e1f1f;
+  background: var(--cd-bg-deep);
 }
 .select__head h2 {
   margin: 0 0 6px;
   font-size: 22px;
-  color: #ffe79e;
+  color: var(--cd-text);
   letter-spacing: 1px;
-  text-shadow: 0 2px 0 #6a4f1f;
 }
 .select__head p {
   margin: 0 0 16px;
   font-size: 13px;
-  color: #9aa0a6;
+  color: var(--cd-text-3);
 }
 .select__head p.select__restored {
   margin: -8px 0 14px;
@@ -330,8 +329,8 @@ onMounted(async () => {
   max-width: 560px;
 }
 .env-bar__item { display: inline-flex; align-items: center; gap: 5px; }
-.env-bar__item b { color: #ffe79e; font-weight: 600; }
-.env-bar__item i { font-style: normal; color: #cfd8e3; }
+.env-bar__item b { color: var(--cd-gold-hi); font-weight: 600; }
+.env-bar__item i { font-style: normal; color: var(--cd-text-2); }
 .env-bar--ready { border-color: rgba(94, 200, 120, 0.55); }
 .env-bar--ready .env-bar__item:nth-child(2) i { color: #7fe0a3; }
 .env-bar--loading { border-color: rgba(90, 155, 255, 0.55); }
@@ -340,15 +339,15 @@ onMounted(async () => {
 .env-bar--miss .env-bar__item:nth-child(2) i { color: #ffc98a; }
 .select__group {
   margin-bottom: 14px;
-  background: #2a2b2b;
-  border: 2px solid #3d3d3d;
-  border-radius: 4px;
+  background: var(--cd-panel);
+  border: 1px solid var(--cd-border);
+  border-radius: 8px;
   padding: 10px 12px;
 }
 .select__group h3 {
   font-size: 14px;
   margin: 0 0 8px;
-  color: #ffe79e;
+  color: var(--cd-text-2);
   letter-spacing: 1px;
 }
 .chips {
@@ -361,66 +360,63 @@ onMounted(async () => {
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border-radius: 0;
+  border-radius: 6px;
   cursor: pointer;
-  border: 2px solid #4f4f4f;
-  background: #2a2b2b;
-  color: #d0d0d0;
+  border: 1px solid var(--cd-border-strong);
+  background: var(--cd-panel-2);
+  color: var(--cd-text-2);
   font-size: 13px;
   font-weight: 500;
   transition: all 0.15s;
 }
 .chip:hover {
-  background: #3a3b3b;
-  border-color: #6a6a6a;
+  background: var(--cd-panel-3);
+  border-color: var(--cd-gold-dim);
 }
 .chip img {
   width: 24px;
   height: 24px;
-  border-radius: 0;
+  border-radius: 4px;
   object-fit: cover;
   image-rendering: pixelated;
 }
 .chip--on {
-  background: #d4a13e;
-  border-color: #ffe79e;
-  color: #1e1f1f;
+  background: var(--cd-gold);
+  border-color: var(--cd-gold-hi);
+  color: var(--cd-gold-ink);
   font-weight: 700;
 }
 .chip--danger.chip--on {
-  background: #c0392b;
-  border-color: #ff6b6b;
+  background: var(--cd-danger);
+  border-color: #c8736b;
   color: #fff;
 }
 .hint {
   font-size: 12px;
-  color: #8a8e93;
+  color: var(--cd-text-3);
   margin: 6px 0 0;
 }
 .start {
   display: block;
   width: 100%;
-  padding: 14px;
+  padding: 13px;
   margin-top: 12px;
-  border: 2px solid #6a4f1f;
-  border-radius: 0;
-  background: #d4a13e;
-  color: #1e1f1f;
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 2px;
+  border: 1px solid var(--cd-border-strong);
+  border-radius: 8px;
+  background: var(--cd-panel-2);
+  color: var(--cd-text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 1px;
   cursor: pointer;
   transition: all 0.15s;
-  text-transform: uppercase;
-  box-shadow: 0 3px 0 #6a4f1f;
 }
-.start:hover:not(:disabled) { background: #ffe79e; }
-.start:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #6a4f1f; }
+.start:hover:not(:disabled) { background: var(--cd-panel-3); border-color: var(--cd-gold-dim); color: var(--cd-gold-hi); }
+.start:active:not(:disabled) { transform: translateY(1px); }
 .start:disabled {
-  background: #3a3b3b;
-  border-color: #4f4f4f;
-  box-shadow: 0 3px 0 #2a2b2b;
-  color: #8a8e93;
+  background: var(--cd-panel-2);
+  border-color: var(--cd-border);
+  color: var(--cd-text-muted);
   cursor: not-allowed;
 }
 .start__loading { display: inline-flex; align-items: center; gap: 8px; }
@@ -428,7 +424,7 @@ onMounted(async () => {
   width: 14px;
   height: 14px;
   border: 2px solid rgba(30, 31, 31, 0.3);
-  border-top-color: #1e1f1f;
+  border-top-color: var(--cd-panel);
   border-radius: 50%;
   animation: cvspin 0.8s linear infinite;
 }

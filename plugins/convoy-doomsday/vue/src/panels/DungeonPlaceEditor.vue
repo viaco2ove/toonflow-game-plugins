@@ -238,7 +238,7 @@ function draw(): void {
       g.textBaseline = "middle";
       g.fillStyle = "rgba(0,0,0,0.55)";
       g.fillText((p.kind || "?").slice(0, 4), px, py - CELL * 0.85);
-      g.fillStyle = "#ffe9a8";
+      g.fillStyle = "var(--cd-gold-hi)";
       g.fillText((p.kind || "?").slice(0, 4), px, py - CELL * 0.85 - 1);
     } else {
       g.beginPath();
@@ -259,7 +259,7 @@ function draw(): void {
   // 拖动中的提示
   if (dragKind.value) {
     const { c, r } = cellOf(dragPos.value.x, dragPos.value.y);
-    g.strokeStyle = "#ffd76a";
+    g.strokeStyle = "var(--cd-gold-hi)";
     g.lineWidth = 2;
     g.strokeRect(c * CELL + 1, r * CELL + 1, CELL - 2, CELL - 2);
   }
@@ -526,7 +526,7 @@ function doSave(): void {
   padding: 8px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   cursor: grab; user-select: none;
 }
-.dpe__title { font-weight: 600; color: #ffd76a; }
+.dpe__title { font-weight: 600; color: var(--cd-gold-hi); }
 .dpe__drag { color: #6f7d8b; }
 .dpe__x {
   margin-left: auto;

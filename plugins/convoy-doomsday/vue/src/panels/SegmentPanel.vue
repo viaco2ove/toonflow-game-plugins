@@ -63,7 +63,7 @@ const statusText = computed(() => {
 
 const statusColor = computed(() => {
   if (props.info?.hasImage) return "#7ed07e";
-  if (props.info?.status === "pending") return "#ffd76a";
+  if (props.info?.status === "pending") return "var(--cd-gold-hi)";
   return "#ff9a7a";
 });
 
@@ -109,7 +109,7 @@ const forkRows = computed(() => (Array.isArray(props.forkOptions) ? props.forkOp
   status: String(props.forkStatuses?.[i] || "pending"),
 })));
 function forkStatusBadge(s: string): string { return s === "ready" ? "✓ 已就绪" : s === "failed" ? "✗ 生成失败" : "⏳ 生成中"; }
-function forkStatusColor(s: string): string { return s === "ready" ? "#7ed07e" : s === "failed" ? "#ff9a7a" : "#ffd76a"; }
+function forkStatusColor(s: string): string { return s === "ready" ? "#7ed07e" : s === "failed" ? "#ff9a7a" : "var(--cd-gold-hi)"; }
 
 /** 存档列表展开态；每次展开通知父层拉最新索引 */
 const showList = ref(false);
@@ -215,7 +215,7 @@ const genStateColor = computed(() => {
   const s = props.genState?.state;
   if (s === "ok") return "#7ed07e";
   if (s === "failed") return "#ff9a7a";
-  return "#ffd76a";
+  return "var(--cd-gold-hi)";
 });
 </script>
 
@@ -376,7 +376,7 @@ const genStateColor = computed(() => {
       </div>
       <div class="segp__row">
         <span class="segp__k">重要提示</span>
-        <span class="segp__v" :style="{ color: hintsText === '—' ? undefined : '#ffd76a' }">{{ hintsText }}</span>
+        <span class="segp__v" :style="{ color: hintsText === '—' ? undefined : 'var(--cd-gold-hi)' }">{{ hintsText }}</span>
       </div>
       <div class="segp__row">
         <span class="segp__k">上一个路段</span>
@@ -426,7 +426,7 @@ const genStateColor = computed(() => {
 .segp__cachectl { display: inline-flex; align-items: center; gap: 6px; }
 .segp__step { width: 20px; height: 20px; line-height: 1; border-radius: 5px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.06); color: #e8eef5; font-size: 13px; cursor: pointer; }
 .segp__step:hover { background: rgba(255,255,255,0.14); }
-.segp__cachen { width: 44px; padding: 2px 4px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.2); background: rgba(0,0,0,0.3); color: #ffd76a; font-size: 12px; text-align: center; }
+.segp__cachen { width: 44px; padding: 2px 4px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.2); background: rgba(0,0,0,0.3); color: var(--cd-gold-hi); font-size: 12px; text-align: center; }
 .segp__cachetip { color: #93a2b3; font-size: 11px; }
 .segp__preview { position: relative; border-radius: 6px; overflow: hidden; border: 1px solid rgba(255,255,255,0.15); }
 .segp__preview img { display: block; width: 100%; max-height: 120px; object-fit: cover; }
@@ -434,7 +434,7 @@ const genStateColor = computed(() => {
 .segp__segrow { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #e8eef5; padding: 3px 4px; border-radius: 4px; line-height: 1.5; }
 .segp__segrow:nth-child(odd) { background: rgba(255,255,255,0.03); }
 .segp__segrow--cur { outline: 1px solid rgba(122,180,255,0.45); }
-.segp__segrow__key { flex: 0 0 46px; color: #ffd76a; }
+.segp__segrow__key { flex: 0 0 46px; color: var(--cd-gold-hi); }
 .segp__segrow__data { margin-left: 3px; color: #9fc4ff; font-size: 10px; }
 .segp__segrow__type { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .segp__segrow__src { flex: 0 0 auto; color: #9fc4ff; }

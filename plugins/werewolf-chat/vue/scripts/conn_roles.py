@@ -61,6 +61,15 @@ def role_row(r):
         "avatarBgPath": str(r.get("avatarBgPath") or ""),
         "hp": to_number(card.get("hp"), 0),
         "level": to_number(card.get("level"), 1),
+        # ★ 1.3.5：角色自己的音色（宿主 buildMiniGameRoleOptions 目前不转发这几项，
+        #   dev 页靠这里补齐；装进 App 后角色音色要走宿主转发或后端按 roleId 取）。
+        "voiceMode": str(r.get("voiceMode") or r.get("voice_mode") or ""),
+        "voiceReferenceAudioPath": str(
+            r.get("voiceReferenceAudioPath") or r.get("voice_reference_audio_path") or ""
+        ),
+        "voicePresetId": str(r.get("voicePresetId") or r.get("voice_preset_id") or ""),
+        "voicePromptText": str(r.get("voicePromptText") or r.get("voice_prompt_text") or ""),
+        "voice": str(r.get("voice") or ""),
     }
 
 

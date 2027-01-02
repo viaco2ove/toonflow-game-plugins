@@ -102,7 +102,7 @@ const ridingId = computed(() => props.ride?.vehicleId || null);
 
 function stateOf(v: VehicleCard): { text: string; color: string } {
   if (v.durability <= 0 || v.fuel <= 0) return { text: "瘫痪", color: "#ff7a7a" };
-  if (v.durability < 30) return { text: "受损", color: "#ffd76a" };
+  if (v.durability < 30) return { text: "受损", color: "var(--cd-gold-hi)" };
   return { text: "行驶中", color: "#7ed07e" };
 }
 function qualityStars(q: number): string { return "★".repeat(Math.max(1, Math.min(9, q))); }
@@ -380,7 +380,7 @@ async function openPoolModal(): Promise<void> {
         <div class="vhp__bars">
           <span class="vhp__baritem">HP<div class="vhp__bar"><div class="vhp__bar-in" :style="{ width: (v.hpMax ? (v.hp / v.hpMax) * 100 : 0) + '%', background: '#7ed07e' }"></div></div>{{ v.hp }}/{{ v.hpMax }}</span>
           <span class="vhp__baritem">油<div class="vhp__bar"><div class="vhp__bar-in" :style="{ width: v.fuel + '%', background: v.fuel < 25 ? '#ff7a7a' : '#5a9bff' }"></div></div>{{ v.fuel }}%</span>
-          <span class="vhp__baritem">耐久<div class="vhp__bar"><div class="vhp__bar-in" :style="{ width: v.durability + '%', background: v.durability < 30 ? '#ffd76a' : '#7ed07e' }"></div></div>{{ v.durability }}%</span>
+          <span class="vhp__baritem">耐久<div class="vhp__bar"><div class="vhp__bar-in" :style="{ width: v.durability + '%', background: v.durability < 30 ? 'var(--cd-gold-hi)' : '#7ed07e' }"></div></div>{{ v.durability }}%</span>
         </div>
         <div class="vhp__row"><span class="vhp__k">攻/防</span><span>{{ v.atk }} / {{ v.def }}</span><span class="vhp__k">载重</span><span>{{ v.cargo.reduce((n, it) => n + it.count, 0) }}/{{ v.cargoCap }}</span></div>
         <div v-if="v.skills.length" class="vhp__row"><span class="vhp__k">技能</span><span class="vhp__skills">{{ v.skills.map((s) => s.name).join("、") }}</span></div>
@@ -703,7 +703,7 @@ async function openPoolModal(): Promise<void> {
 .vhp__subs { display: flex; gap: 6px; align-items: center; }
 .vhp__sub { padding: 4px 12px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.15); background: rgba(255,255,255,0.05); color: #cfd8e3; font-size: 12px; cursor: pointer; }
 .vhp__sub--on { background: rgba(47,111,208,0.4); border-color: #5a9bff; color: #eaf3ff; }
-.vhp__gold { margin-left: auto; color: #ffd76a; font-size: 12px; }
+.vhp__gold { margin-left: auto; color: var(--cd-gold-hi); font-size: 12px; }
 .vhp__empty { color: #93a2b3; font-size: 12px; padding: 12px 4px; }
 .vhp__card { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .vhp__card--ride { border-color: #7ed07e; }
@@ -712,7 +712,7 @@ async function openPoolModal(): Promise<void> {
 .vhp__thumb--none { display: flex; align-items: center; justify-content: center; font-size: 20px; }
 .vhp__title { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .vhp__name { font-weight: 600; color: #e8eef5; font-size: 13px; }
-.vhp__q { color: #ffd76a; font-size: 11px; }
+.vhp__q { color: var(--cd-gold-hi); font-size: 11px; }
 .vhp__lv { color: #9fc4ff; font-size: 11px; }
 /* ★ 2026-12-12 重铸中徽标 */
 .vhp__reforging { color: #ecd2ff; background: rgba(176, 106, 212, 0.3); border: 1px solid #b06ad4; border-radius: 6px; font-size: 10px; padding: 0 5px; margin-left: 5px; }
@@ -753,7 +753,7 @@ async function openPoolModal(): Promise<void> {
 .vhp__mini:hover { background: rgba(255,255,255,0.14); }
 .vhp__up { border-top: 1px dashed rgba(255,255,255,0.15); padding-top: 6px; display: flex; flex-direction: column; gap: 8px; }
 .vhp__upsec { display: flex; flex-direction: column; gap: 4px; background: rgba(0,0,0,0.18); border-radius: 6px; padding: 6px 8px; }
-.vhp__upt { color: #ffd76a; font-size: 11px; font-weight: 600; }
+.vhp__upt { color: var(--cd-gold-hi); font-size: 11px; font-weight: 600; }
 .vhp__upd { color: #93a2b3; font-size: 11px; line-height: 1.5; }
 .vhp__prompt { width: 100%; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #e8eef5; font-size: 11px; padding: 4px 6px; resize: vertical; }
 .vhp__input { width: 100%; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #e8eef5; font-size: 12px; padding: 4px 6px; }
@@ -773,19 +773,19 @@ async function openPoolModal(): Promise<void> {
 .vhp__modal__body { flex: 1 1 auto; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
 
 /* ★ V2（2026-12-09）图纸打造抽屉 */
-.vhp__btn--pool { border-color: #d4a13e; background: rgba(212, 161, 62, 0.18); color: #ffe79e; }
+.vhp__btn--pool { border-color: var(--cd-gold-dim); background: rgba(212, 161, 62, 0.18); color: var(--cd-gold-hi); }
 .vhp__pool { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px; border: 1px dashed rgba(212, 161, 62, 0.45); border-radius: 8px; background: rgba(0, 0, 0, 0.22); }
 .vhp__poolerr { color: #ff9a9a; font-size: 11px; }
 .vhp__select--wide { width: 100%; max-width: none; }
 .vhp__pooldetail { background: rgba(255, 255, 255, 0.04); border-radius: 6px; padding: 5px 7px; }
-.vhp__poolname { color: #ffe79e; font-size: 12px; font-weight: 700; }
+.vhp__poolname { color: var(--cd-gold-hi); font-size: 12px; font-weight: 700; }
 
 /* ★ 2026-12-12 载具参数卡：页签 + 属性网格 + 技能/物品编辑表单 */
 .vhp__cardtabs { display: flex; gap: 6px; padding: 8px 12px 0; }
 .vhp__cardtab { padding: 4px 14px; border-radius: 6px 6px 0 0; border: 1px solid rgba(255,255,255,0.15); border-bottom: none; background: rgba(255,255,255,0.04); color: #cfd8e3; font-size: 12px; cursor: pointer; }
 .vhp__cardtab--on { background: rgba(47,111,208,0.4); border-color: #5a9bff; color: #eaf3ff; }
 .vhp__statgrid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px 10px; font-size: 11px; color: #cfd8e3; }
-.vhp__statgrid--hl { color: #ffd76a; font-weight: 600; grid-column: 1 / -1; }
+.vhp__statgrid--hl { color: var(--cd-gold-hi); font-weight: 600; grid-column: 1 / -1; }
 .vhp__skedit { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; background: rgba(0,0,0,0.25); }
 .vhp__skedit label { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: #93a2b3; }
 .vhp__skedit input, .vhp__skedit select { background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 4px; color: #e8eef5; font-size: 11px; padding: 3px 6px; }

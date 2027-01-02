@@ -8,10 +8,10 @@ import type { Player } from "../types";
 import { backdropOf, portraitOf } from "../types";
 import { JUDGE_IMG } from "../scene";
 
-const props = defineProps<{ player?: Player | null; art?: number; dead?: boolean; wolf?: boolean; judge?: boolean }>();
+const props = defineProps<{ player?: Player | null; art?: number; dead?: boolean; wolf?: boolean; judge?: boolean; judgeImg?: string }>();
 
-const fg = computed(() => (props.judge ? JUDGE_IMG : portraitOf(props.player || ({ art: props.art || 1 } as Player))));
-const bgd = computed(() => (props.judge ? JUDGE_IMG : backdropOf(props.player) || fg.value));
+const fg = computed(() => (props.judge ? props.judgeImg || JUDGE_IMG : portraitOf(props.player || ({ art: props.art || 1 } as Player))));
+const bgd = computed(() => (props.judge ? (props.judgeImg || JUDGE_IMG) : backdropOf(props.player) || fg.value));
 const isStory = computed(() => props.player?.origin === "story" && !!props.player?.avatar);
 </script>
 

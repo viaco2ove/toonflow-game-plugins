@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
-const props = defineProps<{ cut: { tag: string; t: string } | null; day: number; venue: string }>();
+const props = defineProps<{ cut: { tag: string; t: string } | null; day: number; venue: string; mode: "boardgame" | "story" }>();
 
 const VENUE_NAME: Record<string, string> = {
   cafe: "咖啡厅",
@@ -12,13 +12,14 @@ const VENUE_NAME: Record<string, string> = {
 
 const title = computed(() => {
   const tag = props.cut?.tag || "";
-  if (tag === "night") return `第 ${props.day} 夜 · 灯灭了`;
+  if (tag === "night") return `第 ${props.day} 夜 · 幕落下`;
   if (tag === "dawn") return `第 ${props.day} 天 · 天亮了`;
   if (tag === "death") return "有人没能撑到天亮";
   return "过场";
 });
 
 const where = computed(() => {
+  if (props.mode === "story") return "· 幕下 ·";
   const v = VENUE_NAME[props.venue];
   return v ? `· ${v} ·` : "· 牌桌 ·";
 });

@@ -42,14 +42,14 @@ function kindName(k: string) { return KIND_NAME[k] || k || "物资"; }
 <style scoped>
 .shp { display: flex; flex-direction: column; gap: 6px; }
 .shp-bar { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #cfd8e3; }
-.shp-gold { color: #ffd76a; }
+.shp-gold { color: var(--cd-gold-hi); }
 .shp-src { color: #93a2b3; margin-left: auto; }
 .shp-row { display: flex; align-items: center; gap: 8px; padding: 6px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 6px; background: rgba(0, 0, 0, 0.18); }
 .shp-row--no { opacity: 0.55; }
 .shp-info { flex: 1 1 auto; min-width: 0; }
 .shp-name { font-size: 12px; }
 .shp-desc { font-size: 10px; color: #93a2b3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.shp-price { color: #ffd76a; font-size: 12px; }
+.shp-price { color: var(--cd-gold-hi); font-size: 12px; }
 .shp-btn { padding: 4px 10px; border-radius: 5px; border: 1px solid #5a9bff; background: #2f6fd0; color: #fff; font-size: 11px; cursor: pointer; }
 .shp-btn:disabled { border-color: #4a5563; background: #3a434f; color: #8b98a6; cursor: not-allowed; }
 .shp-mini { padding: 3px 8px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.06); color: #cfd8e3; font-size: 11px; cursor: pointer; }

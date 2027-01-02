@@ -225,14 +225,14 @@ function hasCard(c: any) { return !!c?.parameterCardJson && typeof c.parameterCa
 <style scoped>
 .rlc { display: flex; flex-direction: column; gap: 6px; }
 .rlc-card { display: flex; align-items: center; gap: 8px; padding: 6px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 6px; background: rgba(0, 0, 0, 0.18); flex-wrap: wrap; }
-.rlc-card--me { border-color: rgba(255, 215, 106, 0.5); }
+.rlc-card--me { border-color: rgba(184,146,95,0.35); }
 .rlc-card--enemy { border-color: rgba(255, 107, 107, 0.4); }
 .rlc-card--dead { opacity: 0.5; }
 .rlc-avatar { width: 34px; height: 34px; border-radius: 6px; object-fit: cover; background: #2b3644; }
 .rlc-avatar--ph { display: flex; align-items: center; justify-content: center; font-size: 12px; color: #cfd8e3; }
 .rlc-main { flex: 1 1 auto; min-width: 0; }
 .rlc-name { font-size: 12px; display: flex; align-items: center; gap: 4px; }
-.rlc-tag { font-size: 10px; color: #ffd76a; border: 1px solid rgba(255, 215, 106, 0.6); border-radius: 3px; padding: 0 3px; }
+.rlc-tag { font-size: 10px; color: var(--cd-gold-hi); border: 1px solid rgba(184,146,95,0.38); border-radius: 3px; padding: 0 3px; }
 .rlc-tag--enemy { color: #ff8a8a; border-color: rgba(255, 138, 138, 0.6); }
 .rlc-lv { margin-left: auto; color: #9fd0ff; font-size: 11px; }
 .rlc-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; margin: 3px 0; }
@@ -245,8 +245,8 @@ function hasCard(c: any) { return !!c?.parameterCardJson && typeof c.parameterCa
 .rlc-btn--skin { border-color: #a07ccf; background: #4a2d7a; color: #d4b8ff; }
 .rlc-btn--ghost { border-color: rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.06); color: #cfd8e3; }
 .rlc-btn--mini { padding: 1px 6px; font-size: 10px; }
-.rlc-chk--ai { color: #d4a13e; }
-.rlc-chk--ai input { accent-color: #d4a13e; }
+.rlc-chk--ai { color: var(--cd-gold-dim); }
+.rlc-chk--ai input { accent-color: var(--cd-gold-dim); }
 .rlc-chk--off { opacity: 0.5; }
 .rlc-empty, .rlc-hint { color: #93a2b3; font-size: 11px; }
 

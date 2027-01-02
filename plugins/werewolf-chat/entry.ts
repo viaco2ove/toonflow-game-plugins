@@ -62,6 +62,12 @@ function rosterFromCtx(ctx: Any): Any[] {
       desc: str(r && r.description, "").slice(0, 60),
       av: str(r && r.avatarPath, ""),
       avbg: str(r && r.avatarBgPath, ""),
+      // ★ 1.3.5：角色自己的音色（宿主故事角色上就挂着）
+      //   克隆参考音频 → 那个角色本音；预置音色 → 宿主音色库里的那一档
+      vm: str(r && (r.voiceMode || r.voice_mode), ""),
+      vref: str(r && (r.voiceReferenceAudioPath || r.voice_reference_audio_path), ""),
+      vpreset: str(r && (r.voicePresetId || r.voice_preset_id), ""),
+      vtext: str(r && (r.voicePromptText || r.voice_prompt_text), "").slice(0, 200),
     });
   }
   return out;
@@ -393,23 +399,42 @@ function buildGame(base: Any, ctx: Any): Any {
   while (pool.length < cfg.seats) pool.push("villager");
   const roles = shuffle(pool.slice(0, cfg.seats), rnd);
 
-  // ★ 选人里带了故事「玩家角色」（roleType=player）就让他本人当这家牌桌的自己人，
-  //   这样舞台上的立绘、身份牌上的名字都是故事里的那个人；没带就随机落座。
-  const selfIdx = castIn.findIndex((c: Any) => str(c && c.job, "").toLowerCase() === "player");
-  s.humanSeat = selfIdx >= 0 && selfIdx < cfg.seats ? selfIdx : Math.floor(rnd() * cfg.seats);
+  // ★ 1.3.5：开牌随机落座 —— 选人的先后顺序不再等于座位号，谁都可能坐 1 号，
+  //   玩家本人（故事里 roleType=player 的那位）也跟着牌洗进某个座位。
+  //   先按选人顺序凑齐一桌人（缺的用内置演员补位），再整桌洗牌发座。
+  const seatDeck: Any[] = [];
+  for (let i = 0; i < cfg.seats; i++) {
+    const pick = castIn[i];
+    const picked = pick && str(pick.name, "") ? pick : null;
+    seatDeck.push(
+      picked
+        ? { pick: picked, fb: null, art: (i % 10) + 1 }
+        : { pick: null, fb: CAST[i % CAST.length], art: (i % 10) + 1 }
+    );
+  }
+  const deck = shuffle(seatDeck, rnd);
+
+  // 玩家角色洗到哪个座位，玩家就坐哪个座位；没带玩家角色就随机一个座位
+  const selfAt = deck.findIndex((d: Any) => d && d.pick && str(d.pick.job, "").toLowerCase() === "player");
+  s.humanSeat = selfAt >= 0 ? selfAt : Math.floor(rnd() * cfg.seats);
   s.players = roles.map((role, seat) => {
-    const pick = castIn[seat];
-    const fallback = CAST[seat % CAST.length];
-    const picked = pick && str(pick.name, "");
+    const d: Any = deck[seat] || {};
+    const picked = d.pick || null;
+    const fallback = d.fb || CAST[seat % CAST.length];
     return {
       seat,
-      name: picked ? str(pick.name) : fallback.name,
-      job: picked ? str(pick.job, "故事角色") : fallback.job,
-      persona: picked ? str(pick.persona, "故事角色") : fallback.persona,
-      art: (seat % 10) + 1,
+      name: picked ? str(picked.name) : fallback.name,
+      job: picked ? str(picked.job, "故事角色") : fallback.job,
+      persona: picked ? str(picked.persona, "故事角色") : fallback.persona,
+      art: num(d.art, (seat % 10) + 1),
       // 故事角色：用宿主立绘（avatarPath）+ 角色背景图；兜底角色用插件内置 01..10.jpg
-      avatar: picked ? str(pick.av, "") : "",
-      avatarBg: picked ? str(pick.avbg, "") : "",
+      avatar: picked ? str(picked.av, "") : "",
+      avatarBg: picked ? str(picked.avbg, "") : "",
+      // ★ 1.3.5：故事角色的音色跟着人走（没有就留空，前端退到宿主音色预设 + 座位音高差）
+      voiceMode: picked ? str(picked.vm, "") : "",
+      voiceRef: picked ? str(picked.vref, "") : "",
+      voicePreset: picked ? str(picked.vpreset, "") : "",
+      voiceText: picked ? str(picked.vtext, "") : "",
       origin: picked ? "story" : "builtin",
       role,
       alive: true,

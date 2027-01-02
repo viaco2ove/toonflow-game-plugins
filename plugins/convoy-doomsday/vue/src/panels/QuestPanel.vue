@@ -516,14 +516,14 @@ function lockedByNames(c: any, all: any[]): string {
 <style scoped>
 .qp { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #dfe7ef; }
 .qp-bar { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #cfd8e3; }
-.qp-stat { color: #ffd76a; }
+.qp-stat { color: var(--cd-gold-hi); }
 .qp-map { color: #93a2b3; }
 .qp-mini { margin-left: auto; padding: 3px 8px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.06); color: #cfd8e3; font-size: 11px; cursor: pointer; }
 .qp-mini--ai { border-color: #7a5aff; background: rgba(122,90,255,0.18); color: #c9baff; }
 
 .qp-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
 .qp-tab { padding: 3px 8px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.14); background: rgba(0,0,0,0.25); color: #a9b6c4; font-size: 11px; cursor: pointer; display: flex; align-items: center; gap: 3px; }
-.qp-tab--on { border-color: #d4a13e; color: #ffe0a0; background: rgba(212,161,62,0.16); }
+.qp-tab--on { border-color: var(--cd-gold-dim); color: #ffe0a0; background: rgba(212,161,62,0.16); }
 .qp-tab__n { font-size: 10px; opacity: 0.8; }
 
 .qp-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
@@ -538,7 +538,7 @@ function lockedByNames(c: any, all: any[]): string {
 .qp-warn { font-size: 10px; color: #ffb26b; }
 .qp-badge { font-size: 9px; border-radius: 3px; padding: 0 4px; border: 1px solid rgba(255,255,255,0.2); color: #cfd8e3; }
 .qp-badge--fail { color: #ef5350; border-color: rgba(239,83,80,0.5); }
-.qp-badge--rep { color: #ffd76a; border-color: rgba(255,215,106,0.5); }
+.qp-badge--rep { color: var(--cd-gold-hi); border-color: rgba(184,146,95,0.35); }
 .qp-badge--away { color: #93a2b3; }
 .qp-timer { font-size: 9px; border-radius: 3px; padding: 0 4px; border: 1px solid rgba(159,208,255,0.35); color: #9fd0ff; }
 .qp-timer--low { color: #ff6b6b; border-color: rgba(255,107,107,0.55); animation: qp-pulse 1s infinite; }
@@ -558,7 +558,7 @@ function lockedByNames(c: any, all: any[]): string {
 .qp-btn { padding: 3px 9px; border-radius: 5px; border: 1px solid #5a9bff; background: #2f6fd0; color: #fff; font-size: 11px; cursor: pointer; }
 .qp-btn:disabled { border-color: #4a5563; background: #3a434f; color: #8b98a6; cursor: not-allowed; }
 .qp-btn--ok { border-color: #4caf50; background: #2e7d32; }
-.qp-btn--go { border-color: #d4a13e; background: #8a6520; }
+.qp-btn--go { border-color: var(--cd-gold-dim); background: #8a6520; }
 .qp-btn--ghost { border-color: rgba(255,255,255,0.25); background: rgba(255,255,255,0.08); color: #cfd8e3; }
 /* ★ 寻路（青色）+ 找回货物（紫红） */
 .qp-btn--nav { border-color: #4db8e8; background: #1d5f80; }
@@ -581,7 +581,7 @@ function lockedByNames(c: any, all: any[]): string {
 .ch-head__num { font-size: 11px; color: #cfd8e3; margin-left: auto; }
 .ch-head__side { font-size: 10px; color: #8b98a6; margin-top: 2px; }
 .ch-head__bar { height: 5px; margin-top: 4px; border-radius: 3px; background: rgba(0,0,0,0.4); overflow: hidden; }
-.ch-head__bar i { display: block; height: 100%; background: linear-gradient(90deg, #d4a13e, #ffd76a); transition: width .25s; }
+.ch-head__bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--cd-gold-dim), var(--cd-gold-hi)); transition: width .25s; }
 
 /* 链卡片 */
 .ch-card { padding: 6px 7px; border: 1px solid rgba(255,255,255,0.1); border-left: 3px solid rgba(255,255,255,0.16); border-radius: 6px; background: rgba(0,0,0,0.2); }
@@ -592,13 +592,13 @@ function lockedByNames(c: any, all: any[]): string {
 .ch-card__chapter { font-size: 10px; color: #8b98a6; margin-top: 1px; }
 .ch-card__desc { font-size: 11px; color: #9fb0c1; margin-top: 2px; line-height: 1.45; }
 .ch-card__bar { height: 3px; margin-top: 4px; border-radius: 2px; background: rgba(255,255,255,0.08); overflow: hidden; }
-.ch-card__bar i { display: block; height: 100%; background: #d4a13e; transition: width .25s; }
+.ch-card__bar i { display: block; height: 100%; background: var(--cd-gold-dim); transition: width .25s; }
 .ch-ops { display: flex; gap: 5px; margin-top: 5px; }
 
 /* 链状态配色 */
 .ch-lock { border-left-color: #4a5563 !important; }
 .ch-avail { border-left-color: #5a9bff !important; }
-.ch-run { border-left-color: #d4a13e !important; }
+.ch-run { border-left-color: var(--cd-gold-dim) !important; }
 .ch-choice { border-left-color: #a06bff !important; }
 .ch-fail { border-left-color: #ef5350 !important; }
 .ch-done { border-left-color: #66bb6a !important; }
@@ -639,7 +639,7 @@ function lockedByNames(c: any, all: any[]): string {
 /* 节点状态配色 */
 .nd-lock .ch-node__dot { background: #4a5563; }
 .nd-avail .ch-node__dot { background: #5a9bff; box-shadow: 0 0 5px rgba(90,155,255,.7); }
-.nd-run .ch-node__dot { background: #d4a13e; box-shadow: 0 0 5px rgba(212,161,62,.7); }
+.nd-run .ch-node__dot { background: var(--cd-gold-dim); box-shadow: 0 0 5px rgba(212,161,62,.7); }
 .nd-pause .ch-node__dot { background: #8b98a6; }
 .nd-done .ch-node__dot { background: #66bb6a; }
 .nd-fail .ch-node__dot { background: #ef5350; }
@@ -651,7 +651,7 @@ function lockedByNames(c: any, all: any[]): string {
 /* 按钮变体 */
 .qp-btn--pause { border-color: #7f8f9f; background: #45505c; }
 .qp-btn--bad { border-color: #b04040; background: #6e2626; }
-.qp-btn--warn { border-color: #d4a13e; background: #8a6520; }
+.qp-btn--warn { border-color: var(--cd-gold-dim); background: #8a6520; }
 
 /* 支线区 */
 .ch-side { margin-top: 4px; padding-top: 6px; border-top: 1px dashed rgba(255,255,255,0.12); display: flex; flex-direction: column; gap: 5px; }

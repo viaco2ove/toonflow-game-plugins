@@ -1,10 +1,19 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import PanelShell from "./PanelShell.vue";
 import type { MeView, Player } from "../types";
 import { portraitOf } from "../types";
 
 const props = defineProps<{ open: boolean; me: MeView | null; busy: boolean; art?: number; player?: Player | null }>();
 const emit = defineEmits<{ (e: "ack"): void }>();
+
+/** 宿主角色里的 roleType 可能是英文原始 id（如 player），别把这种 id 摆到台面上 */
+const jobLabel = computed(() => {
+  const j = String(props.me?.job || "").trim();
+  if (!j) return "";
+  if (!/[\u4e00-\u9fa5]/.test(j)) return "";
+  return j;
+});
 
 const ROLE_DESC: Record<string, string> = {
   villager: "白天靠推理，晚上什么都不做。你的价值在于把票投对。",
@@ -32,7 +41,7 @@ const ROLE_DESC: Record<string, string> = {
         </p>
         <p class="hint" style="text-align: left">
           阵营：{{ props.me.align === "wolf" ? "狼人" : "好人" }}
-          <template v-if="props.me.job">· 身份标签：{{ props.me.job }}</template>
+          <template v-if="jobLabel">· 身份标签：{{ jobLabel }}</template>
         </p>
       </div>
     </div>

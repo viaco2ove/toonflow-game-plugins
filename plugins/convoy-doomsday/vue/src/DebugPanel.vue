@@ -33,7 +33,7 @@ const INTENT_LABEL: Record<MobIntentType, string> = {
 };
 const INTENT_COLOR: Record<MobIntentType, string> = {
   chase: "#ff6b6b",
-  flank: "#d4a13e",
+  flank: "var(--cd-gold-dim)",
   retreat: "#5fd28a",
   focus: "#c792ea",
 };
@@ -281,9 +281,9 @@ function tsText(ts: number) {
   height: 44px;
   height: 44px;
   border-radius: 50%;
-  border: 2px solid #d4a13e;
+  border: 2px solid var(--cd-gold-dim);
   background: rgba(30, 31, 31, 0.92);
-  color: #ffe79e;
+  color: var(--cd-gold-hi);
   font-size: 20px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
 }
@@ -297,8 +297,8 @@ function tsText(ts: number) {
   bottom: 52px;          /* 在 toggle 上方弹出 */
   width: 480px;
   max-height: 70vh;
-  background: #1e1f1f;
-  border: 2px solid #4f4f4f;
+  background: var(--cd-panel);
+  border: 2px solid var(--cd-border-strong);
   border-radius: 4px;
   display: flex;
   flex-direction: column;
@@ -308,8 +308,8 @@ function tsText(ts: number) {
 
 .debug__tabs {
   display: flex;
-  border-bottom: 2px solid #4f4f4f;
-  background: #2a2b2b;
+  border-bottom: 2px solid var(--cd-border-strong);
+  background: var(--cd-panel-2);
 }
 .debug__tabs button {
   flex: 1;
@@ -322,9 +322,9 @@ function tsText(ts: number) {
   font-weight: 600;
 }
 .debug__tabs button.on {
-  background: #1e1f1f;
-  color: #ffe79e;
-  border-bottom: 2px solid #d4a13e;
+  background: var(--cd-panel);
+  color: var(--cd-gold-hi);
+  border-bottom: 2px solid var(--cd-gold-dim);
 }
 
 .debug__body {
@@ -345,7 +345,7 @@ function tsText(ts: number) {
   grid-template-columns: 1fr 60px 80px 80px;
   gap: 6px;
   padding: 6px 8px;
-  background: #2a2b2b;
+  background: var(--cd-panel-2);
   border: 1px solid #3d3d3d;
   border-radius: 2px;
   cursor: pointer;
@@ -356,7 +356,7 @@ function tsText(ts: number) {
   background: #3a3b3b;
 }
 .role-item--on {
-  border-color: #ffe79e;
+  border-color: var(--cd-gold-hi);
   background: #3a2f1a;
 }
 .role-item__name {
@@ -385,7 +385,7 @@ function tsText(ts: number) {
 .mob-hint__toggle {
   cursor: pointer;
   user-select: none;
-  color: #ffe79e;
+  color: var(--cd-gold-hi);
 }
 .mob-hint__toggle input {
   vertical-align: middle;
@@ -406,7 +406,7 @@ function tsText(ts: number) {
   gap: 6px;
 }
 .mob-item {
-  background: #2a2b2b;
+  background: var(--cd-panel-2);
   border: 1px solid #3d3d3d;
   border-radius: 2px;
   padding: 6px 8px;
@@ -473,7 +473,7 @@ function tsText(ts: number) {
 .log-section h4 {
   margin: 0 0 4px;
   font-size: 11px;
-  color: #d4a13e;
+  color: var(--cd-gold-dim);
   letter-spacing: 1px;
   text-transform: uppercase;
 }
@@ -488,7 +488,7 @@ function tsText(ts: number) {
 .log {
   font-size: 11px;
   padding: 2px 4px;
-  border-bottom: 1px dotted #2a2b2b;
+  border-bottom: 1px dotted var(--cd-panel-2);
   font-family: inherit;
   white-space: pre-wrap;
   word-break: break-all;
@@ -498,7 +498,7 @@ function tsText(ts: number) {
 }
 .log--log { color: #d0d0d0; }
 .log--info { color: #5fd28a; }
-.log--warn { color: #d4a13e; background: rgba(212, 161, 62, 0.08); }
+.log--warn { color: var(--cd-gold-dim); background: rgba(212, 161, 62, 0.08); }
 .log--err { color: #ff6b6b; background: rgba(255, 107, 107, 0.1); }
 .log--empty { color: #6a6a6a; font-style: italic; }
 .log__ts { color: #6a6a6a; margin-right: 4px; }

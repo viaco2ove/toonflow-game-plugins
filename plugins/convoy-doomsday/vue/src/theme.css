@@ -1,0 +1,61 @@
+/* ============================================================
+   末日车队 · 暗夜末世 UI 主题
+   说明：只保留克制的暗底、低饱和金边和少量状态色；避免高饱和亮金、
+   大面积暖色渐变、厚阴影和发光描边造成“油腻/发亮”观感。
+   ============================================================ */
+
+:root {
+  /* 背景与面板 */
+  --cd-bg: #111419;
+  --cd-bg-deep: #0d1016;
+  --cd-panel: #171d25;
+  --cd-panel-2: #1f2530;
+  --cd-panel-3: #242b36;
+  --cd-inset: rgba(0, 0, 0, 0.28);
+  --cd-overlay: rgba(6, 9, 13, 0.72);
+
+  /* 线条 */
+  --cd-border: #2a3340;
+  --cd-border-soft: rgba(255, 255, 255, 0.09);
+  --cd-border-strong: #465364;
+
+  /* 文字 */
+  --cd-text: #e8e3d6;
+  --cd-text-2: #b9c2cc;
+  --cd-text-3: #8b93a5;
+  --cd-text-muted: #6d7787;
+
+  /* 金：低饱和、克制使用 */
+  --cd-gold: #b8925f;
+  --cd-gold-hi: #d8c39a;
+  --cd-gold-dim: #75603d;
+  --cd-gold-deep: #4a3a1f;
+  --cd-gold-ink: #191307;
+
+  /* 状态色：压低饱和度，避免糖果色 */
+  --cd-ok: #6f9f7a;
+  --cd-blue: #6f9ecb;
+  --cd-warn: #c98a4a;
+  --cd-danger: #a85149;
+  --cd-purple: #9b7fb8;
+
+  /* 光影：只保留柔和阴影，不做外发光/厚浮雕 */
+  --cd-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  --cd-shadow-panel: 0 10px 28px rgba(0, 0, 0, 0.5);
+  --cd-focus: rgba(184, 146, 95, 0.55);
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Microsoft YaHei", "PingFang SC", sans-serif;
+  background: var(--cd-bg-deep);
+  color: var(--cd-text);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}

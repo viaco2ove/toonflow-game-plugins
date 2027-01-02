@@ -155,7 +155,7 @@ function onCreate(): void {
   max-height: 82%;
   display: flex;
   flex-direction: column;
-  background: #1e1f1f;
+  background: var(--cd-panel);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px;
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);

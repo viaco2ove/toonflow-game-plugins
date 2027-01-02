@@ -102,19 +102,19 @@ function canBuy(item) {
 </template>
 
 <style scoped>
-.modal { position: absolute; inset: 0; background: rgba(5,7,10,.72); display: flex; align-items: center; justify-content: center; z-index: 10; }
-.card { width: 420px; background: #171c26; border: 1px solid #2a3346; border-radius: 12px; padding: 22px; }
-h2 { font-size: 16px; color: #c9a24b; margin-bottom: 6px; }
-p { font-size: 12px; color: #8b93a5; line-height: 1.7; margin-bottom: 16px; }
+.modal { position: absolute; inset: 0; background: var(--cd-overlay); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.card { width: 420px; background: var(--cd-panel); border: 1px solid var(--cd-border); border-radius: 12px; padding: 22px; box-shadow: var(--cd-shadow-panel); }
+h2 { font-size: 16px; color: var(--cd-text); margin-bottom: 6px; }
+p { font-size: 12px; color: var(--cd-text-3); line-height: 1.7; margin-bottom: 16px; }
 .fork { display: flex; flex-direction: column; gap: 10px; }
-.opt { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; background: #1f2530; border: 1px solid #2a3346; border-radius: 8px; cursor: pointer; color: #e8e3d6; font-size: 13px; }
-.opt:hover { border-color: #c9a24b; }
-.opt.primary { background: #c9a24b; color: #1a1408; border-color: #c9a24b; font-weight: 700; }
-.opt.danger { border-color: #b3403a; color: #b3403a; }
+.opt { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; background: var(--cd-panel-2); border: 1px solid var(--cd-border); border-radius: 8px; cursor: pointer; color: var(--cd-text); font-size: 13px; }
+.opt:hover { border-color: var(--cd-gold); }
+.opt.primary { background: var(--cd-panel-3); color: var(--cd-text); border-color: var(--cd-border-strong); font-weight: 600; }
+.opt.danger { border-color: var(--cd-danger); color: var(--cd-danger); }
 .t { font-size: 13px; }
-.d { font-size: 10px; color: #8b93a5; margin-top: 2px; }
-.go { font-size: 11px; color: #c9a24b; }
-.buy { background: #1f2530; border: 1px solid #2a3346; color: #c9a24b; border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
-.buy:disabled { color: #5a6070; cursor: not-allowed; }
-.close { margin-top: 14px; background: none; border: none; color: #8b93a5; font-size: 11px; cursor: pointer; }
+.d { font-size: 10px; color: var(--cd-text-3); margin-top: 2px; }
+.go { font-size: 11px; color: var(--cd-gold); }
+.buy { background: var(--cd-panel-2); border: 1px solid var(--cd-border); color: var(--cd-gold); border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+.buy:disabled { color: var(--cd-text-muted); cursor: not-allowed; }
+.close { margin-top: 14px; background: none; border: none; color: var(--cd-text-3); font-size: 11px; cursor: pointer; }
 </style>

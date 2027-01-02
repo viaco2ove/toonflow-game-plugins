@@ -57,7 +57,7 @@ function initialOf(name: string): string {
   padding: 4px 14px 4px 6px;
   border-radius: 999px;
   background: rgba(8, 10, 14, 0.66);
-  border: 1px solid rgba(255, 231, 158, 0.28);
+  border: 1px solid rgba(184,146,95,0.2);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
   white-space: normal;               /* ★ 一行→多行：长文案气泡内换行 */
   /* ★ 关键：left:100% 下 shrink-to-fit 可用空间=0，宽度会塌成 min-content（一字一行），
@@ -79,13 +79,13 @@ function initialOf(name: string): string {
 .barrage__avatar {
   width: 26px; height: 26px; border-radius: 50%;
   object-fit: cover; flex: 0 0 auto;
-  border: 1px solid rgba(255, 231, 158, 0.45);
-  background: #10131a;
+  border: 1px solid rgba(184,146,95,0.32);
+  background: var(--cd-inset);
   margin-top: 2px;
 }
 .barrage__avatar--badge {
   display: inline-flex; align-items: center; justify-content: center;
-  color: #ffe79e; font-size: 13px; font-weight: 800;
+  color: var(--cd-gold-hi); font-size: 13px; font-weight: 800;
 }
 .barrage__text {
   color: #eef3f9; font-size: 13px; line-height: 1.4; text-shadow: 0 1px 2px rgba(0,0,0,0.8);

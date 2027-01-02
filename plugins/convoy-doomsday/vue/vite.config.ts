@@ -2805,19 +2805,14 @@ window.addEventListener("message", async (e) => {
   // 处理 skill / item 等其他 action
   if (d.type === "tf_plugin_tick" && (d.action === "skill" || d.action === "item" || d.action === "page" || d.action === "exit")) {
     if (!lastState) return;
-    // ★ exit：模拟 entry.js handle_action("exit") 的结算：
-    //   phase=over，result={reason:"exit", exp, money, drops, kills, survivedTicks}
-    if (d.action === "exit" && lastState.phase === "playing") {
-      lastState.phase = "over";
-      lastState.result = {
-        reason: "exit",
-        exp: lastState.exp || 0,
-        money: lastState.money || 0,
-        drops: [...(lastState.drops || [])],
-        kills: lastState.kills || 0,
-        survivedTicks: lastState.tick || 0,
-      };
-      lastState.events.push("[mock] 玩家主动退出（末日车队结束）");
+    // ★ exit：模拟 entry.js handle_action("exit")。
+    //   2027-01-02：死亡结算（over）退出同样回选人，清掉 result/玩家态，不再只在 playing 结算。
+    if (d.action === "exit" && (lastState.phase === "playing" || lastState.phase === "over")) {
+      lastState.phase = "select";
+      lastState.result = null;
+      const meExit = lastState.entities?.find((e) => e.side === "player");
+      if (meExit) { meExit.alive = true; meExit.hp = meExit.maxHp; meExit.vx = 0; meExit.vy = 0; }
+      lastState.events.push("[mock] 玩家退出，回到选人阶段");
     }
     // ★ 2026-12-11：entry.js 失败时不再走旧桩假结算——旧桩技能只认
     //   「冲斩/火球/治疗/护盾」四个硬编码名，其余技能无任何反馈；且旧桩

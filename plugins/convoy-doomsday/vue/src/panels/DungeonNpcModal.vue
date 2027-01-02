@@ -280,7 +280,7 @@ function clearSprite(row: DungeonEntityRow): void {
   cursor: grab;
   user-select: none;
 }
-.dnm__title { font-weight: 600; color: #ffd76a; }
+.dnm__title { font-weight: 600; color: var(--cd-gold-hi); }
 .dnm__drag { color: #6f7d8b; }
 .dnm__x {
   margin-left: auto;
@@ -294,7 +294,7 @@ function clearSprite(row: DungeonEntityRow): void {
 }
 .dnm__x + .dnm__x { margin-left: 4px; }
 .dnm__body { overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
-.dnm__sec-h { color: #ffd76a; font-weight: 600; margin-bottom: 6px; }
+.dnm__sec-h { color: var(--cd-gold-hi); font-weight: 600; margin-bottom: 6px; }
 .dnm__card {
   display: flex;
   align-items: center;
@@ -345,6 +345,6 @@ function clearSprite(row: DungeonEntityRow): void {
 }
 .dnm__chest-tag { display: inline-block; margin-top: 4px; font-size: 11px; color: #e8c27a; }
 .dnm__foot { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
-.dnm__busy { color: #ffd76a; }
+.dnm__busy { color: var(--cd-gold-hi); }
 .dnm__place-status { color: #9fd0ff; font-size: 11px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

@@ -98,7 +98,7 @@ const stats = computed(() => props.result?.stats || {});
 .drm__text { font-size: 13px; color: #9fb0c0; line-height: 1.7; }
 .drm__reward { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; font-size: 12px; }
 .drm__k { color: #7d8b99; }
-.drm__item { color: #ffe6a8; background: rgba(255, 215, 106, 0.14); border-radius: 4px; padding: 2px 7px; }
+.drm__item { color: var(--cd-gold-hi); background: rgba(184,146,95,0.1); border-radius: 4px; padding: 2px 7px; }
 .drm__item--none { color: #7d8b99; background: rgba(255, 255, 255, 0.05); }
 .drm__stats { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; font-size: 11px; color: #8fa3b5; }
 .drm__gap { font-size: 11px; color: #ffb3b3; }

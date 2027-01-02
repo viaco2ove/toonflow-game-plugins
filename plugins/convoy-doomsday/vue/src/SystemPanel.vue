@@ -581,7 +581,7 @@ const defaultSettings: AISettings = { ...DEFAULT_AI_SETTINGS };
 .sp.sp--fullscreen .sp-head { cursor: default; }
 .sp-head { position: relative; display: flex; align-items: center; gap: 8px; padding: 8px 44px 8px 10px; background: rgba(255, 255, 255, 0.06); cursor: move; user-select: none; }
 .sp-title { font-weight: 700; }
-.sp-gold { margin-left: auto; color: #ffd76a; }
+.sp-gold { margin-left: auto; color: var(--cd-gold-hi); }
 .sp-map { color: #9fd0ff; }
 .sp-close { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.25); border-radius: 4px; color: #cfd8e3; font-size: 15px; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; z-index: 10; }
 .sp-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }

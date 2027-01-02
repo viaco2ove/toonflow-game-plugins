@@ -143,7 +143,7 @@ watch(() => logList.value.length, () => { /* 台词模式直接绑 last，自动
   display: flex;
   flex-direction: column;
   background: rgba(12, 14, 19, 0.96);
-  border: 1px solid rgba(255, 215, 106, 0.28);
+  border: 1px solid rgba(184,146,95,0.2);
   border-radius: 10px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
   /* ★ 独立浮层（已移出系统面板）：z-index 高于 HUD/系统面板(9997~10002)，
@@ -170,7 +170,7 @@ watch(() => logList.value.length, () => { /* 台词模式直接绑 last，自动
   user-select: none;
 }
 .dsm__head:active { cursor: grabbing; }
-.dsm__title { font-size: 13px; color: #ffd76a; font-weight: 600; }
+.dsm__title { font-size: 13px; color: var(--cd-gold-hi); font-weight: 600; }
 .dsm__drag { font-size: 12px; color: #5c6a78; }
 .dsm__x {
   margin-left: auto;
@@ -183,7 +183,7 @@ watch(() => logList.value.length, () => { /* 台词模式直接绑 last，自动
   cursor: pointer;
 }
 .dsm__x + .dsm__x { margin-left: 0; }
-.dsm__x--on { background: rgba(255, 215, 106, 0.2); border-color: rgba(255, 215, 106, 0.45); color: #ffe6a8; }
+.dsm__x--on { background: rgba(184,146,95,0.14); border-color: rgba(184,146,95,0.32); color: var(--cd-gold-hi); }
 .dsm__line { flex: 1; display: flex; flex-direction: column; padding: 14px 18px; overflow: auto; }
 .dsm__stage { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
 .dsm__stage--empty { opacity: 0.75; }
@@ -195,19 +195,19 @@ watch(() => logList.value.length, () => { /* 台词模式直接绑 last，自动
   text-align: left;
   padding: 9px 12px;
   border-radius: 6px;
-  border: 1px solid rgba(255, 215, 106, 0.35);
-  background: rgba(255, 215, 106, 0.1);
-  color: #ffe6a8;
+  border: 1px solid rgba(184,146,95,0.28);
+  background: var(--cd-panel-2);
+  color: var(--cd-gold-hi);
   cursor: pointer;
   transition: background 0.15s ease, transform 0.1s ease;
 }
-.dsm__opt:hover { background: rgba(255, 215, 106, 0.24); transform: translateX(2px); }
-.dsm__who { font-size: 12px; color: #ffd76a; font-weight: 600; }
+.dsm__opt:hover { background: var(--cd-panel-3); transform: translateX(2px); }
+.dsm__who { font-size: 12px; color: var(--cd-gold-hi); font-weight: 600; }
 .dsm__text { font-size: 16px; color: #e8eef5; line-height: 1.8; }
 .dsm__tip { font-size: 11px; color: #6f7d8b; border-top: 1px dashed rgba(255, 255, 255, 0.08); padding-top: 8px; }
 .dsm__hist { flex: 1; padding: 10px 14px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
 .dsm__hint { font-size: 12px; color: #7d8b99; }
 .dsm__rec { background: rgba(255, 255, 255, 0.04); border-radius: 6px; padding: 7px 10px; }
-.dsm__rec__who { font-size: 11px; color: #ffd76a; margin-bottom: 3px; }
+.dsm__rec__who { font-size: 11px; color: var(--cd-gold-hi); margin-bottom: 3px; }
 .dsm__rec__text { font-size: 12px; color: #dfe8f0; line-height: 1.6; }
 </style>

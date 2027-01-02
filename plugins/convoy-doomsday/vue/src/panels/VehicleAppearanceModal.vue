@@ -553,7 +553,7 @@ watch(
   max-height: min(680px, 92vh);
   display: flex;
   flex-direction: column;
-  background: #141b24;
+  background: var(--cd-panel);
   border: 1px solid rgba(120, 170, 230, 0.35);
   border-radius: 10px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
@@ -612,7 +612,7 @@ watch(
 .vam-prev-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .vam-prev-name { font-weight: 700; }
 .vam-prev-tip { font-size: 11px; color: #93a2b3; }
-.vam-prev-busy { font-size: 11px; color: #ffd76a; }
+.vam-prev-busy { font-size: 11px; color: var(--cd-gold-hi); }
 .vam-tabs {
   display: flex;
   gap: 4px;
@@ -650,7 +650,7 @@ watch(
 }
 .vam-cell img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
 .vam-cell--on { border-color: #5a9bff; background: rgba(90, 155, 255, 0.2); box-shadow: 0 0 0 1px #5a9bff inset; }
-.vam-cell--ref.vam-cell--on { border-color: #ffd76a; box-shadow: 0 0 0 1px #ffd76a inset; }
+.vam-cell--ref.vam-cell--on { border-color: var(--cd-gold-hi); box-shadow: 0 0 0 1px var(--cd-gold-hi) inset; }
 .vam-ai { display: flex; flex-direction: column; gap: 7px; }
 .vam-ta {
   width: 100%;

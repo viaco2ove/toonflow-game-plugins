@@ -245,10 +245,10 @@ function navTitle(q: any): string {
 .ql { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #dfe7ef; }
 .ql-stat { display: flex; gap: 6px; flex-wrap: wrap; font-size: 11px; }
 .ql-stat__item { padding: 2px 7px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.14); background: rgba(0,0,0,0.25); color: #a9b6c4; }
-.ql-stat__item--active { color: #ffd76a; border-color: rgba(255,215,106,0.4); }
+.ql-stat__item--active { color: var(--cd-gold-hi); border-color: rgba(184,146,95,0.28); }
 .ql-stat__item--done { color: #66bb6a; border-color: rgba(102,187,106,0.4); }
 .ql-stat__item--avail { color: #9fd0ff; border-color: rgba(159,208,255,0.4); }
-.ql-summon { margin-left: auto; background: rgba(255, 214, 106, 0.2); border: 1px solid rgba(255, 214, 106, 0.5); color: #ffe79e; border-radius: 5px; padding: 2px 9px; font-size: 11px; cursor: pointer; }
+.ql-summon { margin-left: auto; background: rgba(255, 214, 106, 0.2); border: 1px solid rgba(255, 214, 106, 0.5); color: var(--cd-gold-hi); border-radius: 5px; padding: 2px 9px; font-size: 11px; cursor: pointer; }
 .ql-summon:hover { background: rgba(255, 214, 106, 0.34); }
 
 .ql-sec { font-size: 11px; color: #93a2b3; margin-top: 4px; letter-spacing: 1px; }
@@ -265,13 +265,13 @@ function navTitle(q: any): string {
 .ql-timer--low { color: #ff6b6b; border-color: rgba(255,107,107,0.55); animation: ql-pulse 1s infinite; }
 @keyframes ql-pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
 .ql-badge { font-size: 9px; border-radius: 3px; padding: 0 4px; border: 1px solid rgba(255,255,255,0.2); color: #cfd8e3; }
-.ql-badge--active { color: #ffd76a; border-color: rgba(255,215,106,0.5); }
+.ql-badge--active { color: var(--cd-gold-hi); border-color: rgba(184,146,95,0.35); }
 .ql-badge--done { color: #66bb6a; border-color: rgba(102,187,106,0.5); }
 .ql-badge--fail { color: #ef5350; border-color: rgba(239,83,80,0.5); }
 .ql-badge--turned { color: #93a2b3; }
 .ql-badge--away { color: #93a2b3; }
 /* ★ 主线任务标识（金色描边，和普通委托区分开） */
-.ql-badge--chain { color: #ffd76a; border-color: rgba(212,161,62,0.7); background: rgba(212,161,62,0.14); font-weight: 600; }
+.ql-badge--chain { color: var(--cd-gold-hi); border-color: rgba(212,161,62,0.7); background: rgba(212,161,62,0.14); font-weight: 600; }
 .ql-desc { font-size: 11px; color: #9fb0c1; margin-top: 2px; }
 .ql-giver { font-size: 10px; color: #7f8f9f; margin-top: 1px; }
 
@@ -282,7 +282,7 @@ function navTitle(q: any): string {
 .ql-cargo { font-size: 11px; color: #93a2b3; margin-top: 2px; }
 .ql-ok { color: #66bb6a; }
 .ql-bad { color: #ef5350; }
-.ql-hint { font-size: 10px; color: #ffd76a; margin-top: 3px; }
+.ql-hint { font-size: 10px; color: var(--cd-gold-hi); margin-top: 3px; }
 
 /* ★ 快捷操作按钮（与 QuestPanel .qp-btn 风格一致，便于玩家认知） */
 .ql-ops { display: flex; gap: 5px; margin-top: 4px; flex-wrap: wrap; }

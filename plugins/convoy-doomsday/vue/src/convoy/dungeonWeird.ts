@@ -445,7 +445,7 @@ export const WEIRD_RANK_ORDER = ["SSS", "SS", "S", "A", "B", "C", "D"];
 
 /** 结局档位配色（HUD 用） */
 export const WEIRD_RANK_COLOR: Record<string, string> = {
-  SSS: "#ffd76a",
+  SSS: "var(--cd-gold-hi)",
   SS: "#ffc14d",
   S: "#7ec8ff",
   A: "#ff9f45",

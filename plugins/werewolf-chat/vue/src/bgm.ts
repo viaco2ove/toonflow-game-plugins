@@ -1,7 +1,7 @@
 /**
  * 背景音乐（BGM）：同样是 WebAudio 现场合成，零音频文件。
- *   曲目：theme（慢板主题）/ tension（夜里的低鸣）/ rain（雨夜钢琴）/ ember（炭火）/
- *         wind（天台的风）/ forest（深林）/ auto（按昼夜 + 场所自动挑）
+ *   曲目：theme（低徊主题）/ tension（夜里的低鸣）/ rain（夜雨残楼）/ ember（余烬）/
+ *         wind（街口冷风）/ forest（深林）/ auto（按昼夜 + 场所自动挑）
  * 独立一条 gain 总线，音量/开关跟 UI 音效、环境音互不影响。
  */
 import { settings, type BgmTrack } from "./settings";

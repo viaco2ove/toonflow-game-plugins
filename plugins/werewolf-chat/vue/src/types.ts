@@ -1,5 +1,5 @@
 /** 与 entry.ts 的 state 一一对应（只声明前端用到的字段，其余宽松处理） */
-import { resolveAssetPath } from "./hostAssets";
+import { resolveAssetPath, pluginAsset } from "./hostAssets";
 
 export type Phase =
   | "LOBBY" | "SETUP" | "INTRO" | "RULES" | "NIGHT_START" | "NIGHT_GUARD_ACTION" | "NIGHT_WOLF_ACTION"
@@ -36,6 +36,11 @@ export interface Player {
   avatarBg?: string;
   /** story = 用了故事角色；builtin = 插件内置兜底角色 */
   origin?: "story" | "builtin";
+  /** ★ 1.3.5：角色自己的音色（宿主故事角色带过来的） */
+  voiceMode?: string;
+  voiceRef?: string;
+  voicePreset?: string;
+  voiceText?: string;
   alive: boolean;
   isHuman?: boolean;
   claim?: string;
@@ -56,6 +61,11 @@ export interface StoryRole {
   /** 立绘（宿主 avatarPath 原值，展示时再解析） */
   av?: string;
   avbg?: string;
+  /** ★ 1.3.5：角色自己的音色 */
+  vm?: string;
+  vref?: string;
+  vpreset?: string;
+  vtext?: string;
 }
 
 /** 地图集（tbg 包内的 mapset.json） */
@@ -63,8 +73,56 @@ export interface MapSet {
   name?: string;
   theme?: string;
   background?: string;
+  /** 法官/主持人立绘（包内图片路径或 data/URL），覆盖内置 judge.jpg */
+  judgeImage?: string;
+  /** 包内自定义样式文件（相对路径，如 styles/theme.css）；缺省自动收集包内 *.css */
+  customCss?: string;
+  /** 包内自定义脚本文件（相对路径，如 scripts/hooks.js）；缺省自动收集包内 *.js */
+  customJs?: string;
   rules?: { allowBadge?: boolean; witchSelfSave?: boolean; maxDays?: number };
   events?: string[];
+  palette?: {
+    gold?: string;
+    goldHi?: string;
+    goldDim?: string;
+    blood?: string;
+    /** 强调色（解析数据流/冷色点缀）：字幕光标、声纹、环境点 */
+    accent?: string;
+    text?: string;
+    text2?: string;
+    muted?: string;
+    line?: string;
+    glass?: string;
+  };
+  font?: {
+    family?: string;
+    heading?: string;
+    mono?: string;
+    headingWeight?: number | string;
+    headingTracking?: string;
+  };
+  ui?: {
+    radius?: string;
+    buttonRadius?: string;
+    cardRadius?: string;
+    borderWidth?: string;
+    buttonHeight?: string;
+    panelAlpha?: number;
+    /** 按钮风格：flat 平涂（默认）/ cut 硬切角 / outline 描边 */
+    buttonStyle?: "flat" | "cut" | "outline";
+    /** 切角尺寸，配合 buttonStyle=cut */
+    cornerCut?: string;
+    buttonFill?: string;
+    buttonActiveFill?: string;
+    /** 背景画滤镜（CSS filter），压暗降饱和保证字幕可读 */
+    bgFilter?: string;
+    bgOpacity?: number;
+    bgPosition?: string;
+  };
+  style?: {
+    medium?: string;
+    avoid?: string;
+  };
 }
 
 export interface AskOption {
@@ -197,11 +255,13 @@ export const PACE_SUB: Record<string, string> = {
 };
 
 export function portraitUrl(art: number): string {
-  return `./assets/portraits/${String(art).padStart(2, "0")}.jpg`;
+  // ★ 1.3.6：内置立绘也要走 pluginAsset()——宿主装好插件后文档 URL 是 /plugin/getAsset?…，
+  //   裸相对路径会解析成 /plugin/assets/… → 404（角色图全裂）。
+  return pluginAsset(`assets/portraits/${String(art).padStart(2, "0")}.jpg`);
 }
 
 export function avatarUrl(art: number): string {
-  return `./assets/avatars/${String(art).padStart(2, "0")}.jpg`;
+  return pluginAsset(`assets/avatars/${String(art).padStart(2, "0")}.jpg`);
 }
 
 /* ── 立绘解析：故事角色优先用宿主图，取不到回落内置 01..10.jpg ── */

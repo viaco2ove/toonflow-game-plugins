@@ -68,6 +68,13 @@ const fillNote = computed(() => {
   return `已选 ${n}/${props.seatsNeed}，刚好坐满。`;
 });
 
+const isStoryMode = computed(() => props.options.mode === "story");
+const leadText = computed(() =>
+  isStoryMode.value
+    ? "黑雾压城，光幕落下。每个人都要在二选一之前，听出谁在隐藏自己的判断。"
+    : "十个人围着一盏烛台。有人会说真话，有人会把真话说到一半。你要在灯灭之前，听出谁在撒谎。"
+);
+
 const uploadText = computed(() => {
   if (props.uploadState === "busy") return "上传中…";
   if (props.uploadState === "ok") return "已写入会话数据";
@@ -78,9 +85,7 @@ const uploadText = computed(() => {
 
 <template>
   <PanelShell :open="open" kicker="暗夜牌桌 · 开庭前" title="暗夜狼人杀">
-    <p class="lead">
-      十个人围着一盏烛台。有人会说真话，有人会把真话说到一半。你要在灯灭之前，听出谁在撒谎。
-    </p>
+    <p class="lead">{{ leadText }}</p>
 
     <!-- ① 环境条：跑在哪种模式 / 哪个故事 / 哪套地图集 -->
     <div class="env-bar env-bar--ready">
@@ -99,7 +104,7 @@ const uploadText = computed(() => {
     <div class="tabs">
       <button class="tab" :class="{ on: props.options.mode === 'boardgame' }" @click="emit('scene', 'boardgame', props.options.venue)">
         桌游模式
-        <small>把牌桌搬到咖啡馆、烧烤摊、天台、深林</small>
+        <small>固定牌桌场景：咖啡馆、烧烤摊、天台、深林</small>
       </button>
       <button class="tab" :class="{ on: props.options.mode === 'story' }" @click="emit('scene', 'story')">
         故事模式
@@ -107,7 +112,7 @@ const uploadText = computed(() => {
       </button>
     </div>
 
-    <div v-if="props.options.mode === 'boardgame'" class="venues">
+    <div v-if="!isStoryMode" class="venues">
       <button
         v-for="v in VENUES"
         :key="v.id"
@@ -126,7 +131,7 @@ const uploadText = computed(() => {
     <div v-else class="story-bg">
       <b>{{ props.story || "当前故事" }}</b>
       <p>{{ props.intro || "这个故事没写全球背景，法官会用通用开场白。" }}</p>
-      <small>底图跟着地图集「{{ props.mapsetName }}」走；没有地图集就是内置暗夜石厅。</small>
+      <small>底图跟着地图集「{{ props.mapsetName }}」走；没有地图集就是内置暗夜牌桌。</small>
     </div>
 
     <div class="kicker" style="text-align: left; letter-spacing: 0.2em">板子</div>
