@@ -144,6 +144,9 @@ export interface MapSet {
     modes?: Record<string, { label?: string; sub?: string }>;
     scenes?: Array<{ id: string; name?: string; sub?: string; detail?: string }>;
     boards?: Record<string, { label?: string; sub?: string }>;
+    flows?: Record<string, { label?: string; sub?: string }>;
+    engines?: Record<string, { label?: string; sub?: string }>;
+    paces?: Record<string, { label?: string; sub?: string }>;
     roles?: Record<string, { title?: string; subtitle?: string; tag?: string }>;
   };
 }

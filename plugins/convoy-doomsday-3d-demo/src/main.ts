@@ -250,12 +250,21 @@ scene.add(propGroup);
 }
 
 // ---------------- 单图实体（连续朝相机立牌主模式 + 可选体素浮雕） ----------------
+type ActionKind = "idle" | "walk" | "jump" | "attack1" | "attack2" | "attack3";
+interface ActionState {
+  kind: ActionKind;
+  t: number;
+  dur: number;
+  fired: number; // 已触发的关键帧事件计数（避免每帧重复生成特效）
+}
+
 interface SlabParts {
   root: THREE.Group;
   body: THREE.Group; // 实体朝向 + 弹跳（体素模式时影响 flat）
   flat: THREE.Group; // 体素浮雕（贴地）
   pivot: THREE.Group; // 立牌支架：yaw 朝相机
   tilt: THREE.Group; // 俯仰：rotation.x = -π/2 + 倾角，俯视时平躺、低角时竖立
+  spin: THREE.Group; // 面内翻滚（动作动画用）
   face: THREE.Mesh; // 立牌正面
   back: THREE.Mesh; // 厚度背板（暗色剪影）
   shadow: THREE.Mesh;
@@ -264,6 +273,11 @@ interface SlabParts {
   bottomFrac: number; // 图片 alpha 最底行的比例（立牌底边贴地点）
   facing: number; // 实体朝向（弧度，前进方向 = (cos, sin) in (x, z)）
   backSide: boolean; // 镜头在实体背后 → 显示背面（镜像 + 压暗），带滞回防抖
+  moving: boolean; // 当前是否在移动（行走动画）
+  isMonster: boolean;
+  animPhase: number;
+  anim: ActionState;
+  autoTimer: number; // 怪物发呆多久后自动做动作
   voxel: THREE.Mesh | null;
 }
 
@@ -449,12 +463,14 @@ function createSlab(url: string, size: number, thickness: number): SlabParts {
   const tilt = new THREE.Group();
   tilt.rotation.x = -Math.PI / 2;
   pivot.add(tilt);
+  const spin = new THREE.Group(); // 面内翻滚（动作动画）
+  tilt.add(spin);
 
   const face = new THREE.Mesh(
     new THREE.PlaneGeometry(size, size),
     new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.45, side: THREE.DoubleSide })
   );
-  tilt.add(face);
+  spin.add(face);
 
   // 厚度背板：比面略大的暗色剪影，向后偏移 thickness，形成纸板厚度感
   const back = new THREE.Mesh(
@@ -463,7 +479,7 @@ function createSlab(url: string, size: number, thickness: number): SlabParts {
   );
   back.position.z = -thickness;
   back.visible = thicknessOn;
-  tilt.add(back);
+  spin.add(back);
 
   // 地面假阴影（不随 body 弹跳）：柔和径向渐变 + 沿光向偏移（光从左上→影子落向右下），俯视时能看出离地高度
   const shadow = new THREE.Mesh(
@@ -480,6 +496,7 @@ function createSlab(url: string, size: number, thickness: number): SlabParts {
     flat,
     pivot,
     tilt,
+    spin,
     face,
     back,
     shadow,
@@ -488,6 +505,11 @@ function createSlab(url: string, size: number, thickness: number): SlabParts {
     bottomFrac: 0.85,
     facing: 0,
     backSide: false,
+    moving: false,
+    isMonster: false,
+    animPhase: Math.random() * 6,
+    anim: { kind: "idle", t: 0, dur: 0, fired: 0 },
+    autoTimer: 1.5 + Math.random() * 2.5,
     voxel: null,
   };
 
@@ -599,6 +621,7 @@ function createMonster(url: string, size: number, x: number, z: number): Monster
   m.speed = 1.0 + Math.random() * 0.5;
   m.root.position.set(x, 0, z);
   m.body.rotation.y = FRONT_RAD - m.facing;
+  m.isMonster = true;
   scene.add(m.root);
   return m;
 }
@@ -621,23 +644,47 @@ const keys = new Set<string>();
 interface MarkerFx {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
+  geo: THREE.BufferGeometry;
   age: number;
+  life: number;
+  s0: number;
+  s1: number;
 }
 const markers: MarkerFx[] = [];
 
-function spawnRing(p: THREE.Vector2): void {
+/** 地面环形特效：arcHalf 给了就是朝 yaw 方向的一段弧（yaw = -实体朝向），否则整圈 */
+function spawnFx(
+  x: number,
+  z: number,
+  color: number,
+  s0: number,
+  s1: number,
+  life: number,
+  yaw?: number,
+  arcHalf?: number
+): void {
   const mat = new THREE.MeshBasicMaterial({
-    color: 0xffe3a0,
+    color,
     transparent: true,
     opacity: 0.95,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const mesh = new THREE.Mesh(new THREE.RingGeometry(0.14, 0.2, 32), mat);
-  mesh.rotation.x = -Math.PI / 2;
-  mesh.position.set(p.x, 0.06, p.y);
+  const geo =
+    arcHalf !== undefined
+      ? new THREE.RingGeometry(0.72, 0.98, 28, 1, -arcHalf, arcHalf * 2)
+      : new THREE.RingGeometry(0.86, 0.98, 40);
+  const mesh = new THREE.Mesh(geo, mat);
+  if (yaw !== undefined) mesh.rotation.y = yaw;
+  mesh.rotateX(-Math.PI / 2);
+  mesh.position.set(x, 0.06, z);
+  mesh.scale.setScalar(s0);
   scene.add(mesh);
-  markers.push({ mesh, mat, age: 0 });
+  markers.push({ mesh, mat, geo, age: 0, life, s0, s1 });
+}
+
+function spawnRing(p: THREE.Vector2): void {
+  spawnFx(p.x, p.y, 0xffe3a0, 0.2, 1.05, 0.6);
 }
 
 let downInfo: { x: number; y: number; button: number } | null = null;
@@ -666,10 +713,21 @@ renderer.domElement.addEventListener("pointerup", (e) => {
 });
 
 const moveKeys = ["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+let attackCycle = 0;
 window.addEventListener("keydown", (e) => {
   if (moveKeys.includes(e.code)) {
     keys.add(e.code);
     e.preventDefault();
+  }
+  // 空格：主角跳跃；F：主角攻击（依次循环 ①冲撞 → ②跃砸 → ③旋风斩）
+  if (e.code === "Space") {
+    e.preventDefault();
+    if (!e.repeat) playAction(player, "jump");
+  } else if (e.code === "KeyF") {
+    if (!e.repeat) {
+      attackCycle = (attackCycle % 3) + 1;
+      playAction(player, `attack${attackCycle}` as ActionKind);
+    }
   }
 });
 window.addEventListener("keyup", (e) => keys.delete(e.code));
@@ -758,6 +816,7 @@ function syncVehicle(e: VehicleEntity, t: number): void {
   e.root.position.set(e.pos.x, 0, e.pos.y);
   e.body.rotation.y = FRONT_RAD - e.facing;
   e.body.position.y = e.speed > 0.3 ? Math.sin(t * 26 + e.pos.x * 2.1) * 0.012 : 0;
+  e.moving = e.speed > 0.3;
 }
 
 const monsterRng = mulberry32(77);
@@ -766,6 +825,7 @@ function updateMonster(m: MonsterEntity, dt: number, t: number): void {
   const dz = m.target.y - m.pos.y;
   const dist = Math.hypot(dx, dz);
   const moving = dist > 0.08;
+  m.moving = moving;
 
   if (moving) {
     const dirx = dx / dist;
@@ -799,16 +859,113 @@ function updateMarkers(dt: number): void {
   for (let i = markers.length - 1; i >= 0; i--) {
     const fx = markers[i];
     fx.age += dt;
-    const k = fx.age / 0.6;
+    const k = fx.age / fx.life;
     if (k >= 1) {
       scene.remove(fx.mesh);
-      fx.mesh.geometry.dispose();
+      fx.geo.dispose();
       fx.mat.dispose();
       markers.splice(i, 1);
     } else {
-      const s = 1 + k * 4.2;
-      fx.mesh.scale.set(s, s, 1);
+      const e = 1 - (1 - k) * (1 - k); // 先快后慢
+      fx.mesh.scale.setScalar(fx.s0 + (fx.s1 - fx.s0) * e);
       fx.mat.opacity = (1 - k) * 0.95;
+    }
+  }
+}
+
+// ---------------- 动作系统：行走 / 跳跃 / 攻击①冲撞 ②跃砸 ③旋风斩 ----------------
+const ACT_DUR: Record<Exclude<ActionKind, "idle">, number> = {
+  walk: 2.4,
+  jump: 0.85,
+  attack1: 0.6,
+  attack2: 0.95,
+  attack3: 1.0,
+};
+type MovingEntity = { pos: THREE.Vector2; facing: number; target: THREE.Vector2 | null };
+
+function playAction(ent: SlabParts, kind: ActionKind): void {
+  if (kind === "idle") {
+    ent.anim = { kind: "idle", t: 0, dur: 0, fired: 0 };
+    return;
+  }
+  ent.anim = { kind, t: 0, dur: ACT_DUR[kind], fired: 0 };
+  if (kind === "walk") {
+    // 让实体朝当前朝向走一段：车辆主角/怪物各自的目标点，车队沿轨迹自动跟随
+    const ae = ent as unknown as MovingEntity;
+    if (ae.pos && typeof ae.facing === "number") {
+      const d = 2.6 + ent.size * 0.8;
+      const dest = new THREE.Vector2(
+        ae.pos.x + Math.cos(ae.facing) * d,
+        ae.pos.y + Math.sin(ae.facing) * d
+      );
+      clampPos(dest);
+      ae.target = dest;
+    }
+  }
+}
+
+/** 触发动作：ent 为空时作用于全部实体 */
+function triggerAction(kind: ActionKind, ent?: SlabParts): void {
+  if (ent) {
+    playAction(ent, kind);
+    return;
+  }
+  for (const e of allEntities) playAction(e, kind);
+}
+
+function updateActions(dt: number): void {
+  for (const ent of allEntities) {
+    const a = ent.anim;
+    if (a.kind !== "idle") {
+      a.t += dt;
+      const ae = ent as unknown as MovingEntity;
+      const S = ent.size;
+      const fx = Math.cos(ent.facing);
+      const fz = Math.sin(ent.facing);
+      if (a.kind === "attack1") {
+        // 冲撞：0.16~0.34s 沿朝向前冲一小段
+        if (a.t >= 0.16 && a.t < 0.34 && ae.pos) {
+          const v = (S * 0.95) / 0.18;
+          ae.pos.x += fx * v * dt;
+          ae.pos.y += fz * v * dt;
+          clampPos(ae.pos);
+          ent.root.position.set(ae.pos.x, 0, ae.pos.y);
+        }
+        if (a.fired === 0 && a.t >= 0.16) {
+          a.fired = 1;
+          spawnFx(ae.pos.x + fx * S * 0.55, ae.pos.y + fz * S * 0.55, 0xffc46a, S * 0.55, S * 1.15, 0.32, -ent.facing, 0.95);
+        }
+      } else if (a.kind === "attack2") {
+        // 跃砸：落地瞬间两圈冲击波
+        if (a.fired === 0 && a.t >= 0.6) {
+          a.fired = 1;
+          spawnFx(ae.pos.x, ae.pos.y, 0xffe9a8, S * 0.25, S * 1.35, 0.45);
+          spawnFx(ae.pos.x, ae.pos.y, 0xffb45a, S * 0.18, S * 0.95, 0.55);
+        }
+      } else if (a.kind === "attack3") {
+        // 旋风斩：起手一圈冷色环，半程再补一圈暖色
+        if (a.fired === 0 && a.t >= 0.04) {
+          a.fired = 1;
+          spawnFx(ae.pos.x, ae.pos.y, 0x9fd8ff, S * 0.35, S * 1.2, 0.5);
+        } else if (a.fired === 1 && a.t >= 0.4) {
+          a.fired = 2;
+          spawnFx(ae.pos.x, ae.pos.y, 0xffe9a8, S * 0.3, S * 1.05, 0.45);
+        }
+      } else if (a.kind === "jump") {
+        if (a.fired === 0 && a.t >= 0.64) {
+          a.fired = 1;
+          spawnFx(ae.pos.x, ae.pos.y, 0xd8c7a8, S * 0.22, S * 0.8, 0.35);
+        }
+      }
+      if (a.t >= a.dur) ent.anim = { kind: "idle", t: 0, dur: 0, fired: 0 };
+    } else if (ent.isMonster && !ent.moving) {
+      // 怪物待机时自己随机做动作（不点按钮也有动作可看）；车辆不动时保持待机
+      ent.autoTimer -= dt;
+      if (ent.autoTimer <= 0) {
+        ent.autoTimer = 2.2 + monsterRng() * 2.8;
+        const pool: ActionKind[] = ["jump", "attack1", "attack2", "attack3"];
+        playAction(ent, pool[Math.floor(monsterRng() * pool.length)]);
+      }
     }
   }
 }
@@ -847,6 +1004,15 @@ for (const btn of viewButtons) {
   });
 }
 
+// 动作按钮：作用于全部实体（每个实体都能行走 / 跳跃 / 三种攻击）
+const actButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("#controls-bar [data-act]"));
+for (const btn of actButtons) {
+  btn.addEventListener("click", () => {
+    const kind = btn.dataset.act as ActionKind | undefined;
+    if (kind) triggerAction(kind);
+  });
+}
+
 function applyEntityVisibility(): void {
   for (const ent of allEntities) {
     ent.pivot.visible = !voxelMode;
@@ -867,6 +1033,7 @@ function updateBillboards(): void {
   fog.near = Math.max(16, len - 2);
   fog.far = Math.max(42, len * 2.2);
   // 每个实体：立牌绕 Y 朝向相机，倾角 = 相机相对该实体的极角（在任何视角都正对镜头，不被透视压扁）
+  const now = simTime;
   for (const ent of allEntities) {
     const p = ent.root.position;
     const dx = camera.position.x - p.x;
@@ -874,22 +1041,102 @@ function updateBillboards(): void {
     const r = Math.hypot(dx, dz);
     const hop = ent.body.position.y;
     const beta = Math.atan2(r, Math.max(0.001, camera.position.y - (p.y + hop)));
-    ent.pivot.position.y = hop;
-    ent.pivot.rotation.y = Math.atan2(dx, dz);
+    // 动作动画：缩放围绕脚底锚点（压扁/拉长自然），再叠加面内翻滚与绕 Y 旋转
+    let yOff = 0;
+    let sx = 1;
+    let sy = 1;
+    let roll = 0;
+    let yawOff = 0;
+    const S = ent.size;
+    const a = ent.anim;
+    const tt = a.t;
+    if (a.kind === "jump") {
+      if (tt < 0.14) {
+        const w = Math.sin((tt / 0.14) * (Math.PI / 2));
+        sy = 1 - 0.16 * w;
+        sx = 1 + 0.1 * w;
+      } else if (tt < 0.64) {
+        const k = (tt - 0.14) / 0.5;
+        yOff = S * 1.05 * 4 * k * (1 - k);
+        sy = 1.06;
+        sx = 0.97;
+        roll = Math.sin(Math.PI * k) * 0.16;
+      } else {
+        const k = Math.min(1, (tt - 0.64) / 0.21);
+        const w = Math.sin(Math.PI * k);
+        sy = 1 - 0.2 * w;
+        sx = 1 + 0.12 * w;
+      }
+    } else if (a.kind === "attack1") {
+      if (tt < 0.16) {
+        const w = Math.sin((tt / 0.16) * (Math.PI / 2));
+        sy = 1 - 0.14 * w;
+        sx = 1 + 0.12 * w;
+        roll = -0.16 * w;
+      } else if (tt < 0.34) {
+        const k = (tt - 0.16) / 0.18;
+        sy = 1.08;
+        sx = 0.95;
+        roll = 0.2;
+        yOff = S * 0.08 * Math.sin(Math.PI * k);
+      } else {
+        const k = Math.min(1, (tt - 0.34) / 0.26);
+        const e = 1 - k;
+        roll = 0.2 * e * e;
+      }
+    } else if (a.kind === "attack2") {
+      if (tt < 0.16) {
+        const w = Math.sin((tt / 0.16) * (Math.PI / 2));
+        sy = 1 - 0.2 * w;
+        sx = 1 + 0.14 * w;
+      } else if (tt < 0.6) {
+        const k = (tt - 0.16) / 0.44;
+        yOff = S * 1.5 * 4 * k * (1 - k);
+        sy = 1.1;
+        sx = 0.95;
+      } else {
+        const k = Math.min(1, (tt - 0.6) / 0.35);
+        const w = Math.sin(Math.PI * k);
+        sy = 1 - 0.26 * w;
+        sx = 1 + 0.16 * w;
+      }
+    } else if (a.kind === "attack3") {
+      const k = Math.min(1, tt / 0.9);
+      const e = k * k * (3 - 2 * k);
+      yawOff = Math.PI * 4 * e; // 旋风斩：绕竖轴两整圈
+      yOff = S * 0.14 * Math.sin(Math.PI * Math.min(1, tt / 1.0));
+      if (tt < 0.9) {
+        sy = 1.05;
+        sx = 1.05;
+      }
+      roll = Math.sin(tt * 18) * 0.05 * (1 - k);
+    }
+    if (ent.moving && (a.kind === "idle" || a.kind === "walk")) {
+      // 行走循环：上下颠 + 左右摇
+      const w = now * 9 + ent.animPhase;
+      yOff += Math.abs(Math.sin(w)) * 0.035 * S;
+      roll += Math.sin(w) * 0.055;
+    }
+    ent.pivot.position.y = hop + yOff;
+    ent.pivot.rotation.y = Math.atan2(dx, dz) + yawOff;
+    ent.pivot.scale.set(sx, sy, 1);
+    ent.spin.rotation.z = roll;
     ent.tilt.rotation.x = -Math.PI / 2 + beta;
     // 背面：镜头绕到实体行进方向背后时，不再显示同一张正面图 —— 水平镜像 + 压暗，
     // 带滞回（±0.12）避免实体朝向在正侧面附近时来回翻面
     const cn = r > 0.0001 ? (Math.cos(ent.facing) * dx + Math.sin(ent.facing) * dz) / r : 0;
     if (!ent.backSide && cn < -0.12) ent.backSide = true;
     else if (ent.backSide && cn > 0.12) ent.backSide = false;
-    const sx = ent.backSide ? -1 : 1;
-    ent.face.scale.x = sx;
-    ent.back.scale.x = sx;
+    const sxFlip = ent.backSide ? -1 : 1;
+    ent.face.scale.x = sxFlip;
+    ent.back.scale.x = sxFlip;
     (ent.face.material as THREE.MeshBasicMaterial).color.setHex(ent.backSide ? 0xa99b8a : 0xffffff);
-    // 阴影跟随立牌中心落地的位置（立牌底边钉在实体点上，中心沿远离相机方向偏移）
-    const d = (ent.bottomFrac - 0.5) * ent.size * Math.cos(beta);
+    // 阴影跟随立牌中心落地的位置（立牌底边钉在实体点上，中心沿远离相机方向偏移）；离地越高影子越小
+    const d = (ent.bottomFrac - 0.5) * S * Math.cos(beta);
     const inv = 1 / (r || 1);
-    ent.shadow.position.set(-dx * inv * d + 0.13 * ent.size, 0.02, -dz * inv * d - 0.1 * ent.size);
+    ent.shadow.position.set(-dx * inv * d + 0.13 * S, 0.02, -dz * inv * d - 0.1 * S);
+    const shk = 1 / (1 + yOff * 0.8);
+    ent.shadow.scale.set(shk, shk, 1);
   }
 }
 
@@ -949,9 +1196,11 @@ window.addEventListener("resize", () => {
 // ---------------- 主循环 ----------------
 const clock = new THREE.Clock();
 const tmpFocus = new THREE.Vector3();
+let simTime = 0; // 仿真时间（advance() 确定性步进时也会前进，动作/行走循环靠它）
 
 function stepSimulation(dt: number): void {
-  const t = clock.elapsedTime;
+  simTime += dt;
+  const t = simTime;
 
   updatePlayer(dt);
   updateTrail();
@@ -959,6 +1208,7 @@ function stepSimulation(dt: number): void {
 
   for (const v of [player, ...followers]) syncVehicle(v, t);
   for (const m of monsters) updateMonster(m, dt, t);
+  updateActions(dt);
   updateMarkers(dt);
 
   // 镜头平滑跟随主角（保持用户当前的环绕角度/距离）
@@ -1011,6 +1261,10 @@ animate();
   view(polar: number, dist: number): void {
     setViewPreset(polar, dist);
   },
+  act(kind: ActionKind, index?: number): void {
+    if (index !== undefined && allEntities[index]) playAction(allEntities[index], kind);
+    else triggerAction(kind);
+  },
   debug(): unknown {
     return allEntities.map((e) => ({
       voxel: e.voxel
@@ -1026,6 +1280,11 @@ animate();
       backSide: e.backSide,
       bottomFrac: +e.bottomFrac.toFixed(3),
       leanDeg: +((e.tilt.rotation.x + Math.PI / 2) * 180 / Math.PI).toFixed(1),
+      action: e.anim.kind,
+      actionT: +e.anim.t.toFixed(2),
+      moving: e.moving,
+      yOff: +e.pivot.position.y.toFixed(3),
+      scaleY: +e.pivot.scale.y.toFixed(3),
     }));
   },
   state(): {

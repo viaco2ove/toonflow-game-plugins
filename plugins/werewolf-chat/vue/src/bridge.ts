@@ -12,6 +12,7 @@
 import type { GameState } from "./types";
 import { buildMockState, mockReduce, type MockKind } from "./mockHost";
 import { localBoot, localSend } from "./localEngine";
+import { fetchConnMapset, storyFromKey } from "./connMapset";
 
 const inHost = typeof window !== "undefined" && window.parent && window.parent !== window;
 
@@ -174,8 +175,15 @@ function readLocal(key: string): any {
   }
 }
 
+/** 本地模式读地图集：优先 dev 中间件的本地 tbg，取不到再回退 localStorage */
+async function localPluginDataGet(dataKey: string): Promise<any> {
+  const b64 = await fetchConnMapset(storyFromKey(dataKey));
+  if (b64) return b64;
+  return readLocal(dataKey);
+}
+
 export function pluginDataGet(dataKey: string, scope?: string): Promise<any> {
-  if (!inHost) return Promise.resolve(readLocal(dataKey));
+  if (!inHost) return localPluginDataGet(dataKey);
   const reqId = `ww_${Date.now()}_${++reqSeq}`;
   return new Promise((resolve) => {
     const timer = window.setTimeout(() => {

@@ -110,6 +110,9 @@ const stageWolf = computed(() => g.isNight.value && !stageDead.value);
 
 const pickedIds = computed(() => g.castSel.value.map((r) => r.id));
 const mapsetName = computed(() => g.mapsetLabel.value.name);
+const mapsetLobbyTitle = computed(
+  () => g.mapset.value?.mapset.texts?.lobby?.title || mapsetName.value
+);
 
 const askable = computed(() => !!g.state.value?.pendingAsk && !g.sheet.value.lobby);
 
@@ -185,6 +188,7 @@ onBeforeUnmount(() => {
       :elapsed="g.elapsed.value"
       :is-lobby="g.sheet.value.lobby"
       :fullscreen="fullscreen"
+      :lobby-title="mapsetLobbyTitle"
       @exit="leaveTable()"
       @settings="g.openSettings()"
       @fullscreen="toggleFullscreen()"

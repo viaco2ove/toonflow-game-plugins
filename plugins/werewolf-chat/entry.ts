@@ -14,7 +14,7 @@
  *   player_action            玩家抉择：{kind, option} 或 {kind:"speech"|"last_words", text}
  *   player_speech            语义同 player_action 的文本分支
  *   replay_generate          生成本局复盘（慢锁）
- *   exit                     退出（前端已 abort，这里只清 await）
+ *   exit                     离席回选人（前端本地复位 LOBBY；这里只清 await，不结束小游戏会话）
  */
 
 const ENGINE_VERSION = "0.4.0";

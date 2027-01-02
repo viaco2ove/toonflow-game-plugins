@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import { resolve } from "path";
-import { existsSync, mkdirSync, cpSync, readFileSync, statSync } from "fs";
+import { existsSync, mkdirSync, cpSync, readFileSync, statSync, readdirSync } from "fs";
 import { execFileSync } from "child_process";
 import http from "http";
 import { fileURLToPath } from "url";
@@ -34,12 +34,14 @@ const PYTHON = process.env.WEREWOLF_PYTHON || "python";
  */
 function connPlugin(): Plugin {
   const cache = new Map<string, { at: number; body: string }>();
+  const MAPSET_ROOT = resolve(vueDir, "../../../workshops/werewolf-chat/map_design");
   return {
     name: "werewolf-conn",
     configureServer(server) {
       if (!connEnabled) return;
       console.log(`[conn] 角色库 = ${RUN_DB}`);
       console.log(`[conn] 立绘根 = ${UPLOADS_ROOT}`);
+      console.log(`[conn] 地图集根 = ${MAPSET_ROOT}`);
 
       server.middlewares.use("/__conn/roles", (req, res) => {
         const q = (req.url || "").split("?")[1] || "";
@@ -72,6 +74,25 @@ function connPlugin(): Plugin {
         } catch (e: any) {
           console.warn("[conn] 读角色失败：", e?.message || e);
           send(JSON.stringify({ ok: false, error: String(e?.message || e), roles: [] }));
+        }
+      });
+
+      // 本地 --conn 调试：直接把 map_design/<故事>.tbg 读成 base64 回给浏览器，
+      // 这样换 dev 端口 / 清过 localStorage 也能在本地预览故事地图集，不必先上传后端。
+      server.middlewares.use("/__conn/mapset", (req, res) => {
+        const q = (req.url || "").split("?")[1] || "";
+        const story = new URLSearchParams(q).get("story") || "";
+        res.setHeader("Cache-Control", "no-store");
+        if (!story) { res.statusCode = 404; res.end("no story"); return; }
+        const tbg = resolve(MAPSET_ROOT, story + ".tbg");
+        if (!existsSync(tbg)) { res.statusCode = 404; res.end("no tbg"); return; }
+        try {
+          const buf = readFileSync(tbg);
+          res.setHeader("Content-Type", "text/plain; charset=utf-8");
+          res.end(buf.toString("base64"));
+        } catch (e: any) {
+          res.statusCode = 500;
+          res.end(String(e?.message || e));
         }
       });
 

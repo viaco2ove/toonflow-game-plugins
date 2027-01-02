@@ -85,6 +85,9 @@ const leadText = computed(() =>
 const modeOverride = (id: string) => t.value.modes?.[id] || {};
 const sceneOverride = (id: string) => (t.value.scenes || []).find((s) => s.id === id);
 const boardOverride = (id: string) => t.value.boards?.[id] || {};
+const flowOverride = (id: string) => t.value.flows?.[id] || {};
+const engineOverride = (id: string) => t.value.engines?.[id] || {};
+const paceOverride = (id: string) => t.value.paces?.[id] || {};
 const roleOverride = (role: StoryRole) => {
   const byId = role.id ? t.value.roles?.[role.id] : undefined;
   const byName = role.name ? t.value.roles?.[role.name] : undefined;
@@ -116,7 +119,7 @@ const uploadText = computed(() => {
     </div>
 
     <!-- ② 模式：地图集可把桌游/故事覆盖成剧情推演/生存对抗等专属命名 -->
-    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">{{ textOf('modeSection', '场景') }}</div>
+    <div class="kicker" style="text-align: left; letter-spacing: 0.2em">{{ textOf('modeSection', '模式') }}</div>
     <div class="tabs">
       <button class="tab" :class="{ on: props.options.mode === 'boardgame' }" @click="emit('scene', 'boardgame', props.options.venue)">
         {{ modeOverride('boardgame').label || "桌游模式" }}
@@ -128,7 +131,9 @@ const uploadText = computed(() => {
       </button>
     </div>
 
-    <div v-if="!isStoryMode" class="venues">
+    <div v-if="!isStoryMode" class="venue-wrap">
+      <div class="kicker" style="text-align: left; letter-spacing: 0.2em">{{ textOf('sceneSection', '场景') }}</div>
+    <div class="venues">
       <button
         v-for="v in VENUES"
         :key="v.id"
@@ -143,6 +148,7 @@ const uploadText = computed(() => {
           <small>{{ sceneOverride(v.id)?.sub || v.sub }}</small>
         </span>
       </button>
+    </div>
     </div>
     <div v-else class="story-bg">
       <b>{{ props.story || "当前故事" }}</b>
@@ -203,20 +209,20 @@ const uploadText = computed(() => {
         :class="{ on: props.options.flow === f }"
         @click="emit('set', { flow: f as UiOptions['flow'] })"
       >
-        {{ FLOW_LABEL[f] }}
-        <small>{{ FLOW_SUB[f] }}</small>
+        {{ flowOverride(f).label || FLOW_LABEL[f] }}
+        <small>{{ flowOverride(f).sub || FLOW_SUB[f] }}</small>
       </button>
     </div>
 
     <div class="kicker" style="text-align: left; letter-spacing: 0.2em">{{ textOf('engineSection', '发言引擎') }}</div>
     <div class="opts">
       <button class="opt" :class="{ on: props.options.aiMode === 'scripted' }" @click="emit('set', { aiMode: 'scripted' })">
-        脚本引擎
-        <small>人格模板 · 零调用 · 秒回</small>
+        {{ engineOverride('scripted').label || "脚本引擎" }}
+        <small>{{ engineOverride('scripted').sub || "人格模板 · 零调用 · 秒回" }}</small>
       </button>
       <button class="opt" :class="{ on: props.options.aiMode === 'llm' }" @click="emit('set', { aiMode: 'llm' })">
-        大模型引擎
-        <small>按人格临场推理 · 走宿主模型槽</small>
+        {{ engineOverride('llm').label || "大模型引擎" }}
+        <small>{{ engineOverride('llm').sub || "按人格临场推理 · 走宿主模型槽" }}</small>
       </button>
     </div>
 
@@ -229,8 +235,8 @@ const uploadText = computed(() => {
         :class="{ on: props.options.pace === p }"
         @click="emit('set', { pace: p as UiOptions['pace'] })"
       >
-        {{ PACE_LABEL[p] }}
-        <small>{{ PACE_SUB[p] }}</small>
+        {{ paceOverride(p).label || PACE_LABEL[p] }}
+        <small>{{ paceOverride(p).sub || PACE_SUB[p] }}</small>
       </button>
     </div>
 

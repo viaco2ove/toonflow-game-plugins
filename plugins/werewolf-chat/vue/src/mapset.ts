@@ -230,9 +230,17 @@ export async function loadMapset(
         const v = await reader();
         const raw = v && typeof v === "object" && "value" in v ? (v as any).value : v;
         if (!raw) continue;
-        const hit = typeof raw === "string"
-          ? await parseTbg(raw, key)
-          : parseJson(raw, key);
+        let hit: LoadedMapset | null = null;
+        if (typeof raw === "string") {
+          // 裸 base64（本地 dev 中间件 / localStorage 直读的 tbg 流）
+          hit = await parseTbg(raw, key);
+        } else if (raw.format === "tbg" && typeof raw.data === "string") {
+          // 后端 CLI 上传的未解包信封：{ format:"tbg", encoding:"base64+zip", data:"<base64>", files, size, ... }
+          // 必须先取 .data 再解 zip；直接当 mapset JSON 解析会拿不到字段 → 回退内置兜底。
+          hit = await parseTbg(raw.data, key);
+        } else {
+          hit = parseJson(raw, key);
+        }
         if (hit) {
           console.info(`[werewolf] 地图集来自 ${key}：${hit.mapset.name || "(未命名)"}`);
           return hit;

@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import type { Beat, GameState, StoryRole, UiOptions } from "../types";
-import { initBridge, onHostState, pluginDataGet, pluginDataSet, pluginDataTemplate, requestExit, sendAction } from "../bridge";
+import { initBridge, onHostState, pluginDataGet, pluginDataSet, pluginDataTemplate, sendAction } from "../bridge";
 import { applyTheme, installMapset, notifyMapsetPhase, uninstallMapset, loadMapset, type LoadedMapset } from "../mapset";
 import { settings } from "../settings";
 import { ambience, applyVolumes, audioInfo, sfx, stopAmbience, unlockAudio, type SfxName } from "../audio";
@@ -98,6 +98,7 @@ export function useGame() {
   /** 地图集（读不到就是内置默认） */
   const mapset = ref<LoadedMapset | null>(null);
   let mapsetTried = false;
+  let mapsetStory = "";
   /** 根节点样式标记（btn-cut / btn-outline / has-mapset）：走 Vue 响应式绑定，避免重渲染清掉命令式类名 */
   const frameFlags = ref({ cut: false, outline: false, hasMapset: false });
 
@@ -489,14 +490,21 @@ export function useGame() {
       outline: flags.buttonStyle === "outline",
       hasMapset: flags.hasMapset,
     };
+    const docTitle = loaded.mapset.texts?.lobby?.title || loaded.mapset.name;
+    if (docTitle && typeof document !== "undefined") document.title = docTitle;
     installMapset(loaded, () => state.value);
   }
 
   /** 地图集只读一次：拿到故事名（宿主 ctx.worldName 回填到 state.world）后去拉 tbg 包 */
-  async function tryLoadMapset(s: GameState) {    if (mapsetTried) return;
-    mapsetTried = true;
+  async function tryLoadMapset(s: GameState) {
     const qs = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
     const story = s.world?.name || qs?.get("story") || "";
+    // worldName 还没随首条 state 到达时先不锁死：等下一条带故事名的 state 再试，
+    // 否则「选人阶段空 key 查询 miss → 永久缓存」会让就绪后再也不拉地图集。
+    if (!story) return;
+    if (mapsetTried && story === mapsetStory) return;
+    mapsetTried = true;
+    mapsetStory = story;
     try {
       const loaded = await loadMapset(story, pluginDataGet, pluginDataTemplate);
       mapset.value = loaded;
@@ -717,7 +725,9 @@ export function useGame() {
     state.value = prev
       ? ({ ...prev, phase: "LOBBY", await: "lobby", pendingAsk: null, queue: [], result: null } as any)
       : null;
-    requestExit(); // 宿主里顺便把面板关掉
+    // 注意：这里只离席回选人面板，**不**向宿主发 abort。
+    // abort（tf_plugin_action kind=abort）会被宿主当成「#退出」强制结束整个小游戏会话、回主线剧情，
+    // 正是之前「点返回却退出小游戏、而不是回到选人界面」的根因。彻底离开插件的入口不在本插件内。
   }
 
   function again() {

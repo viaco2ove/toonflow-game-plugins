@@ -28,6 +28,14 @@
         <button type="button" data-view="low">低角</button>
       </div>
       <div class="row">
+        <span class="label">动作</span>
+        <button type="button" data-act="walk">行走</button>
+        <button type="button" data-act="jump">跳跃</button>
+        <button type="button" data-act="attack1">攻击①</button>
+        <button type="button" data-act="attack2">攻击②</button>
+        <button type="button" data-act="attack3">攻击③</button>
+      </div>
+      <div class="row">
         <label><input type="checkbox" id="toggle-thickness" checked /> 厚度层</label>
         <label><input type="checkbox" id="toggle-voxel" /> 体素浮雕</label>
         <label><input type="checkbox" id="toggle-props" checked /> 低模道具</label>
@@ -35,7 +43,7 @@
     </div>
 
     <div class="hud panel" id="hint">
-      点击地面移动 · 左键拖拽旋转 · 滚轮缩放 · WASD / 方向键驾驶 · 车队自动跟随
+      点击地面移动 · 左键拖拽旋转 · 滚轮缩放 · WASD 驾驶 · 空格跳跃 · F 攻击（循环三种）· 动作按钮作用于全部实体
     </div>
 
     <div class="hud" id="fps"></div>

@@ -11,11 +11,13 @@ const props = defineProps<{
   isLobby: boolean;
   /** 当前是否铺满窗口（宿主面板全屏 / 浏览器全屏） */
   fullscreen?: boolean;
+  /** 地图集覆盖的大厅标题；缺省回退内置默认名 */
+  lobbyTitle?: string;
 }>();
 
 const emit = defineEmits<{ (e: "exit"): void; (e: "settings"): void; (e: "fullscreen"): void }>();
 
-const dayText = computed(() => (props.isLobby ? "暗夜狼人杀" : props.day ? `第 ${props.day} 天` : "入夜"));
+const dayText = computed(() => (props.isLobby ? (props.lobbyTitle || "暗夜狼人杀") : props.day ? `第 ${props.day} 天` : "入夜"));
 /** 回到大厅后中间的相位标签不能还留着上一局的「天黑请闭眼」 */
 const pillText = computed(() => (props.isLobby ? "待开局" : props.phaseLabel));
 const subText = computed(() => (props.isLobby ? "未开局" : `${props.boardLabel} · ${props.aiMode === "llm" ? "大模型" : "脚本 AI"}`));
